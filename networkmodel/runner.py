@@ -133,6 +133,7 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "max_iter": config.maximum_iterations,
         "seed": config.seed,
         "lambda_prior": config.regularization_lambda,
+        "parameterisation": getattr(config, "parameterisation", "softplus"),
         "prior_file": getattr(config, "prior_file", ""),
         "lambda_protein": config.regularization_protein,
         "lambda_rna": config.regularization_rna,
@@ -212,6 +213,9 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         help="Iteration limit of the ProjectedGradient optimizer (--n-gen: former name).")
     parser.add_argument("--seed", type=int, default=config_defaults["seed"])
     parser.add_argument("--lambda-prior", type=float, default=config_defaults["lambda_prior"])
+    parser.add_argument("--parameterisation", choices=["softplus", "log"],
+                        default=config_defaults.get("parameterisation", "softplus"),
+                        help="Optimizer coordinate of the positive parameters: softplus (default) or log (T1.1).")
     parser.add_argument("--prior-file", default=config_defaults.get("prior_file", ""),
                         help="Priors file (PRIOR-A, networkmodel/priors.py); relative paths are resolved against the "
                              "config file's folder. Default: priors_lognormal.toml (PRIOR-B; priors_legacy.toml = v0.6.0).")
@@ -432,6 +436,7 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
                         "export (networkmodel.kinase_drive); first value held before the first knot; no jump_ts",
         "drive_extrapolation": str(_nmc.DRIVE_EXTRAPOLATION),
         "drive_baseline_tau": float(_nmc.DRIVE_BASELINE_TAU),
+        "parameterisation": str(getattr(args, "parameterisation", "softplus")),
         "seeds": {"seed": int(args.seed), "pinn_seed": int(getattr(args, "pinn_seed", args.seed))},
         "optimizer": str(getattr(args, "optimizer", "projected_gradient")),
         "optimizer_criteria": (
@@ -554,6 +559,9 @@ def main():
         ValueError: When inputs are inconsistent or unsupported.
     """
     args, config_defaults = parse_runtime_args()
+    from networkmodel import parameterisation as _param_mode
+
+    _param_mode.set_mode(str(getattr(args, "parameterisation", "softplus")))  # T1.1, before any raw-coordinate use
     check_posterior_disabled(args)
     args = initialize_run_contract(args)
     _import_runtime_dependencies()
@@ -1203,7 +1211,9 @@ def main():
     from networkmodel.priors import resolve_noise_var as _resolve_noise_var
 
     _prior_path = resolve_prior_path(getattr(args, "prior_file", ""), getattr(args, "resolved_config_path", None))
-    _sp_np = lambda _x: np.logaddexp(0.0, np.asarray(_x, dtype=float))  # noqa: E731  (physical = softplus)
+    from networkmodel import parameterisation as _param
+
+    _sp_np = lambda _x: _param.to_physical_np(_x, "logaddexp")  # noqa: E731  raw -> physical (T1.1-aware)
     _prior_spec = _load_prior_spec(_prior_path)
     # PRIOR-B: one pseudo-observation weighs what one data point weighs (kappa_1 = mean_m noise_var_m / N_m).
     _n_obs = {"protein": int(np.sum(loss_data.get("w_prot", []))) if mode.fit_protein else 0,
@@ -1245,7 +1255,7 @@ def main():
                               spec_path=_prior_path, calibration=_calib)
     if nm_prior.n_hyper:
         # c_k pooling fixed_tau: the fitted hyperparameter exp(mu) goes on the tail of θ, softplus coordinate.
-        _isp = lambda _y: np.asarray(_y, float) + np.log(-np.expm1(-np.asarray(_y, float)))  # noqa: E731
+        _isp = _param.to_raw_np
         _hl, _hu = nm_prior.hyper_bounds()
         theta0 = np.concatenate([np.asarray(theta0, float), _isp(nm_prior.hyper_init())])
         xl = np.concatenate([np.asarray(xl, float), _isp(_hl)])
@@ -1651,7 +1661,8 @@ def main():
     theta_best = X[I].astype(float)
     if nm_prior.n_hyper:
         _upd_meta(args.output_dir, {"priors_fitted_hyperparameters": {
-            h["parameter"]: float(np.logaddexp(0.0, theta_best[len(theta_best) - nm_prior.n_hyper + j]))
+            h["parameter"]: float(_param.to_physical_np(theta_best[len(theta_best) - nm_prior.n_hyper + j],
+                                                        "logaddexp"))
             for j, h in enumerate(nm_prior.hyper_rows)}})
     params = unpack_params(theta_best[: max(sl.stop for sl in slices.values())], slices)
 
@@ -1794,7 +1805,9 @@ def main():
         _details, _better = {}, []
         _ref_status = str(profile_reference.get("status", ""))
         _th_ref = np.asarray(profile_reference.get("theta_ref", theta_best), dtype=float)
-        _sp = lambda _x: np.logaddexp(0.0, np.asarray(_x, dtype=float))  # noqa: E731  (physical = softplus)
+        from networkmodel import parameterisation as _param2
+
+        _sp = lambda _x: _param2.to_physical_np(_x, "logaddexp")  # noqa: E731  raw -> physical (T1.1-aware)
         # DECISIONS_C1_FINAL item 3: data-only value of every parameter; interval for the profiled ones.
         if profile_reference.get("usable", profile_reference.get("converged", False)):
             _profile_info = {_n: {"value_data_only": float(_sp(_th_ref[_k]))} for _k, _n in enumerate(parameter_names)}

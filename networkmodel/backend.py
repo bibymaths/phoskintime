@@ -184,7 +184,12 @@ def _default_rhs(t, y, args):
 
 
 def _unpack_theta_jax(theta, slices):
-    """Handle internal unpack theta jax"""
+    """Raw θ -> physical parameter dict (softplus, or exp under parameterisation "log", T1.1)"""
+    from networkmodel import parameterisation as P
+
+    if P.is_log():
+        return {k: (jnp.squeeze(jnp.exp(theta[slices[k]])) if k == "tf_scale" else jnp.exp(theta[slices[k]]))
+                for k in ("A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i")}
     return {
         "A_i": jax.nn.softplus(theta[slices["A_i"]]),
         "B_i": jax.nn.softplus(theta[slices["B_i"]]),
@@ -957,7 +962,9 @@ def prior_term_from_theta(prior, theta, slices, rates=None):
     if not prior.n_hyper:
         return prior.term(rates)
     n_model = max(int(sl.stop) for sl in slices.values())
-    return prior.term(rates, jax.nn.softplus(theta[n_model:n_model + prior.n_hyper]))
+    from networkmodel import parameterisation as P
+
+    return prior.term(rates, P.to_physical_jax(theta[n_model:n_model + prior.n_hyper]))
 
 
 def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequence[float], weights=None, defaults=None,

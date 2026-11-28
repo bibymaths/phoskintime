@@ -743,9 +743,11 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
         value_data_only, profile_lower, profile_upper, fit_inside_interval.
     """
     th = np.asarray(theta_raw, dtype=float)
-    lo = np.logaddexp(0.0, np.asarray(xl, dtype=float))  # softplus, as the model uses it
-    hi = np.logaddexp(0.0, np.asarray(xu, dtype=float))
-    val = np.logaddexp(0.0, th)
+    from networkmodel import parameterisation as _P
+
+    lo = _P.to_physical_np(xl, "logaddexp")  # as the model uses it (softplus, or exp under "log")
+    hi = _P.to_physical_np(xu, "logaddexp")
+    val = _P.to_physical_np(th, "logaddexp")
     group_of = {}
     for g, sl in slices.items():
         for j in range(sl.start, sl.stop):

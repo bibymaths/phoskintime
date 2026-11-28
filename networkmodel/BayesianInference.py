@@ -152,8 +152,10 @@ def generate_multistart_initials(theta0, lower, upper, n_starts: int, seed: int,
     starts = [np.asarray(project_bounds(theta0, lower, upper, fixed_mask, fixed_values), dtype=np.float64)]
     # DECISIONS_C1 item 3: log-uniform in physical space (softplus of the raw coordinate) within the bounds; the
     # former uniform-in-raw draws put almost all starts in the top decade of a wide rate box.
-    lo_p = _np_softplus(np.minimum(lower, upper))
-    hi_p = _np_softplus(np.maximum(lower, upper))
+    from networkmodel import parameterisation as _P
+
+    lo_p = _P.to_physical_np(np.minimum(lower, upper))  # softplus (default) or exp (T1.1 "log")
+    hi_p = _P.to_physical_np(np.maximum(lower, upper))
     log_lo, log_hi = np.log(lo_p), np.log(hi_p)
     for _ in range(1, int(n_starts)):
         if n_tail:
@@ -161,7 +163,7 @@ def generate_multistart_initials(theta0, lower, upper, n_starts: int, seed: int,
                                           rng_tail.uniform(log_lo[n_model:], log_hi[n_model:])]))
         else:
             phys = np.exp(rng.uniform(log_lo, log_hi))
-        candidate = np.clip(_np_softplus_inv(phys), lower, upper)
+        candidate = np.clip(_P.to_raw_np(phys), lower, upper)
         starts.append(np.asarray(project_bounds(candidate, lower, upper, fixed_mask, fixed_values), dtype=np.float64))
     return starts
 
@@ -778,7 +780,9 @@ def _raw_theta_samples_to_physical_df(
 
     for i, name in enumerate(names):
         if _is_softplus_raw_parameter(name):
-            out[name] = _np_softplus(theta_raw_samples[:, i])
+            from networkmodel import parameterisation as _P
+
+            out[name] = _P.to_physical_np(theta_raw_samples[:, i])
         else:
             out[name] = theta_raw_samples[:, i]
 

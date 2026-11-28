@@ -200,6 +200,9 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     from networkmodel.run_settings import load_run_settings, solver_config_from
 
     run_eff = load_run_settings(base_output_dir)
+    from networkmodel import parameterisation as _param_mode
+
+    _param_mode.set_mode(str(run_eff.get("parameterisation", "softplus")))  # T1.1: the run's own coordinate
     from networkmodel.config import MODEL as _current_model
 
     if run_eff.get("model_code") is not None and int(run_eff["model_code"]) != int(_current_model):

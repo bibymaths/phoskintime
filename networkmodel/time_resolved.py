@@ -338,6 +338,12 @@ def dydt_from_fluxes(state_names, flux_df: pd.DataFrame, times) -> np.ndarray:
     return dy
 
 
+def _raw_of(v):
+    from networkmodel import parameterisation as P
+
+    return np.log(v) if P.is_log() else np.log(np.expm1(v))
+
+
 def _constants(model: RebuiltRun) -> pd.DataFrame:
     idx = model.idx
     rows = []
@@ -347,7 +353,7 @@ def _constants(model: RebuiltRun) -> pd.DataFrame:
         vals = np.ravel(model.params[g])
         for e, v in zip(ent[g], vals):
             rows.append({"parameter": g if g == "tf_scale" else f"{g}[{e}]", "group": g, "entity": e,
-                         "value": float(v), "raw_value": float(np.log(np.expm1(v))) if v > 0 else float("nan")})
+                         "value": float(v), "raw_value": float(_raw_of(v)) if v > 0 else float("nan")})
     df = pd.DataFrame(rows)
     if model.status is not None:
         keep = [c for c in ("parameter", "lower", "upper", "status", "label", "identifiability", "is_estimate")

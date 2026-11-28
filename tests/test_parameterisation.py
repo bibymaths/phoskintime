@@ -4,7 +4,6 @@ and the profile grid map consistently through networkmodel.parameterisation."""
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.xfail(strict=True, reason="T1.1 log parameterisation")
 
 DEFAULTS = {"c_k": np.array([0.3, 1.0]), "A_i": np.ones(2), "B_i": np.full(2, 0.05), "C_i": np.full(2, 0.5),
             "D_i": np.full(2, 0.05), "Dp_i": np.full(3, 0.1), "E_i": np.ones(2), "tf_scale": 1.0}

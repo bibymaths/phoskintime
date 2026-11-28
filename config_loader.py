@@ -151,6 +151,7 @@ class PhosKinConfig:
     fc_baseline_near_zero: float = 1e-12
     drive_extrapolation: str = "hold"
     drive_baseline_tau: float = 60.0
+    parameterisation: str = "softplus"  # T1.1: optimizer coordinate "softplus" | "log"
     weighting_method_protein: str = "uniform"
     weighting_method_rna: str = "uniform"
     weighting_method_phospho: str = "uniform"
@@ -427,6 +428,9 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     fc_baseline_near_zero = float(cfg.get("fc_baseline_near_zero", 1e-12))
     drive_extrapolation = str(cfg.get("drive_extrapolation", "hold"))
     drive_baseline_tau = float(cfg.get("drive_baseline_tau", 60.0))
+    parameterisation = str(cfg.get("parameterisation", "softplus"))
+    if parameterisation not in ("softplus", "log"):
+        raise ValueError(f"[networkmodel] parameterisation must be 'softplus' or 'log', got {parameterisation!r}.")
     if drive_extrapolation not in ("hold", "baseline"):
         raise ValueError(f"[networkmodel] drive_extrapolation must be 'hold' or 'baseline', got {drive_extrapolation!r}.")
     if drive_extrapolation == "baseline" and not drive_baseline_tau > 0.0:
@@ -544,6 +548,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         fc_baseline_near_zero=fc_baseline_near_zero,
         drive_extrapolation=drive_extrapolation,
         drive_baseline_tau=drive_baseline_tau,
+        parameterisation=parameterisation,
 
         weighting_method_protein=weighting_method_protein,
         weighting_method_rna=weighting_method_rna,

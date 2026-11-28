@@ -130,6 +130,8 @@ FC_BASELINE_NEAR_ZERO = float(getattr(cfg, "fc_baseline_near_zero", 1e-12))
 # DRIVE_EXTRAPOLATION: "hold" | "baseline"; DRIVE_BASELINE_TAU: minutes (kinase drive after the last knot; N17).
 DRIVE_EXTRAPOLATION = str(getattr(cfg, "drive_extrapolation", "hold"))
 DRIVE_BASELINE_TAU = float(getattr(cfg, "drive_baseline_tau", 60.0))
+# PARAMETERISATION: optimizer coordinate of the positive parameters, "softplus" (default) | "log" (T1.1).
+PARAMETERISATION = str(getattr(cfg, "parameterisation", "softplus"))
 # WEIGHTING_METHOD_PROTEIN: str; default "uniform"; controls protein time-point weights.
 WEIGHTING_METHOD_PROTEIN = getattr(cfg, "weighting_method_protein", "uniform")
 # WEIGHTING_METHOD_RNA: str; default "uniform"; controls RNA time-point weights.
