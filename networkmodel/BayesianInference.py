@@ -134,11 +134,18 @@ def configure_jax_parallelism(max_workers: int | None = None, logger_obj=None) -
     return strategy
 
 
-def generate_multistart_initials(theta0, lower, upper, n_starts: int, seed: int, fixed_mask=None, fixed_values=None) -> \
-        list[np.ndarray]:
+def generate_multistart_initials(theta0, lower, upper, n_starts: int, seed: int, fixed_mask=None, fixed_values=None,
+                                 n_tail: int = 0) -> list[np.ndarray]:
     """Start 0: theta0 projected on the box; starts 1..n-1: log-uniform in physical space (softplus of the raw
-    coordinate) within [softplus(lower), softplus(upper)], mapped back with the inverse softplus (DECISIONS_C1 3)."""
+    coordinate) within [softplus(lower), softplus(upper)], mapped back with the inverse softplus (DECISIONS_C1 3).
+
+    ``n_tail``: prior hyperparameters on the tail of θ (c_k partial pooling). The model block is drawn from the seed's
+    stream exactly as without a tail; the tail from its own stream (seed, 1), so pooling arms share the model starts."""
     rng = np.random.default_rng(int(seed))
+    n_tail = int(n_tail)
+    if n_tail:
+        n_model = np.asarray(theta0).size - n_tail
+        rng_tail = np.random.default_rng([int(seed), 1])
     theta0 = np.asarray(theta0, dtype=np.float64)
     lower = np.asarray(lower, dtype=np.float64)
     upper = np.asarray(upper, dtype=np.float64)
@@ -149,7 +156,11 @@ def generate_multistart_initials(theta0, lower, upper, n_starts: int, seed: int,
     hi_p = _np_softplus(np.maximum(lower, upper))
     log_lo, log_hi = np.log(lo_p), np.log(hi_p)
     for _ in range(1, int(n_starts)):
-        phys = np.exp(rng.uniform(log_lo, log_hi))
+        if n_tail:
+            phys = np.exp(np.concatenate([rng.uniform(log_lo[:n_model], log_hi[:n_model]),
+                                          rng_tail.uniform(log_lo[n_model:], log_hi[n_model:])]))
+        else:
+            phys = np.exp(rng.uniform(log_lo, log_hi))
         candidate = np.clip(_np_softplus_inv(phys), lower, upper)
         starts.append(np.asarray(project_bounds(candidate, lower, upper, fixed_mask, fixed_values), dtype=np.float64))
     return starts
@@ -252,8 +263,9 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
     out.mkdir(parents=True, exist_ok=True)
     plot_dir.mkdir(parents=True, exist_ok=True)
     strategy = configure_jax_parallelism(max_workers=max_workers, logger_obj=logger)
+    n_tail = sum(1 for _n in (getattr(ctx, "parameter_names", None) or []) if "_hyper[" in str(_n))  # PRIOR-B pooling
     starts = generate_multistart_initials(ctx.theta0, ctx.lower, ctx.upper, n_starts, seed, ctx.fixed_mask,
-                                          ctx.fixed_values)
+                                          ctx.fixed_values, n_tail=n_tail)
     rows: list[dict] = []
     params_by_start: list[np.ndarray] = []
     if strategy["effective_workers"] > 1:

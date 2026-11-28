@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 
-@pytest.mark.xfail(strict=True, reason="M3 review M2")
 def test_model_block_of_every_start_is_independent_of_the_tail():
     from networkmodel.BayesianInference import generate_multistart_initials
 

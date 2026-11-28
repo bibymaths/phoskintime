@@ -80,7 +80,6 @@ def test_projected_gradient_is_not_restarted(monkeypatch):
     assert not called and res.restarts == 0
 
 
-@pytest.mark.xfail(strict=True, reason="M3 review M3/M5/M6a")
 def test_restart_that_raises_keeps_the_stall_point(monkeypatch):
     f, target = _quadratic()
     calls = []
@@ -99,7 +98,6 @@ def test_restart_that_raises_keeps_the_stall_point(monkeypatch):
     assert "restart failed" in res.stop_reason
 
 
-@pytest.mark.xfail(strict=True, reason="M3 review M3/M5/M6a")
 def test_restart_with_a_worse_class_keeps_the_stall_point(monkeypatch):
     """A lower objective whose class is worse (non-finite evaluations during the restart) does not replace the stall."""
     f, target = _quadratic()
@@ -118,7 +116,6 @@ def test_restart_with_a_worse_class_keeps_the_stall_point(monkeypatch):
     assert "worse class" in res.stop_reason
 
 
-@pytest.mark.xfail(strict=True, reason="M3 review M3/M5/M6a")
 def test_restart_policy_is_recorded_and_can_be_switched_off(monkeypatch):
     f, target = _quadratic()
     calls = _fake_runs(target, [np.array([5e-6, 0, 0]), np.zeros(3)], monkeypatch)
