@@ -5,7 +5,6 @@ import pytest
 
 import networkmodel.optimizers as opt
 
-pytestmark = pytest.mark.xfail(strict=True, reason="M3 item 2b restart-from-stall")
 
 
 def _quadratic():
@@ -27,7 +26,8 @@ def _fake_runs(target, offsets, monkeypatch):
         calls.append(np.asarray(theta0, float).copy())
         th = target + offsets[k]
         val = float(objective(th))
-        return th, None, val, "converged", f"CONVERGENCE (fake {k})", 10 + k, 20 + k, 20 + k, 1.0 + k, dict(crit)
+        return th, None, val, "not_converged", f"CONVERGENCE: REL_REDUCTION (fake {k})", 10 + k, 20 + k, 20 + k, 1.0 + k, \
+            dict(crit)
 
     monkeypatch.setattr(opt, "_run_lbfgsb", fake)
     return calls

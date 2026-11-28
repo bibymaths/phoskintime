@@ -62,6 +62,9 @@ class OptimizerResult:
     criteria: dict = field(default_factory=dict)
     wall_time_s: float = float("nan")
     state: Any = None  # the jaxopt state (projected_gradient) or scipy OptimizeResult (lbfgsb)
+    restarts: int = 0  # N26(b): fresh L-BFGS-B restarts from a near_converged stop (0 or 1)
+    status_before_restart: str = ""
+    kkt_before_restart: float = float("nan")
 
     @property
     def converged(self) -> bool:
@@ -237,8 +240,14 @@ def _run_lbfgsb(objective, theta0, lower, upper, fixed_mask, fixed_values, crit,
 
 def minimize_bounded(objective, theta0, lower, upper, *, fixed_mask=None, fixed_values=None,
                      optimizer: str = "projected_gradient", maxiter: int = 20000, tol: float = 1e-6,
-                     lbfgsb_options: dict | None = None, logger_obj=None, diagnostics: bool = True) -> OptimizerResult:
+                     lbfgsb_options: dict | None = None, logger_obj=None, diagnostics: bool = True,
+                     restart_on_stall: bool = True) -> OptimizerResult:
     """Minimize ``objective`` over the raw box [lower, upper] with the selected optimizer (see module docstring).
+
+    N26(b) (owner DECISIONS_M2 2b): an L-BFGS-B run that ends ``near_converged`` (a line-search stall near the
+    optimum) is restarted ONCE with a fresh L-BFGS-B (new memory) from its end point; the lower objective is kept,
+    counts and wall time are summed, and the status/KKT before the restart are recorded. ``near_converged`` keeps its
+    meaning (optimizer stall) when the restart stalls too.
 
     ``maxiter``/``tol`` are the ProjectedGradient iteration limit and tolerance; ``lbfgsb_options`` overrides the
     L-BFGS-B criteria (keys of LBFGSB_DEFAULTS). ``diagnostics=False`` skips the KKT/active-set evaluation (one extra
@@ -275,9 +284,38 @@ def minimize_bounded(objective, theta0, lower, upper, *, fixed_mask=None, fixed_
         reason = f"{reason}; classed {new_status} by KKT residual {diag['kkt_residual']:.3g} (pgtol {pgtol:g}, " \
                  f"near-converged limit {NEAR_CONVERGED_KKT:g})"
         status = new_status
+    restarts, status_before, kkt_before = 0, "", float("nan")
+    if name == "lbfgsb" and status == "near_converged" and restart_on_stall:
+        status_before, kkt_before, restarts = status, float(diag["kkt_residual"]), 1
+        log.info("[Optimizer] near_converged stop (KKT %.3g): one fresh L-BFGS-B restart from the stall point",
+                 kkt_before)
+        th2, st2, val2, status2, reason2, it2, nfev2, ngev2, wall2, _ = _run_lbfgsb(
+            objective, theta, lower, upper, fixed_mask, fixed_values, crit, log)
+        it, wall = it + it2, wall + wall2
+        nfev = None if nfev is None or nfev2 is None else nfev + nfev2
+        ngev = None if ngev is None or ngev2 is None else ngev + ngev2
+        if np.isfinite(val2) and val2 <= value:
+            th2 = np.asarray(th2, dtype=np.float64)
+            diag2 = {"kkt_residual": float("nan"), "proj_grad_norm": float("nan"), "active_lower": [],
+                     "active_upper": []}
+            if diagnostics:
+                try:
+                    diag2 = kkt_diagnostics(objective, th2, lower, upper, fixed_mask)
+                except Exception as exc:
+                    log.warning("[Optimizer] KKT diagnostics failed after the restart: %s", exc)
+                    reason2 = f"{reason2}; KKT diagnostics failed: {exc}"
+            status2 = convergence_class(status2, diag2["kkt_residual"], reason2, pgtol=pgtol)
+            theta, state, value, diag, status = th2, st2, val2, diag2, status2
+            reason = (f"{reason}; restart from stall (fresh L-BFGS-B): {reason2}; KKT {diag['kkt_residual']:.3g} -> "
+                      f"status {status}")
+        else:
+            reason = (f"{reason}; restart from stall gave objective {val2:.10g} (> {value:.10g}): kept the stall "
+                      f"point")
     result = OptimizerResult(theta=theta, optimizer=name, label=OPTIMIZER_LABELS[name], status=status,
                              stop_reason=reason, iterations=it, n_fun_evals=nfev, n_grad_evals=ngev,
-                             final_objective=value, criteria=criteria, wall_time_s=wall, state=state, **diag)
+                             final_objective=value, criteria=criteria, wall_time_s=wall, state=state,
+                             restarts=restarts, status_before_restart=status_before, kkt_before_restart=kkt_before,
+                             **diag)
     log.info("[Optimizer] %s: status=%s; %s; objective=%.10g; KKT residual=%.3g; active set %d (lower %d, upper %d)",
              result.label, status, reason, value, result.kkt_residual, len(result.active_lower) +
              len(result.active_upper), len(result.active_lower), len(result.active_upper))
