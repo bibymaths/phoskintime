@@ -52,7 +52,7 @@ import csv
 import hashlib
 import math
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -60,11 +60,15 @@ import numpy as np
 GROUPS = ("c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale")
 FAMILIES = ("normal", "lognormal", "halfnormal", "flat", "hierarchical_lognormal")
 MODES = ("penalty", "likelihood", "none")
-GLOBAL_KEYS = {"mode", "strength", "aggregation", "source"}
+GLOBAL_KEYS = {"mode", "strength", "aggregation", "source", "pseudo_observations", "noise_var"}
 INIT_KEYS = {"family", "within", "source", "n_starts"}
 ENTRY_KEYS = {"family", "center", "center_floor", "center_fallback", "width", "scale", "pooling", "hyper_width",
+              "tau_scale", "tau_lower", "tau_upper",
               "source", "waiver"}
 MIN_MASS = 0.95
+POOLING_NOTE = ("partial pooling (owner DECISIONS_M2 1): ln c_k ~ N(mu, tau^2), mu and tau fitted on the tail of "
+                "theta; fixed c_k are not pooled")
+FALLBACK_NOTE = "KinOpt β ≤ 0: not usable as centre"
 RESOLVED_COLUMNS = ("parameter", "group", "entity", "family", "center", "width", "scale", "pooling", "hyper_width",
                     "source", "center_spec", "width_spec", "waiver", "mass_inside_bounds", "lower", "upper", "fixed")
 
@@ -139,7 +143,7 @@ def _mass_inside(family, scale, c, w, lo, hi):
 
 
 def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_beta=None, regularization_lambda=None,
-            spec_path=None) -> "Prior":
+            pseudo_observation_weight=None, spec_path=None) -> "Prior":
     """Resolve a validated spec into a per-parameter Prior. ``lower``/``upper``: physical design bounds per parameter
     (before any fixing); ``fixed``: boolean mask of parameters held fixed (kept in the term, not validated)."""
     g = spec["global"]
@@ -149,6 +153,11 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
         if regularization_lambda is None:
             raise PriorSpecError("strength = 'regularization_lambda' needs the config's lambda_prior")
         strength = float(regularization_lambda)
+    elif strength == "pseudo_observation":
+        if pseudo_observation_weight is None:
+            raise PriorSpecError("strength = 'pseudo_observation' needs the run's pseudo_observation_weight "
+                                 "(networkmodel.priors.pseudo_observation_weight)")
+        strength = float(g.get("pseudo_observations", 1.0)) * float(pseudo_observation_weight)
     strength = float(strength)
     if mode != "none" and not strength >= 0.0:
         raise PriorSpecError(f"strength must be >= 0, got {strength}")
@@ -180,8 +189,9 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
             raise PriorSpecError(f"Parameter {name!r}: family {fam} is on the log scale")
         c = w = float("nan")
         cspec, wspec = entry.get("center"), entry.get("width")
+        note = None
         if fam != "flat":
-            c = _resolve_center(name, grp, ent, entry, lo, hi, kinopt_beta, fam)
+            c, note = _resolve_center(name, grp, ent, entry, lo, hi, kinopt_beta, fam)
             w = _resolve_width(name, entry, lo, hi, scale)
             if not (w > 0.0 and math.isfinite(w)):
                 raise PriorSpecError(f"Parameter {name!r}: width must be > 0, got {w}")
@@ -189,46 +199,99 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
                 pass  # fixed parameter (lower == upper, e.g. no data influence): kept in the term, not validated
             elif fam != "halfnormal" and not (lo <= c <= hi):
                 raise PriorSpecError(f"Parameter {name!r}: centre {c:.6g} outside the bounds [{lo:.6g}, {hi:.6g}]")
+        pooling = entry.get("pooling", "partial" if fam == "hierarchical_lognormal" else "none")
+        if pooling not in ("none", "partial"):
+            raise PriorSpecError(f"Parameter {name!r}: pooling must be 'none' or 'partial'")
+        partial = pooling == "partial" and fam == "lognormal"
+        if partial and grp != "c_k":
+            raise PriorSpecError(f"Parameter {name!r}: pooling = 'partial' is implemented for c_k only")
         hw = float(entry.get("hyper_width", float("nan")))
         if fam == "hierarchical_lognormal" and not (hw > 0.0):
             raise PriorSpecError(f"Parameter {name!r}: hierarchical_lognormal needs hyper_width > 0")
-        mass = float("nan") if fixed else _mass_inside(fam, scale, c, w, lo, hi)
-        if not fixed and mass < MIN_MASS and not entry.get("waiver"):
+        mass = float("nan") if (fixed or partial) else _mass_inside(fam, scale, c, w, lo, hi)
+        if not (fixed or partial) and mass < MIN_MASS and not entry.get("waiver"):
             raise PriorSpecError(f"Parameter {name!r}: only {mass:.3f} of the prior mass inside the bounds "
                                  f"[{lo:.6g}, {hi:.6g}] (< {MIN_MASS}); add a waiver with a reason or widen/move it")
         rows.append({"parameter": str(name), "group": grp, "entity": ent, "family": fam, "center": c, "width": w,
-                     "scale": scale, "pooling": entry.get("pooling", "partial" if fam == "hierarchical_lognormal"
-                                                          else "none"),
-                     "hyper_width": hw, "source": str(entry["source"]),
+                     "scale": scale, "pooling": pooling,
+                     "hyper_width": hw, "source": (f"{note}; " if note else "") + str(entry["source"]),
                      "center_spec": "" if cspec is None else str(cspec), "width_spec": "" if wspec is None else str(wspec),
                      "waiver": str(entry.get("waiver", "")), "mass_inside_bounds": mass, "lower": lo, "upper": hi,
                      "fixed": fixed})
     unused = sorted(set(entities) - used_entities)
     if unused:
         raise PriorSpecError(f"Priors file names entities that are not fitted parameters: {unused[:5]}")
+    hyper = _pooling_hyper_rows(rows, groups.get("c_k", {})) if mode != "none" else []
     return Prior(rows=rows, mode=mode, strength=strength, aggregation=g.get("aggregation", "sum"),
                  source=str(g["source"]), initialization=dict(spec.get("initialization") or {}),
-                 spec_path=None if spec_path is None else str(spec_path))
+                 spec_path=None if spec_path is None else str(spec_path), hyper_rows=hyper)
+
+
+def _pooling_hyper_rows(rows, entry):
+    """Hyperparameter rows for c_k partial pooling: mu (row 'center' = mu0 = mean ln centre of the pooled c_k, in ln
+    units; 'width' = its prior sd_log; bounds = the physical box of exp(mu)) and tau (half-normal prior of scale
+    tau_scale; bounds [tau_lower, tau_upper]). Physical fitted coordinates: exp(mu) and tau."""
+    pooled = [r for r in rows if r["pooling"] == "partial" and r["family"] == "lognormal" and not r["fixed"]]
+    if not pooled:
+        return []
+    sbar = float(np.mean([r["width"] for r in pooled]))
+    mu0 = float(np.mean([math.log(r["center"]) for r in pooled]))
+    lo = float(min(r["lower"] for r in pooled))
+    hi = float(max(r["upper"] for r in pooled))
+    t_scale = float(entry.get("tau_scale", sbar))
+    t_lo, t_hi = float(entry.get("tau_lower", 0.1)), float(entry.get("tau_upper", 2.0 * sbar))
+    if not (0.0 < t_lo < t_hi and t_scale > 0.0):
+        raise PriorSpecError("c_k pooling: need 0 < tau_lower < tau_upper and tau_scale > 0")
+    common = {"group": "c_k_hyper", "pooling": "partial", "hyper_width": float("nan"), "waiver": "",
+              "mass_inside_bounds": float("nan"), "fixed": False, "center_spec": "", "width_spec": ""}
+    return [
+        {**common, "parameter": "c_k_hyper[mu]", "entity": "mu", "family": "hyper_normal", "center": mu0,
+         "width": sbar, "scale": "log", "lower": lo, "upper": hi,
+         "source": f"{POOLING_NOTE}; mu ~ N(mean ln centre = {mu0:.6g}, sd_log = mean c_k width {sbar:.6g}); fitted "
+                   f"coordinate exp(mu) in the c_k design box [{lo:.6g}, {hi:.6g}]"},
+        {**common, "parameter": "c_k_hyper[tau]", "entity": "tau", "family": "hyper_halfnormal", "center": 0.0,
+         "width": t_scale, "scale": "linear", "lower": t_lo, "upper": t_hi,
+         "source": f"{POOLING_NOTE}; tau ~ HalfNormal({t_scale:.6g}) on [{t_lo:g}, {t_hi:.6g}] (tau_lower keeps the "
+                   f"MAP away from the tau -> 0 degeneracy)"},
+    ]
+
+
+def pseudo_observation_weight(spec, n_obs) -> float:
+    """Objective weight of ONE pseudo-observation: kappa_1 = mean over modalities with data of noise_var_m / N_m
+    (noise_var from the priors file [global] noise_var; N_m = the run's observation counts per modality)."""
+    nv = (spec.get("global") or {}).get("noise_var") or {}
+    terms = [float(nv[m]) / float(n) for m, n in n_obs.items() if n and m in nv]
+    if not terms:
+        raise PriorSpecError("pseudo_observation_weight: no modality with both data and a [global] noise_var entry")
+    return float(sum(terms) / len(terms))
 
 
 def _resolve_center(name, grp, ent, entry, lo, hi, kinopt_beta, fam):
+    """(centre, note). kinopt_beta: β when β > 0 (or floored by center_floor, the legacy rule); when β ≤ 0 (without a
+    floor) or missing, center_fallback: a number, or "design_geomean" (note FALLBACK_NOTE, owner DECISIONS_M2 1)."""
     c = entry.get("center", 0.0 if fam == "halfnormal" else None)
     if c is None:
         raise PriorSpecError(f"Parameter {name!r}: 'center' is required for family {fam}")
     if isinstance(c, (int, float)) and not isinstance(c, bool):
-        return float(c)
+        return float(c), None
     if c == "design_geomean":
-        return math.sqrt(lo * hi)
+        return math.sqrt(lo * hi), None
     if c == "kinopt_beta":
         if grp != "c_k":
             raise PriorSpecError(f"Parameter {name!r}: center 'kinopt_beta' applies to c_k only")
         beta = (kinopt_beta or {}).get(ent)
-        val = float(entry.get("center_fallback", float("nan")) if beta is None else beta)
+        fb = entry.get("center_fallback")
+        if fb == "design_geomean":
+            if beta is not None and float(beta) > 0.0:
+                return float(beta), f"KinOpt β = {float(beta):.6g}"
+            why = FALLBACK_NOTE + ("" if beta is not None else " (no KinOpt β)")
+            return math.sqrt(lo * hi), f"{why}; design-range geometric middle"
+        val = float(float("nan") if fb is None else fb) if beta is None else float(beta)
         if not math.isfinite(val):
             raise PriorSpecError(f"Parameter {name!r}: no KinOpt beta and no center_fallback")
         if "center_floor" in entry:
             val = max(float(entry["center_floor"]), val)
-        return val
+        return val, None
     raise PriorSpecError(f"Parameter {name!r}: unknown center resolver {c!r}")
 
 
@@ -251,10 +314,38 @@ class Prior:
     source: str
     initialization: dict
     spec_path: str | None = None
+    hyper_rows: list = field(default_factory=list)
 
     @property
     def n(self) -> int:
         return len(self.rows)
+
+    @property
+    def n_hyper(self) -> int:
+        """Number of fitted prior hyperparameters (on the tail of θ; c_k partial pooling: exp(mu), tau)."""
+        return len(self.hyper_rows)
+
+    def hyper_init(self):
+        """Physical start values of the hyperparameters: exp(mu0) and tau_scale, clipped into their bounds."""
+        if not self.hyper_rows:
+            return np.zeros(0)
+        mu, tau = self.hyper_rows
+        return np.asarray([min(max(math.exp(mu["center"]), mu["lower"]), mu["upper"]),
+                           min(max(tau["width"], tau["lower"]), tau["upper"])], dtype=np.float64)
+
+    def hyper_bounds(self):
+        return (np.asarray([h["lower"] for h in self.hyper_rows], dtype=np.float64),
+                np.asarray([h["upper"] for h in self.hyper_rows], dtype=np.float64))
+
+    def fallback_entities(self):
+        """Parameters whose centre is the design-middle fallback (KinOpt β ≤ 0 or missing)."""
+        return [r["parameter"] for r in self.rows if str(r["source"]).startswith(FALLBACK_NOTE)]
+
+    def without_term(self) -> "Prior":
+        """Same layout (incl. hyperparameters), no prior term: the data-only objective of a run with this prior."""
+        return Prior(rows=self.rows, mode="none", strength=self.strength, aggregation=self.aggregation,
+                     source=self.source, initialization=self.initialization, spec_path=self.spec_path,
+                     hyper_rows=self.hyper_rows)
 
     @property
     def active(self) -> bool:
@@ -265,6 +356,8 @@ class Prior:
         out = {}
         for k, r in enumerate(self.rows):
             fam = r["family"]
+            if r.get("pooling") == "partial" and fam == "lognormal":
+                continue  # pooled c_k: their term comes from _pooled() with the fitted hyperparameters
             key = (fam, r["scale"], r["group"] if fam == "hierarchical_lognormal" else "")
             out.setdefault(key, []).append(k)
         return out
@@ -306,6 +399,8 @@ class Prior:
         import jax.numpy as jnp
 
         xp = jnp if xp is None else xp
+        if self.n_hyper:
+            raise NotImplementedError("mode 'likelihood' with c_k partial pooling is not implemented")
         th = xp.asarray(theta_physical)
         r = self.residuals(th, xp=xp)
         total = 0.5 * float(strength) * xp.sum(r * r)
@@ -327,19 +422,39 @@ class Prior:
             total = total + j
         return total + const
 
-    def term(self, theta_physical):
-        """The objective's prior term (JAX scalar), or None when mode is 'none' / every family is flat."""
+    def _pooled(self, theta_physical, hyper_physical):
+        """c_k partial pooling, in penalty units (2 × −log density, constants dropped):
+        Σ_k ((ln c_k − mu)/tau)² + 2K ln tau + ((mu − mu0)/s_mu)² + (tau/s_tau)²,  mu = ln(hyper[0]), tau = hyper[1]."""
+        import jax.numpy as jnp
+
+        ks = [k for k, r in enumerate(self.rows)
+              if r.get("pooling") == "partial" and r["family"] == "lognormal" and not r["fixed"]]
+        lc = jnp.log(jnp.asarray(theta_physical)[np.asarray(ks)])
+        h = jnp.asarray(hyper_physical)
+        mu, tau = jnp.log(h[0]), h[1]
+        hm, ht = self.hyper_rows
+        return (jnp.sum(((lc - mu) / tau) ** 2) + 2.0 * len(ks) * jnp.log(tau)
+                + ((mu - hm["center"]) / hm["width"]) ** 2 + (tau / ht["width"]) ** 2)
+
+    def term(self, theta_physical, hyper_physical=None):
+        """The objective's prior term (JAX scalar), or None when mode is 'none' / every family is flat.
+        ``hyper_physical``: the fitted hyperparameters (exp(mu), tau) when the prior has any (c_k partial pooling)."""
         if not self.active:
             return None
+        if self.n_hyper and hyper_physical is None:
+            raise ValueError("this prior has fitted hyperparameters (c_k partial pooling): pass hyper_physical")
         if self.mode == "penalty":
             r = self.residuals(theta_physical)
             import jax.numpy as jnp
 
-            if self.aggregation == "mean":
-                if r.shape[0] == self.n:
-                    return self.strength * jnp.mean(r * r)
-                return self.strength * (jnp.sum(r * r) / self.n)
-            return self.strength * jnp.sum(r * r)
+            if not self.n_hyper:
+                if self.aggregation == "mean":
+                    if r.shape[0] == self.n:
+                        return self.strength * jnp.mean(r * r)
+                    return self.strength * (jnp.sum(r * r) / self.n)
+                return self.strength * jnp.sum(r * r)
+            total = jnp.sum(r * r) + self._pooled(theta_physical, hyper_physical)
+            return self.strength * (total / self.n if self.aggregation == "mean" else total)
         return self.neg_log_density(theta_physical, strength=self.strength)
 
     # ---- provenance ----
@@ -349,7 +464,7 @@ class Prior:
         with p.open("w", newline="", encoding="utf-8") as fh:
             wr = csv.DictWriter(fh, fieldnames=list(RESOLVED_COLUMNS) + ["mode", "strength", "aggregation"])
             wr.writeheader()
-            for r in self.rows:
+            for r in list(self.rows) + list(self.hyper_rows):
                 wr.writerow({**{k: _fmt(r[k]) for k in RESOLVED_COLUMNS}, "mode": self.mode,
                              "strength": repr(float(self.strength)), "aggregation": self.aggregation})
         return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -364,9 +479,11 @@ class Prior:
         num = ("center", "width", "hyper_width", "mass_inside_bounds", "lower", "upper")
         rows = [{k: (float(v) if k in num else (v == "True") if k == "fixed" else v)
                  for k, v in r.items() if k in RESOLVED_COLUMNS} for r in raw]
+        hyper = [r for r in rows if r["group"] == "c_k_hyper"]
+        rows = [r for r in rows if r["group"] != "c_k_hyper"]
         return cls(rows=rows, mode=raw[0]["mode"], strength=float(raw[0]["strength"]),
                    aggregation=raw[0]["aggregation"], source="priors_resolved.csv", initialization={},
-                   spec_path=str(path))
+                   spec_path=str(path), hyper_rows=hyper)
 
     def metadata(self, csv_sha256=None) -> dict:
         spec_sha = None
@@ -375,7 +492,9 @@ class Prior:
         return {"spec_file": self.spec_path, "spec_sha256": spec_sha, "resolved_file": "priors_resolved.csv",
                 "resolved_sha256": csv_sha256, "mode": self.mode, "strength": self.strength,
                 "aggregation": self.aggregation, "source": self.source, "initialization": self.initialization,
-                "n_parameters": self.n}
+                "n_parameters": self.n, "fallback_centres": self.fallback_entities(),
+                "hyperparameters": [{k: h[k] for k in ("parameter", "family", "center", "width", "lower", "upper",
+                                                       "source")} for h in self.hyper_rows]}
 
     # ---- adapters (no new dependencies) ----
     def _sigma_eff(self, w):
@@ -391,6 +510,8 @@ class Prior:
         parameterScaleUniform). Raises for families PEtab v1 cannot express (hierarchical_lognormal)."""
         import pandas as pd
 
+        if self.n_hyper:
+            raise ValueError("c_k partial pooling (fitted hyperparameters) has no PEtab v1 parameter-table form")
         out = []
         for r in self.rows:
             fam, lo, hi = r["family"], r["lower"], r["upper"]
@@ -422,6 +543,8 @@ class Prior:
         ln θ). −Σ log_prob equals the objective term up to a constant. Raises for hierarchical_lognormal."""
         import numpyro.distributions as dist
 
+        if self.n_hyper:
+            raise ValueError("c_k partial pooling (fitted hyperparameters) needs a hierarchical NumPyro model")
         out = {}
         for r in self.rows:
             fam, lo, hi = r["family"], r["lower"], r["upper"]
@@ -454,12 +577,12 @@ def _petab_id(name: str) -> str:
 
 
 def default_prior_file() -> Path:
-    """priors_legacy.toml next to the repository's config.toml."""
-    return Path(__file__).resolve().parents[1] / "priors_legacy.toml"
+    """priors_lognormal.toml (the shipped default since PRIOR-B) next to the repository's config.toml."""
+    return Path(__file__).resolve().parents[1] / "priors_lognormal.toml"
 
 
 def resolve_prior_path(value, config_path=None) -> Path:
-    """[networkmodel] prior_file: absolute, or relative to the config file's folder; empty -> priors_legacy.toml."""
+    """[networkmodel] prior_file: absolute, or relative to the config file's folder; empty -> priors_lognormal.toml."""
     if not value:
         return default_prior_file()
     p = Path(value)

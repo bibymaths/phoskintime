@@ -948,6 +948,18 @@ def optimize_scalar_objective_tracked(objective_fun, theta0, lower, upper, *, ma
     return np.asarray(best_params), info
 
 
+def prior_term_from_theta(prior, theta, slices, rates=None):
+    """The PRIOR-A/B prior term at raw θ: model parameters through the slices (softplus); fitted prior
+    hyperparameters (c_k partial pooling: exp(mu), tau) on the tail of θ after the model block (softplus)."""
+    theta = jnp.asarray(theta, dtype=jnp.float64)
+    if rates is None:
+        rates = _flatten_params_for_slices_jax(_unpack_theta_jax(theta, slices), slices)
+    if not prior.n_hyper:
+        return prior.term(rates)
+    n_model = max(int(sl.stop) for sl in slices.values())
+    return prior.term(rates, jax.nn.softplus(theta[n_model:n_model + prior.n_hyper]))
+
+
 def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequence[float], weights=None, defaults=None,
                           prior_weight=0.0, *, networkmodel_layout: bool = False, return_breakdown: bool = False,
                           y0=None, sys=None, slices=None, pinn_config=None, pinn_spec=None, solver_config=None,
@@ -1035,7 +1047,7 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
             Y, loss_data, mode, weights=weights, networkmodel_layout=networkmodel_layout
         )
         if prior_active:
-            prior_term = prior.term(rates)
+            prior_term = prior_term_from_theta(prior, theta, slices, rates=rates)
             total = total + prior_term
             breakdown["prior"] = prior_term
         if return_breakdown:

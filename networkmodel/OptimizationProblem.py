@@ -148,7 +148,8 @@ class GlobalODEScalarObjective:
         if slices:
             if "alpha" in slices or "beta" in slices:
                 raise ValueError("alpha/beta are network construction weights and must not be optimized in theta.")
-            mechanistic_size = self.xl.size
+            # PRIOR-B: fitted prior hyperparameters (c_k partial pooling) sit on the tail of θ, outside the slices.
+            mechanistic_size = self.xl.size - (int(getattr(prior, "n_hyper", 0)) if prior is not None else 0)
             if pinn_config is not None and getattr(pinn_config, "enabled", False):
                 if pinn_spec is None:
                     raise ValueError("pinn_spec is required when PINN mode is enabled.")

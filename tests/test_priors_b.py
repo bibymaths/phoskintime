@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.xfail(strict=True, reason="M3 item 1 PRIOR-B")
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ["c_k[K0]", "c_k[K1]", "c_k[K2]", "A_i[P0]", "B_i[P0]", "C_i[P0]", "D_i[P0]", "Dp_i[P0_S1]", "E_i[P0]",
@@ -30,10 +29,11 @@ def _lognormal(pooling="none", extra=""):
     spec = load_spec(ROOT / "priors_lognormal.toml")
     if pooling != "none":
         spec["group"]["c_k"]["pooling"] = pooling
-    return resolve(spec, NAMES, LO, HI, kinopt_beta=BETA, regularization_lambda=0.1,
+    return resolve(spec, NAMES, LO, HI, kinopt_beta=BETA, pseudo_observation_weight=5.6e-4,
                    spec_path=ROOT / "priors_lognormal.toml")
 
 
+@pytest.mark.xfail(strict=True, reason="M3 item 1 PRIOR-B default switch (config/runner commit)")
 def test_lognormal_file_is_the_shipped_default_and_legacy_stays():
     from networkmodel.priors import default_prior_file, resolve_prior_path
 
