@@ -549,19 +549,26 @@ def n_eff_from_loss_data(loss_data, mode, weights=None):
     fold change is exactly 1 (the model observable is 1 there by construction, so the residual is identically 0).
     ``weights``: the objective's modality weights (lambda_protein / lambda_rna / lambda_phospho); a modality with
     weight 0 does not enter the objective, so its residuals are not counted (C1 review MJ-1)."""
+    return int(sum(n_eff_per_modality(loss_data, mode, weights).values()))
+
+
+def n_eff_per_modality(loss_data, mode, weights=None):
+    """n_eff per modality ("protein", "mrna", "phospho"); 0 for an inactive modality or one with weight 0
+    (same rule as n_eff_from_loss_data, which is their sum)."""
     weights = weights or {}
-    n = 0
-    for flag, key, base, wkey in (("fit_protein", "prot", "prot_base_idx", "protein"),
-                                  ("fit_mrna", "rna", "rna_base_idx", "rna"),
-                                  ("fit_phospho", "pho", "pho_base_idx", "phospho")):
+    out = {}
+    for flag, key, base, wkey, name in (("fit_protein", "prot", "prot_base_idx", "protein", "protein"),
+                                        ("fit_mrna", "rna", "rna_base_idx", "rna", "mrna"),
+                                        ("fit_phospho", "pho", "pho_base_idx", "phospho", "phospho")):
         if not getattr(mode, flag, False) or float(weights.get(wkey, 1.0)) == 0.0:
+            out[name] = 0
             continue
         t = np.asarray(loss_data[f"t_{key}"])
         obs = np.asarray(loss_data[f"obs_{key}"], dtype=float)
         w = np.asarray(loss_data.get(f"w_{key}", np.ones_like(obs)), dtype=float)
         zero = (t == int(loss_data.get(base, 0))) & (obs == 1.0)
-        n += int(np.sum((w > 0) & ~zero))
-    return n
+        out[name] = int(np.sum((w > 0) & ~zero))
+    return out
 
 
 def profile_grid_physical(v, lo, hi, n_per_side, decade_points=3):

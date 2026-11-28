@@ -102,20 +102,6 @@ def test_prior_term_from_theta_splits_the_hyper_tail():
     assert float(prior_term_from_theta(ind, raw[:10], slices)) == float(ind.term(phys))
 
 
-def test_pseudo_observation_weight_from_the_file_and_the_run_counts():
-    """kappa_1 = mean_m(noise_var_m / N_m): noise_var from the priors file, N_m = the run's observation counts.
-    With the B4 counts (28/18/56) it reproduces the session-1 calibration (5.566e-4)."""
-    from networkmodel.priors import load_spec, pseudo_observation_weight
-
-    spec = load_spec(ROOT / "priors_lognormal.toml")
-    w = pseudo_observation_weight(spec, {"protein": 28, "mrna": 18, "phospho": 56})
-    nv = spec["global"]["noise_var"]
-    assert math.isclose(w, (nv["protein"] / 28 + nv["mrna"] / 18 + nv["phospho"] / 56) / 3, rel_tol=1e-15)
-    assert abs(w - 5.566e-4) < 1e-6
-    w2 = pseudo_observation_weight(spec, {"protein": 28, "mrna": 0, "phospho": 56})  # a modality without data
-    assert math.isclose(w2, (nv["protein"] / 28 + nv["phospho"] / 56) / 2, rel_tol=1e-15)
-
-
 def test_positive_beta_outside_the_design_box_falls_back():
     """Review M4: a KinOpt β > 0 outside the c_k design box is not usable as a centre either (no abort)."""
     from networkmodel.priors import load_spec, resolve

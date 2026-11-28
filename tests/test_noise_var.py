@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.xfail(strict=True, reason="DECISIONS_S2 item 2 noise_var")
 
 ROOT = Path(__file__).resolve().parents[1]
 N_OBS = {"protein": 28, "mrna": 18, "phospho": 56}

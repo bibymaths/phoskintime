@@ -5,17 +5,19 @@
 # s = (ln max − ln min)/4 (the design bounds at ±2 sd). c_k: centred on the KinOpt β when β > 0; when β ≤ 0 or
 # missing, on the design middle (source "KinOpt β ≤ 0: not usable as centre"). tf_scale: flat.
 # Strength: ONE pseudo-observation per parameter, summed over parameters. A pseudo-observation weighs what one data
-# point weighs in the objective: kappa_1 = mean over modalities of noise_var_m / N_m, with N_m the run's number of
-# observations per modality and noise_var_m a residual-variance scale per modality (below; until T1.4 gives the
-# data term an explicit noise model).
+# point weighs in the objective: kappa_1 = mean over modalities of lambda_m · noise_var_m / N_m, with N_m the run's
+# number of observations per modality, lambda_m its objective weight and noise_var_m a residual-variance scale
+# (owner DECISIONS_S2 item 2): "design_delta" = delta² on the fold-change scale, delta the design-bound relative noise
+# (0.1 unless replicate-derived); alternatives: "pilot" (one prior-off fit per run, sigma²-hat = RSS / n_eff per
+# modality) or a table {protein, mrna, phospho}.
 
 [global]
 mode = "penalty"
 aggregation = "sum"
 strength = "pseudo_observation"
 pseudo_observations = 1.0
-noise_var = { protein = 0.009176752603230696, mrna = 0.02168322351494259, phospho = 0.007700737680104867 }
-source = "PRIOR-B (DECISIONS_M2 1): 1 pseudo-observation per parameter; noise_var = the per-modality mean squared residuals of the legacy-prior fit of B4 (ABL2 subnetwork, distributive, commit 8139a65), .mx/decisions/PRIOR-B.md"
+noise_var = "design_delta"
+source = "PRIOR-B (DECISIONS_M2 1): 1 pseudo-observation per parameter; noise_var = delta² with delta the design-bound relative noise (DECISIONS_S2 2)"
 
 [initialization]
 family = "log_uniform"

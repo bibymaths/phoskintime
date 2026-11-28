@@ -146,7 +146,7 @@ def _mass_inside(family, scale, c, w, lo, hi):
 
 
 def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_beta=None, regularization_lambda=None,
-            pseudo_observation_weight=None, spec_path=None) -> "Prior":
+            pseudo_observation_weight=None, spec_path=None, calibration=None) -> "Prior":
     """Resolve a validated spec into a per-parameter Prior. ``lower``/``upper``: physical design bounds per parameter
     (before any fixing); ``fixed``: boolean mask of parameters held fixed (kept in the term, not validated)."""
     g = spec["global"]
@@ -238,7 +238,8 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
     hyper = _pooling_hyper_rows(rows, groups.get("c_k", {})) if mode != "none" else []
     return Prior(rows=rows, mode=mode, strength=strength, aggregation=g.get("aggregation", "sum"),
                  source=str(g["source"]), initialization=dict(spec.get("initialization") or {}),
-                 spec_path=None if spec_path is None else str(spec_path), hyper_rows=hyper)
+                 spec_path=None if spec_path is None else str(spec_path), hyper_rows=hyper,
+                 calibration=dict(calibration or {}))
 
 
 def _pooling_hyper_rows(rows, entry):
@@ -265,13 +266,54 @@ def _pooling_hyper_rows(rows, entry):
                        f"{tau:g} fixed; fitted coordinate exp(mu) in the c_k design box [{lo:.6g}, {hi:.6g}]"}]
 
 
-def pseudo_observation_weight(spec, n_obs) -> float:
-    """Objective weight of ONE pseudo-observation: kappa_1 = mean over modalities with data of noise_var_m / N_m
-    (noise_var from the priors file [global] noise_var; N_m = the run's observation counts per modality)."""
-    nv = (spec.get("global") or {}).get("noise_var") or {}
-    terms = [float(nv[m]) / float(n) for m, n in n_obs.items() if n and m in nv]
+MODALITIES = ("protein", "mrna", "phospho")
+NOISE_VAR_RULES = ("design_delta", "pilot")
+
+
+def resolve_noise_var(spec, delta=None) -> dict:
+    """The residual-variance scale per modality behind one pseudo-observation (owner DECISIONS_S2 item 2).
+    [global] noise_var = "design_delta" (default): delta² on the fitted fold-change scale for every modality, delta =
+    the design-bound relative noise (networkmodel.utils.DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived);
+    "pilot": sigma²-hat = RSS / n_eff per modality from one prior-off fit of the run (values filled in by the runner,
+    see noise_var_from_pilot); a table {protein, mrna, phospho}: explicit values.
+    Returns {"rule", "values" (None for pilot until the fit), "delta" (design_delta only)}."""
+    from networkmodel.utils import DESIGN_DELTA_ASSUMED
+
+    nv = (spec.get("global") or {}).get("noise_var", "design_delta")
+    if isinstance(nv, dict):
+        bad = set(nv) - set(MODALITIES)
+        if bad or not all(float(v) > 0.0 for v in nv.values()):
+            raise PriorSpecError(f"noise_var table: keys from {MODALITIES} with positive values, got {nv}")
+        return {"rule": "table", "values": {m: float(v) for m, v in nv.items()}, "delta": None}
+    if nv == "design_delta":
+        d = float(DESIGN_DELTA_ASSUMED if delta is None else delta)
+        return {"rule": "design_delta", "values": {m: d * d for m in MODALITIES}, "delta": d}
+    if nv == "pilot":
+        return {"rule": "pilot", "values": None, "delta": None}
+    raise PriorSpecError(f"[global] noise_var must be one of {NOISE_VAR_RULES} or a table, got {nv!r}")
+
+
+def noise_var_from_pilot(loss_terms, weight_sums, n_eff) -> dict:
+    """sigma²-hat per modality from a prior-off pilot fit: RSS_m / n_eff_m with RSS_m = loss_m · Σw_m (loss_m = the
+    weighted mean squared residual of the data term); modalities with n_eff_m = 0 are left out."""
+    out = {}
+    for m in MODALITIES:
+        if m in loss_terms and int(n_eff.get(m, 0)) > 0:
+            out[m] = float(loss_terms[m]) * float(weight_sums[m]) / float(n_eff[m])
+    return out
+
+
+def pseudo_observation_weight(noise_var, n_obs, lambdas=None) -> float:
+    """Objective weight of ONE pseudo-observation (owner DECISIONS_S2 item 2):
+    kappa_1 = mean over modalities with data (N_m > 0) and lambda_m > 0 of lambda_m · noise_var_m / N_m.
+    The data term is Σ_m lambda_m (1/N_m) Σ e²; read as a Gaussian likelihood with variance noise_var_m, one
+    observation's −log-likelihood unit e²/(2 noise_var_m) weighs 2 lambda_m noise_var_m / N_m in objective units, and a
+    pseudo-observation adds r²/2, i.e. kappa_1 r²."""
+    lambdas = lambdas or {}
+    terms = [float(lambdas.get(m, 1.0)) * float(noise_var[m]) / float(n) for m, n in n_obs.items()
+             if n and m in noise_var and float(lambdas.get(m, 1.0)) > 0.0]
     if not terms:
-        raise PriorSpecError("pseudo_observation_weight: no modality with both data and a [global] noise_var entry")
+        raise PriorSpecError("pseudo_observation_weight: no modality with data, lambda > 0 and a noise_var value")
     return float(sum(terms) / len(terms))
 
 
@@ -327,6 +369,7 @@ class Prior:
     initialization: dict
     spec_path: str | None = None
     hyper_rows: list = field(default_factory=list)
+    calibration: dict = field(default_factory=dict)  # noise_var rule/values, kappa_1, n_obs, lambdas (DECISIONS_S2 2)
 
     @property
     def n(self) -> int:
@@ -471,11 +514,17 @@ class Prior:
         """Write priors_resolved.csv; return its sha256."""
         p = Path(path)
         with p.open("w", newline="", encoding="utf-8") as fh:
-            wr = csv.DictWriter(fh, fieldnames=list(RESOLVED_COLUMNS) + ["mode", "strength", "aggregation"])
+            cal = self.calibration or {}
+            nv = cal.get("noise_var") or {}
+            cal_cols = {"noise_var_rule": cal.get("noise_var_rule", ""),
+                        **{f"noise_var_{m}": (repr(float(nv[m])) if m in nv else "") for m in MODALITIES},
+                        "kappa_1": "" if cal.get("kappa_1") is None else repr(float(cal["kappa_1"]))}
+            wr = csv.DictWriter(fh, fieldnames=list(RESOLVED_COLUMNS) + ["mode", "strength", "aggregation"]
+                                + list(cal_cols))
             wr.writeheader()
             for r in list(self.rows) + list(self.hyper_rows):
                 wr.writerow({**{k: _fmt(r[k]) for k in RESOLVED_COLUMNS}, "mode": self.mode,
-                             "strength": repr(float(self.strength)), "aggregation": self.aggregation})
+                             "strength": repr(float(self.strength)), "aggregation": self.aggregation, **cal_cols})
         return hashlib.sha256(p.read_bytes()).hexdigest()
 
     @classmethod
@@ -501,7 +550,7 @@ class Prior:
         return {"spec_file": self.spec_path, "spec_sha256": spec_sha, "resolved_file": "priors_resolved.csv",
                 "resolved_sha256": csv_sha256, "mode": self.mode, "strength": self.strength,
                 "aggregation": self.aggregation, "source": self.source, "initialization": self.initialization,
-                "n_parameters": self.n, "fallback_centres": self.fallback_entities(),
+                "n_parameters": self.n, "fallback_centres": self.fallback_entities(), "calibration": self.calibration,
                 "hyperparameters": [{k: h[k] for k in ("parameter", "family", "center", "width", "lower", "upper",
                                                        "source")} for h in self.hyper_rows]}
 

@@ -1198,7 +1198,9 @@ def main():
     mode = detect_data_mode(loss_data=loss_data, logger_obj=logger)
     # PRIOR-A: the objective prior from the priors file, resolved per parameter against the design bounds.
     from networkmodel.priors import load_spec as _load_prior_spec, resolve as _resolve_prior, resolve_prior_path
+    from networkmodel.priors import noise_var_from_pilot as _noise_var_from_pilot
     from networkmodel.priors import pseudo_observation_weight as _pseudo_obs_weight
+    from networkmodel.priors import resolve_noise_var as _resolve_noise_var
 
     _prior_path = resolve_prior_path(getattr(args, "prior_file", ""), getattr(args, "resolved_config_path", None))
     _sp_np = lambda _x: np.logaddexp(0.0, np.asarray(_x, dtype=float))  # noqa: E731  (physical = softplus)
@@ -1207,12 +1209,40 @@ def main():
     _n_obs = {"protein": int(np.sum(loss_data.get("w_prot", []))) if mode.fit_protein else 0,
               "mrna": int(np.sum(loss_data.get("w_rna", []))) if mode.fit_mrna else 0,
               "phospho": int(np.sum(loss_data.get("w_pho", []))) if mode.fit_phospho else 0}
-    _pow = (_pseudo_obs_weight(_prior_spec, _n_obs)
-            if (_prior_spec.get("global") or {}).get("strength") == "pseudo_observation" else None)
+    _lam = {"protein": float(lambdas["protein"]), "mrna": float(lambdas["rna"]), "phospho": float(lambdas["phospho"])}
+    _pow, _calib = None, {}
+    if (_prior_spec.get("global") or {}).get("strength") == "pseudo_observation":
+        # DECISIONS_S2 item 2: noise_var rule (design_delta default | pilot | table); kappa_1 includes lambda_m.
+        _nv = _resolve_noise_var(_prior_spec)
+        _nv_values, _pilot = _nv["values"], None
+        if _nv["rule"] == "pilot":
+            # One prior-off fit, warm-started from the first multistart start (theta0 projected on the box).
+            from networkmodel.optimizers import minimize_bounded as _mb
+            from networkmodel.utils import n_eff_per_modality as _n_eff_m
+
+            _pp = GlobalODEScalarObjective(prior=None, sys=sys, slices=slices, loss_data=loss_data, defaults=defaults,
+                                           lambdas=lambdas, time_grid=solver_times, xl=xl, xu=xu, data_mode=mode,
+                                           pinn_config=pinn_config, pinn_spec=pinn_spec, optimizer=args.optimizer)
+            _pres = _mb(_pp.objective, theta0, xl, xu, optimizer="lbfgsb")
+            _, _pbrk = _pp._objective_raw(np.asarray(_pres.theta, dtype=float))
+            _loss = {m: float(_pbrk[m]) for m in ("protein", "mrna", "phospho") if m in _pbrk}
+            _wsum = {"protein": float(np.sum(loss_data.get("w_prot", []))),
+                     "mrna": float(np.sum(loss_data.get("w_rna", []))),
+                     "phospho": float(np.sum(loss_data.get("w_pho", [])))}
+            _neff = _n_eff_m(loss_data, mode, {"protein": _lam["protein"], "rna": _lam["mrna"],
+                                               "phospho": _lam["phospho"]})
+            _nv_values = _noise_var_from_pilot(_loss, _wsum, _neff)
+            _pilot = {"status": _pres.status, "kkt_residual": float(_pres.kkt_residual),
+                      "objective": float(_pres.final_objective), "loss_terms": _loss, "n_eff": _neff}
+            logger.info("[Prior] pilot prior-off fit: %s, objective %.8g; noise_var %s", _pres.status,
+                        _pres.final_objective, _nv_values)
+        _pow = _pseudo_obs_weight(_nv_values, _n_obs, _lam)
+        _calib = {"noise_var_rule": _nv["rule"], "noise_var": _nv_values, "delta": _nv["delta"],
+                  "n_obs": _n_obs, "lambdas": _lam, "kappa_1": _pow, "pilot": _pilot}
     nm_prior = _resolve_prior(_prior_spec, parameter_names, _sp_np(_xl_design), _sp_np(_xu_design),
                               fixed=zero_influence_mask, kinopt_beta=kin_beta_map,
                               regularization_lambda=float(lambdas["prior"]), pseudo_observation_weight=_pow,
-                              spec_path=_prior_path)
+                              spec_path=_prior_path, calibration=_calib)
     if nm_prior.n_hyper:
         # c_k pooling fixed_tau: the fitted hyperparameter exp(mu) goes on the tail of θ, softplus coordinate.
         _isp = lambda _y: np.asarray(_y, float) + np.log(-np.expm1(-np.asarray(_y, float)))  # noqa: E731
