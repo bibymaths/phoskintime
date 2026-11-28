@@ -121,6 +121,9 @@ Expected outputs include:
 - `dashboard_bundle.pkl` and optimization artifacts;
 - optimization/profile/posterior subfolders;
 - fit plots and steady-state/network plots;
+- `time_resolved/` with `--export-time-resolved` or `pixi run time-resolved --run-dir <run>`: every model
+  quantity at the knot times and on a continuous grid (see the global model page, "Time-resolved export");
+  `S_rates_picked.csv` holds the knot times only;
 - provenance and resolved config.
 
 ### Scripts and advanced analyses

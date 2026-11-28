@@ -405,6 +405,58 @@ Stability:
 Reproducibility:
 - Keep `config.toml` and interaction maps under version control.
 - Persist fitted parameter sets and seeds for optimization runs; log solver tolerances and objective weights.
+## Time-resolved export
+
+`time_resolved/` holds every model quantity of a finished run over time, at the knot times and on a continuous
+grid. It is off by default: pass `--export-time-resolved` (optionally `--export-fluxes`) to the networkmodel
+runner, or rebuild it later from a finished run folder without refitting:
+
+```bash
+pixi run time-resolved --run-dir <run folder> [--t-end 1440] [--export-fluxes]
+# = python -m networkmodel.time_resolved --run-dir <run folder> ...
+```
+
+**Principle.** Every exported quantity is computed by the same functions the right-hand side evaluates, at the
+requested times. Nothing is re-interpolated:
+
+- constants: their fitted value (broadcast to every time point for convenience);
+- `K_raw`, `Kt = c_k·K_raw` and `S = W·Kt`: from the kinase-drive evaluation (PCHIP + `drive_extrapolation`),
+  exact at any time;
+- state-dependent quantities (driver activity, TF input, effective synthesis, all states, dy/dt, fluxes): from
+  one ODE solve at those times with the run's own solver configuration, then the right-hand side's formulas
+  (`networkmodel.backend` `rhs_aux` and `rhs`).
+
+S or any state-dependent quantity is never PCHIP- or linearly interpolated from values at the knots or the
+observation times: PCHIP is nonlinear, so PCHIP(Σ W·c_k·K) ≠ Σ W·c_k·PCHIP(K).
+
+**Two time sets, one evaluation.** `knots/` holds the kinase knot times plus every modality's observation times
+(column `time_label`: `knot`, `obs_protein`, `obs_phospho`, `obs_rna`, joined with `;`). `continuous/` holds 600
+linear and 400 log-spaced points (from the first positive knot) plus all knot-set times, from t0 to `--t-end`
+(default: the last knot). Both are slices of a single solve over their union, so values at shared times are
+identical. Times after the last knot are marked `extrapolated = True`; the policy is recorded in
+`time_resolved/metadata.json`.
+
+**Rebuild check.** The model is rebuilt from the run's own files (network exports, `fitted_params_picked.json`,
+`metadata.json` effective settings, `diagnostics/dense_trajectories.csv`). The export refuses to run unless the
+rebuilt model reproduces the run's saved dense trajectories (`rebuild_check` in `time_resolved/metadata.json`).
+
+| File | Content |
+|---|---|
+| `constants.csv` | parameter, group, entity, value, raw value (softplus⁻¹), bounds, status labels |
+| `{knots,continuous}/kinase_drive.csv` | `K_raw:<kinase>`, `Kt:<kinase>` |
+| `{knots,continuous}/S_sites.csv` | S per site (`<protein>_<site>`) |
+| `{knots,continuous}/driver_activity.csv` | P per protein (the kinase drive for kinase proteins, else the total phosphorylatable protein) |
+| `{knots,continuous}/tf_input.csv` | TF input per protein |
+| `{knots,continuous}/effective_synthesis.csv` | effective mRNA synthesis A_eff,i(t) |
+| `{knots,continuous}/states.csv`, `dydt.csv` | all states (named as in `diagnostics/dense_trajectories.csv`) and dy/dt |
+| `{knots,continuous}/fluxes.csv` | with `--export-fluxes`: every transition (time, flux, protein, site, from_state, to_state, value); combinatorial model only for proteins with ≤ 64 states |
+| `long.parquet` (or `long.csv`) | time, time_set, quantity, entity, value, extrapolated |
+| `time_resolved.npz` | the arrays and entity name lists |
+| `metadata.json` | both grids, solver tolerances, drive extrapolation and τ, model, commits, input hashes, parameter source, rebuild check |
+
+`S_rates_picked.csv` and `diagnostics/dense_*.csv` are unchanged. `S_rates_picked.csv` holds the knot times
+only; use `time_resolved/` for S at other times.
+
 ## Scalar Inference Extensions
 
 After deterministic fitting, the PhosKinTime global workflow can run optional scalar-objective inference utilities from `networkmodel.inference` without changing the public config schema:

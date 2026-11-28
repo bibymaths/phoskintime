@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Phase MX (branch mx/2026-12), no result changes
+
+- networkmodel: the right-hand side's intermediates (K_raw, Kt, S, driver activity, TF input, effective synthesis)
+  come from one function, `rhs_aux`, which `rhs` calls. Fitted outputs bit-identical (B2, B4–B7).
+- New, off by default: time-resolved export (`--export-time-resolved`, `pixi run time-resolved --run-dir <run>`):
+  every model quantity at the knot times and on a continuous grid, computed by the right-hand side's own functions
+  from one solve (nothing re-interpolated), written to `time_resolved/`. Existing outputs unchanged;
+  `S_rates_picked.csv` is knot times only.
+
 ### C1 final decisions (owner, branch opt/2026-12)
 
 - protwise multistart demo: start rule changed; fitted protwise results unchanged (notebook 03 uses the shared
