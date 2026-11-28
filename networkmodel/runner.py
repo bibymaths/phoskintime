@@ -284,6 +284,11 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--pinn-t-scale", type=float, default=config_defaults["pinn_t_scale"])
     parser.add_argument("--pinn-y-scale", type=float, default=config_defaults["pinn_y_scale"])
     parser.add_argument("--pinn-seed", type=int, default=config_defaults["pinn_seed"])
+    parser.add_argument("--export-time-resolved", action="store_true", default=False,
+                        help="Also write <output-dir>/time_resolved/: every model quantity at the knot times and on a "
+                             "continuous grid (networkmodel.time_resolved; off by default).")
+    parser.add_argument("--export-fluxes", action="store_true", default=False,
+                        help="With --export-time-resolved: also write the per-transition fluxes.")
     return parser
 
 
@@ -1966,6 +1971,13 @@ def main():
         picked_index=int(I),
     )
     logger.info(f"[Dashboard] Saved dashboard bundle: {bundle_path}")
+
+    if getattr(args, "export_time_resolved", False):
+        # TIME_RESOLVED_EXPORT: the same code path as the standalone entry point (rebuild from this run's files).
+        from networkmodel.time_resolved import export_time_resolved
+
+        _tr = export_time_resolved(args.output_dir, export_fluxes=bool(getattr(args, "export_fluxes", False)))
+        logger.info(f"[Output] Saved time-resolved export: {_tr}")
 
     # Finalize logging
     populate_standard_subdirs(args.output_dir)

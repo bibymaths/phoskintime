@@ -223,12 +223,15 @@ def _defaults_vector_jax(defaults, slices):
     return jnp.asarray(defaults, dtype=jnp.float64)
 
 
-def make_networkmodel_rhs(sys, slices=None):
+def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
     """Build a JAX right-hand side for the current System topology
     
     Args:
         sys: Input value used by this routine.
         slices: Input value used by this routine.
+        model_id: model code (0/1/2/4); default the configured MODEL. A rebuild passes the run's own model.
+        drive: a networkmodel.kinase_drive.KinaseDrive; default one built from sys.kin with the configured
+            drive_extrapolation. A rebuild passes the run's own drive (TIME_RESOLVED_EXPORT).
     
     Returns:
         Computed result from this routine.
@@ -254,7 +257,7 @@ def make_networkmodel_rhs(sys, slices=None):
             if orphan in idx.p2i and proxy in idx.k2i:
                 driver_map_np[idx.p2i[orphan]] = idx.k2i[proxy]
     driver_map = jnp.asarray(driver_map_np, dtype=jnp.int32)
-    model_id = int(MODEL)
+    model_id = int(MODEL) if model_id is None else int(model_id)
     N = int(idx.N)
     max_sites = int(np.max(idx.n_sites)) if idx.N else 0
     max_states = int(np.max(getattr(idx, "n_states", np.ones(idx.N, dtype=np.int32)))) if idx.N else 1
@@ -292,7 +295,8 @@ def make_networkmodel_rhs(sys, slices=None):
     # KinaseDrive coefficients and formula are used by the exports (networkmodel.kinase_drive).
     from networkmodel.kinase_drive import KinaseDrive
 
-    _drive = KinaseDrive(np.asarray(sys.kin.grid, dtype=np.float64), np.asarray(sys.kin.Kmat, dtype=np.float64))
+    _drive = drive if drive is not None else KinaseDrive(np.asarray(sys.kin.grid, dtype=np.float64),
+                                                         np.asarray(sys.kin.Kmat, dtype=np.float64))
     kin_slopes = jnp.asarray(_drive.slopes, dtype=jnp.float64)
 
     def _aux(t, y, args):

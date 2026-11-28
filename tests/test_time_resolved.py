@@ -9,11 +9,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-pytestmark = pytest.mark.xfail(strict=True, reason="M0.2 time-resolved export")
 
 from tests.test_rhs_parity import KIN_GRID, _make_sys, _random_params
 
 MODELS = [0, 1, 2, 4]
+
+
+def _csv(*a, **k):
+    return pd.read_csv(*a, float_precision="round_trip", **k)
+
 IDS = ["distributive", "sequential", "combinatorial", "saturation"]
 OBS = {"protein": [0.0, 1.0, 4.0, 16.0], "phospho": [0.0, 0.5, 2.0, 8.0, 16.0], "rna": [1.0, 3.0, 12.0]}
 
@@ -57,7 +61,7 @@ def test_time_sets_labels_and_union():
     assert np.all(np.diff(k) > 0) and np.all(np.diff(c) > 0)
     assert set(k) == set(KIN_GRID) | {t for v in OBS.values() for t in v}
     lab = dict(zip(k, lab))
-    assert lab[0.0] == "knot;obs_protein;obs_phospho" and lab[3.0] == "obs_rna" and lab[0.5] == "knot;obs_phospho"
+    assert lab[0.0] == "knot;obs_protein;obs_phospho" and lab[3.0] == "obs_rna" and lab[0.5] == "obs_phospho" and lab[4.0] == "knot;obs_protein"
     assert set(k) <= set(c) and c[0] == 0.0 and c[-1] == t_end
     assert c.size >= 600  # 600 linear + 400 log-spaced points, minus coincidences
 
@@ -71,7 +75,7 @@ def test_S_at_knots_equals_S_rates_picked(model_id, tmp_path, monkeypatch):
 
     model = _model(model_id)
     out = _export(model, tmp_path)
-    s_tr = pd.read_csv(out / "knots" / "S_sites.csv")
+    s_tr = _csv(out / "knots" / "S_sites.csv")
     s_tr = s_tr[s_tr["time_label"].str.contains("knot")]
     sys, idx = model.sys, model.idx
     W = sp.csr_matrix(sys.W_global)
@@ -90,8 +94,8 @@ def test_knot_and_continuous_sets_share_one_evaluation(model_id, tmp_path):
     """§5c: at shared times the knot-set and continuous-set values are bit-identical."""
     out = _export(_model(model_id), tmp_path)
     for name in ("kinase_drive", "S_sites", "driver_activity", "tf_input", "effective_synthesis", "states", "dydt"):
-        k = pd.read_csv(out / "knots" / f"{name}.csv").drop(columns=["time_label", "extrapolated"]).set_index("time")
-        c = pd.read_csv(out / "continuous" / f"{name}.csv").drop(columns=["extrapolated"]).set_index("time")
+        k = _csv(out / "knots" / f"{name}.csv").drop(columns=["time_label", "extrapolated"]).set_index("time")
+        c = _csv(out / "continuous" / f"{name}.csv").drop(columns=["extrapolated"]).set_index("time")
         shared = k.index.intersection(c.index)
         assert len(shared) == len(k)
         assert np.array_equal(k.loc[shared].to_numpy(), c.loc[shared].to_numpy()), name
@@ -105,10 +109,10 @@ def test_signs_and_constants(model_id, tmp_path):
     z = np.load(out / "time_resolved.npz")
     assert np.all(z["S"] >= 0.0) and np.all(z["K_raw"] > 0.0)
     assert np.all(z["constants"] == z["constants"][0])
-    consts = pd.read_csv(out / "constants.csv")
+    consts = _csv(out / "constants.csv")
     assert len(consts) == z["constants"].shape[1]
     np.testing.assert_array_equal(z["constants"][0], consts["value"].to_numpy())
-    long = pd.read_parquet(out / "long.parquet") if (out / "long.parquet").exists() else pd.read_csv(out / "long.csv")
+    long = pd.read_parquet(out / "long.parquet") if (out / "long.parquet").exists() else _csv(out / "long.csv")
     cst = long[long["quantity"] == "constant"].groupby("entity")["value"].nunique()
     assert (cst == 1).all()
     assert set(long["time_set"]) == {"knots", "continuous"}
@@ -124,7 +128,7 @@ def test_states_at_observation_times_match_the_fit_solve(model_id, tmp_path):
     out = _export(model, tmp_path)
     fit_grid = np.unique(np.concatenate([np.asarray(v) for v in OBS.values()]))
     ref = np.asarray(solve_diffrax(model.y0, fit_grid, params=model.args(), rhs=model.rhs, config=model.solver))
-    st = pd.read_csv(out / "knots" / "states.csv").set_index("time")
+    st = _csv(out / "knots" / "states.csv").set_index("time")
     got = st.loc[fit_grid, model.state_names].to_numpy()
     assert np.max(np.abs(got - ref) / np.maximum(1.0, np.abs(ref))) <= 1e-6
 
@@ -133,7 +137,7 @@ def test_baseline_extrapolation_decays_to_one(tmp_path):
     """§5f: with drive_extrapolation = 'baseline', K after the last knot is 1 + (K_last - 1) exp(-(t - t_last)/tau)."""
     model = _model(0, extrapolation="baseline", tau=2.0)
     out = _export(model, tmp_path, t_end=KIN_GRID[-1] + 30.0)
-    kd = pd.read_csv(out / "continuous" / "kinase_drive.csv")
+    kd = _csv(out / "continuous" / "kinase_drive.csv")
     last = KIN_GRID[-1]
     after = kd[kd["time"] > last]
     assert len(after) > 0 and after["extrapolated"].all() and not kd[kd["time"] <= last]["extrapolated"].any()
@@ -155,8 +159,8 @@ def test_fluxes_are_complete(model_id, tmp_path):
     model = _model(model_id)
     out = _export(model, tmp_path, export_fluxes=True)
     for set_name in ("knots", "continuous"):
-        fx = pd.read_csv(out / set_name / "fluxes.csv", keep_default_na=False)
-        dy = pd.read_csv(out / set_name / "dydt.csv")
+        fx = _csv(out / set_name / "fluxes.csv", keep_default_na=False)
+        dy = _csv(out / set_name / "dydt.csv")
         rebuilt = dydt_from_fluxes(model.state_names, fx, dy["time"].to_numpy())
         ref = dy[model.state_names].to_numpy()
         assert np.max(np.abs(rebuilt - ref)) <= 1e-12 * max(1.0, np.max(np.abs(ref)))
