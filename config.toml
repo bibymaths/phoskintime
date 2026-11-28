@@ -553,6 +553,11 @@ loss = 0
 # lambda_prior penalizes deviation from prior/default parameter values.
 # Increase it for stronger regularization; decrease it for more data-driven fitting.
 lambda_prior   = 0.1
+
+# Declarative prior specification (PRIOR-A; schema in networkmodel/priors.py), relative to this file's folder.
+# lambda_prior is its strength when the file says strength = "regularization_lambda". priors_legacy.toml
+# reproduces the prior used before PRIOR-A exactly. Empty: priors_legacy.toml.
+prior_file = "priors_legacy.toml"
 lambda_protein = 1.0
 lambda_rna     = 1.0
 lambda_phospho = 1.0

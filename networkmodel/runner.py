@@ -133,6 +133,7 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "max_iter": config.maximum_iterations,
         "seed": config.seed,
         "lambda_prior": config.regularization_lambda,
+        "prior_file": getattr(config, "prior_file", ""),
         "lambda_protein": config.regularization_protein,
         "lambda_rna": config.regularization_rna,
         "lambda_phospho": config.regularization_phospho,
@@ -211,6 +212,9 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         help="Iteration limit of the ProjectedGradient optimizer (--n-gen: former name).")
     parser.add_argument("--seed", type=int, default=config_defaults["seed"])
     parser.add_argument("--lambda-prior", type=float, default=config_defaults["lambda_prior"])
+    parser.add_argument("--prior-file", default=config_defaults.get("prior_file", ""),
+                        help="Priors file (PRIOR-A, networkmodel/priors.py); relative paths are resolved against the "
+                             "config file's folder. Default: priors_legacy.toml (the prior before PRIOR-A).")
     parser.add_argument("--lambda-protein", type=float, default=config_defaults["lambda_protein"])
     parser.add_argument("--lambda-rna", type=float, default=config_defaults["lambda_rna"])
     parser.add_argument("--lambda-phospho", type=float, default=config_defaults["lambda_phospho"])
@@ -1050,6 +1054,7 @@ def main():
     from networkmodel.utils import ZERO_INFLUENCE_LABEL, apply_zero_influence_mask, zero_influence_parameters
 
     _zi = zero_influence_parameters(idx, W_global, tf_mat)
+    _xl_design, _xu_design = np.array(xl, dtype=float, copy=True), np.array(xu, dtype=float, copy=True)
     xl, xu, zero_influence_mask, _zi_names = apply_zero_influence_mask(_zi, idx, slices, theta0, xl, xu)
     for _n in _zi_names:
         _why = (f"all edge weights <= {_zi['threshold']:g}" if _n.startswith("c_k[")
@@ -1191,7 +1196,20 @@ def main():
     warn_deprecated_backend_options(vars(args), logger_obj=logger)
     args.solver = "jaxopt"
     mode = detect_data_mode(loss_data=loss_data, logger_obj=logger)
+    # PRIOR-A: the objective prior from the priors file, resolved per parameter against the design bounds.
+    from networkmodel.priors import load_spec as _load_prior_spec, resolve as _resolve_prior, resolve_prior_path
+
+    _prior_path = resolve_prior_path(getattr(args, "prior_file", ""), getattr(args, "resolved_config_path", None))
+    _sp_np = lambda _x: np.logaddexp(0.0, np.asarray(_x, dtype=float))  # noqa: E731  (physical = softplus)
+    nm_prior = _resolve_prior(_load_prior_spec(_prior_path), parameter_names, _sp_np(_xl_design), _sp_np(_xu_design),
+                           fixed=zero_influence_mask, kinopt_beta=kin_beta_map,
+                           regularization_lambda=float(lambdas["prior"]), spec_path=_prior_path)
+    _prior_sha = nm_prior.to_csv(os.path.join(args.output_dir, "priors_resolved.csv"))
+    _upd_meta(args.output_dir, {"priors": nm_prior.metadata(_prior_sha)})
+    logger.info("[Prior] %s: mode %s, strength %g, aggregation %s, %d parameters (priors_resolved.csv)",
+                _prior_path, nm_prior.mode, nm_prior.strength, nm_prior.aggregation, nm_prior.n)
     problem = GlobalODEScalarObjective(
+        prior=nm_prior,
         sys=sys,
         slices=slices,
         loss_data=loss_data,

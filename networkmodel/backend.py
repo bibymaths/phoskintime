@@ -950,8 +950,13 @@ def optimize_scalar_objective_tracked(objective_fun, theta0, lower, upper, *, ma
 
 def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequence[float], weights=None, defaults=None,
                           prior_weight=0.0, *, networkmodel_layout: bool = False, return_breakdown: bool = False,
-                          y0=None, sys=None, slices=None, pinn_config=None, pinn_spec=None, solver_config=None):
+                          y0=None, sys=None, slices=None, pinn_config=None, pinn_spec=None, solver_config=None,
+                          prior=None):
     """Create the scalar trajectory objective
+
+    The prior term comes only from ``prior`` (a networkmodel.priors.Prior, PRIOR-A); ``defaults`` and
+    ``prior_weight`` are passed through to the quarantined PINN objective only. ``prior=None``, or a Prior with
+    mode "none" (or strength 0), gives the data-only objective.
     
     Args:
         loss_data: Input value used by this routine.
@@ -1011,7 +1016,7 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
         raise ValueError(
             f"Initial state dimension {y0.shape[0]} does not match prot_map-derived dimension {state_dim}.")
     model_rhs = make_networkmodel_rhs(sys, slices) if sys is not None and slices is not None else None
-    defaults_j = _defaults_vector_jax(defaults, slices)
+    prior_active = prior is not None and prior.active
     # N5: same config as export and diagnostics; a rebuild passes the run's own recorded config (N7 6a).
     solver_cfg = networkmodel_solver_config() if solver_config is None else solver_config
 
@@ -1029,11 +1034,10 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
         total, breakdown = multimodal_loss_from_trajectory(
             Y, loss_data, mode, weights=weights, networkmodel_layout=networkmodel_layout
         )
-        if defaults_j is not None and prior_weight:
-            d = rates[: defaults_j.size] - defaults_j
-            prior = float(prior_weight) * jnp.mean(d * d)
-            total = total + prior
-            breakdown["prior"] = prior
+        if prior_active:
+            prior_term = prior.term(rates)
+            total = total + prior_term
+            breakdown["prior"] = prior_term
         if return_breakdown:
             breakdown["scalar_total"] = jnp.asarray(total, dtype=jnp.float64)
             return jnp.asarray(total, dtype=jnp.float64), breakdown

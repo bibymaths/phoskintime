@@ -237,7 +237,6 @@ def test_hierarchical_lognormal_partial_pooling(tmp_path):
         pr.to_petab()
 
 
-@pytest.mark.xfail(strict=True, reason="M0.3 PRIOR-A objective wiring")
 def test_objective_prior_through_the_interface(tmp_path):
     """make_simple_objective: prior=None and a mode-"none" Prior give the same (data-only) objective, bit for bit;
     the legacy Prior adds exactly its term to the data terms."""

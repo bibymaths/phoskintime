@@ -113,7 +113,7 @@ class GlobalODEScalarObjective:
 
     def __init__(self, sys, slices, loss_data, defaults, lambdas, time_grid, xl, xu, fail_value=1e12,
                  data_mode: DataMode | None = None, pinn_config=None, pinn_spec=None, solver_config=None,
-                 optimizer: str = "projected_gradient", **_):
+                 optimizer: str = "projected_gradient", prior=None, **_):
         """Initialize GlobalODEScalarObjective
         
         Args:
@@ -138,6 +138,7 @@ class GlobalODEScalarObjective:
         self.slices = slices
         self.loss_data = loss_data
         self.defaults = defaults
+        self.prior = prior  # networkmodel.priors.Prior (PRIOR-A) or None (data-only)
         self.lambdas = lambdas or {}
         self.time_grid = np.asarray(time_grid, dtype=np.float64)
         self.xl = np.asarray(xl, dtype=np.float64)
@@ -183,6 +184,7 @@ class GlobalODEScalarObjective:
             weights=objective_weights,
             defaults=self.defaults,
             prior_weight=float(self.lambdas.get("prior", 0.0)),
+            prior=self.prior,
             networkmodel_layout=True,
             y0=y0,
             sys=sys,
@@ -198,6 +200,7 @@ class GlobalODEScalarObjective:
             weights=objective_weights,
             defaults=self.defaults,
             prior_weight=float(self.lambdas.get("prior", 0.0)),
+            prior=self.prior,
             networkmodel_layout=True,
             return_breakdown=True,
             y0=y0,

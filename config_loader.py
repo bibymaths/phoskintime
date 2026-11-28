@@ -113,6 +113,7 @@ class PhosKinConfig:
 
     regularization_rna: float
     regularization_lambda: float
+    prior_file: str
     regularization_phospho: float
     regularization_protein: float
 
@@ -395,6 +396,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     # Support both the new flat keys and any legacy nested dicts if they exist.
     reg_cfg = cfg.get("regularization", {}) or {}
     reg_lambda = float(cfg.get("lambda_prior", reg_cfg.get("lambda", 0.01)))
+    prior_file = str(cfg.get("prior_file", "") or "")
     reg_protein = float(cfg.get("lambda_protein", reg_cfg.get("protein", 1.0)))
     reg_rna = float(cfg.get("lambda_rna", reg_cfg.get("rna", 1.0)))
     reg_phospho = float(cfg.get("lambda_phospho", reg_cfg.get("phospho", 1.0)))
@@ -507,6 +509,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
 
         regularization_rna=reg_rna,
         regularization_lambda=reg_lambda,
+        prior_file=prior_file,
         regularization_phospho=reg_phospho,
         regularization_protein=reg_protein,
 

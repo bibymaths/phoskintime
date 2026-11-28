@@ -332,7 +332,21 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
 
     mode = detect_data_mode(loss_data=loss_data, logger_obj=logger)
 
+    # PRIOR-A: the run's own priors_resolved.csv; prior_off (data-only profiles) uses no prior.
+    prior = None
+    if not prior_off:
+        from networkmodel.priors import Prior
+
+        _pr_csv = base_output_dir / "priors_resolved.csv"
+        if not _pr_csv.is_file():
+            raise FileNotFoundError(f"{_pr_csv} not found: a rebuild with the prior needs the run's own resolved "
+                                    "priors (PRIOR-A); this run predates them.")
+        prior = Prior.from_csv(_pr_csv)
+        if [r["parameter"] for r in prior.rows] != list(rebuilt_parameter_names):
+            raise ValueError("priors_resolved.csv parameters do not match the rebuilt parameter layout.")
+
     problem = GlobalODEScalarObjective(
+        prior=prior,
         sys=sys_obj,
         slices=slices,
         loss_data=loss_data,
