@@ -214,7 +214,7 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--lambda-prior", type=float, default=config_defaults["lambda_prior"])
     parser.add_argument("--prior-file", default=config_defaults.get("prior_file", ""),
                         help="Priors file (PRIOR-A, networkmodel/priors.py); relative paths are resolved against the "
-                             "config file's folder. Default: priors_legacy.toml (the prior before PRIOR-A).")
+                             "config file's folder. Default: priors_lognormal.toml (PRIOR-B; priors_legacy.toml = v0.6.0).")
     parser.add_argument("--lambda-protein", type=float, default=config_defaults["lambda_protein"])
     parser.add_argument("--lambda-rna", type=float, default=config_defaults["lambda_rna"])
     parser.add_argument("--lambda-phospho", type=float, default=config_defaults["lambda_phospho"])

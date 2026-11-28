@@ -163,3 +163,17 @@ def test_pseudo_observation_weight_from_the_file_and_the_run_counts():
     assert abs(w - 5.566e-4) < 1e-6
     w2 = pseudo_observation_weight(spec, {"protein": 28, "mrna": 0, "phospho": 56})  # a modality without data
     assert math.isclose(w2, (nv["protein"] / 28 + nv["phospho"] / 56) / 2, rel_tol=1e-15)
+
+
+def test_positive_beta_outside_the_design_box_falls_back():
+    """Review M4: a KinOpt β > 0 outside the c_k design box is not usable as a centre either (no abort)."""
+    from networkmodel.priors import load_spec, resolve
+
+    spec = load_spec(ROOT / "priors_lognormal.toml")
+    pr = resolve(spec, NAMES, LO, HI, kinopt_beta={"K0": 1e-6, "K1": 20.0, "K2": 0.5}, pseudo_observation_weight=5e-4)
+    rows = {r["parameter"]: r for r in pr.rows}
+    for k in ("c_k[K0]", "c_k[K1]"):
+        assert math.isclose(rows[k]["center"], math.sqrt(1e-4 * 11.0), rel_tol=1e-15)
+        assert "outside the design box" in rows[k]["source"]
+    assert rows["c_k[K2]"]["center"] == 0.5
+    assert pr.fallback_entities() == ["c_k[K0]", "c_k[K1]"]

@@ -69,6 +69,7 @@ MIN_MASS = 0.95
 POOLING_NOTE = ("partial pooling (owner DECISIONS_M2 1): ln c_k ~ N(mu, tau^2), mu and tau fitted on the tail of "
                 "theta; fixed c_k are not pooled")
 FALLBACK_NOTE = "KinOpt β ≤ 0: not usable as centre"
+OUTSIDE_NOTE = "KinOpt β outside the design box: not usable as centre"  # review M4 (positive β beyond the bounds)
 RESOLVED_COLUMNS = ("parameter", "group", "entity", "family", "center", "width", "scale", "pooling", "hyper_width",
                     "source", "center_spec", "width_spec", "waiver", "mass_inside_bounds", "lower", "upper", "fixed")
 
@@ -283,7 +284,10 @@ def _resolve_center(name, grp, ent, entry, lo, hi, kinopt_beta, fam):
         fb = entry.get("center_fallback")
         if fb == "design_geomean":
             if beta is not None and float(beta) > 0.0:
-                return float(beta), f"KinOpt β = {float(beta):.6g}"
+                if lo <= float(beta) <= hi:
+                    return float(beta), f"KinOpt β = {float(beta):.6g}"
+                return math.sqrt(lo * hi), (f"{OUTSIDE_NOTE} (β = {float(beta):.6g}, box [{lo:.6g}, {hi:.6g}]); "
+                                            "design-range geometric middle")
             why = FALLBACK_NOTE + ("" if beta is not None else " (no KinOpt β)")
             return math.sqrt(lo * hi), f"{why}; design-range geometric middle"
         val = float(float("nan") if fb is None else fb) if beta is None else float(beta)
@@ -339,7 +343,7 @@ class Prior:
 
     def fallback_entities(self):
         """Parameters whose centre is the design-middle fallback (KinOpt β ≤ 0 or missing)."""
-        return [r["parameter"] for r in self.rows if str(r["source"]).startswith(FALLBACK_NOTE)]
+        return [r["parameter"] for r in self.rows if str(r["source"]).startswith((FALLBACK_NOTE, OUTSIDE_NOTE))]
 
     def without_term(self) -> "Prior":
         """Same layout (incl. hyperparameters), no prior term: the data-only objective of a run with this prior."""
