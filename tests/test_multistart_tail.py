@@ -1,7 +1,6 @@
 """M3 review M2: prior hyperparameters on the tail of θ (c_k partial pooling) must not change the model-parameter
 starts: the model block is drawn from the seed's stream exactly as without a tail; the tail from its own stream."""
 import numpy as np
-import pytest
 
 
 def test_model_block_of_every_start_is_independent_of_the_tail():

@@ -1,7 +1,6 @@
 """N26(b) (owner DECISIONS_M2 2b): one fresh L-BFGS-B restart (new memory) from any near_converged stop.
 "near_converged" keeps its meaning (optimizer stall); the result records the status and KKT before the restart."""
 import numpy as np
-import pytest
 
 import networkmodel.optimizers as opt
 
