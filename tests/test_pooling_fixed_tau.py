@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.xfail(strict=True, reason="POOLING fixed_tau / removal of joint-MAP tau")
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ["c_k[K0]", "c_k[K1]", "c_k[K2]", "A_i[P0]", "B_i[P0]", "C_i[P0]", "D_i[P0]", "Dp_i[P0_S1]", "E_i[P0]",

@@ -24,7 +24,7 @@ Priors file schema (TOML):
     center_floor = <number>; center_fallback = <number>   # kinopt_beta only (floor, value when a kinase has none)
     width = <number> | "design_range/4"                # sd on the family's scale (sd_log for log scale)
     scale = "linear" | "log"
-    pooling = "none" | "partial"                       # hierarchical_lognormal: partial pooling within the group
+    pooling = "none" | "fixed_tau"                     # c_k: ln c_k ~ N(mu, tau²), mu fitted, tau fixed (key tau)
     hyper_width = <number>                             # hierarchical_lognormal: sd_log of the group mean about center
     source = "..."                                     # required: where the value comes from
     waiver = "..."                                     # allows < 95 % prior mass inside the bounds (reason)
@@ -63,11 +63,13 @@ MODES = ("penalty", "likelihood", "none")
 GLOBAL_KEYS = {"mode", "strength", "aggregation", "source", "pseudo_observations", "noise_var"}
 INIT_KEYS = {"family", "within", "source", "n_starts"}
 ENTRY_KEYS = {"family", "center", "center_floor", "center_fallback", "width", "scale", "pooling", "hyper_width",
-              "tau_scale", "tau_lower", "tau_upper",
+              "tau", "mu_width",
               "source", "waiver"}
 MIN_MASS = 0.95
-POOLING_NOTE = ("partial pooling (owner DECISIONS_M2 1): ln c_k ~ N(mu, tau^2), mu and tau fitted on the tail of "
-                "theta; fixed c_k are not pooled")
+POOLING_NOTE = ("pooling fixed_tau (owner pooling decisions): ln c_k ~ N(mu, tau^2), mu fitted on the tail of theta, "
+                "tau fixed by the priors file; fixed c_k are not pooled")
+POOLING_MODES = ("none", "fixed_tau")
+REMOVED_POOLING = ("partial", "partial_estimated_tau")  # joint-MAP tau estimation: removed (POOLING_GENERAL 1)
 FALLBACK_NOTE = "KinOpt β ≤ 0: not usable as centre"
 OUTSIDE_NOTE = "KinOpt β outside the design box: not usable as centre"  # review M4 (positive β beyond the bounds)
 RESOLVED_COLUMNS = ("parameter", "group", "entity", "family", "center", "width", "scale", "pooling", "hyper_width",
@@ -200,12 +202,23 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
                 pass  # fixed parameter (lower == upper, e.g. no data influence): kept in the term, not validated
             elif fam != "halfnormal" and not (lo <= c <= hi):
                 raise PriorSpecError(f"Parameter {name!r}: centre {c:.6g} outside the bounds [{lo:.6g}, {hi:.6g}]")
-        pooling = entry.get("pooling", "partial" if fam == "hierarchical_lognormal" else "none")
-        if pooling not in ("none", "partial"):
-            raise PriorSpecError(f"Parameter {name!r}: pooling must be 'none' or 'partial'")
-        partial = pooling == "partial" and fam == "lognormal"
+        pooling = entry.get("pooling", "group_mean" if fam == "hierarchical_lognormal" else "none")
+        if pooling in REMOVED_POOLING:
+            raise PriorSpecError(
+                f"Parameter {name!r}: pooling = {pooling!r} (tau estimated jointly with the group members under MAP) "
+                "was removed: it collapses tau to its lower bound. Use 'fixed_tau', or 'empirical_bayes' (mu and tau "
+                "from a Laplace-approximate marginal likelihood; POOLING_GENERAL).")
+        if pooling == "empirical_bayes":
+            raise PriorSpecError(f"Parameter {name!r}: pooling = 'empirical_bayes' is not implemented yet "
+                                 "(POOLING_GENERAL, after T1.1); use 'none' or 'fixed_tau'")
+        if pooling not in POOLING_MODES + ("group_mean",):
+            raise PriorSpecError(f"Parameter {name!r}: pooling must be one of {POOLING_MODES}, got {pooling!r}")
+        partial = pooling == "fixed_tau" and fam == "lognormal"
+        if pooling == "fixed_tau" and not partial:
+            raise PriorSpecError(f"Parameter {name!r}: pooling = 'fixed_tau' needs family 'lognormal'")
         if partial and grp != "c_k":
-            raise PriorSpecError(f"Parameter {name!r}: pooling = 'partial' is implemented for c_k only")
+            raise PriorSpecError(f"Parameter {name!r}: pooling = 'fixed_tau' is implemented for c_k only so far "
+                                 "(other groups: POOLING_GENERAL)")
         hw = float(entry.get("hyper_width", float("nan")))
         if fam == "hierarchical_lognormal" and not (hw > 0.0):
             raise PriorSpecError(f"Parameter {name!r}: hierarchical_lognormal needs hyper_width > 0")
@@ -229,32 +242,27 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
 
 
 def _pooling_hyper_rows(rows, entry):
-    """Hyperparameter rows for c_k partial pooling: mu (row 'center' = mu0 = mean ln centre of the pooled c_k, in ln
-    units; 'width' = its prior sd_log; bounds = the physical box of exp(mu)) and tau (half-normal prior of scale
-    tau_scale; bounds [tau_lower, tau_upper]). Physical fitted coordinates: exp(mu) and tau."""
-    pooled = [r for r in rows if r["pooling"] == "partial" and r["family"] == "lognormal" and not r["fixed"]]
+    """Hyperparameter row of c_k pooling = "fixed_tau": mu (row 'center' = mu0 = mean ln design middle of the pooled
+    c_k, in ln units; 'width' = the hyperprior sd s_mu, default the mean c_k sd_log; 'hyper_width' = the FIXED tau,
+    default 1.0; bounds = the physical box of exp(mu)). Fitted physical coordinate: exp(mu)."""
+    pooled = [r for r in rows if r["pooling"] == "fixed_tau" and r["family"] == "lognormal" and not r["fixed"]]
     if not pooled:
         return []
     sbar = float(np.mean([r["width"] for r in pooled]))
-    mu0 = float(np.mean([math.log(r["center"]) for r in pooled]))
+    mu0 = float(np.mean([0.5 * (math.log(r["lower"]) + math.log(r["upper"])) for r in pooled]))
+    s_mu = float(entry.get("mu_width", sbar))
+    tau = float(entry.get("tau", 1.0))
+    if not (tau > 0.0 and s_mu > 0.0):
+        raise PriorSpecError("c_k pooling fixed_tau: need tau > 0 and mu_width > 0")
     lo = float(min(r["lower"] for r in pooled))
     hi = float(max(r["upper"] for r in pooled))
-    t_scale = float(entry.get("tau_scale", sbar))
-    t_lo, t_hi = float(entry.get("tau_lower", 0.1)), float(entry.get("tau_upper", 2.0 * sbar))
-    if not (0.0 < t_lo < t_hi and t_scale > 0.0):
-        raise PriorSpecError("c_k pooling: need 0 < tau_lower < tau_upper and tau_scale > 0")
-    common = {"group": "c_k_hyper", "pooling": "partial", "hyper_width": float("nan"), "waiver": "",
-              "mass_inside_bounds": float("nan"), "fixed": False, "center_spec": "", "width_spec": ""}
-    return [
-        {**common, "parameter": "c_k_hyper[mu]", "entity": "mu", "family": "hyper_normal", "center": mu0,
-         "width": sbar, "scale": "log", "lower": lo, "upper": hi,
-         "source": f"{POOLING_NOTE}; mu ~ N(mean ln centre = {mu0:.6g}, sd_log = mean c_k width {sbar:.6g}); fitted "
-                   f"coordinate exp(mu) in the c_k design box [{lo:.6g}, {hi:.6g}]"},
-        {**common, "parameter": "c_k_hyper[tau]", "entity": "tau", "family": "hyper_halfnormal", "center": 0.0,
-         "width": t_scale, "scale": "linear", "lower": t_lo, "upper": t_hi,
-         "source": f"{POOLING_NOTE}; tau ~ HalfNormal({t_scale:.6g}) on [{t_lo:g}, {t_hi:.6g}] (tau_lower keeps the "
-                   f"MAP away from the tau -> 0 degeneracy)"},
-    ]
+    return [{"group": "c_k_hyper", "pooling": "fixed_tau", "hyper_width": tau, "waiver": "",
+             "mass_inside_bounds": float("nan"), "fixed": False, "center_spec": "design_middle",
+             "width_spec": "mu_width" if "mu_width" in entry else "mean c_k width",
+             "parameter": "c_k_hyper[mu]", "entity": "mu", "family": "hyper_normal", "center": mu0, "width": s_mu,
+             "scale": "log", "lower": lo, "upper": hi,
+             "source": f"{POOLING_NOTE}; mu ~ N(mean ln design middle = {mu0:.6g}, sd_log = {s_mu:.6g}); tau = "
+                       f"{tau:g} fixed; fitted coordinate exp(mu) in the c_k design box [{lo:.6g}, {hi:.6g}]"}]
 
 
 def pseudo_observation_weight(spec, n_obs) -> float:
@@ -326,16 +334,15 @@ class Prior:
 
     @property
     def n_hyper(self) -> int:
-        """Number of fitted prior hyperparameters (on the tail of θ; c_k partial pooling: exp(mu), tau)."""
+        """Number of fitted prior hyperparameters (on the tail of θ; c_k pooling fixed_tau: exp(mu))."""
         return len(self.hyper_rows)
 
     def hyper_init(self):
-        """Physical start values of the hyperparameters: exp(mu0) and tau_scale, clipped into their bounds."""
+        """Physical start value of the hyperparameter: exp(mu0), clipped into its bounds."""
         if not self.hyper_rows:
             return np.zeros(0)
-        mu, tau = self.hyper_rows
-        return np.asarray([min(max(math.exp(mu["center"]), mu["lower"]), mu["upper"]),
-                           min(max(tau["width"], tau["lower"]), tau["upper"])], dtype=np.float64)
+        (mu,) = self.hyper_rows
+        return np.asarray([min(max(math.exp(mu["center"]), mu["lower"]), mu["upper"])], dtype=np.float64)
 
     def hyper_bounds(self):
         return (np.asarray([h["lower"] for h in self.hyper_rows], dtype=np.float64),
@@ -360,8 +367,8 @@ class Prior:
         out = {}
         for k, r in enumerate(self.rows):
             fam = r["family"]
-            if r.get("pooling") == "partial" and fam == "lognormal":
-                continue  # pooled c_k: their term comes from _pooled() with the fitted hyperparameters
+            if r.get("pooling") == "fixed_tau" and fam == "lognormal":
+                continue  # pooled c_k: their term comes from _pooled() with the fitted mu
             key = (fam, r["scale"], r["group"] if fam == "hierarchical_lognormal" else "")
             out.setdefault(key, []).append(k)
         return out
@@ -404,7 +411,7 @@ class Prior:
 
         xp = jnp if xp is None else xp
         if self.n_hyper:
-            raise NotImplementedError("mode 'likelihood' with c_k partial pooling is not implemented")
+            raise NotImplementedError("mode 'likelihood' with c_k pooling is not implemented")
         th = xp.asarray(theta_physical)
         r = self.residuals(th, xp=xp)
         total = 0.5 * float(strength) * xp.sum(r * r)
@@ -427,26 +434,24 @@ class Prior:
         return total + const
 
     def _pooled(self, theta_physical, hyper_physical):
-        """c_k partial pooling, in penalty units (2 × −log density, constants dropped):
-        Σ_k ((ln c_k − mu)/tau)² + 2K ln tau + ((mu − mu0)/s_mu)² + (tau/s_tau)²,  mu = ln(hyper[0]), tau = hyper[1]."""
+        """c_k pooling fixed_tau, in penalty units (2 × −log density, constants dropped):
+        Σ_k ((ln c_k − mu)/tau)² + ((mu − mu0)/s_mu)²,  mu = ln(hyper[0]), tau fixed (convex: no collapse)."""
         import jax.numpy as jnp
 
         ks = [k for k, r in enumerate(self.rows)
-              if r.get("pooling") == "partial" and r["family"] == "lognormal" and not r["fixed"]]
+              if r.get("pooling") == "fixed_tau" and r["family"] == "lognormal" and not r["fixed"]]
         lc = jnp.log(jnp.asarray(theta_physical)[np.asarray(ks)])
-        h = jnp.asarray(hyper_physical)
-        mu, tau = jnp.log(h[0]), h[1]
-        hm, ht = self.hyper_rows
-        return (jnp.sum(((lc - mu) / tau) ** 2) + 2.0 * len(ks) * jnp.log(tau)
-                + ((mu - hm["center"]) / hm["width"]) ** 2 + (tau / ht["width"]) ** 2)
+        (hm,) = self.hyper_rows
+        mu, tau = jnp.log(jnp.asarray(hyper_physical)[0]), float(hm["hyper_width"])
+        return jnp.sum(((lc - mu) / tau) ** 2) + ((mu - hm["center"]) / hm["width"]) ** 2
 
     def term(self, theta_physical, hyper_physical=None):
         """The objective's prior term (JAX scalar), or None when mode is 'none' / every family is flat.
-        ``hyper_physical``: the fitted hyperparameters (exp(mu), tau) when the prior has any (c_k partial pooling)."""
+        ``hyper_physical``: the fitted hyperparameter exp(mu) when the prior has one (c_k pooling fixed_tau)."""
         if not self.active:
             return None
         if self.n_hyper and hyper_physical is None:
-            raise ValueError("this prior has fitted hyperparameters (c_k partial pooling): pass hyper_physical")
+            raise ValueError("this prior has fitted hyperparameters (c_k pooling): pass hyper_physical")
         if self.mode == "penalty":
             r = self.residuals(theta_physical)
             import jax.numpy as jnp
@@ -515,7 +520,7 @@ class Prior:
         import pandas as pd
 
         if self.n_hyper:
-            raise ValueError("c_k partial pooling (fitted hyperparameters) has no PEtab v1 parameter-table form")
+            raise ValueError("c_k pooling (fitted hyperparameter mu) has no PEtab v1 parameter-table form")
         out = []
         for r in self.rows:
             fam, lo, hi = r["family"], r["lower"], r["upper"]
@@ -548,7 +553,7 @@ class Prior:
         import numpyro.distributions as dist
 
         if self.n_hyper:
-            raise ValueError("c_k partial pooling (fitted hyperparameters) needs a hierarchical NumPyro model")
+            raise ValueError("c_k pooling (fitted hyperparameter mu) needs a hierarchical NumPyro model")
         out = {}
         for r in self.rows:
             fam, lo, hi = r["family"], r["lower"], r["upper"]

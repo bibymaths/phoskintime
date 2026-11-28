@@ -1,5 +1,5 @@
 """PRIOR-B (owner DECISIONS_M2 item 1): KinOpt β centre with a design-middle fallback for β ≤ 0 / missing, the
-c_k pooling toggle (pooling = "partial": log c_k ~ N(μ, τ²) with μ, τ fitted hyperparameters on the tail of θ), and
+c_k pooling toggle (now pooling = "none" | "fixed_tau"; see tests/test_pooling_fixed_tau.py), and
 priors_lognormal.toml as the shipped default (priors_legacy.toml unchanged)."""
 import math
 from pathlib import Path
@@ -83,55 +83,6 @@ def test_strength_is_one_pseudo_observation_sum():
         resolve(spec, NAMES, LO, HI, kinopt_beta=BETA)
 
 
-def test_partial_pooling_adds_mu_tau_hyperparameters_and_term():
-    import jax
-    import jax.numpy as jnp
-
-    pr = resolve_partial = _lognormal("partial")
-    assert pr.n_hyper == 2
-    hyp = pr.hyper_rows
-    assert [h["parameter"] for h in hyp] == ["c_k_hyper[mu]", "c_k_hyper[tau]"]
-    for h in hyp:
-        assert h["source"] and h["lower"] > 0 and h["upper"] > h["lower"]
-    x = np.array([0.2, 0.05, 1.5, 1.0, 0.05, 0.5, 0.05, 0.1, 1.0, 1.0])
-    m, tau = 0.4, 0.8  # physical hyper coordinates: exp(μ), τ
-    t = float(resolve_partial.term(jnp.asarray(x), jnp.asarray([m, tau])))
-    # manual: independent lognormal residuals for the non-c_k groups + the pooled c_k term (sum, strength s)
-    s = pr.strength
-    ind = 0.0
-    for r, v in zip(pr.rows, x):
-        if r["family"] == "lognormal" and r["pooling"] == "none":
-            ind += ((math.log(v) - math.log(r["center"])) / r["width"]) ** 2
-    mu = math.log(m)
-    lc = np.log(x[:3])
-    mu0, smu = hyp[0]["center"], hyp[0]["width"]
-    stau = hyp[1]["width"]
-    pooled = float(np.sum(((lc - mu) / tau) ** 2)) + 2 * 3 * math.log(tau) + ((mu - mu0) / smu) ** 2 + (tau / stau) ** 2
-    assert math.isclose(t, s * (ind + pooled), rel_tol=1e-12)
-    g = jax.grad(lambda h: resolve_partial.term(jnp.asarray(x), h))(jnp.asarray([m, tau]))
-    assert np.all(np.isfinite(np.asarray(g)))
-    with pytest.raises(ValueError, match="hyperparameters"):
-        resolve_partial.term(jnp.asarray(x))
-
-
-def test_partial_pooling_round_trip_and_adapters(tmp_path):
-    import jax.numpy as jnp
-
-    from networkmodel.priors import Prior
-
-    pr = _lognormal("partial")
-    pr.to_csv(tmp_path / "p.csv")
-    back = Prior.from_csv(tmp_path / "p.csv")
-    assert back.n_hyper == 2 and back.n == pr.n
-    x = jnp.asarray(np.linspace(0.05, 2.0, len(NAMES)))
-    h = jnp.asarray([0.4, 0.8])
-    assert float(back.term(x, h)) == float(pr.term(x, h))
-    meta = pr.metadata("abc")
-    assert [h["parameter"] for h in meta["hyperparameters"]] == ["c_k_hyper[mu]", "c_k_hyper[tau]"]
-    with pytest.raises(ValueError, match="partial"):
-        pr.to_petab()
-
-
 def test_prior_term_from_theta_splits_the_hyper_tail():
     """backend.prior_term_from_theta: model coordinates via the slices (softplus), hyper tail softplus as well."""
     import jax
@@ -139,10 +90,10 @@ def test_prior_term_from_theta_splits_the_hyper_tail():
 
     from networkmodel.backend import prior_term_from_theta
 
-    pr = _lognormal("partial")
+    pr = _lognormal("fixed_tau")
     slices = {"c_k": slice(0, 3), "A_i": slice(3, 4), "B_i": slice(4, 5), "C_i": slice(5, 6), "D_i": slice(6, 7),
               "Dp_i": slice(7, 8), "E_i": slice(8, 9), "tf_scale": slice(9, 10)}
-    raw = jnp.asarray(np.linspace(-2.0, 1.0, 12))
+    raw = jnp.asarray(np.linspace(-2.0, 1.0, 11))
     sp = jax.nn.softplus(raw)
     order = ["c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale"]
     phys = jnp.concatenate([sp[slices[k]] for k in order])

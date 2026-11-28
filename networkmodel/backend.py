@@ -950,7 +950,7 @@ def optimize_scalar_objective_tracked(objective_fun, theta0, lower, upper, *, ma
 
 def prior_term_from_theta(prior, theta, slices, rates=None):
     """The PRIOR-A/B prior term at raw θ: model parameters through the slices (softplus); fitted prior
-    hyperparameters (c_k partial pooling: exp(mu), tau) on the tail of θ after the model block (softplus)."""
+    hyperparameters (c_k pooling fixed_tau: exp(mu)) on the tail of θ after the model block (softplus)."""
     theta = jnp.asarray(theta, dtype=jnp.float64)
     if rates is None:
         rates = _flatten_params_for_slices_jax(_unpack_theta_jax(theta, slices), slices)

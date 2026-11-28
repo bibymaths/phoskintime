@@ -1214,7 +1214,7 @@ def main():
                               regularization_lambda=float(lambdas["prior"]), pseudo_observation_weight=_pow,
                               spec_path=_prior_path)
     if nm_prior.n_hyper:
-        # c_k partial pooling: the fitted hyperparameters (exp(mu), tau) go on the tail of θ, softplus coordinates.
+        # c_k pooling fixed_tau: the fitted hyperparameter exp(mu) goes on the tail of θ, softplus coordinate.
         _isp = lambda _y: np.asarray(_y, float) + np.log(-np.expm1(-np.asarray(_y, float)))  # noqa: E731
         _hl, _hu = nm_prior.hyper_bounds()
         theta0 = np.concatenate([np.asarray(theta0, float), _isp(nm_prior.hyper_init())])
