@@ -405,6 +405,45 @@ Stability:
 Reproducibility:
 - Keep `config.toml` and interaction maps under version control.
 - Persist fitted parameter sets and seeds for optimization runs; log solver tolerances and objective weights.
+## Priors file (objective prior)
+
+The fit's prior term is declared in a priors file, `[networkmodel] prior_file` in `config.toml` (or `--prior-file`;
+relative paths are resolved against the config file's folder). The shipped default, `priors_legacy.toml`, reproduces
+the prior used before the priors file existed exactly: `lambda_prior · mean over all parameters of (θ − default)²` on
+the linear scale. The objective adds the prior only through `networkmodel.priors.Prior`; model and objective code hold
+no centres or widths.
+
+Three roles are kept apart: the objective prior (this file), the initialisation (log-uniform multistart starts inside
+the bounds, recorded in the file's `[initialization]` section) and the bounds (unchanged; the prior is validated
+against them).
+
+```toml
+[global]
+mode = "penalty"            # "penalty" | "likelihood" | "none" (none = the data-only objective)
+strength = "regularization_lambda"   # a number, or the config's lambda_prior
+aggregation = "mean"        # penalty mode: "mean" or "sum" over the fitted parameters
+source = "..."              # required
+
+[group.B_i]                 # groups: c_k, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale
+family = "lognormal"        # normal | lognormal | halfnormal | flat | hierarchical_lognormal
+center = "design_geomean"   # a number | design_geomean | kinopt_beta (c_k; center_floor, center_fallback)
+width = "design_range/4"    # sd on the family's scale (sd_log for lognormal)
+source = "..."              # required: where the value comes from
+
+[entity."B_i:ABL2"]         # optional override for one parameter
+```
+
+Validation at load: every fitted parameter covered, unknown keys refused, centre inside the bounds, at least 95 % of
+the prior mass inside the bounds (or `waiver = "<reason>"`), widths > 0. Parameters fixed for lack of data influence
+are kept in the term but not validated. Penalty mode: `strength · Σ r²` (or the mean), r the standardized residual
+(`(ln θ − ln c)/w` for lognormal). Likelihood mode: the families' normalized negative log densities with widths
+`w/√strength` (strength = pseudo-observations).
+
+Provenance: every run writes `priors_resolved.csv` (one row per parameter: family, centre, width, scale, source,
+bounds, mass inside the bounds) and its sha256 to `metadata.json` (`priors`). Rebuilds with the prior read the run's
+own `priors_resolved.csv`, never the current files; data-only profiles use no prior. `Prior.to_petab()` and
+`Prior.to_numpyro()` translate a resolved prior to PEtab parameter-table prior columns and NumPyro distributions.
+
 ## Time-resolved export
 
 `time_resolved/` holds every model quantity of a finished run over time, at the knot times and on a continuous

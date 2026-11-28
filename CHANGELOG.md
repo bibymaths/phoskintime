@@ -12,6 +12,10 @@ All notable changes to this project are documented here.
   every model quantity at the knot times and on a continuous grid, computed by the right-hand side's own functions
   from one solve (nothing re-interpolated), written to `time_resolved/`. Existing outputs unchanged;
   `S_rates_picked.csv` is knot times only.
+- Declarative objective prior (PRIOR-A): `[networkmodel] prior_file` (new key; default `priors_legacy.toml`, which
+  reproduces the previous prior exactly) and `--prior-file`; `networkmodel/priors.py` validates the file, resolves it
+  per parameter and is the objective's only prior interface. Every run writes `priors_resolved.csv` (+ sha256 in
+  `metadata.json`). Fitted outputs bit-identical (B1–B7). Posterior rebuilds read the run's own resolved priors.
 
 ### C1 final decisions (owner, branch opt/2026-12)
 
