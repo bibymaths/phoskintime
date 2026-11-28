@@ -217,6 +217,8 @@ def _run_one_start(ctx: InferenceContext, start_id: int, seed: int, theta_start:
             "optimizer_status": res.label,
             "stop_reason": res.stop_reason,
             "kkt_residual": float(res.kkt_residual),
+            "restarts": int(getattr(res, "restarts", 0)),  # N26 2b: fresh restart from a near_converged stop
+            "status_before_restart": str(getattr(res, "status_before_restart", "")),
             "active_set_size": len(res.active_lower) + len(res.active_upper),
             "runtime_seconds": elapsed,
             "data_mode": ctx.mode.data_mode,

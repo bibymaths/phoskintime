@@ -1339,7 +1339,7 @@ def main():
             from common.results import update_metadata as _upd_ms
 
             _ms_cols = ["start_id", "convergence_status", "final_objective", "kkt_residual",
-                        "number_of_iterations", "stop_reason", "selected_best"]
+                        "number_of_iterations", "stop_reason", "selected_best", "restarts", "status_before_restart"]
             _ms_rows = ms["summary"].reindex(columns=_ms_cols).to_dict(orient="records")
             _upd_ms(args.output_dir, {"multistart": {
                 "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
