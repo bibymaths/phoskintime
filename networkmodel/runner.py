@@ -1990,6 +1990,8 @@ def main():
     )
     logger.info(f"[Dashboard] Saved dashboard bundle: {bundle_path}")
 
+    if getattr(args, "export_fluxes", False) and not getattr(args, "export_time_resolved", False):
+        logger.warning("[Output] --export-fluxes has no effect without --export-time-resolved.")
     if getattr(args, "export_time_resolved", False):
         # TIME_RESOLVED_EXPORT: the same code path as the standalone entry point (rebuild from this run's files).
         from networkmodel.time_resolved import export_time_resolved

@@ -256,3 +256,16 @@ def test_cli_parser_and_runner_flags():
 
     src = Path(runner.__file__).read_text()
     assert '"--export-time-resolved"' in src and '"--export-fluxes"' in src
+
+
+def test_reexport_clears_stale_files_and_records_tree_state(tmp_path):
+    """Review m6/m5: an export into an existing folder leaves no stale files; metadata records commit_dirty and the
+    sha256 of every run file the rebuild read."""
+    out = _export(_model(0), tmp_path, export_fluxes=True)
+    assert (out / "knots" / "fluxes.csv").exists()
+    (out / "long.csv").write_text("stale")
+    out = _export(_model(0), tmp_path)
+    assert not (out / "knots" / "fluxes.csv").exists() and not (out / "continuous" / "fluxes.csv").exists()
+    assert not (out / "long.csv").exists() or not (out / "long.parquet").exists()
+    meta = json.loads((out / "metadata.json").read_text())
+    assert "commit_dirty" in meta and set(meta["run_files_sha256"]) >= {"metadata.json", "fitted_params_picked.json"}

@@ -73,6 +73,23 @@ class RebuiltRun:
         return tuple(jnp.asarray(v, dtype=jnp.float64) for v in vals)
 
 
+REBUILD_FILES = ("metadata.json", "fitted_params_picked.json", "diagnostics/dense_trajectories.csv",
+                 "S_rates_picked.csv", "network_kinase_inputs.csv", "network_W_global.csv", "network_tf_mat.csv",
+                 "parameter_status.csv")
+
+
+def _tree_dirty():
+    """True/False if the code tree has uncommitted changes to tracked files; None if git is unavailable."""
+    import subprocess
+
+    try:
+        out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True,
+                             cwd=Path(__file__).resolve().parent, check=True).stdout
+    except Exception:
+        return None
+    return bool(out.strip())
+
+
 def _read_csv(path: Path, what: str) -> pd.DataFrame:
     if not path.is_file():
         raise FileNotFoundError(f"{path} not found: the time-resolved rebuild needs the run's {what}.")
@@ -229,9 +246,12 @@ def evaluate(model: RebuiltRun, times) -> dict:
     import jax.numpy as jnp
 
     times = np.asarray(times, dtype=np.float64)
-    from networkmodel.simulate import _warn_past_last_knot
-
-    _warn_past_last_knot(model.sys, times)
+    last = float(np.asarray(model.sys.kin.grid, dtype=float)[-1])
+    if float(times[-1]) > last:
+        policy = model.drive_extrapolation + (f" (tau = {model.drive_tau:g} min)"
+                                              if model.drive_extrapolation == "baseline" else "")
+        logger.warning("[Drive] Exporting to t = %g min, past the last kinase knot (%g min): the run's "
+                       "drive_extrapolation = %s.", float(times[-1]), last, policy)
     Y = _solve(model, times)
     args = model.args()
     ts, Yj = jnp.asarray(times), jnp.asarray(Y)
@@ -395,6 +415,13 @@ def export_model(model: RebuiltRun, out, t_end=None, export_fluxes: bool = False
     from common.results import file_sha256, git_commit, to_json_safe
 
     out = Path(out)
+    import shutil
+
+    for name in ("knots", "continuous"):
+        if (out / name).is_dir():
+            shutil.rmtree(out / name)
+    for name in ("constants.csv", "long.parquet", "long.csv", "time_resolved.npz", "metadata.json"):
+        (out / name).unlink(missing_ok=True)
     k_times, k_labels, c_times, t_end = time_sets(model.sys.kin.grid, model.obs_times, t_end, n_log, n_lin)
     union = np.unique(np.concatenate([k_times, c_times]))
     ev = evaluate(model, union)
@@ -439,7 +466,8 @@ def export_model(model: RebuiltRun, out, t_end=None, export_fluxes: bool = False
         "last_knot": last, "n_extrapolated_points": int(np.sum(union > last)),
         "drive_extrapolation": model.drive_extrapolation, "drive_baseline_tau": model.drive_tau,
         "solver": {k: getattr(model.solver, k) for k in ("solver_name", "rtol", "atol", "max_steps", "root_max_steps")},
-        "commit": git_commit(), "run_commit": model.metadata.get("git_commit"),
+        "commit": git_commit(), "commit_dirty": _tree_dirty(), "run_commit": model.metadata.get("git_commit"),
+        "run_files_sha256": {f: file_sha256(Path(model.run_dir) / f) for f in REBUILD_FILES},
         "inputs": model.metadata.get("inputs"),
         "parameter_source": {"run_dir": str(Path(model.run_dir).resolve()), "file": "fitted_params_picked.json",
                              "sha256": file_sha256(Path(model.run_dir) / "fitted_params_picked.json")},
