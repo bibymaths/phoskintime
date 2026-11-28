@@ -125,6 +125,12 @@ optional keys `lbfgsb_maxiter`, `lbfgsb_maxfun`, `lbfgsb_ftol`, `lbfgsb_pgtol`, 
 override these. The optimizer, its criteria (`effective_settings.optimizer_criteria`) and its stop reason, KKT residual
 and active set (`optimizer_result`) are recorded in `metadata.json`.
 
+Convergence classes: `converged` (KKT residual ≤ pgtol), `near_converged` (pgtol < KKT ≤ 1e-5: an optimizer stall, a
+line search that can no longer decrease the objective near the optimum; the objective's own noise at tol 1e-8 is
+≈ 3e-9, KNOWN_ISSUES N26), `not_converged`. An L-BFGS-B run that stops `near_converged` is restarted once with a fresh
+L-BFGS-B (new memory) from its end point; the lower objective is kept, and `restarts` / `status_before_restart` are
+recorded per multistart start, reference start and profile point.
+
 ```bash
 python -m networkmodel.runner --solver jaxopt --max-iter 30
 ```

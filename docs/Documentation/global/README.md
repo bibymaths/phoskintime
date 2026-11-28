@@ -408,10 +408,23 @@ Reproducibility:
 ## Priors file (objective prior)
 
 The fit's prior term is declared in a priors file, `[networkmodel] prior_file` in `config.toml` (or `--prior-file`;
-relative paths are resolved against the config file's folder). The shipped default, `priors_legacy.toml`, reproduces
-the prior used before the priors file existed exactly: `lambda_prior · mean over all parameters of (θ − default)²` on
-the linear scale. The objective adds the prior only through `networkmodel.priors.Prior`; model and objective code hold
-no centres or widths.
+relative paths are resolved against the config file's folder). The objective adds the prior only through
+`networkmodel.priors.Prior`; model and objective code hold no centres or widths.
+
+- **`priors_lognormal.toml` (default since Phase MX, PRIOR-B).** Rates and scales: ln θ ~ N(ln c, s²) with c the
+  geometric middle of the parameter's design box and s = (ln max − ln min)/4 (the design bounds at ±2 sd). c_k:
+  centred on the KinOpt β when β > 0; when β ≤ 0 or missing, on the design middle (recorded with the source
+  "KinOpt β ≤ 0: not usable as centre"; the kinases are listed in `metadata.json` `priors.fallback_centres`).
+  tf_scale: flat. Strength: one pseudo-observation per parameter, summed: κ₁ = mean over modalities of
+  noise_var_m / N_m, with N_m the run's number of observations per modality and noise_var_m the per-modality
+  residual-variance scale in the file (recorded as `priors.pseudo_observation_weight`).
+- **c_k pooling** (`[group.c_k] pooling = "none" | "partial"`, default "none"): "partial" adds two fitted
+  hyperparameters on the tail of θ, exp(μ) and τ, with ln c_k ~ N(μ, τ²), μ ~ N(mean ln centre, mean c_k width²) and
+  τ ~ HalfNormal(mean c_k width) on [0.1, 2·width]; they appear in `parameter_status.csv`
+  (`c_k_hyper[mu]`, `c_k_hyper[tau]`), `priors_resolved.csv` and `metadata.json`. As a maximum-a-posteriori
+  objective, partial pooling tends to drive τ to its lower bound (all c_k pulled together).
+- **`priors_legacy.toml`** reproduces the v0.6.0 prior exactly: `lambda_prior · mean over all parameters of
+  (θ − default)²` on the linear scale.
 
 Three roles are kept apart: the objective prior (this file), the initialisation (log-uniform multistart starts inside
 the bounds, recorded in the file's `[initialization]` section) and the bounds (unchanged; the prior is validated
