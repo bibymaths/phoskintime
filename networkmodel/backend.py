@@ -295,7 +295,7 @@ def make_networkmodel_rhs(sys, slices=None):
     _drive = KinaseDrive(np.asarray(sys.kin.grid, dtype=np.float64), np.asarray(sys.kin.Kmat, dtype=np.float64))
     kin_slopes = jnp.asarray(_drive.slopes, dtype=jnp.float64)
 
-    def rhs(t, y, args):
+    def _aux(t, y, args):
         par = _params(args)
 
         K_raw = _drive.evaluate(t, xp=jnp, grid=kin_grid, Kmat=kin_Kmat, slopes=kin_slopes)
@@ -319,6 +319,20 @@ def make_networkmodel_rhs(sys, slices=None):
             p_vals.append(jnp.where(drv >= 0, Kt[jnp.maximum(drv, 0)], total_p))
         P_vec = jnp.stack(p_vals) if p_vals else jnp.asarray([], dtype=jnp.float64)
         TF_inputs = (TF @ P_vec) / jnp.maximum(tf_deg, 1e-12)
+        synth_vals = [_synth(par["A_i"][i], par["tf_scale"], TF_inputs[i]) for i in range(N)]
+        synth = jnp.stack(synth_vals) if synth_vals else jnp.asarray([], dtype=jnp.float64)
+        return par, {"K_raw": K_raw, "Kt": Kt, "S_all": S_all, "P_vec": P_vec, "TF_inputs": TF_inputs,
+                     "synth": synth}
+
+    def rhs_aux(t, y, args):
+        """RHS intermediates at (t, y) (TIME_RESOLVED_EXPORT §1), the one implementation rhs() uses: K_raw (per
+        kinase), Kt = c_k·K_raw, S_all = W @ Kt (per site), P_vec (driver activity per protein), TF_inputs and
+        synth (effective synthesis A_eff,i(t)) per protein."""
+        return _aux(t, y, args)[1]
+
+    def rhs(t, y, args):
+        par, aux = _aux(t, y, args)
+        S_all, synth_all = aux["S_all"], aux["synth"]
 
         dy = jnp.zeros_like(y)
         for i in range(N):
@@ -326,7 +340,7 @@ def make_networkmodel_rhs(sys, slices=None):
             s_off = site_offsets[i]
             ns = n_sites[i]
             R = y[off]
-            synth = _synth(par["A_i"][i], par["tf_scale"], TF_inputs[i])
+            synth = synth_all[i]
             dy = dy.at[off].set(synth - par["B_i"][i] * R)
             if model_id == 2:
                 # Vectorized combinatorial MODEL == 2 RHS.
@@ -430,6 +444,7 @@ def make_networkmodel_rhs(sys, slices=None):
                 dy = dy.at[off + 1].set(trans - par["D_i"][i] * P - jnp.sum(fwd) + jnp.sum(back))
         return dy
 
+    rhs.rhs_aux = rhs_aux
     return rhs
 
 

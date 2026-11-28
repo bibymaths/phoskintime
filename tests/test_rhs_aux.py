@@ -48,7 +48,6 @@ def _close(got, ref):
     return float(np.max(np.abs(got - ref)) / scale) if ref.size else 0.0
 
 
-@pytest.mark.xfail(strict=True, reason="M0.2 rhs_aux")
 @pytest.mark.parametrize("model_id", MODELS, ids=["distributive", "sequential", "combinatorial", "saturation"])
 def test_rhs_aux_reproduces_rhs_intermediates(model_id, monkeypatch):
     import jax.numpy as jnp
@@ -79,7 +78,6 @@ def test_rhs_aux_reproduces_rhs_intermediates(model_id, monkeypatch):
         assert np.array_equal(dy[off], expect), "rhs must use rhs_aux's synth for the mRNA equations"
 
 
-@pytest.mark.xfail(strict=True, reason="M0.2 rhs_aux")
 def test_rhs_aux_accepts_the_tuple_and_theta_argument_forms(monkeypatch):
     import jax.numpy as jnp
 
