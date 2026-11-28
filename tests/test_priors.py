@@ -17,6 +17,13 @@ BETA = {"K0": 0.3, "K1": None}  # K1 has no KinOpt beta -> fallback 1.0
 LAM = 0.1
 
 
+@pytest.fixture(autouse=True)
+def _x64():
+    from networkmodel.backend import ensure_jax_float64
+
+    ensure_jax_float64()
+
+
 def _legacy():
     from networkmodel.priors import load_spec, resolve
 
@@ -271,3 +278,22 @@ def test_objective_prior_through_the_interface(tmp_path):
     rates = jax.nn.softplus(th)
     assert np.asarray(bl["prior"]) == np.asarray(leg.term(rates))
     assert np.asarray(tl) == np.asarray(t0 + leg.term(rates))
+
+
+def test_hierarchical_hyper_residual_uses_the_mean_log_centre(tmp_path):
+    import jax.numpy as jnp
+
+    from networkmodel.priors import load_spec, resolve
+
+    txt = ('[global]\nmode = "penalty"\nsource = "s"\n'
+           + "".join(f"[group.{g}]\nfamily = \"flat\"\nsource = \"s\"\n"
+                     for g in ("A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale"))
+           + '[group.c_k]\nfamily = "hierarchical_lognormal"\ncenter = "kinopt_beta"\ncenter_fallback = 1.0\n'
+             'width = 1.0\nhyper_width = 2.0\nsource = "s"\nwaiver = "w"\n')
+    pr = resolve(load_spec(_spec(tmp_path, txt)), NAMES, LO, HI, kinopt_beta={"K0": 0.3})  # K1 -> fallback 1.0
+    x = np.full(len(NAMES), 0.5)
+    x[0], x[1] = 0.2, 0.8
+    r = np.asarray(pr.residuals(jnp.asarray(x)))
+    m = 0.5 * (math.log(0.2) + math.log(0.8))
+    hyper = (m - 0.5 * (math.log(0.3) + math.log(1.0))) / 2.0
+    assert np.any(np.isclose(r, hyper, rtol=0, atol=1e-15))

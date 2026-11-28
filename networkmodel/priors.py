@@ -37,7 +37,7 @@ Per parameter the family gives a standardized residual r:
     halfnormal:  r = θ / w
     flat:        no residual
     hierarchical_lognormal: r_i = (ln θ_i − m) / w for the group's entities, m = mean_i ln θ_i, plus one group
-                 residual (m − ln c) / hyper_width.
+                 residual (m − mean_i ln c_i) / hyper_width.
 Objective term:
     penalty:     strength · Σ r² / n   (aggregation "mean", n = number of fitted parameters) or strength · Σ r²
     likelihood:  −Σ log p(θ_i) with the families' normalized densities at widths w / sqrt(strength) (strength =
@@ -292,7 +292,7 @@ class Prior:
                 m = xp.mean(lx)
                 d = lx - m
                 hw = float(self.rows[ks[0]]["hyper_width"])
-                parts.append(xp.reshape((m - math.log(float(c[0]))) / hw, (1,)))
+                parts.append(xp.reshape((m - float(np.mean(np.log(c)))) / hw, (1,)))
             else:  # lognormal, or normal on the log scale
                 d = xp.log(x) - np.log(c)
             parts.append(d if np.all(w == 1.0) else d / w)
