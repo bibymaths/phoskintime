@@ -418,11 +418,13 @@ relative paths are resolved against the config file's folder). The objective add
   tf_scale: flat. Strength: one pseudo-observation per parameter, summed: κ₁ = mean over modalities of
   noise_var_m / N_m, with N_m the run's number of observations per modality and noise_var_m the per-modality
   residual-variance scale in the file (recorded as `priors.pseudo_observation_weight`).
-- **c_k pooling** (`[group.c_k] pooling = "none" | "partial"`, default "none"): "partial" adds two fitted
-  hyperparameters on the tail of θ, exp(μ) and τ, with ln c_k ~ N(μ, τ²), μ ~ N(mean ln centre, mean c_k width²) and
-  τ ~ HalfNormal(mean c_k width) on [0.1, 2·width]; they appear in `parameter_status.csv`
-  (`c_k_hyper[mu]`, `c_k_hyper[tau]`), `priors_resolved.csv` and `metadata.json`. As a maximum-a-posteriori
-  objective, partial pooling tends to drive τ to its lower bound (all c_k pulled together).
+- **c_k pooling** (`[group.c_k] pooling`): `"none"` (default; independent log-normal) or `"fixed_tau"`:
+  ln c_k ~ N(μ, τ²) with exp(μ) fitted as one hyperparameter on the tail of θ (hyperprior N(mean ln design middle,
+  `mu_width`², default the mean c_k sd_log)) and τ fixed by the file (`tau`, default 1.0 on the ln scale). It
+  appears as `c_k_hyper[mu]` in `parameter_status.csv`, `priors_resolved.csv` and `metadata.json`. Estimating τ jointly
+  with the members under point estimation (MAP) was removed: the objective then drives τ to its lower bound and pools
+  all kinases (observed on B5; KNOWN_ISSUES N27/N29). An empirical-Bayes mode (μ and τ from a Laplace-approximate
+  marginal likelihood) is planned; full posterior sampling of the hierarchical model belongs to the NUTS phase.
 - **`priors_legacy.toml`** reproduces the v0.6.0 prior exactly: `lambda_prior · mean over all parameters of
   (θ − default)²` on the linear scale.
 
