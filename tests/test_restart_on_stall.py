@@ -78,3 +78,53 @@ def test_projected_gradient_is_not_restarted(monkeypatch):
     monkeypatch.setattr(opt, "_run_lbfgsb", lambda *a, **k: called.append(1))
     res = opt.minimize_bounded(f, np.zeros(3), -np.ones(3), np.ones(3), optimizer="projected_gradient", maxiter=500)
     assert not called and res.restarts == 0
+
+
+@pytest.mark.xfail(strict=True, reason="M3 review M3/M5/M6a")
+def test_restart_that_raises_keeps_the_stall_point(monkeypatch):
+    f, target = _quadratic()
+    calls = []
+
+    def fake(objective, theta0, lower, upper, fixed_mask, fixed_values, crit, log):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("diffrax: max_steps reached at a trial point")
+        th = target + np.array([5e-6, 0, 0])
+        return th, None, float(objective(th)), "not_converged", "CONVERGENCE: REL_REDUCTION", 10, 20, 20, 1.0, dict(crit)
+
+    monkeypatch.setattr(opt, "_run_lbfgsb", fake)
+    res = opt.minimize_bounded(f, np.zeros(3), -np.ones(3), np.ones(3), optimizer="lbfgsb")
+    assert len(calls) == 2 and res.status == "near_converged" and res.restarts == 1
+    np.testing.assert_array_equal(res.theta, target + np.array([5e-6, 0, 0]))
+    assert "restart failed" in res.stop_reason
+
+
+@pytest.mark.xfail(strict=True, reason="M3 review M3/M5/M6a")
+def test_restart_with_a_worse_class_keeps_the_stall_point(monkeypatch):
+    """A lower objective whose class is worse (non-finite evaluations during the restart) does not replace the stall."""
+    f, target = _quadratic()
+    calls = []
+
+    def fake(objective, theta0, lower, upper, fixed_mask, fixed_values, crit, log):
+        calls.append(1)
+        th = target + (np.array([5e-6, 0, 0]) if len(calls) == 1 else np.zeros(3))
+        reason = "CONVERGENCE" if len(calls) == 1 else "ABNORMAL; 3 non-finite evaluations"
+        return th, None, float(objective(th)), "not_converged", reason, 10, 20, 20, 1.0, dict(crit)
+
+    monkeypatch.setattr(opt, "_run_lbfgsb", fake)
+    res = opt.minimize_bounded(f, np.zeros(3), -np.ones(3), np.ones(3), optimizer="lbfgsb")
+    assert res.status == "near_converged"
+    np.testing.assert_array_equal(res.theta, target + np.array([5e-6, 0, 0]))
+    assert "worse class" in res.stop_reason
+
+
+@pytest.mark.xfail(strict=True, reason="M3 review M3/M5/M6a")
+def test_restart_policy_is_recorded_and_can_be_switched_off(monkeypatch):
+    f, target = _quadratic()
+    calls = _fake_runs(target, [np.array([5e-6, 0, 0]), np.zeros(3)], monkeypatch)
+    res = opt.minimize_bounded(f, np.zeros(3), -np.ones(3), np.ones(3), optimizer="lbfgsb", restart_on_stall=False)
+    assert len(calls) == 1 and res.restarts == 0 and res.criteria["restart_on_stall"] == 0
+    calls = _fake_runs(target, [np.array([5e-6, 0, 0]), np.zeros(3)], monkeypatch)
+    res = opt.minimize_bounded(f, np.zeros(3), -np.ones(3), np.ones(3), optimizer="lbfgsb")
+    assert res.criteria["restart_on_stall"] == 1
+    assert opt.lbfgsb_criteria()["restart_on_stall"] == 1
