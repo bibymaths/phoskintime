@@ -120,9 +120,10 @@ def test_signs_and_constants(model_id, tmp_path):
 
 @pytest.mark.parametrize("model_id", MODELS, ids=IDS)
 def test_states_at_observation_times_match_the_fit_solve(model_id, tmp_path):
-    """§5e: states at the observation times equal the fit's own solve (on the fit grid) within solver tolerance.
-    Criterion fixed before running: max |dy| <= 1e-6 * max(1, |y|) (solver rtol = atol = 1e-8; global error)."""
+    """§5e (owner decision Q0): states at the observation times agree with the fit's own solve (on the fit grid) to
+    solver accuracy: max |dy| <= FIT_AGREEMENT_ABS = 2e-7 absolute."""
     from networkmodel.backend import solve_diffrax
+    from networkmodel.time_resolved import FIT_AGREEMENT_ABS
 
     model = _model(model_id)
     out = _export(model, tmp_path)
@@ -130,7 +131,7 @@ def test_states_at_observation_times_match_the_fit_solve(model_id, tmp_path):
     ref = np.asarray(solve_diffrax(model.y0, fit_grid, params=model.args(), rhs=model.rhs, config=model.solver))
     st = _csv(out / "knots" / "states.csv").set_index("time")
     got = st.loc[fit_grid, model.state_names].to_numpy()
-    assert np.max(np.abs(got - ref) / np.maximum(1.0, np.abs(ref))) <= 1e-6
+    assert np.max(np.abs(got - ref)) <= FIT_AGREEMENT_ABS
 
 
 def test_baseline_extrapolation_decays_to_one(tmp_path):

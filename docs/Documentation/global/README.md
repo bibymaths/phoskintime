@@ -472,7 +472,8 @@ observation times: PCHIP is nonlinear, so PCHIP(Σ W·c_k·K) ≠ Σ W·c_k·PCH
 (column `time_label`: `knot`, `obs_protein`, `obs_phospho`, `obs_rna`, joined with `;`). `continuous/` holds 600
 linear and 400 log-spaced points (from the first positive knot) plus all knot-set times, from t0 to `--t-end`
 (default: the last knot). Both are slices of a single solve over their union, so values at shared times are
-identical. Times after the last knot are marked `extrapolated = True`; the policy is recorded in
+identical. The states agree with the fit's own solve to solver accuracy (within 2e-7 absolute at the observation
+times; one combined solve, so not bit for bit). Times after the last knot are marked `extrapolated = True`; the policy is recorded in
 `time_resolved/metadata.json`.
 
 **Rebuild check.** The model is rebuilt from the run's own files (network exports, `fitted_params_picked.json`,
