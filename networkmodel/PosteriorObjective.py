@@ -309,6 +309,15 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
         time_points={"protein": args.time_points_protein, "rna": args.time_points_rna,
                      "phospho": args.time_points_phospho})
     theta0_build, slices, xl_build, xu_build = init_raw_params(defaults, custom_bounds=custom_bounds)
+    # PRIOR-B: a run with fitted prior hyperparameters (c_k partial pooling) has them on the tail of θ; the layout
+    # comes from the run's own priors_resolved.csv.
+    from networkmodel.priors import Prior
+
+    _pr_csv = base_output_dir / "priors_resolved.csv"
+    run_prior = Prior.from_csv(_pr_csv) if _pr_csv.is_file() else None
+    _n_hyper = run_prior.n_hyper if run_prior is not None else 0
+    if _n_hyper:
+        theta0_build = np.concatenate([theta0_build, np.zeros(_n_hyper)])
 
     if theta0_build.shape != theta0.shape:
         raise ValueError(
@@ -316,7 +325,9 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
             f"rebuilt={theta0_build.shape}, saved={theta0.shape}"
         )
 
-    rebuilt_parameter_names = _build_parameter_names(theta0_build, slices, idx)
+    rebuilt_parameter_names = list(_build_parameter_names(theta0_build[:len(theta0_build) - _n_hyper], slices, idx))
+    if _n_hyper:
+        rebuilt_parameter_names += [h["parameter"] for h in run_prior.hyper_rows]
     if len(saved_parameter_names) != len(rebuilt_parameter_names):
         raise ValueError(
             "Saved parameter_names length does not match rebuilt parameter layout: "
@@ -333,16 +344,14 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     mode = detect_data_mode(loss_data=loss_data, logger_obj=logger)
 
     # PRIOR-A: the run's own priors_resolved.csv; prior_off (data-only profiles) uses no prior.
-    prior = None
+    prior = run_prior.without_term() if (prior_off and _n_hyper) else None
     if not prior_off:
-        from networkmodel.priors import Prior
-
-        _pr_csv = base_output_dir / "priors_resolved.csv"
-        if not _pr_csv.is_file():
+        if run_prior is None:
             raise FileNotFoundError(f"{_pr_csv} not found: a rebuild with the prior needs the run's own resolved "
                                     "priors (PRIOR-A); this run predates them.")
-        prior = Prior.from_csv(_pr_csv)
-        if [r["parameter"] for r in prior.rows] != list(rebuilt_parameter_names):
+        prior = run_prior
+        _names = [r["parameter"] for r in prior.rows] + [h["parameter"] for h in prior.hyper_rows]
+        if _names != list(rebuilt_parameter_names):
             raise ValueError("priors_resolved.csv parameters do not match the rebuilt parameter layout.")
 
     problem = GlobalODEScalarObjective(

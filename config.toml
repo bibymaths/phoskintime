@@ -556,8 +556,9 @@ lambda_prior   = 0.1
 
 # Declarative prior specification (PRIOR-A; schema in networkmodel/priors.py), relative to this file's folder.
 # lambda_prior is its strength when the file says strength = "regularization_lambda". priors_legacy.toml
-# reproduces the prior used before PRIOR-A exactly. Empty: priors_legacy.toml.
-prior_file = "priors_legacy.toml"
+# reproduces the prior of v0.6.0 exactly; priors_lognormal.toml is the default since PRIOR-B (owner DECISIONS_M2 1).
+# Empty: priors_lognormal.toml.
+prior_file = "priors_lognormal.toml"
 lambda_protein = 1.0
 lambda_rna     = 1.0
 lambda_phospho = 1.0

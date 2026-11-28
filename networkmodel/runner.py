@@ -1198,16 +1198,37 @@ def main():
     mode = detect_data_mode(loss_data=loss_data, logger_obj=logger)
     # PRIOR-A: the objective prior from the priors file, resolved per parameter against the design bounds.
     from networkmodel.priors import load_spec as _load_prior_spec, resolve as _resolve_prior, resolve_prior_path
+    from networkmodel.priors import pseudo_observation_weight as _pseudo_obs_weight
 
     _prior_path = resolve_prior_path(getattr(args, "prior_file", ""), getattr(args, "resolved_config_path", None))
     _sp_np = lambda _x: np.logaddexp(0.0, np.asarray(_x, dtype=float))  # noqa: E731  (physical = softplus)
-    nm_prior = _resolve_prior(_load_prior_spec(_prior_path), parameter_names, _sp_np(_xl_design), _sp_np(_xu_design),
-                           fixed=zero_influence_mask, kinopt_beta=kin_beta_map,
-                           regularization_lambda=float(lambdas["prior"]), spec_path=_prior_path)
+    _prior_spec = _load_prior_spec(_prior_path)
+    # PRIOR-B: one pseudo-observation weighs what one data point weighs (kappa_1 = mean_m noise_var_m / N_m).
+    _n_obs = {"protein": int(np.sum(loss_data.get("w_prot", []))) if mode.fit_protein else 0,
+              "mrna": int(np.sum(loss_data.get("w_rna", []))) if mode.fit_mrna else 0,
+              "phospho": int(np.sum(loss_data.get("w_pho", []))) if mode.fit_phospho else 0}
+    _pow = (_pseudo_obs_weight(_prior_spec, _n_obs)
+            if (_prior_spec.get("global") or {}).get("strength") == "pseudo_observation" else None)
+    nm_prior = _resolve_prior(_prior_spec, parameter_names, _sp_np(_xl_design), _sp_np(_xu_design),
+                              fixed=zero_influence_mask, kinopt_beta=kin_beta_map,
+                              regularization_lambda=float(lambdas["prior"]), pseudo_observation_weight=_pow,
+                              spec_path=_prior_path)
+    if nm_prior.n_hyper:
+        # c_k partial pooling: the fitted hyperparameters (exp(mu), tau) go on the tail of θ, softplus coordinates.
+        _isp = lambda _y: np.asarray(_y, float) + np.log(-np.expm1(-np.asarray(_y, float)))  # noqa: E731
+        _hl, _hu = nm_prior.hyper_bounds()
+        theta0 = np.concatenate([np.asarray(theta0, float), _isp(nm_prior.hyper_init())])
+        xl = np.concatenate([np.asarray(xl, float), _isp(_hl)])
+        xu = np.concatenate([np.asarray(xu, float), _isp(_hu)])
+        zero_influence_mask = np.concatenate([np.asarray(zero_influence_mask, bool), np.zeros(nm_prior.n_hyper, bool)])
+        parameter_names = list(parameter_names) + [h["parameter"] for h in nm_prior.hyper_rows]
     _prior_sha = nm_prior.to_csv(os.path.join(args.output_dir, "priors_resolved.csv"))
-    _upd_meta(args.output_dir, {"priors": nm_prior.metadata(_prior_sha)})
-    logger.info("[Prior] %s: mode %s, strength %g, aggregation %s, %d parameters (priors_resolved.csv)",
-                _prior_path, nm_prior.mode, nm_prior.strength, nm_prior.aggregation, nm_prior.n)
+    _upd_meta(args.output_dir, {"priors": {**nm_prior.metadata(_prior_sha), "n_obs": _n_obs,
+                                           "pseudo_observation_weight": _pow}})
+    logger.info("[Prior] %s: mode %s, strength %g, aggregation %s, %d parameters + %d hyperparameters "
+                "(priors_resolved.csv); design-middle c_k centres: %s", _prior_path, nm_prior.mode,
+                nm_prior.strength, nm_prior.aggregation, nm_prior.n, nm_prior.n_hyper,
+                ", ".join(nm_prior.fallback_entities()) or "none")
     problem = GlobalODEScalarObjective(
         prior=nm_prior,
         sys=sys,
@@ -1598,6 +1619,10 @@ def main():
     logger.info("=" * 60)
 
     theta_best = X[I].astype(float)
+    if nm_prior.n_hyper:
+        _upd_meta(args.output_dir, {"priors_fitted_hyperparameters": {
+            h["parameter"]: float(np.logaddexp(0.0, theta_best[len(theta_best) - nm_prior.n_hyper + j]))
+            for j, h in enumerate(nm_prior.hyper_rows)}})
     params = unpack_params(theta_best[: max(sl.stop for sl in slices.values())], slices)
 
     is_pinn_runtime = (

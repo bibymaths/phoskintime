@@ -33,7 +33,6 @@ def _lognormal(pooling="none", extra=""):
                    spec_path=ROOT / "priors_lognormal.toml")
 
 
-@pytest.mark.xfail(strict=True, reason="M3 item 1 PRIOR-B default switch (config/runner commit)")
 def test_lognormal_file_is_the_shipped_default_and_legacy_stays():
     from networkmodel.priors import default_prior_file, resolve_prior_path
 
