@@ -8,6 +8,13 @@
 
 </div> 
 
+
+> [!IMPORTANT]
+> **Under active development.** PhosKinTime is currently being fixed, tested and validated.
+> Interfaces, configuration defaults and results may change between releases, and results
+> from earlier versions may not be reproducible with the current defaults.
+> Open issues are tracked in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
 --- 
 
 > 💡 **PhosKinTime** is an ODE-based modeling framework for analyzing phosphorylation dynamics over time. It integrates
