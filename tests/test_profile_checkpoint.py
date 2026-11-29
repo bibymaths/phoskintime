@@ -87,7 +87,6 @@ def _interrupted(root, monkeypatch, **fake):
     return launched
 
 
-@pytest.mark.xfail(strict=True, reason="DECISIONS_S4 2: no per-parameter checkpoint yet")
 def test_restart_skips_finished_parameters_and_matches_an_uninterrupted_run(tmp_path, monkeypatch):
     full = tmp_path / "full"
     _setup(full)
@@ -106,7 +105,6 @@ def test_restart_skips_finished_parameters_and_matches_an_uninterrupted_run(tmp_
     assert list(out["worker_status"]["parameter_index"]) == [0, 1, 2]
 
 
-@pytest.mark.xfail(strict=True, reason="DECISIONS_S4 2: no per-parameter checkpoint yet")
 def test_checkpoint_is_not_reused_for_a_different_grid_or_a_different_fit(tmp_path, monkeypatch):
     _setup(tmp_path)
     _run(tmp_path, monkeypatch, [])
@@ -133,7 +131,6 @@ def test_failed_parameters_are_run_again(tmp_path, monkeypatch):
     assert sorted(out["summary"]["parameter_index"].unique()) == [0, 1, 2]
 
 
-@pytest.mark.xfail(strict=True, reason="DECISIONS_S4 2: no per-parameter checkpoint yet")
 def test_restart_in_a_refinement_round_reuses_both_rounds(tmp_path, monkeypatch):
     full = tmp_path / "full"
     _setup(full)

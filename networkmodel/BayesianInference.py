@@ -423,7 +423,19 @@ def run_profile_likelihood_standalone_processes(
     # DECISIONS_C1 item 1: the data-only reference is computed before the parameter workers.
     ref_path = out / "profile_reference.json"
 
+    # DECISIONS_S4 item 2: finished workers are checkpointed; a restarted run does not launch them again.
+    from networkmodel import profile_checkpoint as checkpoint
+
+    run_hash = checkpoint.run_fingerprint(run_config_path, output_dir)
+
     def _reference(starts_file: Path | None = None) -> dict:
+        key = checkpoint.worker_key(run_hash, "reference",
+                                    b"" if starts_file is None else Path(starts_file).read_bytes())
+        saved = checkpoint.load(output_dir, key)
+        if saved is not None:
+            logger.info("[Profile] Reference taken from checkpoint %s.", key)
+            ref_path.write_text(saved["reference_json"], encoding="utf-8")
+            return json.loads(saved["reference_json"])
         _, ref_proc, ref_fh, ref_log = _start_worker(-1, starts_file)
         ref_rc = ref_proc.wait(timeout=timeout_seconds or None) if hasattr(ref_proc, "wait") else None
         while ref_rc is None:
@@ -433,8 +445,24 @@ def run_profile_likelihood_standalone_processes(
         ref_fh.close()
         if int(ref_rc) != 0 or not ref_path.exists():
             raise RuntimeError(f"Profile reference worker failed (return code {ref_rc}); see {ref_log}.")
-        with open(ref_path) as f:
-            return json.load(f)
+        text = ref_path.read_text(encoding="utf-8")
+        checkpoint.save(output_dir, key, {"reference_json": text})
+        return json.loads(text)
+
+    def _parameter_key(param_idx: int, reference: dict) -> str:
+        centre = json.dumps({k: reference.get(k) for k in ("f_ref", "theta_ref", "theta_hat")}, sort_keys=True)
+        return checkpoint.worker_key(run_hash, f"param_{param_idx:04d}", str(int(grid_size)).encode(),
+                                     centre.encode())
+
+    def _restore(param_idx: int, saved: dict) -> dict:
+        """Write the checkpointed worker files back and return the worker's status record."""
+        worker_dir = worker_root / f"param_{param_idx:04d}"
+        worker_dir.mkdir(parents=True, exist_ok=True)
+        status = saved["status"]
+        Path(status["result_csv"]).write_text(saved["result_csv_text"], encoding="utf-8")
+        (worker_dir / "profile_status.json").write_text(json.dumps(
+            {k: v for k, v in status.items() if k not in ("return_code", "worker_log")}, indent=2), encoding="utf-8")
+        return status
 
     def _profiles(reference: dict):
         pending = list(indices)
@@ -443,7 +471,13 @@ def run_profile_likelihood_standalone_processes(
         # Keep only max_workers active at once.
         while pending or running:
             while pending and len(running) < n_workers:
-                running.append(_start_worker(pending.pop(0)))
+                idx = pending.pop(0)
+                saved = checkpoint.load(output_dir, _parameter_key(idx, reference))
+                if saved is None:
+                    running.append(_start_worker(idx))
+                else:
+                    logger.info("[Profile] Parameter %d taken from checkpoint.", idx)
+                    statuses.append(_restore(idx, saved))
 
             still_running = []
 
@@ -473,6 +507,10 @@ def run_profile_likelihood_standalone_processes(
                 status["return_code"] = int(return_code)
                 status["worker_log"] = str(worker_log)
                 statuses.append(status)
+                csv = status.get("result_csv", "")
+                if return_code == 0 and status.get("success") and csv and Path(csv).exists():
+                    checkpoint.save(output_dir, _parameter_key(param_idx, reference),
+                                    {"status": status, "result_csv_text": Path(csv).read_text(encoding="utf-8")})
 
             running = still_running
 
