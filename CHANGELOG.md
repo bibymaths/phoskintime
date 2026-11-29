@@ -31,7 +31,8 @@ All notable changes to this project are documented here.
 - networkmodel: a restarted profile run resumes. The reference and every finished parameter are checkpointed in
   `<output_dir>/profile_checkpoints/` (written atomically); rerunning the same command into the same output folder
   repeats the fit and takes finished profiles from there. A checkpoint is used only if the fit, inputs, settings,
-  configuration, library source and grid size are unchanged. Profile results are unchanged.
+  configuration, library source, package versions and grid size are unchanged; parameters with failed grid points
+  are computed again. Profile results are unchanged; worker summaries are now ordered by parameter index.
 - networkmodel: the right-hand side's intermediates (K_raw, Kt, S, driver activity, TF input, effective synthesis)
   come from one function, `rhs_aux`, which `rhs` calls. Fitted outputs bit-identical (B2, B4–B7).
 - New, off by default: time-resolved export (`--export-time-resolved`, `pixi run time-resolved --run-dir <run>`):
