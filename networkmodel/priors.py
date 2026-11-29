@@ -24,7 +24,11 @@ Priors file schema (TOML):
     center_floor = <number>; center_fallback = <number>   # kinopt_beta only (floor, value when a kinase has none)
     width = <number> | "design_range/4"                # sd on the family's scale (sd_log for log scale)
     scale = "linear" | "log"
-    pooling = "none" | "fixed_tau"                     # c_k: ln c_k ~ N(mu, tau²), mu fitted, tau fixed (key tau)
+    pooling = "none" | "fixed_tau" | "empirical_bayes" # any group but tf_scale; ln θ ~ N(mu, tau²) over the group
+                                                       # fixed_tau: mu fitted on the tail of θ, tau fixed (key tau)
+                                                       # empirical_bayes: mu, tau from an outer loop (empirical_bayes.py)
+    group_by = "<file.csv>"                            # pooled groups: columns entity, subgroup (relative to the
+                                                       # priors file); one (mu, tau) per subgroup, others "default"
     hyper_width = <number>                             # hierarchical_lognormal: sd_log of the group mean about center
     source = "..."                                     # required: where the value comes from
     waiver = "..."                                     # allows < 95 % prior mass inside the bounds (reason)
@@ -52,7 +56,7 @@ import csv
 import hashlib
 import math
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -63,12 +67,13 @@ MODES = ("penalty", "likelihood", "none")
 GLOBAL_KEYS = {"mode", "strength", "aggregation", "source", "pseudo_observations", "noise_var"}
 INIT_KEYS = {"family", "within", "source", "n_starts"}
 ENTRY_KEYS = {"family", "center", "center_floor", "center_fallback", "width", "scale", "pooling", "hyper_width",
-              "tau", "mu_width",
+              "tau", "mu_width", "group_by",
               "source", "waiver"}
 MIN_MASS = 0.95
-POOLING_NOTE = ("pooling fixed_tau (owner pooling decisions): ln c_k ~ N(mu, tau^2), mu fitted on the tail of theta, "
-                "tau fixed by the priors file; fixed c_k are not pooled")
-POOLING_MODES = ("none", "fixed_tau")
+POOLING_NOTE = ("pooling fixed_tau (owner pooling decisions): ln {group} ~ N(mu, tau^2), mu fitted on the tail of "
+                "theta, tau fixed by the priors file; fixed {group} are not pooled")
+EB_NOTE = "empirical Bayes pooling: ln θ ~ N(mu, tau^2) with mu, tau from the Laplace outer loop"
+POOLING_MODES = ("none", "fixed_tau", "empirical_bayes")
 REMOVED_POOLING = ("partial", "partial_estimated_tau")  # joint-MAP tau estimation: removed (POOLING_GENERAL 1)
 FALLBACK_NOTE = "KinOpt β ≤ 0: not usable as centre"
 OUTSIDE_NOTE = "KinOpt β outside the design box: not usable as centre"  # review M4 (positive β beyond the bounds)
@@ -166,6 +171,7 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
         raise PriorSpecError(f"strength must be >= 0, got {strength}")
     groups, entities = spec.get("group") or {}, spec.get("entity") or {}
     used_entities = set()
+    subgroup_files = {}
     rows = []
     lower, upper = np.asarray(lower, dtype=float), np.asarray(upper, dtype=float)
     fixed_mask = np.zeros(len(parameter_names), dtype=bool) if fixed is None else np.asarray(fixed, dtype=bool)
@@ -208,17 +214,22 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
                 f"Parameter {name!r}: pooling = {pooling!r} (tau estimated jointly with the group members under MAP) "
                 "was removed: it collapses tau to its lower bound. Use 'fixed_tau', or 'empirical_bayes' (mu and tau "
                 "from a Laplace-approximate marginal likelihood; POOLING_GENERAL).")
-        if pooling == "empirical_bayes":
-            raise PriorSpecError(f"Parameter {name!r}: pooling = 'empirical_bayes' is not implemented yet "
-                                 "(POOLING_GENERAL, after T1.1); use 'none' or 'fixed_tau'")
         if pooling not in POOLING_MODES + ("group_mean",):
             raise PriorSpecError(f"Parameter {name!r}: pooling must be one of {POOLING_MODES}, got {pooling!r}")
-        partial = pooling == "fixed_tau" and fam == "lognormal"
-        if pooling == "fixed_tau" and not partial:
-            raise PriorSpecError(f"Parameter {name!r}: pooling = 'fixed_tau' needs family 'lognormal'")
-        if partial and grp != "c_k":
-            raise PriorSpecError(f"Parameter {name!r}: pooling = 'fixed_tau' is implemented for c_k only so far "
-                                 "(other groups: POOLING_GENERAL)")
+        partial = pooling in ("fixed_tau", "empirical_bayes")
+        if partial and grp == "tf_scale":
+            raise PriorSpecError(f"Parameter {name!r}: tf_scale is a single parameter and cannot be pooled")
+        if partial and fam != "lognormal":
+            raise PriorSpecError(f"Parameter {name!r}: pooling = {pooling!r} needs family 'lognormal'")
+        if partial and fixed:
+            pooling, partial = "none", False  # no data influence (N24): not part of any pool
+        pool = ""
+        if partial:
+            pool = grp
+            if entry.get("group_by"):
+                if entry["group_by"] not in subgroup_files:
+                    subgroup_files[entry["group_by"]] = _read_subgroups(entry["group_by"], spec_path)
+                pool = f"{grp}:{subgroup_files[entry['group_by']].get(ent, 'default')}"
         hw = float(entry.get("hyper_width", float("nan")))
         if fam == "hierarchical_lognormal" and not (hw > 0.0):
             raise PriorSpecError(f"Parameter {name!r}: hierarchical_lognormal needs hyper_width > 0")
@@ -227,7 +238,7 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
             raise PriorSpecError(f"Parameter {name!r}: only {mass:.3f} of the prior mass inside the bounds "
                                  f"[{lo:.6g}, {hi:.6g}] (< {MIN_MASS}); add a waiver with a reason or widen/move it")
         rows.append({"parameter": str(name), "group": grp, "entity": ent, "family": fam, "center": c, "width": w,
-                     "scale": scale, "pooling": pooling,
+                     "scale": scale, "pooling": pooling, "pool": pool,
                      "hyper_width": hw, "source": (f"{note}; " if note else "") + str(entry["source"]),
                      "center_spec": "" if cspec is None else str(cspec), "width_spec": "" if wspec is None else str(wspec),
                      "waiver": str(entry.get("waiver", "")), "mass_inside_bounds": mass, "lower": lo, "upper": hi,
@@ -235,35 +246,78 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
     unused = sorted(set(entities) - used_entities)
     if unused:
         raise PriorSpecError(f"Priors file names entities that are not fitted parameters: {unused[:5]}")
-    hyper = _pooling_hyper_rows(rows, groups.get("c_k", {})) if mode != "none" else []
+    hyper = []
+    if mode != "none":
+        for pool_id, ks in _pool_members(rows, "fixed_tau").items():
+            grp = rows[ks[0]]["group"]
+            hyper.append(_pooling_hyper_row(pool_id, [rows[k] for k in ks], groups.get(grp, {})))
+        for pool_id, ks in _pool_members(rows, "empirical_bayes").items():
+            if len(ks) < 2:
+                raise PriorSpecError(f"empirical_bayes pool {pool_id!r} needs at least two free members, "
+                                     f"has {len(ks)}")
+            mu0 = _mean_ln_middle([rows[k] for k in ks])
+            for k in ks:  # start values of the outer loop: (mean ln design middle, tau0 = 1)
+                rows[k].update(center=math.exp(mu0), width=1.0,
+                               source=f"{EB_NOTE} (start values); {rows[k]['source']}")
     return Prior(rows=rows, mode=mode, strength=strength, aggregation=g.get("aggregation", "sum"),
                  source=str(g["source"]), initialization=dict(spec.get("initialization") or {}),
                  spec_path=None if spec_path is None else str(spec_path), hyper_rows=hyper,
                  calibration=dict(calibration or {}))
 
 
-def _pooling_hyper_rows(rows, entry):
-    """Hyperparameter row of c_k pooling = "fixed_tau": mu (row 'center' = mu0 = mean ln design middle of the pooled
-    c_k, in ln units; 'width' = the hyperprior sd s_mu, default the mean c_k sd_log; 'hyper_width' = the FIXED tau,
-    default 1.0; bounds = the physical box of exp(mu)). Fitted physical coordinate: exp(mu)."""
-    pooled = [r for r in rows if r["pooling"] == "fixed_tau" and r["family"] == "lognormal" and not r["fixed"]]
-    if not pooled:
-        return []
+def _read_subgroups(value, spec_path) -> dict:
+    p = Path(value)
+    if not p.is_absolute():
+        p = (Path(spec_path).parent if spec_path else Path.cwd()) / p
+    if not p.is_file():
+        raise PriorSpecError(f"group_by file {p} not found")
+    with p.open(encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    if not rows or not {"entity", "subgroup"} <= set(rows[0]):
+        raise PriorSpecError(f"group_by file {p} needs the columns 'entity' and 'subgroup'")
+    return {r["entity"].strip(): r["subgroup"].strip() for r in rows}
+
+
+def _pool_members(rows, pooling) -> dict:
+    """{pool id: row indices} of the rows with this pooling (fixed parameters are never pooled)."""
+    out = {}
+    for k, r in enumerate(rows):
+        if r.get("pooling") == pooling:
+            out.setdefault(r["pool"] or r["group"], []).append(k)
+    return out
+
+
+def _mean_ln_middle(rows) -> float:
+    return float(np.mean([0.5 * (math.log(r["lower"]) + math.log(r["upper"])) for r in rows]))
+
+
+def _pool_label(pool_id, suffix) -> str:
+    """'c_k', 'mu' -> 'c_k_<suffix>[mu]'; 'c_k:tyr' -> 'c_k_<suffix>[tyr][mu]'."""
+    grp, _, sub = pool_id.partition(":")
+    return f"{grp}_{{}}" + (f"[{sub}]" if sub else "") + f"[{suffix}]"
+
+
+def _pooling_hyper_row(pool_id, pooled, entry):
+    """Hyperparameter row of one pooling = "fixed_tau" pool: mu (row 'center' = mu0 = mean ln design middle of the
+    members, in ln units; 'width' = the hyperprior sd s_mu, default the members' mean sd_log; 'hyper_width' = the FIXED
+    tau, default 1.0; bounds = the physical box of exp(mu)). Fitted physical coordinate: exp(mu)."""
+    grp = pooled[0]["group"]
     sbar = float(np.mean([r["width"] for r in pooled]))
-    mu0 = float(np.mean([0.5 * (math.log(r["lower"]) + math.log(r["upper"])) for r in pooled]))
+    mu0 = _mean_ln_middle(pooled)
     s_mu = float(entry.get("mu_width", sbar))
     tau = float(entry.get("tau", 1.0))
     if not (tau > 0.0 and s_mu > 0.0):
-        raise PriorSpecError("c_k pooling fixed_tau: need tau > 0 and mu_width > 0")
+        raise PriorSpecError(f"{pool_id} pooling fixed_tau: need tau > 0 and mu_width > 0")
     lo = float(min(r["lower"] for r in pooled))
     hi = float(max(r["upper"] for r in pooled))
-    return [{"group": "c_k_hyper", "pooling": "fixed_tau", "hyper_width": tau, "waiver": "",
-             "mass_inside_bounds": float("nan"), "fixed": False, "center_spec": "design_middle",
-             "width_spec": "mu_width" if "mu_width" in entry else "mean c_k width",
-             "parameter": "c_k_hyper[mu]", "entity": "mu", "family": "hyper_normal", "center": mu0, "width": s_mu,
-             "scale": "log", "lower": lo, "upper": hi,
-             "source": f"{POOLING_NOTE}; mu ~ N(mean ln design middle = {mu0:.6g}, sd_log = {s_mu:.6g}); tau = "
-                       f"{tau:g} fixed; fitted coordinate exp(mu) in the c_k design box [{lo:.6g}, {hi:.6g}]"}]
+    return {"group": f"{grp}_hyper", "pooling": "fixed_tau", "pool": pool_id, "hyper_width": tau, "waiver": "",
+            "mass_inside_bounds": float("nan"), "fixed": False, "center_spec": "design_middle",
+            "width_spec": "mu_width" if "mu_width" in entry else f"mean {grp} width",
+            "parameter": _pool_label(pool_id, "mu").format("hyper"), "entity": "mu", "family": "hyper_normal",
+            "center": mu0, "width": s_mu, "scale": "log", "lower": lo, "upper": hi,
+            "source": f"{POOLING_NOTE.format(group=grp)}; mu ~ N(mean ln design middle = {mu0:.6g}, sd_log = "
+                      f"{s_mu:.6g}); tau = {tau:g} fixed; fitted coordinate exp(mu) in the {grp} design box "
+                      f"[{lo:.6g}, {hi:.6g}]"}
 
 
 MODALITIES = ("protein", "mrna", "phospho")
@@ -370,6 +424,7 @@ class Prior:
     spec_path: str | None = None
     hyper_rows: list = field(default_factory=list)
     calibration: dict = field(default_factory=dict)  # noise_var rule/values, kappa_1, n_obs, lambdas (DECISIONS_S2 2)
+    pool_rows: list = field(default_factory=list)  # empirical_bayes: the pools' mu and tau (not fitted coordinates)
 
     @property
     def n(self) -> int:
@@ -377,19 +432,45 @@ class Prior:
 
     @property
     def n_hyper(self) -> int:
-        """Number of fitted prior hyperparameters (on the tail of θ; c_k pooling fixed_tau: exp(mu))."""
+        """Number of fitted prior hyperparameters (on the tail of θ; pooling fixed_tau: exp(mu) per pool)."""
         return len(self.hyper_rows)
 
     def hyper_init(self):
-        """Physical start value of the hyperparameter: exp(mu0), clipped into its bounds."""
-        if not self.hyper_rows:
-            return np.zeros(0)
-        (mu,) = self.hyper_rows
-        return np.asarray([min(max(math.exp(mu["center"]), mu["lower"]), mu["upper"])], dtype=np.float64)
+        """Physical start values of the hyperparameters: exp(mu0), clipped into their bounds."""
+        return np.asarray([min(max(math.exp(h["center"]), h["lower"]), h["upper"]) for h in self.hyper_rows],
+                          dtype=np.float64)
 
     def hyper_bounds(self):
         return (np.asarray([h["lower"] for h in self.hyper_rows], dtype=np.float64),
                 np.asarray([h["upper"] for h in self.hyper_rows], dtype=np.float64))
+
+    def pools(self, pooling) -> dict:
+        """{pool id: parameter indices} for pooling "fixed_tau" or "empirical_bayes"."""
+        return _pool_members(self.rows, pooling) if self.mode != "none" else {}
+
+    def initial_pool_values(self) -> dict:
+        """{pool id: (mu, tau)} of the empirical_bayes pools as the rows hold them."""
+        return {g: (math.log(self.rows[ks[0]]["center"]), float(self.rows[ks[0]]["width"]))
+                for g, ks in self.pools("empirical_bayes").items()}
+
+    def with_pool_values(self, values, iteration=None) -> "Prior":
+        """A copy with the empirical_bayes pools at the given (mu, tau): members become lognormal(exp(mu), tau)."""
+        rows = [dict(r) for r in self.rows]
+        pool_rows = []
+        note = EB_NOTE + ("" if iteration is None else f", iteration {iteration}")
+        for g, ks in self.pools("empirical_bayes").items():
+            mu, tau = (float(v) for v in values[g])
+            for k in ks:
+                rows[k].update(center=math.exp(mu), width=tau, source=f"{note}; pool {g}")
+            for what, v in (("mu", mu), ("tau", tau)):
+                grp = rows[ks[0]]["group"]
+                pool_rows.append({
+                    "parameter": _pool_label(g, what).format("pool"), "group": f"{grp}_pool", "entity": what,
+                    "family": "pool_value", "center": v, "width": float("nan"), "scale": "log",
+                    "pooling": "empirical_bayes", "pool": g, "hyper_width": float("nan"), "source": note,
+                    "center_spec": "", "width_spec": "", "waiver": "", "mass_inside_bounds": float("nan"),
+                    "lower": float("nan"), "upper": float("nan"), "fixed": True})
+        return replace(self, rows=rows, pool_rows=pool_rows)
 
     def fallback_entities(self):
         """Parameters whose centre is the design-middle fallback (KinOpt β ≤ 0 or missing)."""
@@ -399,7 +480,7 @@ class Prior:
         """Same layout (incl. hyperparameters), no prior term: the data-only objective of a run with this prior."""
         return Prior(rows=self.rows, mode="none", strength=self.strength, aggregation=self.aggregation,
                      source=self.source, initialization=self.initialization, spec_path=self.spec_path,
-                     hyper_rows=self.hyper_rows)
+                     hyper_rows=self.hyper_rows, pool_rows=self.pool_rows)
 
     @property
     def active(self) -> bool:
@@ -410,8 +491,8 @@ class Prior:
         out = {}
         for k, r in enumerate(self.rows):
             fam = r["family"]
-            if r.get("pooling") == "fixed_tau" and fam == "lognormal":
-                continue  # pooled c_k: their term comes from _pooled() with the fitted mu
+            if r.get("pooling") == "fixed_tau":
+                continue  # pooled members: their term comes from _pooled() with the fitted mu
             key = (fam, r["scale"], r["group"] if fam == "hierarchical_lognormal" else "")
             out.setdefault(key, []).append(k)
         return out
@@ -454,7 +535,7 @@ class Prior:
 
         xp = jnp if xp is None else xp
         if self.n_hyper:
-            raise NotImplementedError("mode 'likelihood' with c_k pooling is not implemented")
+            raise NotImplementedError("mode 'likelihood' with fixed_tau pooling is not implemented")
         th = xp.asarray(theta_physical)
         r = self.residuals(th, xp=xp)
         total = 0.5 * float(strength) * xp.sum(r * r)
@@ -477,24 +558,27 @@ class Prior:
         return total + const
 
     def _pooled(self, theta_physical, hyper_physical):
-        """c_k pooling fixed_tau, in penalty units (2 × −log density, constants dropped):
-        Σ_k ((ln c_k − mu)/tau)² + ((mu − mu0)/s_mu)²,  mu = ln(hyper[0]), tau fixed (convex: no collapse)."""
+        """pooling fixed_tau, in penalty units (2 × −log density, constants dropped), summed over the pools:
+        Σ_k ((ln θ_k − mu)/tau)² + ((mu − mu0)/s_mu)²,  mu = ln(hyper), tau fixed (convex: no collapse)."""
         import jax.numpy as jnp
 
-        ks = [k for k, r in enumerate(self.rows)
-              if r.get("pooling") == "fixed_tau" and r["family"] == "lognormal" and not r["fixed"]]
-        lc = jnp.log(jnp.asarray(theta_physical)[np.asarray(ks)])
-        (hm,) = self.hyper_rows
-        mu, tau = jnp.log(jnp.asarray(hyper_physical)[0]), float(hm["hyper_width"])
-        return jnp.sum(((lc - mu) / tau) ** 2) + ((mu - hm["center"]) / hm["width"]) ** 2
+        pools = _pool_members(self.rows, "fixed_tau")
+        th, hyper = jnp.asarray(theta_physical), jnp.asarray(hyper_physical)
+        total = 0.0
+        for j, h in enumerate(self.hyper_rows):
+            ks = pools[h.get("pool") or h["group"][: -len("_hyper")]]
+            mu, tau = jnp.log(hyper[j]), float(h["hyper_width"])
+            total = total + (jnp.sum(((jnp.log(th[np.asarray(ks)]) - mu) / tau) ** 2)
+                             + ((mu - h["center"]) / h["width"]) ** 2)
+        return total
 
     def term(self, theta_physical, hyper_physical=None):
         """The objective's prior term (JAX scalar), or None when mode is 'none' / every family is flat.
-        ``hyper_physical``: the fitted hyperparameter exp(mu) when the prior has one (c_k pooling fixed_tau)."""
+        ``hyper_physical``: the fitted hyperparameters exp(mu) when the prior has them (pooling fixed_tau)."""
         if not self.active:
             return None
         if self.n_hyper and hyper_physical is None:
-            raise ValueError("this prior has fitted hyperparameters (c_k pooling): pass hyper_physical")
+            raise ValueError("this prior has fitted hyperparameters (pooling fixed_tau): pass hyper_physical")
         if self.mode == "penalty":
             r = self.residuals(theta_physical)
             import jax.numpy as jnp
@@ -513,6 +597,8 @@ class Prior:
     def to_csv(self, path) -> str:
         """Write priors_resolved.csv; return its sha256."""
         p = Path(path)
+        # pool_id only when something is pooled: without pooling the file is unchanged.
+        pooled = any(r.get("pool") for r in self.rows)
         with p.open("w", newline="", encoding="utf-8") as fh:
             cal = self.calibration or {}
             nv = cal.get("noise_var") or {}
@@ -520,11 +606,12 @@ class Prior:
                         **{f"noise_var_{m}": (repr(float(nv[m])) if m in nv else "") for m in MODALITIES},
                         "kappa_1": "" if cal.get("kappa_1") is None else repr(float(cal["kappa_1"]))}
             wr = csv.DictWriter(fh, fieldnames=list(RESOLVED_COLUMNS) + ["mode", "strength", "aggregation"]
-                                + list(cal_cols))
+                                + list(cal_cols) + (["pool_id"] if pooled else []))
             wr.writeheader()
-            for r in list(self.rows) + list(self.hyper_rows):
+            for r in list(self.rows) + list(self.hyper_rows) + list(self.pool_rows):
                 wr.writerow({**{k: _fmt(r[k]) for k in RESOLVED_COLUMNS}, "mode": self.mode,
-                             "strength": repr(float(self.strength)), "aggregation": self.aggregation, **cal_cols})
+                             "strength": repr(float(self.strength)), "aggregation": self.aggregation, **cal_cols,
+                             **({"pool_id": r.get("pool", "")} if pooled else {})})
         return hashlib.sha256(p.read_bytes()).hexdigest()
 
     @classmethod
@@ -535,13 +622,19 @@ class Prior:
         if not raw:
             raise PriorSpecError(f"{path} is empty")
         num = ("center", "width", "hyper_width", "mass_inside_bounds", "lower", "upper")
-        rows = [{k: (float(v) if k in num else (v == "True") if k == "fixed" else v)
-                 for k, v in r.items() if k in RESOLVED_COLUMNS} for r in raw]
-        hyper = [r for r in rows if r["group"] == "c_k_hyper"]
-        rows = [r for r in rows if r["group"] != "c_k_hyper"]
+        rows = []
+        for r in raw:
+            row = {k: (float(v) if k in num else (v == "True") if k == "fixed" else v)
+                   for k, v in r.items() if k in RESOLVED_COLUMNS}
+            grp = row["group"].removesuffix("_hyper").removesuffix("_pool")
+            row["pool"] = r.get("pool_id") or (grp if row["pooling"] in ("fixed_tau", "empirical_bayes") else "")
+            rows.append(row)
+        hyper = [r for r in rows if r["group"].endswith("_hyper")]
+        pool_rows = [r for r in rows if r["group"].endswith("_pool")]
+        rows = [r for r in rows if not r["group"].endswith(("_hyper", "_pool"))]
         return cls(rows=rows, mode=raw[0]["mode"], strength=float(raw[0]["strength"]),
                    aggregation=raw[0]["aggregation"], source="priors_resolved.csv", initialization={},
-                   spec_path=str(path), hyper_rows=hyper)
+                   spec_path=str(path), hyper_rows=hyper, pool_rows=pool_rows)
 
     def metadata(self, csv_sha256=None) -> dict:
         spec_sha = None
@@ -569,7 +662,7 @@ class Prior:
         import pandas as pd
 
         if self.n_hyper:
-            raise ValueError("c_k pooling (fitted hyperparameter mu) has no PEtab v1 parameter-table form")
+            raise ValueError("pooling fixed_tau (fitted hyperparameter mu) has no PEtab v1 parameter-table form")
         out = []
         for r in self.rows:
             fam, lo, hi = r["family"], r["lower"], r["upper"]
@@ -602,7 +695,7 @@ class Prior:
         import numpyro.distributions as dist
 
         if self.n_hyper:
-            raise ValueError("c_k pooling (fitted hyperparameter mu) needs a hierarchical NumPyro model")
+            raise ValueError("pooling fixed_tau (fitted hyperparameter mu) needs a hierarchical NumPyro model")
         out = {}
         for r in self.rows:
             fam, lo, hi = r["family"], r["lower"], r["upper"]

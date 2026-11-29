@@ -107,8 +107,7 @@ def test_removed_estimated_tau_mode_stops_with_an_error_naming_empirical_bayes()
     for name in ("partial", "partial_estimated_tau"):
         with pytest.raises(PriorSpecError, match="empirical_bayes"):
             _resolve(name)
-    with pytest.raises(PriorSpecError, match="not implemented yet"):
-        _resolve("empirical_bayes")
+    assert _resolve("empirical_bayes").n_hyper == 0  # POOLING_GENERAL: mu, tau come from the outer loop
 
 
 def test_fixed_tau_round_trip_seam_and_adapters(tmp_path):
