@@ -121,3 +121,56 @@ Both messages point back to this page.
 
 The two scripts read the sheets directly with pandas; they do not go through the contract
 check.
+
+## Known limitations
+
+### How networkmodel uses the weights: vertex solutions silently delete edges (KNOWN_ISSUES N32)
+
+KinOpt and TFOpt fit their edge weights under hard simplex constraints. Their solutions sit on vertices of the
+simplex: a few edges take all the weight and the rest are exactly 0, or about 1e-17. When several regulators fit
+about equally well, which one wins is close to arbitrary.
+
+PhosKinTime currently uses the weights as they are:
+
+- **Weights used.** The kinase→site weight in W is KinOpt α. The TF→target weight is TFOpt α × β, with β looked up
+  under the proxy's name for orphan TFs (KNOWN_ISSUES N31).
+- **Zero edges are deleted in effect, silently.** An edge with weight 0 stays in the network, in W and in the TF
+  matrix, but contributes nothing, and no warning is given.
+- **Missing edges get full weight.** An edge that is in the network but missing from the workbook gets weight 1.0.
+- **Kinases and sites can be left with nothing.** A kinase whose edges are all about 0 gets a c_k with no data
+  influence; it is fixed and labelled (KNOWN_ISSUES N24). A site whose edges are all about 0 has no kinase inflow; it
+  is listed in `metadata.json` under `zero_influence.sites_without_kinase_inflow`.
+- **Negative weights are not rejected.** α is read as is, and a TF weight α·β is negative wherever β < 0. Some TFOpt
+  β values are negative.
+
+Example, B4–B7 (ABL2 subnetwork):
+
+| site | kinase | KinOpt α | other edges of the site |
+|---|---|---|---|
+| ABL2_S_620 | CDK1 | 2.7e-17 | CDK2 0.330, CDK5 0.670 |
+| ABL2_S_936 | CDK1 | 1.0e-16 | MAPK3 0.955, MAPK8 0.045 |
+| MAPK3_T_202 | MAPK3 | 0 | none in the subnetwork |
+
+CDK1 has no effective edge, so `c_k[CDK1]` is fixed. MAPK3_T_202 has no kinase inflow at all: in the full KinOpt
+result its weight lies on DAPK3 and the MAP2Ks, which are not in the subnetwork. On the TF side, TP53 → ABL2 has
+α = 3.5e-17. Details and counts: KNOWN_ISSUES N32.
+
+### Planned (S5): weight smoothing (not implemented)
+
+Not implemented yet. The fix planned for S5 adds two config settings: `weight_smoothing_kin` (λ_kin, for W) and
+`weight_smoothing_tf` (λ_tf, for the TF matrix). Each takes a value between 0 and 1 and defaults to 0. Smoothing is applied
+per row (a site in W, a target gene in the TF matrix), over all edges of that row in the prior network, including
+zero-weight ones:
+
+w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
+
+- **Row sums are preserved,** so c_k, tf_scale and the bounds keep their meaning. λ = 0 reproduces the current
+  behaviour exactly.
+- **In the TF matrix,** smoothing applies to α × β before the existing row normalisation. A TF row whose weights are
+  all zero gets uniform weights when λ_tf > 0, and each such row is logged as a warning.
+- **KinOpt β is unchanged.** It is the kinase-level scale used as the c_k prior centre.
+- **Every run is logged.** It logs how many edges have zero effective weight before and after smoothing, and the run
+  manifest records λ_kin and λ_tf.
+
+Two cases are still open for the owner's decision: negative weights, and W rows whose weights are all zero (a row sum
+of 0 stays 0, for example MAPK3_T_202).
