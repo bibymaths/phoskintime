@@ -37,7 +37,10 @@ EXACT_HESSIAN_MAX = 500
 
 
 class EmpiricalBayesError(RuntimeError):
-    """The Laplace step cannot be computed."""
+    """The Laplace step cannot be computed, or the run is not a result. ``record`` (from fit_pools) holds what was
+    computed up to the failure."""
+
+    record: dict | None = None
 
 
 def tau_update(S: float, K: int, tau0: float = TAU0, s_tau: float = S_TAU) -> float:
@@ -143,7 +146,7 @@ def _cg_diagonal(matvec, n: int, j: int, rtol: float = 1e-12) -> float:
 
 
 def run_empirical_bayes(initial, inner, *, theta0, max_iter: int = MAX_ITER, tol: float = TOL,
-                        obj_rtol: float = OBJ_RTOL, tau_min: float = TAU_MIN, logger=None) -> dict:
+                        obj_rtol: float = OBJ_RTOL, tau_min: float = TAU_MIN, logger=None, history=None) -> dict:
     """EM-style outer loop.
 
     ``initial``: {pool: (mu, tau)}. ``inner(values, theta_start)`` fits with those values fixed and returns
@@ -151,7 +154,8 @@ def run_empirical_bayes(initial, inner, *, theta0, max_iter: int = MAX_ITER, tol
     Returns {status: "converged" | "empirical_bayes_floor" | "empirical_bayes_not_converged", iterations, values (the
     updated mu, tau), values_fit (those of the last inner fit), theta, objective, history}."""
     values = {g: (float(mu), float(tau)) for g, (mu, tau) in initial.items()}
-    theta, previous, history = np.asarray(theta0, float), None, []
+    theta, previous = np.asarray(theta0, float), None
+    history = [] if history is None else history  # the caller's list survives a failure
     status = "empirical_bayes_not_converged"
     for it in range(1, int(max_iter) + 1):
         res = inner(values, theta)
@@ -201,6 +205,10 @@ def fit_pools(prior, make_problem, fit, *, theta0, lower, upper, fixed, kappa, l
     prior: it is the baseline of the reported shifts and the warm start of iteration 1.
     Returns {prior (pools at the final mu, tau), theta (last inner optimum), theta_none, record}. A floored tau is a
     failure (EmpiricalBayesError); no convergence within max_iter is labelled in the record."""
+    # The M-step assumes the members' prior is exactly N(mu, tau²) in likelihood units: one pseudo-observation.
+    if not math.isclose(prior.strength, float(kappa), rel_tol=1e-12):
+        raise EmpiricalBayesError(f"empirical_bayes needs pseudo_observations = 1 in the priors file (prior strength "
+                                  f"{prior.strength:.6g}, one pseudo-observation weighs {float(kappa):.6g})")
     theta0, lower, upper = (np.asarray(a, float) for a in (theta0, lower, upper))
     fixed = np.zeros(theta0.size, bool) if fixed is None else np.asarray(fixed, bool)
     pools = prior.pools("empirical_bayes")
@@ -243,22 +251,39 @@ def fit_pools(prior, make_problem, fit, *, theta0, lower, upper, fixed, kappa, l
         out["terms"] = terms
         return out
 
-    res = run_empirical_bayes(prior.initial_pool_values(), inner, theta0=theta_none, logger=logger)
-    for entry in res["history"]:
-        entry.update(entry.pop("terms", {}))
+    record = {"variance_method": method, "tau_hyperprior": f"ln tau ~ N(ln {TAU0:g}, {S_TAU:g}^2), MAP in ln tau",
+              "tau_min": TAU_MIN, "mu_update": "unweighted mean of ln theta over the pool", "kappa": float(kappa),
+              "none_objective": float(f_none), "none_wall_s": wall_none}
+    history = []
+
+    def _flat(entries):
+        for entry in entries:
+            entry.update(entry.pop("terms", {}))
+        return entries
+
+    try:
+        res = run_empirical_bayes(prior.initial_pool_values(), inner, theta0=theta_none, logger=logger,
+                                  history=history)
+    except Exception as exc:
+        error = exc if isinstance(exc, EmpiricalBayesError) else EmpiricalBayesError(f"empirical_bayes failed: {exc}")
+        error.record = {**record, "status": "empirical_bayes_failed", "error": str(exc), "iterations": len(history),
+                        "history": _flat(history)}
+        raise error from exc
+    _flat(res["history"])
     ln_final = np.asarray(ln_theta(res["theta"]), float)
     ln_none = np.asarray(ln_theta(theta_none), float)
-    record = {"status": res["status"], "iterations": res["iterations"], "variance_method": method,
-              "tau_hyperprior": f"ln tau ~ N(ln {TAU0:g}, {S_TAU:g}^2), MAP in ln tau", "tau_min": TAU_MIN,
-              "mu_update": "unweighted mean of ln theta over the pool", "kappa": float(kappa),
-              "none_objective": float(f_none), "none_wall_s": wall_none, "history": res["history"],
-              "pools": {g: {"mu": res["values"][g][0], "tau": res["values"][g][1],
-                            "members": [names[k] for k in ks],
-                            "shift_vs_none": {names[k]: float(ln_final[k] - ln_none[k]) for k in ks}}
-                        for g, ks in pools.items()}}
-    final = prior.with_pool_values(res["values"], iteration=res["iterations"])
+    shifts = {names[k]: float(ln_final[k] - ln_none[k]) for ks in pools.values() for k in ks}
+    record.update(status=res["status"], iterations=res["iterations"], history=res["history"],
+                  shift_note="shift in ln theta of the last outer-loop optimum vs the \"none\" fit",
+                  pools={g: {"mu": res["values"][g][0], "tau": res["values"][g][1],
+                             "members": [names[k] for k in ks],
+                             "shift_vs_none": {names[k]: shifts[names[k]] for k in ks}}
+                         for g, ks in pools.items()})
+    final = prior.with_pool_values(res["values"], iteration=res["iterations"], shifts=shifts)
     out = {"prior": final, "theta": res["theta"], "theta_none": theta_none, "record": record}
     if res["status"] == "empirical_bayes_floor":
-        raise EmpiricalBayesError(f"empirical_bayes_floor: tau reached tau_min = {TAU_MIN} "
-                                  f"({ {g: v[1] for g, v in res['values'].items()} }); not a result")
+        error = EmpiricalBayesError(f"empirical_bayes_floor: tau reached tau_min = {TAU_MIN} "
+                                    f"({ {g: v[1] for g, v in res['values'].items()} }); not a result")
+        error.record = record
+        raise error
     return out

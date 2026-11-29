@@ -467,7 +467,7 @@ def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_ma
     import jax.numpy as jnp
     from common.results import update_metadata
     from networkmodel import parameterisation as P
-    from networkmodel.empirical_bayes import fit_pools
+    from networkmodel.empirical_bayes import EmpiricalBayesError, fit_pools
 
     kappa = (prior.calibration or {}).get("kappa_1")
     if prior.mode != "penalty" or prior.aggregation != "sum" or kappa is None:
@@ -487,8 +487,13 @@ def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_ma
         f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
         return np.asarray(best.values, float)[: len(theta_start)], f
 
-    result = fit_pools(prior, make_problem, _fit, theta0=theta0, lower=xl, upper=xu, fixed=fixed_mask,
-                       kappa=float(kappa), ln_theta=lambda raw: jnp.log(P.to_physical_jax(raw)), logger=logger)
+    try:
+        result = fit_pools(prior, make_problem, _fit, theta0=theta0, lower=xl, upper=xu, fixed=fixed_mask,
+                           kappa=float(kappa), ln_theta=lambda raw: jnp.log(P.to_physical_jax(raw)), logger=logger)
+    except EmpiricalBayesError as exc:  # recorded, then the run fails
+        if exc.record is not None:
+            update_metadata(args.output_dir, {"pooling": exc.record})
+        raise
     record = result["record"]
     update_metadata(args.output_dir, {"pooling": record})
     log = logger.info if record["status"] == "converged" else logger.warning
@@ -1405,6 +1410,7 @@ def main():
     configure_jax_parallelism(max_workers=args.cores, logger_obj=logger)
 
     theta_start = theta0  # first start of the fit
+    _pooled_start = bool(nm_prior.pools("empirical_bayes"))
     if nm_prior.pools("empirical_bayes"):  # POOLING_GENERAL: mu, tau from the outer loop, then the usual fit
         nm_prior, theta_start = _empirical_bayes_pooling(args, nm_prior, _make_problem, theta0, xl, xu,
                                                          zero_influence_mask, mode, parameter_names)
@@ -1437,7 +1443,8 @@ def main():
             _ms_rows = ms["summary"].reindex(columns=_ms_cols).to_dict(orient="records")
             _upd_ms(args.output_dir, {"multistart": {
                 "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
-                "start_rule": "start 0 = default parameters; start i >= 1 = the i-th log-uniform draw in physical space "
+                "start_rule": ("start 0 = the last empirical-Bayes optimum (metadata pooling); " if _pooled_start
+                               else "start 0 = default parameters; ") + "start i >= 1 = the i-th log-uniform draw in physical space "
                               "(softplus of the raw box; DECISIONS_C1 item 3) from "
                               "numpy.random.default_rng(seed) (one stream; the per-start 'seed' column of "
                               "multistart_summary.csv is a label, not the stream seed)",

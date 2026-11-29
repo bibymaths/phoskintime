@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from importlib import metadata as _metadata
 from pathlib import Path
 
 CHECKPOINT_DIR = "profile_checkpoints"
@@ -29,11 +30,26 @@ def _add_file(h, label: str, path) -> None:
     _add(h, label, p.read_bytes() if p.is_file() else b"<absent>")
 
 
+SOFTWARE = ("jax", "jaxlib", "diffrax", "equinox", "optimistix", "lineax", "jaxopt", "numpy", "scipy", "pandas")
+
+
+def software_versions() -> dict:
+    """Versions of the packages the profile numbers depend on."""
+    out = {}
+    for name in SOFTWARE:
+        try:
+            out[name] = _metadata.version(name)
+        except _metadata.PackageNotFoundError:
+            out[name] = ""
+    return out
+
+
 def run_fingerprint(run_config_path: str | Path, output_dir: str | Path) -> str:
     """Hash of everything shared by all workers of one profile run."""
     from networkmodel.config import CONFIG_PATH
 
     h = hashlib.sha256()
+    _add(h, "software", json.dumps(software_versions(), sort_keys=True).encode())
     run_config_path, output_dir = Path(run_config_path), Path(output_dir)
     for p in sorted(run_config_path.parent.glob("*")):
         if p.is_file():
@@ -76,4 +92,7 @@ def load(output_dir: str | Path, key: str) -> dict | None:
     path = Path(output_dir) / CHECKPOINT_DIR / f"{key}.json"
     if not path.is_file():
         return None
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:  # damaged (e.g. a crash before the data reached the disk): recompute
+        return None

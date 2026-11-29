@@ -12,8 +12,6 @@ import networkmodel.BayesianInference as bi
 from tests.test_pooling_general import _c_k_prior, _small
 from tests.test_profile_checkpoint import _run, _setup
 
-xfail = pytest.mark.xfail(strict=True, reason="S4 review: not fixed yet")
-
 
 @pytest.fixture(autouse=True)
 def _x64():
@@ -22,7 +20,6 @@ def _x64():
     ensure_jax_float64()
 
 
-@xfail
 def test_m1_fixed_rows_of_an_old_fixed_tau_file_stay_out_of_the_pool(tmp_path):
     from networkmodel.priors import Prior
 
@@ -42,7 +39,6 @@ def test_m1_fixed_rows_of_an_old_fixed_tau_file_stay_out_of_the_pool(tmp_path):
     assert list(back.pools("fixed_tau").values()) == [[1, 2]]
 
 
-@xfail
 def test_m2_pseudo_observations_other_than_one_are_refused():
     from networkmodel.empirical_bayes import EmpiricalBayesError, fit_pools
 
@@ -52,7 +48,6 @@ def test_m2_pseudo_observations_other_than_one_are_refused():
                   kappa=prior.strength / 4.0, ln_theta=lambda z: z)
 
 
-@xfail
 def test_m3_a_failed_laplace_step_keeps_the_record():
     import jax.numpy as jnp
 
@@ -76,7 +71,6 @@ def test_m3_a_failed_laplace_step_keeps_the_record():
     assert jnp is not None
 
 
-@xfail
 def test_m3_a_floored_run_reports_status_and_history():
     import jax.numpy as jnp
 
@@ -98,7 +92,6 @@ def test_m3_a_floored_run_reports_status_and_history():
     assert exc.value.record["status"] == "empirical_bayes_floor" and exc.value.record["history"]
 
 
-@xfail
 def test_m7_checkpoint_is_not_reused_after_a_package_change(tmp_path, monkeypatch):
     from networkmodel import profile_checkpoint
 
@@ -110,7 +103,6 @@ def test_m7_checkpoint_is_not_reused_after_a_package_change(tmp_path, monkeypatc
     assert launched == [-1, 0, 1, 2]
 
 
-@xfail
 def test_m8_an_input_changed_while_a_worker_ran_is_not_checkpointed(tmp_path, monkeypatch):
     from tests.test_profile_checkpoint import _fake
 
@@ -132,7 +124,6 @@ def test_m8_an_input_changed_while_a_worker_ran_is_not_checkpointed(tmp_path, mo
     assert saved == ["param_0000"]
 
 
-@xfail
 def test_m9_a_profile_with_failed_points_is_run_again(tmp_path, monkeypatch):
     from tests.test_profile_checkpoint import _fake
 
@@ -157,7 +148,6 @@ def test_m9_a_profile_with_failed_points_is_run_again(tmp_path, monkeypatch):
     assert launched == [1]
 
 
-@xfail
 def test_a_stale_status_file_does_not_count_for_a_worker_that_died(tmp_path, monkeypatch):
     _setup(tmp_path)
     d = tmp_path / "profile_workers" / "param_0001"
@@ -184,7 +174,6 @@ def test_a_stale_status_file_does_not_count_for_a_worker_that_died(tmp_path, mon
     assert "old" not in set(out["summary"]["parameter_name"])
 
 
-@xfail
 def test_a_corrupt_checkpoint_is_recomputed(tmp_path, monkeypatch):
     _setup(tmp_path)
     _run(tmp_path, monkeypatch, [])
@@ -194,7 +183,6 @@ def test_a_corrupt_checkpoint_is_recomputed(tmp_path, monkeypatch):
     assert launched == [1]
 
 
-@xfail
 def test_summary_order_follows_the_requested_indices_after_a_parallel_resume(tmp_path, monkeypatch):
     _setup(tmp_path)
     _run(tmp_path, monkeypatch, [], indices=(2,))

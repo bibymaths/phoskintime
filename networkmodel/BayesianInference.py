@@ -383,6 +383,8 @@ def run_profile_likelihood_standalone_processes(
         worker_dir.mkdir(parents=True, exist_ok=True)
 
         worker_log = worker_dir / "worker_stdout_stderr.log"
+        if param_idx >= 0:  # a worker that dies early must not leave an earlier run's status behind
+            (worker_dir / "profile_status.json").unlink(missing_ok=True)
 
         cmd = [
             sys.executable,
@@ -446,8 +448,14 @@ def run_profile_likelihood_standalone_processes(
         if int(ref_rc) != 0 or not ref_path.exists():
             raise RuntimeError(f"Profile reference worker failed (return code {ref_rc}); see {ref_log}.")
         text = ref_path.read_text(encoding="utf-8")
-        checkpoint.save(output_dir, key, {"reference_json": text})
-        return json.loads(text)
+        ref = json.loads(text)
+        if _unchanged() and not any(s.get("status") == "failed" for s in ref.get("starts", [])):
+            checkpoint.save(output_dir, key, {"reference_json": text})
+        return ref
+
+    def _unchanged() -> bool:
+        """Inputs and source as at the start: otherwise a result is not stored under that fingerprint."""
+        return checkpoint.run_fingerprint(run_config_path, output_dir) == run_hash
 
     def _parameter_key(param_idx: int, reference: dict) -> str:
         centre = json.dumps({k: reference.get(k) for k in ("f_ref", "theta_ref", "theta_hat")}, sort_keys=True)
@@ -508,15 +516,21 @@ def run_profile_likelihood_standalone_processes(
                 status["worker_log"] = str(worker_log)
                 statuses.append(status)
                 csv = status.get("result_csv", "")
-                if return_code == 0 and status.get("success") and csv and Path(csv).exists():
-                    checkpoint.save(output_dir, _parameter_key(param_idx, reference),
-                                    {"status": status, "result_csv_text": Path(csv).read_text(encoding="utf-8")})
+                if return_code == 0 and status.get("success") and csv and Path(csv).exists() and _unchanged():
+                    points = pd.read_csv(csv)
+                    # failed grid points (e.g. out of memory) are not kept: a restart computes the parameter again
+                    if "success" not in points or points["success"].astype(bool).all():
+                        checkpoint.save(output_dir, _parameter_key(param_idx, reference),
+                                        {"status": status,
+                                         "result_csv_text": Path(csv).read_text(encoding="utf-8")})
 
             running = still_running
 
             if running:
                 time.sleep(2.0)
 
+        order = {idx: i for i, idx in enumerate(indices)}  # independent of which worker finished first
+        statuses.sort(key=lambda s: order.get(int(s.get("parameter_index", -1)), len(order)))
         status_df = pd.DataFrame(statuses)
         status_df.to_csv(out / "profile_worker_status.csv", index=False)
 

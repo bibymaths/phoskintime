@@ -283,7 +283,7 @@ def _pool_members(rows, pooling) -> dict:
     """{pool id: row indices} of the rows with this pooling (fixed parameters are never pooled)."""
     out = {}
     for k, r in enumerate(rows):
-        if r.get("pooling") == pooling:
+        if r.get("pooling") == pooling and not r.get("fixed"):  # older files keep fixed rows marked as pooled
             out.setdefault(r["pool"] or r["group"], []).append(k)
     return out
 
@@ -460,7 +460,7 @@ class Prior:
                 for r in self.rows]
         return replace(self, rows=rows, pool_rows=[])
 
-    def with_pool_values(self, values, iteration=None) -> "Prior":
+    def with_pool_values(self, values, iteration=None, shifts=None) -> "Prior":
         """A copy with the empirical_bayes pools at the given (mu, tau): members become lognormal(exp(mu), tau)."""
         rows = [dict(r) for r in self.rows]
         pool_rows = []
@@ -468,7 +468,9 @@ class Prior:
         for g, ks in self.pools("empirical_bayes").items():
             mu, tau = (float(v) for v in values[g])
             for k in ks:
-                rows[k].update(center=math.exp(mu), width=tau, source=f"{note}; pool {g}")
+                shift = (shifts or {}).get(rows[k]["parameter"])
+                rows[k].update(center=math.exp(mu), width=tau, source=f"{note}; pool {g}" + (
+                    "" if shift is None else f"; shift in ln vs pooling none {shift:+.6g}"))
             for what, v in (("mu", mu), ("tau", tau)):
                 grp = rows[ks[0]]["group"]
                 pool_rows.append({
