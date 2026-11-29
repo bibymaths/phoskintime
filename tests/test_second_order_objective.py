@@ -4,7 +4,6 @@ derivatives, and its Hessian agrees with finite differences of the default gradi
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from tests.dummy_fixtures import networkmodel_dummy_frames
 
