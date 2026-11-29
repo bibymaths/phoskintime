@@ -15,7 +15,8 @@ All notable changes to this project are documented here.
   config changes (B4–B7); B1–B3 (protwise, notebook 04) are unchanged. `priors_legacy.toml` reproduces the v0.6.0 prior.
 - **Pooling** (`[group.<name>] pooling`, any group but `tf_scale`, optional `group_by` subgroups): `"none"` (default),
   `"fixed_tau"` (μ fitted, τ fixed, default 1.0) or `"empirical_bayes"` (μ, τ from a Laplace-approximate marginal
-  likelihood in an outer loop around the fit). Options only; the default is unchanged.
+  likelihood in an outer loop around the fit; stops when μ and τ settle in two consecutive iterations, at most 50,
+  and flags non-convergence). Intended for large networks. Options only; the default is unchanged.
   Estimating τ jointly with the kinases under MAP was removed (it collapses τ; KNOWN_ISSUES N27/N29).
 - **Restart from stall (N26 2b).** An L-BFGS-B run that stops `near_converged` is restarted once with a fresh
   L-BFGS-B from its end point (fits, multistart starts, data-only reference, profile refits); `restarts` and

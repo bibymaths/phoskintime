@@ -539,6 +539,9 @@ relative paths are resolved against the config file's folder). The objective add
   θ = softplus⁻¹(k), as in v0.6.0) or `"log"` (θ = ln k). Bounds, starts and priors map to the chosen coordinate;
   the value is recorded in `metadata.json` `effective_settings`, and rebuilds and dashboard bundles of a finished
   run use the run's own coordinate.
+- Pooling is meant for **large networks**, where a group has many members. In a pool of two or three members τ is
+  not informed by the data and means little (observed on the ABL2 subnetwork, two-member D_i and B_i pools). Keep the
+  default `"none"` on such networks.
 - **Pooling** (`[group.<name>] pooling`, any group except `tf_scale`, which is a single parameter; family
   `lognormal`): three modes. With `group_by = "<file.csv>"` (columns `entity`, `subgroup`, relative to the priors
   file) each subgroup is pooled on its own; entities not listed form the subgroup `default`. Fixed parameters (no data
@@ -551,10 +554,13 @@ relative paths are resolved against the config file's folder). The objective add
       iterations around the usual fit. Run 0 fits with the independent prior (`"none"`); each iteration then fits with
       (μ, τ) fixed, warm-started from the previous optimum, computes the posterior variances V_k of ln θ from the
       exact Hessian of the penalised objective at the optimum (Hessian-vector products and conjugate gradients above
-      500 free parameters; members at a bound are left out of the τ update), and updates μ = mean(ln θ̂_k) and τ by
-      a MAP step on S = Σ((ln θ̂_k − μ)² + V_k) with ln τ ~ N(0, 1). It stops when μ and τ change by less than 1e-3
-      and the objective by less than 1e-7 relative. τ at the floor 0.05 is an error, not a result; no convergence in
-      20 iterations is recorded as `empirical_bayes_not_converged`, with the last iterate. Needs strength
+      500 free parameters), and updates μ = mean(ln θ̂_k) and τ by a MAP step in ln τ on
+      S = Σ((ln θ̂_k − μ)² + V_k) with ln τ ~ N(0, 1). Members at a bound, or in a direction where the Hessian is not
+      positive definite, are left out of the τ update and flagged. It stops when μ and τ change by less than 1e-3
+      (relative; μ absolute while |μ| < 1) in two consecutive iterations; the objective change is recorded, not used.
+      τ at the floor 0.05 is an error, not a result; no convergence in 50 iterations is recorded as
+      `empirical_bayes_not_converged` with the last iterate and flagged in the log, `metadata.json` (`flags`,
+      `converged`) and `priors_resolved.csv`. Needs strength
       `"pseudo_observation"`. Recorded in `metadata.json` `pooling` (per iteration: μ, τ, objective terms, V_k
       summary; final μ, τ and each member's shift in ln θ against `"none"`) and as `<group>_pool[...]` rows in
       `priors_resolved.csv`. The variances assume one residual scale for all modalities, so they are approximate when
