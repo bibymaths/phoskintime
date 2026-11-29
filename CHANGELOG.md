@@ -6,6 +6,7 @@ All notable changes to this project are documented here.
 
 ### Phase MX M3 (branch mx/2026-12) — changed results
 
+- Review fixes for the new options: `tf_data_drive_measurement = "phospho"` now sees the orphan TF's own sites; SBML export refuses runs with another orphan policy, weight smoothing or pre-equilibration; empirical-Bayes members in an indefinite Hessian direction are left out of μ as well as τ; `scripts/analysis/temporal_sensitivity.py` keeps its orphan-TF redirection.
 - **Default prior: log-normal (PRIOR-B, owner DECISIONS_M2 1).** `priors_lognormal.toml` is the new default
   (`[networkmodel] prior_file`): ln θ ~ N(ln design middle, ((ln max − ln min)/4)²) for rates and scales; c_k on the
   KinOpt β when 0 < β inside the design box, else the design middle (recorded); tf_scale flat; strength one

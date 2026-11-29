@@ -31,9 +31,12 @@ ZERO = 1e-12  # |weight| at or below this counts as no edge (the zero-influence 
 
 
 def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str = "proxy", kin_beta_map=None,
-                        tf_beta_map=None, measurement: str = "mrna", log=None):
+                        tf_beta_map=None, measurement: str = "mrna", drive_pho=None, log=None):
     """(TF edges of the model: columns tf, target[, alpha]; info). info: policy, orphans, proxy_map,
-    dropped_edges [(tf, target, reason)], driven {tf: {"measurement", "psites"}}, drive_grid, drive_values {tf: array}."""
+    dropped_edges [(tf, target, reason)], driven {tf: {"measurement", "psites"}}, drive_grid, drive_values {tf: array}.
+
+    ``drive_pho``: the phospho data before the kinase-net site filter, the only place an orphan's own sites are
+    (default: df_pho). It is used for driving only."""
     log = log or logger
     if policy not in POLICIES:
         raise ValueError(f"tf_orphan_policy must be one of {POLICIES}, got {policy!r}")
@@ -80,7 +83,8 @@ def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str =
         _drop(model[model["tf"].isin(orphans)], "orphan TF (tf_orphan_policy drop)")
         model = model[~model["tf"].isin(orphans)].copy()
     elif policy == "data_drive":
-        source = {"mrna": df_rna, "protein": df_prot, "phospho": df_pho}[measurement]
+        source = {"mrna": df_rna, "protein": df_prot,
+                  "phospho": df_pho if drive_pho is None else drive_pho}[measurement]
         series = {}
         for tf in orphans:
             sub = source[source["protein"] == tf].dropna(subset=["time", "fc"])
@@ -173,7 +177,7 @@ def smooth_networks(df_kin, df_tf_model, tf_beta_map, *, lambda_kin: float = 0.0
 
 def prepare_regulators(df_kin, df_tf, df_prot, df_pho, df_rna, *, kin_beta_map=None, tf_beta_map=None,
                        policy: str = "proxy", measurement: str = "mrna", lambda_kin: float = 0.0,
-                       lambda_tf: float = 0.0, log=None):
+                       lambda_tf: float = 0.0, drive_pho=None, log=None):
     """The model's regulators for a run: (kinase edges, TF edges, Index, info). Used by the runner and the rebuild.
 
     info adds "smoothing" (smooth_networks record) to apply_orphan_policy's info. Observations of data-driven TFs are
@@ -189,7 +193,7 @@ def prepare_regulators(df_kin, df_tf, df_prot, df_pho, df_rna, *, kin_beta_map=N
     else:
         df_tf_model, info = apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, policy=policy,
                                                 kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map,
-                                                measurement=measurement, log=log)
+                                                measurement=measurement, drive_pho=drive_pho, log=log)
     df_kin, df_tf_model, info["smoothing"] = smooth_networks(df_kin, df_tf_model, tf_beta_map, lambda_kin=lambda_kin,
                                                              lambda_tf=lambda_tf, log=log)
     idx = Index(df_kin, tf_interactions=df_tf_model, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)

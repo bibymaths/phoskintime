@@ -766,6 +766,7 @@ def main():
 
     kin_site_pairs = set(zip(df_kin["protein"].values, df_kin["psite"].values))
 
+    df_pho_unfiltered = df_pho.copy()  # orphan TFs' own sites, for tf_data_drive_measurement = "phospho" (N31)
     n_before = len(df_pho)
     pairs = list(zip(df_pho["protein"].values, df_pho["psite"].values))
     keep = np.fromiter(((p, s) in kin_site_pairs for (p, s) in pairs), dtype=bool, count=len(pairs))
@@ -825,7 +826,8 @@ def main():
     from networkmodel.tf_orphans import drop_driven_observations, prepare_regulators, run_record
 
     df_kin, df_tf_model, idx, tf_info = prepare_regulators(
-        df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map,
+        df_kin, df_tf, df_prot, df_pho, df_rna, drive_pho=df_pho_unfiltered, kin_beta_map=kin_beta_map,
+        tf_beta_map=tf_beta_map,
         policy=args.tf_orphan_policy, measurement=args.tf_data_drive_measurement,
         lambda_kin=args.weight_smoothing_kin, lambda_tf=args.weight_smoothing_tf, log=logger)
     _upd_reg(args.output_dir, {"regulators": run_record(tf_info)})

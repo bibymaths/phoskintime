@@ -68,10 +68,16 @@ def hyper_change(old, new) -> float:
     return max(abs(new[0] - old[0]) / max(abs(old[0]), 1.0), abs(new[1] - old[1]) / old[1])
 
 
-def pool_update(m, V, tau0: float = TAU0, s_tau: float = S_TAU):
-    """(mu, tau, number of members used for tau). Members without a variance (V = NaN: at a bound or in an indefinite
-    direction) count for mu but are left out of the tau update; with no variance at all tau is None."""
+def pool_update(m, V, tau0: float = TAU0, s_tau: float = S_TAU, indefinite=None):
+    """(mu, tau, number of members used for tau). Members in an indefinite Hessian direction (mask ``indefinite``) are
+    left out of the whole update (DECISIONS_S5 2d); with none left mu is None. Other members without a variance
+    (V = NaN: at a bound) count for mu only; with no variance at all tau is None."""
     m, V = np.asarray(m, float), np.asarray(V, float)
+    if indefinite is not None:
+        keep = ~np.asarray(indefinite, bool)
+        m, V = m[keep], V[keep]
+        if m.size == 0:
+            return None, None, 0
     mu = float(np.mean(m))
     ok = np.isfinite(V)
     if not ok.any():
@@ -191,7 +197,10 @@ def run_empirical_bayes(initial, inner, *, theta0, max_iter: int = MAX_ITER, tol
         theta = np.asarray(res["theta"], float)
         new, records, empty = {}, {}, []
         for g in values:
-            mu, tau, n_used = pool_update(res["ln_members"][g], res["V"][g])
+            mu, tau, n_used = pool_update(res["ln_members"][g], res["V"][g],
+                                          indefinite=res.get("indefinite_mask", {}).get(g))
+            if mu is None:  # every member is in an indefinite direction: mu is not updated either
+                mu = values[g][0]
             if tau is None:  # no member has a variance: tau is not updated
                 tau = values[g][1]
                 empty.append(g)
@@ -240,7 +249,7 @@ def _flags(status, history, max_iter) -> list:
     indefinite = sorted({name for h in history for name in h.get("members_indefinite", [])})
     if indefinite:
         last = history[-1].get("members_indefinite", [])
-        flags.append(f"indefinite Hessian direction, left out of the tau update: {', '.join(indefinite)} "
+        flags.append(f"indefinite Hessian direction, left out of the mu and tau update: {', '.join(indefinite)} "
                      f"(in the last iteration: {', '.join(last) or 'none'})")
     empty = sorted({g for h in history for g in h.get("pools_without_variance", [])})
     if empty:
@@ -308,6 +317,11 @@ def fit_pools(prior, make_problem, fit, *, theta0, lower, upper, fixed, kappa, l
             terms["objective_terms"] = {k: float(v) for k, v in raw(theta)[1].items()}
         out["terms"] = terms
         out["members_indefinite"] = [names[members[i]] for i in info["indefinite"]]
+        mask = np.isin(np.arange(members.size), info["indefinite"])
+        out["indefinite_mask"], start = {}, 0
+        for g, ks in pools.items():
+            out["indefinite_mask"][g] = mask[start:start + len(ks)]
+            start += len(ks)
         return out
 
     record = {"variance_method": method, "tau_hyperprior": f"ln tau ~ N(ln {TAU0:g}, {S_TAU:g}^2), MAP in ln tau",

@@ -168,6 +168,7 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     df_pho["psite"] = df_pho["psite"].astype(str).str.strip()
 
     kin_site_pairs = set(zip(df_kin["protein"].values, df_kin["psite"].values))
+    df_pho_unfiltered = df_pho.copy()  # orphan TFs' own sites (N31), as in the runner
     pairs = list(zip(df_pho["protein"].values, df_pho["psite"].values))
     keep = np.fromiter(((p, s) in kin_site_pairs for (p, s) in pairs), dtype=bool, count=len(pairs))
     df_pho = df_pho.loc[keep].copy()
@@ -176,8 +177,8 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     from networkmodel.tf_orphans import attach_tf_drive, drop_driven_observations, prepare_regulators
 
     df_kin, df_tf_model, idx, tf_info = prepare_regulators(
-        df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map,
-        policy=str(run_eff.get("tf_orphan_policy", "proxy")),
+        df_kin, df_tf, df_prot, df_pho, df_rna, drive_pho=df_pho_unfiltered, kin_beta_map=kin_beta_map,
+        tf_beta_map=tf_beta_map, policy=str(run_eff.get("tf_orphan_policy", "proxy")),
         measurement=str(run_eff.get("tf_data_drive_measurement", "mrna")),
         lambda_kin=float(run_eff.get("weight_smoothing_kin", 0.0)),
         lambda_tf=float(run_eff.get("weight_smoothing_tf", 0.0)), log=logger)

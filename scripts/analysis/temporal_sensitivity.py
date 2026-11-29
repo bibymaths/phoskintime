@@ -37,6 +37,19 @@ logger = setup_logger()
 
 
 # --- 1. DATA LOADING HELPER ---
+def redirect_orphan_tfs(idx, df_kin, df_tf):
+    """This script's long-standing treatment of orphan TFs (N31), formerly done inside Index: a TF without sites in the
+    kinase net shares the state of its first target that is a kinase."""
+    proxies = {}
+    for orphan in set(df_tf["tf"].unique()) - set(df_kin["protein"].unique()):
+        kinases = [t for t in df_tf.loc[df_tf["tf"] == orphan, "target"] if t in idx.kinases]
+        if kinases:
+            idx.p2i[orphan] = idx.p2i[kinases[0]]
+            proxies[orphan] = kinases[0]
+            logger.info(f"[Proxy] Redirected Orphan {orphan} -> {kinases[0]}")
+    idx.proxy_map = proxies
+
+
 def setup_gsa_system(results_dir, rna_file, kin_net, tf_net, ms_data):
     """
     Reconstructs the System object using the saved parameters and original input files.
@@ -92,6 +105,7 @@ def setup_gsa_system(results_dir, rna_file, kin_net, tf_net, ms_data):
 
     # 5. Initialize Model Objects
     idx = Index(df_kin_clean, tf_interactions=df_tf_clean)
+    redirect_orphan_tfs(idx, df_kin_clean, df_tf_clean)
     W_global = build_W_parallel(df_kin_clean, idx, n_cores=-1)
     tf_mat = build_tf_matrix(df_tf_clean, idx)
     kin_in = KinaseInput(idx.kinases, df_ms_clean)
