@@ -155,22 +155,19 @@ CDK1 has no effective edge, so `c_k[CDK1]` is fixed. MAPK3_T_202 has no kinase i
 result its weight lies on DAPK3 and the MAP2Ks, which are not in the subnetwork. On the TF side, TP53 → ABL2 has
 α = 3.5e-17. Details and counts: KNOWN_ISSUES N32.
 
-### Planned (S5): weight smoothing (not implemented)
+### Weight smoothing (`weight_smoothing_kin`, `weight_smoothing_tf`)
 
-Not implemented yet. The fix planned for S5 adds two config settings: `weight_smoothing_kin` (λ_kin, for W) and
-`weight_smoothing_tf` (λ_tf, for the TF matrix). Each takes a value between 0 and 1 and defaults to 0. Smoothing is applied
-per row (a site in W, a target gene in the TF matrix), over all edges of that row in the prior network, including
-zero-weight ones:
+Two options, each between 0 and 1, default 0 (unchanged): λ_kin for the kinase→site matrix W and λ_tf for the TF matrix. Per
+row (a site in W, a target gene in the TF matrix), over all edges of the row including zero-weight ones:
 
 w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
 
-- **Row sums are preserved,** so c_k, tf_scale and the bounds keep their meaning. λ = 0 reproduces the current
-  behaviour exactly.
-- **In the TF matrix,** smoothing applies to α × β before the existing row normalisation. A TF row whose weights are
-  all zero gets uniform weights when λ_tf > 0, and each such row is logged as a warning.
-- **KinOpt β is unchanged.** It is the kinase-level scale used as the c_k prior centre.
-- **Every run is logged.** It logs how many edges have zero effective weight before and after smoothing, and the run
-  manifest records λ_kin and λ_tf.
-
-Two cases are still open for the owner's decision: negative weights, and W rows whose weights are all zero (a row sum
-of 0 stays 0, for example MAPK3_T_202).
+- The row sum is preserved, so c_k, tf_scale and the bounds keep their meaning.
+- In the TF matrix, smoothing applies to α × β before the row normalisation. A target whose TF weights are all zero
+  gets uniform weights when λ_tf > 0 (a warning each).
+- In W, a site whose weights are all zero stays zero (for example MAPK3_T_202 on the ABL2 subnetwork).
+- A row with a negative weight is left unsmoothed (a warning): signed smoothing is not designed.
+- When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
+  nothing.
+- Every run logs the number of zero-weight edges before and after, and records λ and these counts
+  (`metadata.json` `regulators.weight_smoothing`).

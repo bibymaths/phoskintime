@@ -29,6 +29,10 @@ All notable changes to this project are documented here.
 
 ### Phase MX (branch mx/2026-12), no result changes
 
+- networkmodel options `tf_orphan_policy` = `"proxy"` (default) | `"state"` | `"data_drive"` | `"drop"` (N31) and
+  `weight_smoothing_kin` / `weight_smoothing_tf` (λ in [0, 1], default 0; N32). One shared implementation for the
+  runner and the rebuild; the unused proxy code in the model index, driver map and TF matrix is removed. Defaults
+  unchanged; every replaced orphan and dropped edge is now logged as a warning.
 - networkmodel option `[networkmodel] observable_scaling = "analytic_scale" | "analytic_scale_offset"` (closed-form
   scale, and offset, per series at every evaluation). Default `"fold_change"`, unchanged.
 - networkmodel option `[networkmodel] initial_condition_policy = "steady_state_all"` (pre-equilibration of all states

@@ -339,9 +339,8 @@ $$
 ### Orphan TFs: current behaviour (proxy) — a known defect, KNOWN_ISSUES N31
 
 An *orphan TF* is a transcription factor in the TF network (`tf_net`) that is not a protein with phosphosites in the
-kinase network (`kinase_net`). The current code does not give an orphan TF a state of its own. Before the model index
-is built, the runner (`networkmodel/runner.py`; repeated in `networkmodel/PosteriorObjective.py` for the profile
-workers) does three things:
+kinase network (`kinase_net`). With the default policy an orphan TF has no state of its own. Before the model index
+is built, the runner (`networkmodel/tf_orphans.py`) does three things:
 
 1. It keeps the TF edges whose target is anywhere in the model or the data.
 2. It replaces each orphan TF by one of its **own targets**, the "proxy". It prefers a target that is a kinase and
@@ -387,23 +386,25 @@ After: the model's TF matrix (`network_tf_mat.csv` of the run).
 ABL2's transcription is driven by ABL2's own kinase activity, and MAPK3's by ABL2's. Every B4–B7 fit so far contains
 this loop.
 
-`Index` (`network.py`), the driver map and `build_tf_matrix` also contain proxy code, with different rules. That code
-never runs, because the runner removes every orphan TF first.
+### `tf_orphan_policy`
 
-### Planned (S5): `tf_orphan_policy` (not implemented)
+`[networkmodel] tf_orphan_policy` (`--tf-orphan-policy`) selects how orphan TFs become regulators. The runner and the
+profile rebuild share one implementation (`networkmodel/tf_orphans.py`).
 
-The fix planned for S5 adds a config setting, `tf_orphan_policy`, with four modes. None of them exists yet.
+- `"proxy"` (default until the v0.7.0 contract-freeze decision): the behaviour described above, kept so earlier results
+  can be reproduced exactly.
+- `"state"`: the orphan TF keeps its name and is its own mRNA and protein state; its activity is its simulated protein,
+  fitted to its own data where there are any.
+- `"data_drive"`: the TF's activity is a monotone-cubic (PCHIP) drive through its own measured data, held and
+  extrapolated like the kinase drive. `tf_data_drive_measurement` = `"mrna"` (default), `"protein"` or `"phospho"`
+  (mean over sites) selects the data; an orphan without that measurement loses its edges. The driven TF's data are the
+  model's input, so they are removed from the loss and its own rate parameters are fixed. The time-resolved export and
+  the SBML export do not support this mode yet.
+- `"drop"`: orphan-TF edges are removed; their targets lose that regulation.
 
-- `"proxy"` is the current behaviour described above. It is kept so earlier results can be reproduced exactly, and
-  stays the default until the v0.7.0 contract-freeze decision.
-- `"state"` gives the orphan TF its own mRNA and protein state, as TF targets without sites already have. Its
-  activity is its simulated protein, fitted to its own data where present. This matches the intended model.
-- `"data_drive"` takes the TF's activity from a PCHIP drive built from its own measured data, using the kinase-drive
-  machinery and its extrapolation setting. Which measurement is used (phosphosite, protein or mRNA) is configurable
-  and recorded in the run manifest.
-- `"drop"` removes orphan-TF edges, so their targets get constant synthesis. Each removal is logged as a warning.
-
-In the non-proxy modes, β comes from the TF itself.
+In the non-proxy modes β is the TF's own. Every replaced orphan and every dropped edge is a warning, and the run
+records the policy, the proxies, the dropped edges and the driven TFs (`metadata.json` `regulators`). The ABL2
+subnetwork inputs contain only mRNA data for its three orphan TFs.
 
 ---
 
@@ -440,25 +441,22 @@ CDK1 has no effective edge, so `c_k[CDK1]` is fixed. MAPK3_T_202 has no kinase i
 result its weight lies on DAPK3 and the MAP2Ks, which are not in the subnetwork. On the TF side, TP53 → ABL2 has
 α = 3.5e-17. Details and counts: KNOWN_ISSUES N32.
 
-### Planned (S5): weight smoothing (not implemented)
+### Weight smoothing (`weight_smoothing_kin`, `weight_smoothing_tf`)
 
-Not implemented yet. The fix planned for S5 adds two config settings: `weight_smoothing_kin` (λ_kin, for W) and
-`weight_smoothing_tf` (λ_tf, for the TF matrix). Each takes a value between 0 and 1 and defaults to 0. Smoothing is applied
-per row (a site in W, a target gene in the TF matrix), over all edges of that row in the prior network, including
-zero-weight ones:
+Two options, each between 0 and 1, default 0 (unchanged): λ_kin for the kinase→site matrix W and λ_tf for the TF matrix. Per
+row (a site in W, a target gene in the TF matrix), over all edges of the row including zero-weight ones:
 
 w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
 
-- **Row sums are preserved,** so c_k, tf_scale and the bounds keep their meaning. λ = 0 reproduces the current
-  behaviour exactly.
-- **In the TF matrix,** smoothing applies to α × β before the existing row normalisation. A TF row whose weights are
-  all zero gets uniform weights when λ_tf > 0, and each such row is logged as a warning.
-- **KinOpt β is unchanged.** It is the kinase-level scale used as the c_k prior centre.
-- **Every run is logged.** It logs how many edges have zero effective weight before and after smoothing, and the run
-  manifest records λ_kin and λ_tf.
-
-Two cases are still open for the owner's decision: negative weights, and W rows whose weights are all zero (a row sum
-of 0 stays 0, for example MAPK3_T_202).
+- The row sum is preserved, so c_k, tf_scale and the bounds keep their meaning.
+- In the TF matrix, smoothing applies to α × β before the row normalisation. A target whose TF weights are all zero
+  gets uniform weights when λ_tf > 0 (a warning each).
+- In W, a site whose weights are all zero stays zero (for example MAPK3_T_202 on the ABL2 subnetwork).
+- A row with a negative weight is left unsmoothed (a warning): signed smoothing is not designed.
+- When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
+  nothing.
+- Every run logs the number of zero-weight edges before and after, and records λ and these counts
+  (`metadata.json` `regulators.weight_smoothing`).
 
 ---
 
