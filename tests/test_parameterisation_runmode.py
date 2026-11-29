@@ -4,8 +4,6 @@ import json
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.xfail(strict=True, reason="T1.1 review M1: set_mode_from_run / bundle loader not implemented yet")
-
 
 @pytest.fixture(autouse=True)
 def _reset():

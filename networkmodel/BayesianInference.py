@@ -703,7 +703,9 @@ def _plot_profile(df: pd.DataFrame, path: Path) -> None:
         ax.set_xscale("log")
         ax.set_xlabel("profiled parameter (physical, log scale)")
         if "theta_ref_raw" in d:
-            ax.axvline(float(_np_softplus(d["theta_ref_raw"].iloc[0])), color="grey", linestyle=":",
+            from networkmodel import parameterisation as _P
+
+            ax.axvline(float(_P.to_physical_np(d["theta_ref_raw"].iloc[0])), color="grey", linestyle=":",
                        label="data-only reference")
         ax.set_ylabel("data-only objective (weighted MSE)")
         ax.set_title("approximate; no proper likelihood yet (N6)", fontsize=7)

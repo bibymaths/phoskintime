@@ -1242,6 +1242,12 @@ def main():
             _neff = _n_eff_m(loss_data, mode, {"protein": _lam["protein"], "rna": _lam["mrna"],
                                                "phospho": _lam["phospho"]})
             _nv_values = _noise_var_from_pilot(_loss, _wsum, _neff)
+            if not _nv_values or not all(v > 0.0 for v in _nv_values.values()):  # review N2
+                raise RuntimeError(f"noise_var = 'pilot': non-positive or empty sigma²-hat {_nv_values}; use "
+                                   "'design_delta' or a table")
+            if _pres.status != "converged":
+                logger.warning("[Prior] pilot prior-off fit ended %s (KKT %.3g): sigma²-hat from a stalled fit",
+                               _pres.status, _pres.kkt_residual)
             _pilot = {"status": _pres.status, "kkt_residual": float(_pres.kkt_residual),
                       "objective": float(_pres.final_objective), "loss_terms": _loss, "n_eff": _neff}
             logger.info("[Prior] pilot prior-off fit: %s, objective %.8g; noise_var %s", _pres.status,

@@ -24,6 +24,20 @@ def set_mode(mode: str) -> None:
     _MODE = str(mode)
 
 
+def set_mode_from_run(run_dir) -> str:
+    """Set the mode recorded by a finished run (metadata.json effective_settings.parameterisation; missing =
+    "softplus", the coordinate of every run before T1.1). Every reader of raw θ from a run folder must call this
+    (review M1: otherwise the CURRENT config decides)."""
+    import json
+    from pathlib import Path
+
+    p = Path(run_dir) / "metadata.json"
+    eff = (json.loads(p.read_text(encoding="utf-8")).get("effective_settings") or {}) if p.is_file() else {}
+    mode = str(eff.get("parameterisation", "softplus"))
+    set_mode(mode)
+    return mode
+
+
 def get_mode() -> str:
     global _MODE
     if _MODE is None:

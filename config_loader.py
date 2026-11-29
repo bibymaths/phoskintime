@@ -255,7 +255,7 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "posterior_num_samples", "scaling_method", "weighting_method_protein", "weighting_method_rna",
     "weighting_method_phospho", "sensitivity_analysis", "sensitivity_levels", "sensitivity_metric",
     "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories", "enable_pinn",
-    "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho",
+    "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
 })
 
 
