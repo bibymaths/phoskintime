@@ -29,6 +29,8 @@ All notable changes to this project are documented here.
 
 ### Phase MX (branch mx/2026-12), no result changes
 
+- networkmodel option `[networkmodel] observable_scaling = "analytic_scale" | "analytic_scale_offset"` (closed-form
+  scale, and offset, per series at every evaluation). Default `"fold_change"`, unchanged.
 - networkmodel option `[networkmodel] initial_condition_policy = "steady_state_all"` (pre-equilibration of all states
   under the pre-stimulus drive, implicit gradients; `steady_state_tol`). Default `"data"`, unchanged. `optimistix` is
   now a direct dependency (same version as before, `pixi.lock` unchanged).

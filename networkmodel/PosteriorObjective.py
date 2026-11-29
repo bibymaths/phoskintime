@@ -288,6 +288,8 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
 
     sys_obj = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
 
+    # T1.3: the run's own observable scaling (missing = "fold_change").
+    _scaling = str(run_eff.get("observable_scaling", "fold_change"))
     # T1.2: the run's own initial-condition policy (missing = "data").
     sys_obj.ic_policy = str(run_eff.get("initial_condition_policy", "data"))
     sys_obj.steady_state_tol = float(run_eff.get("steady_state_tol", 1e-8))
@@ -305,6 +307,8 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     )
 
     loss_data = prepare_fast_loss_data(idx, df_prot, df_rna, df_pho, solver_times)
+    if _scaling != "fold_change":
+        loss_data["observable_scaling"] = _scaling
     from networkmodel.baselines import baseline_index  # baseline times defined once (N7)
 
     loss_data["prot_base_idx"] = baseline_index(solver_times, "protein", run_eff["baseline_times"])

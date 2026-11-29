@@ -1,0 +1,89 @@
+"""Analytic observable scaling (T1.3; Loos, Krause, Hasenauer 2018), option [networkmodel] observable_scaling.
+
+Observable series j (a protein's total protein, a gene's mRNA, a phosphosite's occupancy), rows t with weights w, data y
+and the UNNORMALISED model observable h(theta):
+
+- "fold_change" (default, unchanged): prediction h(t) / h(base);
+- "analytic_scale":        prediction s_j h with s_j = Σ w y h / Σ w h²;
+- "analytic_scale_offset": prediction s_j h + b_j with s_j = cov_w(h, y) / var_w(h), b_j = ȳ_w − s_j h̄_w.
+
+s and b are the exact inner minimisers of the weighted squared residual of their series, evaluated at every theta inside
+the objective (they are not fitted parameters and have no prior). A degenerate series (h ≡ 0, or constant h with an
+offset) gets s = 0 (offset: b = ȳ)."""
+
+from __future__ import annotations
+
+import numpy as np
+
+MODES = ("fold_change", "analytic_scale", "analytic_scale_offset")
+TINY = 1e-30
+MODALITIES = {"protein": ("prot", ("p_prot",)), "rna": ("rna", ("p_rna",)), "phospho": ("pho", ("p_pho", "s_pho"))}
+
+
+def series_ids(loss_data, modality):
+    """(series index of every observation row, list of series keys: (protein,) or (protein, site) indices)."""
+    suffix, columns = MODALITIES[modality]
+    rows = np.stack([np.asarray(loss_data[c], dtype=np.int64) for c in columns], axis=1)
+    keys, ids = np.unique(rows, axis=0, return_inverse=True)
+    return np.asarray(ids).reshape(-1), [tuple(int(v) for v in k) for k in keys]
+
+
+def series_scales(h, y, w, ids, n_series, mode, xp=np):
+    """(s, b) per series, closed form; b = 0 for "analytic_scale". ``ids``: series index of every row (static)."""
+    if mode not in MODES[1:]:
+        raise ValueError(f"observable_scaling must be one of {MODES[1:]} here, got {mode!r}")
+    ids = np.asarray(ids)
+    onehot = xp.asarray((ids[:, None] == np.arange(int(n_series))[None, :]).astype(np.float64))
+
+    def total(v):
+        return onehot.T @ v
+
+    def safe(num, den):
+        ok = den > TINY
+        return xp.where(ok, num / xp.where(ok, den, 1.0), 0.0)
+
+    if mode == "analytic_scale":
+        s = safe(total(w * y * h), total(w * h * h))
+        return s, s * 0.0
+    sw = total(w)
+    h_mean, y_mean = safe(total(w * h), sw), safe(total(w * y), sw)
+    dh = h - onehot @ h_mean
+    var = total(w * dh * dh)
+    flat = var <= 1e-24 * total(w * h * h) + TINY  # constant h within rounding: no scale is identified
+    s = xp.where(flat, 0.0, safe(total(w * dh * (y - onehot @ y_mean)), xp.where(flat, 1.0, var)))
+    return s, y_mean - s * h_mean
+
+
+def scales_from_trajectory(Y, loss_data, idx) -> dict:
+    """The run's optimal (s, b) for the trajectory ``Y`` on the loss time grid, keyed like the exports:
+    ("protein", gene), ("rna", gene), ("phospho", gene, psite). Only series with observations."""
+    import jax
+    import jax.numpy as jnp
+
+    from networkmodel.backend import _extract_offsets, _global_networkmodel_observable
+
+    mode = str(loss_data.get("observable_scaling", "fold_change"))
+    Y = jnp.asarray(Y, dtype=jnp.float64)
+    offsets, counts = _extract_offsets(jnp.asarray(loss_data["prot_map"], dtype=jnp.int32))
+    n_sites = jnp.asarray(loss_data.get("n_sites", counts), dtype=jnp.int32)
+    max_count = int(np.max(np.asarray(loss_data["prot_map"], dtype=np.int32)[:, 1]))
+    layout = str(loss_data.get("state_layout", "standard"))
+    out = {}
+    for modality, layer in (("protein", "protein"), ("rna", "mrna"), ("phospho", "phospho")):
+        suffix = MODALITIES[modality][0]
+        if not len(loss_data.get(f"obs_{suffix}", [])):
+            continue
+        p = jnp.asarray(loss_data[f"p_{suffix}"], dtype=jnp.int32)
+        t = jnp.asarray(loss_data[f"t_{suffix}"], dtype=jnp.int32)
+        sites = jnp.asarray(loss_data["s_pho"], dtype=jnp.int32) if layer == "phospho" else jnp.zeros_like(p)
+        h = jax.vmap(lambda pi, si, ti: _global_networkmodel_observable(
+            Y, offsets, counts, n_sites, pi, ti, layer=layer, site_idx=si, layout=layout, max_count=max_count,
+            normalise=False))(p, sites, t)
+        ids, keys = series_ids(loss_data, modality)
+        s, b = series_scales(np.asarray(h), np.asarray(loss_data[f"obs_{suffix}"], float),
+                             np.asarray(loss_data[f"w_{suffix}"], float), ids, len(keys), mode, xp=np)
+        for j, key in enumerate(keys):
+            gene = idx.proteins[key[0]]
+            name = (modality, gene) if modality != "phospho" else (modality, gene, idx.sites[key[0]][key[1]])
+            out[name] = (float(s[j]), float(b[j]))
+    return out

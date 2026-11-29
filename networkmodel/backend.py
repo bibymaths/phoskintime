@@ -573,15 +573,18 @@ def _safe_fold_change(values, base_values):
 
 
 def _global_networkmodel_observable(Y, offsets, counts, n_sites, protein_idx, time_idx, *, layer, site_idx=None,
-                                    base_idx=0, layout="standard", max_count=1):
-    """Handle internal global networkmodel observable"""
+                                    base_idx=0, layout="standard", max_count=1,
+                                   normalise=True):
+    """One observable of the network layout: its fold change against the baseline time, or (``normalise=False``, T1.3
+    analytic scaling) the unnormalised value h."""
+    fold = _safe_fold_change if normalise else (lambda value, _base: value)
     off = offsets[protein_idx]
     count = counts[protein_idx]
     t = time_idx
     b = jnp.asarray(base_idx, dtype=jnp.int32)
 
     if layer == "mrna":
-        return _safe_fold_change(Y[t, off], Y[b, off])
+        return fold(Y[t, off], Y[b, off])
 
     if layout == "combinatorial":
         ar = jnp.arange(max_count, dtype=jnp.int32)
@@ -590,13 +593,13 @@ def _global_networkmodel_observable(Y, offsets, counts, n_sites, protein_idx, ti
         states_t = jnp.where(valid_state, Y[t, state_positions], 0.0)
         states_b = jnp.where(valid_state, Y[b, state_positions], 0.0)
         if layer == "protein":
-            return _safe_fold_change(jnp.sum(states_t), jnp.sum(states_b))
+            return fold(jnp.sum(states_t), jnp.sum(states_b))
         site = jnp.asarray(0 if site_idx is None else site_idx, dtype=jnp.int32)
         valid_site = site < n_sites[protein_idx]
         bit_mask = jnp.where(valid_state, ((ar >> site) & 1).astype(jnp.float64), 0.0)
         pho_t = jnp.sum(states_t * bit_mask)
         pho_b = jnp.sum(states_b * bit_mask)
-        return jnp.where(valid_site, _safe_fold_change(pho_t, pho_b), 0.0)
+        return jnp.where(valid_site, fold(pho_t, pho_b), 0.0)
 
     # Standard/sequential global layout: mRNA at offset, unphosphorylated protein
     # at offset+1, and phospho state s at offset+2+s.
@@ -606,7 +609,7 @@ def _global_networkmodel_observable(Y, offsets, counts, n_sites, protein_idx, ti
         positions = jnp.minimum(off + 1 + ar, Y.shape[1] - 1)
         total_t = jnp.sum(jnp.where(valid_state, Y[t, positions], 0.0))
         total_b = jnp.sum(jnp.where(valid_state, Y[b, positions], 0.0))
-        return _safe_fold_change(total_t, total_b)
+        return fold(total_t, total_b)
 
     site = jnp.asarray(0 if site_idx is None else site_idx, dtype=jnp.int32)
     if layout == "sequential":
@@ -617,10 +620,10 @@ def _global_networkmodel_observable(Y, offsets, counts, n_sites, protein_idx, ti
         positions = jnp.minimum(off + 2 + ar, Y.shape[1] - 1)
         pred = jnp.sum(jnp.where(valid, Y[t, positions], 0.0))
         base = jnp.sum(jnp.where(valid, Y[b, positions], 0.0))
-        return _safe_fold_change(pred, base)
+        return fold(pred, base)
     pred = Y[t, off + 2 + site]
     base = Y[b, off + 2 + site]
-    return _safe_fold_change(pred, base)
+    return fold(pred, base)
 
 
 def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weights: Mapping[str, float] | None = None,
@@ -646,6 +649,17 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
     n_sites = jnp.asarray(loss_data.get("n_sites", counts), dtype=jnp.int32)
     max_count = int(np.max(np.asarray(loss_data["prot_map"], dtype=np.int32)[:, 1])) if len(
         loss_data["prot_map"]) else 1
+    # T1.3: "fold_change" (default) or an analytic scale (and offset) per observable series.
+    scaling = str(loss_data.get("observable_scaling", "fold_change"))
+    if scaling != "fold_change" and not networkmodel_layout:
+        raise ValueError("observable_scaling other than 'fold_change' needs the networkmodel layout")
+
+    def _scaled(modality, h, obs, w):
+        from networkmodel.observable_scaling import series_ids, series_scales
+
+        ids, keys = series_ids(loss_data, modality)
+        s_j, b_j = series_scales(h, obs, w, ids, len(keys), scaling, xp=jnp)
+        return s_j[ids] * h + b_j[ids]
 
     if mode.fit_protein:
         p = jnp.asarray(loss_data["p_prot"], dtype=jnp.int32)
@@ -656,8 +670,10 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
             base_idx = int(loss_data.get("prot_base_idx", 0))
             pred = jax.vmap(lambda pi, ti: _global_networkmodel_observable(
                 Y, offsets, counts, n_sites, pi, ti, layer="protein", base_idx=base_idx, layout=layout,
-                max_count=max_count
+                max_count=max_count, normalise=scaling == "fold_change"
             ))(p, t)
+            if scaling != "fold_change":
+                pred = _scaled("protein", pred, obs, w)
         else:
             pred = Y[t, offsets[p] + 1]
         loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
@@ -672,8 +688,10 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
             base_idx = int(loss_data.get("rna_base_idx", 0))
             pred = jax.vmap(lambda pi, ti: _global_networkmodel_observable(
                 Y, offsets, counts, n_sites, pi, ti, layer="mrna", base_idx=base_idx, layout=layout,
-                max_count=max_count
+                max_count=max_count, normalise=scaling == "fold_change"
             ))(p, t)
+            if scaling != "fold_change":
+                pred = _scaled("rna", pred, obs, w)
         else:
             pred = Y[t, offsets[p]]
         loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
@@ -689,8 +707,10 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
             base_idx = int(loss_data.get("pho_base_idx", 0))
             pred = jax.vmap(lambda pi, si, ti: _global_networkmodel_observable(
                 Y, offsets, counts, n_sites, pi, ti, layer="phospho", site_idx=si, base_idx=base_idx, layout=layout,
-                max_count=max_count
+                max_count=max_count, normalise=scaling == "fold_change"
             ))(p, s, t)
+            if scaling != "fold_change":
+                pred = _scaled("phospho", pred, obs, w)
         else:
             pred = Y[t, offsets[p] + 2 + s]
         loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)

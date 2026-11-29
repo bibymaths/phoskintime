@@ -136,6 +136,7 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "parameterisation": getattr(config, "parameterisation", "softplus"),
         "initial_condition_policy": getattr(config, "initial_condition_policy", "data"),
         "steady_state_tol": getattr(config, "steady_state_tol", 1e-8),
+        "observable_scaling": getattr(config, "observable_scaling", "fold_change"),
         "prior_file": getattr(config, "prior_file", ""),
         "lambda_protein": config.regularization_protein,
         "lambda_rna": config.regularization_rna,
@@ -225,6 +226,10 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--steady-state-tol", type=float,
                         default=config_defaults.get("steady_state_tol", 1e-8),
                         help="Accepted max |dy/dt| of the steady state (steady_state_all).")
+    parser.add_argument("--observable-scaling", choices=["fold_change", "analytic_scale", "analytic_scale_offset"],
+                        default=config_defaults.get("observable_scaling", "fold_change"),
+                        help="Model observable: fold change against the baseline time (default), or an analytic scale "
+                             "(and offset) per series, computed in closed form at every evaluation (T1.3).")
     parser.add_argument("--prior-file", default=config_defaults.get("prior_file", ""),
                         help="Priors file (PRIOR-A, networkmodel/priors.py); relative paths are resolved against the "
                              "config file's folder. Default: priors_lognormal.toml (PRIOR-B; priors_legacy.toml = v0.6.0).")
@@ -450,6 +455,8 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         **({} if getattr(args, "initial_condition_policy", "data") == "data" else
            {"initial_condition_policy": str(args.initial_condition_policy),
             "steady_state_tol": float(args.steady_state_tol)}),
+        **({} if getattr(args, "observable_scaling", "fold_change") == "fold_change" else
+           {"observable_scaling": str(args.observable_scaling)}),
         "seeds": {"seed": int(args.seed), "pinn_seed": int(getattr(args, "pinn_seed", args.seed))},
         "optimizer": str(getattr(args, "optimizer", "projected_gradient")),
         "optimizer_criteria": (
@@ -546,6 +553,23 @@ def _record_pre_equilibration(output_dir, sys, idx):
     logger.info("[Model] Pre-equilibration at the fitted parameters: max |dy/dt| %.3g (data-built state: %.3g), "
                 "largest real eigenvalue %.3g.", at_rest["max_abs_rate"], at_data["max_abs_rate"],
                 at_rest["max_real_eigenvalue"])
+
+
+def _record_observable_scales(output_dir, sys, idx):
+    """T1.3: the fitted scales and offsets (observable_scales.csv, metadata "observable_scaling")."""
+    from common.results import update_metadata
+    from networkmodel.simulate import observable_scales
+
+    scales = observable_scales(sys, idx)
+    rows = [{"modality": k[0], "protein": k[1], "psite": k[2] if len(k) > 2 else "", "scale": s, "offset": b}
+            for k, (s, b) in scales.items()]
+    pd.DataFrame(rows).to_csv(os.path.join(output_dir, "observable_scales.csv"), index=False)
+    s_all = [s for s, _ in scales.values()]
+    update_metadata(output_dir, {"observable_scaling": {
+        "mode": sys.observable_data[0]["observable_scaling"], "n_series": len(s_all),
+        "scale_min": min(s_all), "scale_max": max(s_all), "n_scale_not_positive": sum(s <= 0.0 for s in s_all)}})
+    logger.info("[Observables] %d series; scales %.4g to %.4g; %d not positive.", len(s_all), min(s_all), max(s_all),
+                sum(s <= 0.0 for s in s_all))
 
 
 def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
@@ -1130,6 +1154,11 @@ def main():
     loss_data["prot_base_idx"] = baseline_index(solver_times, "protein")
     loss_data["rna_base_idx"] = baseline_index(solver_times, "rna")
     loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho")
+    if str(getattr(args, "observable_scaling", "fold_change")) != "fold_change":  # T1.3
+        loss_data["observable_scaling"] = str(args.observable_scaling)
+        sys.observable_data = (loss_data, solver_times)  # the exports compute the same scales
+        logger.info("[Observables] %s: scales are computed in closed form at every evaluation.",
+                    args.observable_scaling)
     logger.info(
         "[GlobalObjective] Loss data mapped with %s state layout; phospho rows=%d; lambda_phospho=%g",
         loss_data.get("state_layout", "standard"),
@@ -1844,6 +1873,8 @@ def main():
 
     if getattr(sys, "ic_policy", "data") == "steady_state_all":
         _record_pre_equilibration(args.output_dir, sys, idx)
+    if getattr(sys, "observable_data", None) is not None:
+        _record_observable_scales(args.output_dir, sys, idx)
 
     if args.sensitivity:
         run_sensitivity_analysis(

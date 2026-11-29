@@ -13,7 +13,6 @@ import pytest
 
 from tests.dummy_fixtures import networkmodel_dummy_frames
 
-todo = pytest.mark.xfail(strict=True, reason="T1.3: not implemented yet")
 IDS = np.array([0, 0, 0, 0, 1, 1, 1])
 W = np.array([1.0, 2.0, 1.0, 1.0, 1.0, 0.5, 1.0])
 H = np.array([0.3, 0.5, 0.9, 1.4, 2.0, 2.5, 3.5])
@@ -34,7 +33,6 @@ def _lstsq(mode, j):
     return np.linalg.lstsq(A * sw[:, None], Y[k] * sw, rcond=None)[0]
 
 
-@todo
 @pytest.mark.parametrize("mode", ["analytic_scale", "analytic_scale_offset"])
 def test_closed_form_is_the_weighted_least_squares_solution(mode):
     from networkmodel.observable_scaling import series_scales
@@ -46,7 +44,6 @@ def test_closed_form_is_the_weighted_least_squares_solution(mode):
         assert b[j] == pytest.approx(0.0 if mode == "analytic_scale" else ref[1], rel=1e-10, abs=1e-12)
 
 
-@todo
 def test_degenerate_series_get_zero_scale_and_finite_gradients():
     import jax
     import jax.numpy as jnp
@@ -90,7 +87,6 @@ def _loss(data, mode, Yt):
     return float(total), {k: float(v) for k, v in parts.items()}
 
 
-@todo
 def test_loss_uses_the_optimal_scales_and_default_is_unchanged():
     import jax.numpy as jnp
 
@@ -115,7 +111,6 @@ def test_loss_uses_the_optimal_scales_and_default_is_unchanged():
     assert parts["mrna"] == pytest.approx(0.0, abs=1e-24)  # one row per series: fitted exactly
 
 
-@todo
 def test_gradient_through_the_closed_form_matches_finite_differences():
     import jax
     import jax.numpy as jnp
@@ -137,7 +132,6 @@ def test_gradient_through_the_closed_form_matches_finite_differences():
         np.testing.assert_allclose(g, fd, atol=1e-7)
 
 
-@todo
 def test_exported_predictions_reproduce_the_loss_residuals():
     import jax.numpy as jnp
 
@@ -159,7 +153,6 @@ def test_exported_predictions_reproduce_the_loss_residuals():
     assert plain["pred_fc"].iloc[0] == 1.0  # without scales: fold change, 1 at the baseline
 
 
-@todo
 def test_config_key():
     from config_loader import load_config_toml
 

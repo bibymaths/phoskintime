@@ -135,6 +135,8 @@ PARAMETERISATION = str(getattr(cfg, "parameterisation", "softplus"))
 # INITIAL_CONDITION_POLICY: "data" (default) | "steady_state_all" (T1.2); STEADY_STATE_TOL: accepted max |dy/dt|.
 INITIAL_CONDITION_POLICY = str(getattr(cfg, "initial_condition_policy", "data"))
 STEADY_STATE_TOL = float(getattr(cfg, "steady_state_tol", 1e-8))
+# OBSERVABLE_SCALING: "fold_change" (default) | "analytic_scale" | "analytic_scale_offset" (T1.3).
+OBSERVABLE_SCALING = str(getattr(cfg, "observable_scaling", "fold_change"))
 # WEIGHTING_METHOD_PROTEIN: str; default "uniform"; controls protein time-point weights.
 WEIGHTING_METHOD_PROTEIN = getattr(cfg, "weighting_method_protein", "uniform")
 # WEIGHTING_METHOD_RNA: str; default "uniform"; controls RNA time-point weights.

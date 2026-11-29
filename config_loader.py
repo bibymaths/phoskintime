@@ -154,6 +154,7 @@ class PhosKinConfig:
     parameterisation: str = "softplus"  # T1.1: optimizer coordinate "softplus" | "log"
     initial_condition_policy: str = "data"  # T1.2: "data" | "steady_state_all"
     steady_state_tol: float = 1e-8  # max |dy/dt| accepted for "steady_state_all"
+    observable_scaling: str = "fold_change"  # T1.3: "fold_change" | "analytic_scale" | "analytic_scale_offset"
     weighting_method_protein: str = "uniform"
     weighting_method_rna: str = "uniform"
     weighting_method_phospho: str = "uniform"
@@ -258,7 +259,7 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "weighting_method_phospho", "sensitivity_analysis", "sensitivity_levels", "sensitivity_metric",
     "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories", "enable_pinn",
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
-    "initial_condition_policy", "steady_state_tol",
+    "initial_condition_policy", "steady_state_tol", "observable_scaling",
 })
 
 
@@ -438,6 +439,10 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     if initial_condition_policy not in ("data", "steady_state_all"):
         raise ValueError("[networkmodel] initial_condition_policy must be 'data' or 'steady_state_all', got "
                          f"{initial_condition_policy!r}.")
+    observable_scaling = str(cfg.get("observable_scaling", "fold_change"))
+    if observable_scaling not in ("fold_change", "analytic_scale", "analytic_scale_offset"):
+        raise ValueError("[networkmodel] observable_scaling must be 'fold_change', 'analytic_scale' or "
+                         f"'analytic_scale_offset', got {observable_scaling!r}.")
     steady_state_tol = float(cfg.get("steady_state_tol", 1e-8))
     if not steady_state_tol > 0.0:
         raise ValueError(f"[networkmodel] steady_state_tol must be > 0, got {steady_state_tol!r}.")
@@ -561,6 +566,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         parameterisation=parameterisation,
         initial_condition_policy=initial_condition_policy,
         steady_state_tol=steady_state_tol,
+        observable_scaling=observable_scaling,
 
         weighting_method_protein=weighting_method_protein,
         weighting_method_rna=weighting_method_rna,

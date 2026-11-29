@@ -534,6 +534,23 @@ Reproducibility:
   (`initial_conditions_steady_state.csv`) and |f| at both states (`metadata.json` `pre_equilibration`); rebuilds use
   the run's own policy. protwise is not affected.
 
+## Observable scaling (`observable_scaling`)
+
+`[networkmodel] observable_scaling` (`--observable-scaling`) selects how a model observable h(t) (total protein, mRNA,
+phosphosite occupancy) is compared with a data series y:
+
+- `"fold_change"` (default): prediction h(t) / h(base), base t = 0 (protein, phosphosite) or the first mRNA time.
+- `"analytic_scale"`: prediction s·h(t) with s = Σ w y h / Σ w h², the exact minimiser of the series' weighted squared
+  residual, recomputed in closed form at every evaluation (hierarchical optimisation, Loos et al. 2018).
+- `"analytic_scale_offset"`: prediction s·h(t) + b with s = cov_w(h, y) / var_w(h) and b = ȳ − s·h̄.
+
+s and b are not fitted parameters and have no prior. A degenerate series (h ≡ 0, or constant h with an offset) gets
+s = 0. Nothing restricts s to be positive: with an offset, a negative s fits a series by inverting the model's trend;
+the number of non-positive scales is logged and recorded (`observable_scales.csv`, `metadata.json`
+`observable_scaling`). The data are still scaled by `scaling_method`, which also sets the kinase drive and some
+bounds. The number of effective observations used for profile thresholds is not changed by the offsets. Rebuilds use
+the run's own setting; the stand-alone analysis scripts predict fold changes only.
+
 ## Priors file (objective prior)
 
 The fit's prior term is declared in a priors file, `[networkmodel] prior_file` in `config.toml` (or `--prior-file`;

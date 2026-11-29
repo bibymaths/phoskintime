@@ -105,8 +105,11 @@ def jax_rhs_value(sys, t, y):
                       dtype=np.float64)
 
 
-def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho):
-    """Extract protein, RNA, and phospho measurement tables from a solved trajectory."""
+def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=None):
+    """Extract protein, RNA, and phospho measurement tables from a solved trajectory.
+
+    ``scales`` (T1.3, networkmodel.observable_scaling.scales_from_trajectory): {series key: (s, b)}; a series listed
+    there is predicted as s·h + b, every other series as its fold change."""
     Y = np.asarray(Y, dtype=np.float64)
     times = np.asarray(times, dtype=np.float64)
 
@@ -114,6 +117,12 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho):
         return int(np.argmin(np.abs(times - float(t0))))
 
     from networkmodel.baselines import baseline_index, model_fold_change  # baseline times defined once (N7)
+
+    def _pred(key, h, base):
+        if scales and key in scales:
+            s_j, b_j = scales[key]
+            return s_j * h + b_j
+        return model_fold_change(h, base)
 
     prot_b = baseline_index(times, "protein")
     rna_b = baseline_index(times, "rna")
@@ -125,7 +134,7 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho):
         st = int(idx.offset_y[i])
 
         R = Y[:, st]
-        fc_r = model_fold_change(R, R[rna_b])
+        fc_r = _pred(("rna", gene), R, R[rna_b])
         rows_r.append(pd.DataFrame({"protein": gene, "time": times, "pred_fc": fc_r}))
 
         if MODEL == 2:
@@ -135,7 +144,7 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho):
 
             states = Y[:, p0:p0 + ns]
             tot = states.sum(axis=1)
-            fc_p = model_fold_change(tot, tot[prot_b])
+            fc_p = _pred(("protein", gene), tot, tot[prot_b])
             rows_p.append(pd.DataFrame({"protein": gene, "time": times, "pred_fc": fc_p}))
 
             if n_sites > 0:
@@ -143,7 +152,7 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho):
                 for s_idx, psite in enumerate(idx.sites[i]):
                     weights = ((masks >> np.uint64(s_idx)) & np.uint64(1)).astype(np.float64, copy=False)
                     sig = states @ weights
-                    fc = model_fold_change(sig, sig[pho_b])
+                    fc = _pred(("phospho", gene, psite), sig, sig[pho_b])
                     rows_pho.append(
                         pd.DataFrame(
                             {
@@ -170,14 +179,14 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho):
                 pho_total = np.zeros_like(P0)
 
             tot = P0 + pho_total
-            fc_p = model_fold_change(tot, tot[prot_b])
+            fc_p = _pred(("protein", gene), tot, tot[prot_b])
             rows_p.append(pd.DataFrame({"protein": gene, "time": times, "pred_fc": fc_p}))
 
             if P_sites is not None:
                 for s_idx, psite in enumerate(idx.sites[i]):
                     # N20: sequential state k holds k+1 sites (in site order) -> site occupancy = sum of states s..n-1
                     sig = P_sites[:, s_idx:].sum(axis=1) if MODEL == 1 else P_sites[:, s_idx]
-                    fc = model_fold_change(sig, sig[pho_b])
+                    fc = _pred(("phospho", gene, psite), sig, sig[pho_b])
                     rows_pho.append(
                         pd.DataFrame(
                             {
@@ -213,7 +222,22 @@ def simulate_and_measure(sys, idx, t_points_p, t_points_r, t_points_pho):
     times = np.unique(np.concatenate([t_points_p, t_points_r, t_points_pho]).astype(np.float64))
     Y = simulate_diffrax(sys, times, rtol=EXPORT_SOLVER_SETTINGS["rtol"], atol=EXPORT_SOLVER_SETTINGS["atol"],
                          max_steps=EXPORT_SOLVER_SETTINGS["max_steps"])
-    return measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho)
+    return measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=observable_scales(sys, idx))
+
+
+def observable_scales(sys, idx):
+    """T1.3: the analytic (s, b) of the current parameters, from a solve on the fit's observation grid; None under
+    "fold_change". ``sys.observable_data`` = (loss_data, solver_times) is set by the runner."""
+    data = getattr(sys, "observable_data", None)
+    if data is None:
+        return None
+    from networkmodel.observable_scaling import scales_from_trajectory
+
+    loss_data, grid = data
+    Y = simulate_diffrax(sys, grid, rtol=EXPORT_SOLVER_SETTINGS["rtol"], atol=EXPORT_SOLVER_SETTINGS["atol"],
+                         max_steps=EXPORT_SOLVER_SETTINGS["max_steps"])
+    return scales_from_trajectory(Y, loss_data, idx)
+
 
 def simulate_pinn_diffrax(
     sys,
