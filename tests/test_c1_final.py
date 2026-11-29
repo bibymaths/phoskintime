@@ -5,7 +5,8 @@ usable start is kept (usable: converged, KKT <= 1e-6, or near_converged, <= 1e-5
 near_converged are usable; a side built on near-converged points (or a near-converged reference) gives a label
 "... (approximate: near-converged)"; "not assessed" only without a usable reference or with < 2 usable points.
 Item 3 (C1F-3): profile interval (threshold crossings), value_fit, value_data_only, fit_inside_interval; outside ->
-status "... ; fitted value set by the prior" and not a point estimate.
+status "... ; fitted value set by the prior" and not a point estimate. Since DECISIONS_S3 item 1 the verdict is exact
+(data(theta-hat_fit) - f_ref <= threshold), not from the profile interval (tests/test_fit_inside_exact.py).
 """
 import numpy as np
 import pandas as pd
@@ -81,6 +82,7 @@ def test_profile_interval_from_threshold_crossings():
 
 
 def test_parameter_status_reports_fit_inside_interval():
+    """Columns of item 3; the verdict itself is exact since DECISIONS_S3 item 1 (tests/test_fit_inside_exact.py)."""
     from networkmodel.utils import parameter_status
 
     d, names, slices, th, xl, xu = _case()
@@ -89,29 +91,16 @@ def test_parameter_status_reports_fit_inside_interval():
     prof = {"c_k[K1]": {"value_data_only": v_k1 * 1.1, "lower": v_k1 / 2, "upper": v_k1 * 2},
             "tf_scale": {"value_data_only": 3.0, "lower": 2.5, "upper": 4.0}}
     st = parameter_status(names, th, xl, xu, slices, d, fixed_names=["c_k[K3]"], identifiability=ident,
-                          profile_info=prof).set_index("parameter")
+                          profile_info=prof, fit_gap={"data_fit": 1.2, "f_ref": 1.0, "threshold": 0.1}
+                          ).set_index("parameter")
     for c in ("value_fit", "value_data_only", "profile_lower", "profile_upper", "fit_inside_interval"):
         assert c in st.columns
-    assert st.loc["c_k[K1]", "fit_inside_interval"] == True  # noqa: E712
-    assert st.loc["c_k[K1]", "is_estimate"]
     tf = st.loc["tf_scale"]
     assert tf["fit_inside_interval"] == False  # noqa: E712
     assert "fitted value set by the prior" in tf["status"] and "fitted value set by the prior" in tf["label"]
     assert not tf["is_estimate"]
-    assert pd.isna(st.loc["Dp_i[P_s1]", "fit_inside_interval"])
-
-
-def test_fit_outside_on_its_own_side_counts_when_the_other_side_is_open():
-    """B4 E_i[ABL2]: data-only optimum at the lower bound (lower limit NaN), fit 1.08 above the upper limit 0.90."""
-    from networkmodel.utils import parameter_status
-
-    d, names, slices, th, xl, xu = _case()
-    prof = {"tf_scale": {"value_data_only": 0.5, "lower": float("nan"), "upper": 0.9},   # fit 1.0 > 0.9
-            "c_k[K1]": {"value_data_only": 1e-3, "lower": float("nan"), "upper": 5.0}}  # fit inside on its side
-    st = parameter_status(names, th, xl, xu, slices, d, fixed_names=["c_k[K3]"], profile_info=prof).set_index(
-        "parameter")
-    assert st.loc["tf_scale", "fit_inside_interval"] == False  # noqa: E712
-    assert st.loc["c_k[K1]", "fit_inside_interval"] == True  # noqa: E712
+    assert st.loc["tf_scale", "profile_lower"] == 2.5 and st.loc["c_k[K1]", "value_data_only"] == v_k1 * 1.1
+    assert pd.isna(st.loc["c_k[K3]", "fit_inside_interval"])
 
 
 def test_profile_of_a_parameter_with_an_empty_grid_is_not_assessed(tmp_path):

@@ -9,7 +9,6 @@ import pytest
 
 from tests.test_parameter_status import _case
 
-pytestmark = pytest.mark.xfail(strict=True, reason="DECISIONS_S3 1: exact fit_inside rule not implemented yet")
 
 NOTE = "fitted value set by the prior"
 

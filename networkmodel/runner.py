@@ -1804,7 +1804,7 @@ def main():
     # Pre-merge item 5: identifiability from profile likelihoods when they were run, else "not assessed".
     from networkmodel.utils import PROFILE_RULE, identifiability_from_profile
 
-    _ident, _ident_meta, _profile_info = {}, {"profiles_run": False}, {}
+    _ident, _ident_meta, _profile_info, _fit_gap = {}, {"profiles_run": False}, {}, None
     if profile_summary is not None and len(profile_summary) and profile_reference is not None:
         # DECISIONS_C1 items 1-2: data-only profiles, labels against the data-only reference.
         _f_ref, _thr = float(profile_reference["f_ref"]), float(profile_reference["threshold"])
@@ -1851,6 +1851,8 @@ def main():
                            "(rebuild); every label set to 'not assessed'", _data_fit, _data_rebuild)
             _ident = {k: "not assessed" for k in _ident}
             _profile_info = {}
+        elif profile_reference.get("usable", profile_reference.get("converged", False)):
+            _fit_gap = {"data_fit": _data_fit, "f_ref": _f_ref, "threshold": _thr}  # DECISIONS_S3 item 1
         _ident_meta = {"profiles_run": True, "threshold": _thr, "f_ref": _f_ref,
                        "reference_refinement": profile_refinement,
                        "rebuild_check": {"data_terms_fit": _data_fit, "data_terms_rebuild": _data_rebuild,
@@ -1868,12 +1870,15 @@ def main():
     elif profile_summary is not None and len(profile_summary):
         _ident_meta = {"profiles_run": True, "error": "no data-only reference; every label 'not assessed'"}
     param_status = parameter_status(parameter_names, theta_best, xl, xu, slices, _design_info,
-                                    fixed_names=_zi_names, identifiability=_ident, profile_info=_profile_info)
+                                    fixed_names=_zi_names, identifiability=_ident, profile_info=_profile_info,
+                                    fit_gap=_fit_gap)
     if _ident_meta.get("profiles_run"):
         _fi = param_status[param_status["fit_inside_interval"].notna()]
         _ident_meta["fit_inside_interval"] = {
-            "rule": "value_fit inside [profile_lower, profile_upper]; outside -> status/label '; fitted value set by "
-                    "the prior', not a point estimate (DECISIONS_C1_FINAL item 3)",
+            "rule": "exact: (data-only objective at theta-hat_fit - f_ref) <= threshold, one verdict for every "
+                    "free parameter (a profile is a minimum over the other parameters); false -> status/label "
+                    "'; fitted value set by the prior', not a point estimate (DECISIONS_S3 item 1; KNOWN_ISSUES N30)",
+            "data_fit_minus_f_ref": (None if _fit_gap is None else _fit_gap["data_fit"] - _fit_gap["f_ref"]),
             "n_evaluated": int(len(_fi)), "n_false": int((_fi["fit_inside_interval"] == False).sum()),  # noqa: E712
             "false": [r.parameter for r in _fi.itertuples() if r.fit_inside_interval is False]}
     for _r in param_status.itertuples():

@@ -719,7 +719,7 @@ PRIOR_SET_NOTE = "fitted value set by the prior"
 
 
 def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fixed_names=(),
-                     rel=BOUND_PROXIMITY_REL, identifiability=None, profile_info=None):
+                     rel=BOUND_PROXIMITY_REL, identifiability=None, profile_info=None, fit_gap=None):
     """Status of every fitted parameter (N22, P3 decision 5).
 
     status: "interior"; "below_resolvable_rate" / "above_resolvable_rate" (within rel of a sampling-design bound:
@@ -731,10 +731,14 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
     ``identifiability`` column holds the profile result (or "not assessed") for every parameter.
 
     DECISIONS_C1_FINAL item 3: ``profile_info`` (name -> value_data_only, lower, upper: the data-only optimum and the
-    profile interval, physical) adds value_fit (= value), value_data_only, profile_lower, profile_upper and
-    fit_inside_interval: both limits finite -> lower <= fit <= upper; one limit open (NaN, e.g. the data-only
-    optimum at a bound) -> the fit is judged against the limit on its own side of value_data_only; None if that
-    limit is NaN too. A fitted value outside its interval gets
+    profile interval, physical) adds value_fit (= value), value_data_only, profile_lower and profile_upper
+    (information only).
+    fit_inside_interval (DECISIONS_S3 item 1, KNOWN_ISSUES N30), exact and without the profiles: ``fit_gap`` =
+    {data_fit, f_ref, threshold} (data-only objective at theta-hat_fit, the data-only reference, the profile
+    threshold) gives fit_inside_interval = (data_fit - f_ref) <= threshold for every parameter that is not fixed.
+    Since a profile is a minimum over the other parameters, True proves each fitted value lies inside its exact
+    likelihood-ratio interval; False means the prior holds the fit beyond the data-supported region. None without
+    ``fit_gap`` (or with a non-finite entry) and for fixed parameters. A fit not inside gets
     "; fitted value set by the prior" in status and label and is not a point estimate. An "estimate (two-sided)
     (approximate: near-converged)" label counts as a point estimate.
 
@@ -754,6 +758,11 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
             group_of[j] = g
     design = design_info["groups"] if design_info else {}
     fixed = set(fixed_names)
+    run_inside = None  # DECISIONS_S3 item 1: one exact verdict for the whole fit
+    if fit_gap is not None:
+        _g = [float(fit_gap.get(k, float("nan"))) for k in ("data_fit", "f_ref", "threshold")]
+        if all(np.isfinite(_g)):
+            run_inside = bool(_g[0] - _g[1] <= _g[2])
     rows = []
     for j, name in enumerate(parameter_names):
         g = group_of.get(j, "")
@@ -786,14 +795,7 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
         pi = (profile_info or {}).get(name, {})
         v_do = float(pi.get("value_data_only", float("nan")))
         p_lo, p_hi = float(pi.get("lower", float("nan"))), float(pi.get("upper", float("nan")))
-        if np.isfinite(p_lo) and np.isfinite(p_hi):
-            inside = bool(p_lo <= v <= p_hi)
-        elif np.isfinite(v_do) and v >= v_do and np.isfinite(p_hi):  # one side open (e.g. optimum at a bound):
-            inside = bool(v <= p_hi)                                  # judge the fit on its own side
-        elif np.isfinite(v_do) and v < v_do and np.isfinite(p_lo):
-            inside = bool(v >= p_lo)
-        else:
-            inside = None
+        inside = None if name in fixed else run_inside
         is_est = status == "interior" and str(ident).startswith(IDENTIFIABILITY_LABELS[0])
         if inside is False and name not in fixed:
             status, label, is_est = f"{status}; {PRIOR_SET_NOTE}", f"{label}; {PRIOR_SET_NOTE}", False
