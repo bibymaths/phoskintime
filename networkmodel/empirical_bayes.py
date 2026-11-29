@@ -22,6 +22,7 @@ without information stays at tau0.
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 from scipy.optimize import brentq
@@ -178,3 +179,75 @@ def run_empirical_bayes(initial, inner, *, theta0, max_iter: int = MAX_ITER, tol
             break
     return {"status": status, "iterations": len(history), "values": values, "values_fit": fitted, "theta": theta,
             "objective": history[-1]["objective"], "history": history}
+
+
+AT_BOUND_RTOL = 1e-8
+
+
+def fit_pools(prior, make_problem, fit, *, theta0, lower, upper, fixed, kappa, ln_theta, logger=None) -> dict:
+    """The outer loop around the usual fit.
+
+    ``make_problem(prior)`` builds the objective (``.objective(raw)``); ``fit(problem, theta_start, label)`` runs the
+    usual fit with theta_start as its first start and returns (theta, objective). Run 0 ("none") uses the independent
+    prior: it is the baseline of the reported shifts and the warm start of iteration 1.
+    Returns {prior (pools at the final mu, tau), theta (last inner optimum), theta_none, record}. A floored tau is a
+    failure (EmpiricalBayesError); no convergence within max_iter is labelled in the record."""
+    theta0, lower, upper = (np.asarray(a, float) for a in (theta0, lower, upper))
+    fixed = np.zeros(theta0.size, bool) if fixed is None else np.asarray(fixed, bool)
+    pools = prior.pools("empirical_bayes")
+    names = [r["parameter"] for r in prior.rows]
+    n_free_max = int((~fixed).sum())
+    method = "hessian" if n_free_max <= EXACT_HESSIAN_MAX else "cg"
+
+    t0 = time.perf_counter()
+    theta_none, f_none = fit(make_problem(prior.independent()), theta0, "none")
+    theta_none = np.asarray(theta_none, float)
+    wall_none = time.perf_counter() - t0
+    counter = {"it": 0}
+
+    def inner(values, theta_start):
+        counter["it"] += 1
+        begin = time.perf_counter()
+        problem = make_problem(prior.with_pool_values(values, iteration=counter["it"]))
+        theta, objective = fit(problem, theta_start, f"iter_{counter['it']:02d}")
+        theta = np.asarray(theta, float)
+        at_bound = ((theta - lower <= AT_BOUND_RTOL * (1.0 + np.abs(lower)))
+                    | (upper - theta <= AT_BOUND_RTOL * (1.0 + np.abs(upper))))
+        free = ~fixed & ~at_bound
+        members = np.concatenate([np.asarray(ks, int) for ks in pools.values()])
+        lap = time.perf_counter()
+        V = ln_variances(problem.objective, theta, ln_theta=ln_theta, members=members, free=free, kappa=kappa,
+                         method=method)
+        ln = np.asarray(ln_theta(theta), float)
+        out, start = {"theta": theta, "objective": float(objective), "ln_members": {}, "V": {}}, 0
+        for g, ks in pools.items():
+            out["ln_members"][g] = ln[np.asarray(ks)]
+            out["V"][g] = V[start:start + len(ks)]
+            start += len(ks)
+        terms = {"n_free": int(free.sum()), "members_at_bound": [names[k] for k in members if at_bound[k]],
+                 "laplace_s": time.perf_counter() - lap, "wall_s": time.perf_counter() - begin}
+        raw = getattr(problem, "objective_raw", getattr(problem, "_objective_raw", None))
+        if raw is not None:  # the networkmodel objective: (value, {term: value})
+            terms["objective_terms"] = {k: float(v) for k, v in raw(theta)[1].items()}
+        out["terms"] = terms
+        return out
+
+    res = run_empirical_bayes(prior.initial_pool_values(), inner, theta0=theta_none, logger=logger)
+    for entry in res["history"]:
+        entry.update(entry.pop("terms", {}))
+    ln_final = np.asarray(ln_theta(res["theta"]), float)
+    ln_none = np.asarray(ln_theta(theta_none), float)
+    record = {"status": res["status"], "iterations": res["iterations"], "variance_method": method,
+              "tau_hyperprior": f"ln tau ~ N(ln {TAU0:g}, {S_TAU:g}^2), MAP in ln tau", "tau_min": TAU_MIN,
+              "mu_update": "unweighted mean of ln theta over the pool", "kappa": float(kappa),
+              "none_objective": float(f_none), "none_wall_s": wall_none, "history": res["history"],
+              "pools": {g: {"mu": res["values"][g][0], "tau": res["values"][g][1],
+                            "members": [names[k] for k in ks],
+                            "shift_vs_none": {names[k]: float(ln_final[k] - ln_none[k]) for k in ks}}
+                        for g, ks in pools.items()}}
+    final = prior.with_pool_values(res["values"], iteration=res["iterations"])
+    out = {"prior": final, "theta": res["theta"], "theta_none": theta_none, "record": record}
+    if res["status"] == "empirical_bayes_floor":
+        raise EmpiricalBayesError(f"empirical_bayes_floor: tau reached tau_min = {TAU_MIN} "
+                                  f"({ {g: v[1] for g, v in res['values'].items()} }); not a result")
+    return out

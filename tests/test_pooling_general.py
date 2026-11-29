@@ -281,7 +281,6 @@ def test_variances_of_members_that_are_not_free_are_nan_and_use_the_chain_rule()
     assert np.isnan(V[2])
 
 
-@pytest.mark.xfail(strict=True, reason="POOLING_GENERAL: runner glue not implemented yet")
 def test_fit_pools_runs_the_none_fit_first_then_the_outer_loop(tmp_path):
     """The runner glue: run 0 uses the independent ("none") prior and gives the baseline for the shrinkage; each outer
     iteration refits with the pool prior fixed, warm-started from the previous optimum."""
@@ -301,6 +300,8 @@ def test_fit_pools_runs_the_none_fit_first_then_the_outer_loop(tmp_path):
             data = jnp.sum(jnp.where(informed, ((z - d) / SIGMA) ** 2, 0.0))
             return KAPPA * data + self.pr.term(jnp.exp(z))
 
+    import jax
+
     def fit(problem, theta_start, label):
         starts.append((label, np.array(theta_start)))
         res = minimize(lambda z: float(problem.objective(jnp.asarray(z))), theta_start, method="L-BFGS-B",
@@ -308,13 +309,11 @@ def test_fit_pools_runs_the_none_fit_first_then_the_outer_loop(tmp_path):
                        options={"gtol": 1e-12, "ftol": 1e-16, "maxiter": 5000})
         return res.x, float(res.fun)
 
-    import jax
-
     out = fit_pools(prior, Problem, fit, theta0=np.zeros(12), lower=np.full(12, math.log(LO)),
                     upper=np.full(12, math.log(HI)), fixed=np.zeros(12, bool), kappa=KAPPA,
                     ln_theta=lambda z: z)
     assert starts[0][0] == "none" and starts[1][0] == "iter_01"
-    np.testing.assert_array_equal(starts[1][1], starts[0][1] * 0 + out["theta_none"])
+    np.testing.assert_array_equal(starts[1][1], out["theta_none"])
     assert starts[2][1].shape == (12,) and not np.array_equal(starts[2][1], starts[1][1])
     mu, tau = out["prior"].initial_pool_values()["c_k"]
     assert math.isclose(mu, out["record"]["pools"]["c_k"]["mu"]) and math.isclose(tau, out["record"]["pools"]["c_k"]["tau"])
@@ -326,7 +325,6 @@ def test_fit_pools_runs_the_none_fit_first_then_the_outer_loop(tmp_path):
     assert out["record"]["history"][0]["wall_s"] >= 0.0
 
 
-@pytest.mark.xfail(strict=True, reason="POOLING_GENERAL: runner glue not implemented yet")
 def test_independent_prior_is_the_none_prior():
     pr = _small({"D_i": {"pooling": "empirical_bayes"}})
     none = _small({})

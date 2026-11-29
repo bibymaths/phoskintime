@@ -461,6 +461,42 @@ def check_posterior_disabled(args: argparse.Namespace) -> None:
         raise ValueError(POSTERIOR_DISABLED_MESSAGE)
 
 
+def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_mask, mode, parameter_names):
+    """Run the empirical-Bayes outer loop (networkmodel.empirical_bayes) with the run's usual fit as the inner step;
+    records metadata "pooling" and returns (prior at the final mu, tau; warm start of the final fit)."""
+    import jax.numpy as jnp
+    from common.results import update_metadata
+    from networkmodel import parameterisation as P
+    from networkmodel.empirical_bayes import fit_pools
+
+    kappa = (prior.calibration or {}).get("kappa_1")
+    if prior.mode != "penalty" or prior.aggregation != "sum" or kappa is None:
+        raise ValueError("pooling = 'empirical_bayes' needs mode 'penalty', aggregation 'sum' and strength "
+                         "'pseudo_observation' in the priors file (the Laplace step needs likelihood units)")
+
+    def _fit(problem, theta_start, label):
+        if args.n_starts <= 1:
+            best_x, _, best_f = problem.solve(theta_start, maxiter=args.max_iter)
+            return np.asarray(best_x, float), float(best_f)
+        out = os.path.join(args.output_dir, "empirical_bayes", label)
+        ctx = InferenceContext(objective_fun=problem.objective, theta0=theta_start, lower=xl, upper=xu, mode=mode,
+                               output_dir=out, parameter_names=parameter_names, maxiter=args.max_iter, tol=1e-6,
+                               optimizer=args.optimizer)
+        ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores)
+        best = ms["best"].drop(columns=["start_id", "seed", "success", "selected_best"], errors="ignore").iloc[0]
+        f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
+        return np.asarray(best.values, float)[: len(theta_start)], f
+
+    result = fit_pools(prior, make_problem, _fit, theta0=theta0, lower=xl, upper=xu, fixed=fixed_mask,
+                       kappa=float(kappa), ln_theta=lambda raw: jnp.log(P.to_physical_jax(raw)), logger=logger)
+    record = result["record"]
+    update_metadata(args.output_dir, {"pooling": record})
+    log = logger.info if record["status"] == "converged" else logger.warning
+    log("[EmpiricalBayes] %s after %d iterations: %s", record["status"], record["iterations"],
+        "; ".join(f"{g}: mu {v['mu']:.4f}, tau {v['tau']:.4f}" for g, v in record["pools"].items()))
+    return result["prior"], result["theta"]
+
+
 def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
     """Create output/provenance files after config and CLI precedence are resolved."""
     from common.results import attach_file_console_logger, ensure_result_dir, write_command, write_metadata, \
@@ -1275,21 +1311,24 @@ def main():
                 "(priors_resolved.csv); design-middle c_k centres: %s", _prior_path, nm_prior.mode,
                 nm_prior.strength, nm_prior.aggregation, nm_prior.n, nm_prior.n_hyper,
                 ", ".join(nm_prior.fallback_entities()) or "none")
-    problem = GlobalODEScalarObjective(
-        prior=nm_prior,
-        sys=sys,
-        slices=slices,
-        loss_data=loss_data,
-        defaults=defaults,
-        lambdas=lambdas,
-        time_grid=solver_times,
-        xl=xl,
-        xu=xu,
-        data_mode=mode,
-        pinn_config=pinn_config,
-        pinn_spec=pinn_spec,
-        optimizer=args.optimizer,
-    )
+    def _make_problem(_prior):
+        return GlobalODEScalarObjective(
+            prior=_prior,
+            sys=sys,
+            slices=slices,
+            loss_data=loss_data,
+            defaults=defaults,
+            lambdas=lambdas,
+            time_grid=solver_times,
+            xl=xl,
+            xu=xu,
+            data_mode=mode,
+            pinn_config=pinn_config,
+            pinn_spec=pinn_spec,
+            optimizer=args.optimizer,
+        )
+
+    problem = _make_problem(nm_prior)
 
     def _is_pinn_runtime() -> bool:
         return (
@@ -1365,9 +1404,18 @@ def main():
 
     configure_jax_parallelism(max_workers=args.cores, logger_obj=logger)
 
+    theta_start = theta0  # first start of the fit
+    if nm_prior.pools("empirical_bayes"):  # POOLING_GENERAL: mu, tau from the outer loop, then the usual fit
+        nm_prior, theta_start = _empirical_bayes_pooling(args, nm_prior, _make_problem, theta0, xl, xu,
+                                                         zero_influence_mask, mode, parameter_names)
+        problem = _make_problem(nm_prior)
+        _prior_sha = nm_prior.to_csv(os.path.join(args.output_dir, "priors_resolved.csv"))
+        _upd_meta(args.output_dir, {"priors": {**nm_prior.metadata(_prior_sha), "n_obs": _n_obs,
+                                               "pseudo_observation_weight": _pow}})
+
     ctx = InferenceContext(
         objective_fun=problem.objective,
-        theta0=theta0,
+        theta0=theta_start,
         lower=xl,
         upper=xu,
         mode=mode,
@@ -1422,9 +1470,9 @@ def main():
                 logger.warning("Could not repopulate loss breakdown after multistart: %s", e)
         except RuntimeError:
             logger.warning("Multistart failed; falling back to single-start solve.")
-            best_x, opt_state, best_f = problem.solve(theta0, maxiter=args.max_iter)
+            best_x, opt_state, best_f = problem.solve(theta_start, maxiter=args.max_iter)
     else:
-        best_x, opt_state, best_f = problem.solve(theta0, maxiter=args.max_iter)
+        best_x, opt_state, best_f = problem.solve(theta_start, maxiter=args.max_iter)
 
     # O01: the optimizer used, its stopping criteria and why it stopped (single-start fit).
     from common.results import update_metadata as _update_metadata

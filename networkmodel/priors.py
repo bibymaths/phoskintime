@@ -257,6 +257,7 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
                                      f"has {len(ks)}")
             mu0 = _mean_ln_middle([rows[k] for k in ks])
             for k in ks:  # start values of the outer loop: (mean ln design middle, tau0 = 1)
+                rows[k]["independent"] = {key: rows[k][key] for key in ("center", "width", "source")}
                 rows[k].update(center=math.exp(mu0), width=1.0,
                                source=f"{EB_NOTE} (start values); {rows[k]['source']}")
     return Prior(rows=rows, mode=mode, strength=strength, aggregation=g.get("aggregation", "sum"),
@@ -452,6 +453,12 @@ class Prior:
         """{pool id: (mu, tau)} of the empirical_bayes pools as the rows hold them."""
         return {g: (math.log(self.rows[ks[0]]["center"]), float(self.rows[ks[0]]["width"]))
                 for g, ks in self.pools("empirical_bayes").items()}
+
+    def independent(self) -> "Prior":
+        """The same prior with the empirical_bayes pooling switched off (the "none" prior of the outer loop's run 0)."""
+        rows = [{**r, **r["independent"], "pooling": "none", "pool": ""} if "independent" in r else dict(r)
+                for r in self.rows]
+        return replace(self, rows=rows, pool_rows=[])
 
     def with_pool_values(self, values, iteration=None) -> "Prior":
         """A copy with the empirical_bayes pools at the given (mu, tau): members become lognormal(exp(mu), tau)."""
