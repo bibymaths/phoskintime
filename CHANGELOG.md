@@ -9,13 +9,18 @@ All notable changes to this project are documented here.
 - **Default prior: log-normal (PRIOR-B, owner DECISIONS_M2 1).** `priors_lognormal.toml` is the new default
   (`[networkmodel] prior_file`): ln θ ~ N(ln design middle, ((ln max − ln min)/4)²) for rates and scales; c_k on the
   KinOpt β when 0 < β inside the design box, else the design middle (recorded); tf_scale flat; strength one
-  pseudo-observation per parameter (κ₁ = mean_m noise_var_m / N_m), summed. Every networkmodel fit with the default
+  pseudo-observation per parameter (κ₁ = mean_m λ_m · noise_var_m / N_m over modalities with N_m > 0 and λ_m > 0;
+  `noise_var = "design_delta"`: δ² = 0.01 per modality; options `"pilot"`, σ̂² = RSS/n_eff of one prior-off fit, and a
+  per-modality table; rule and values recorded in metadata.json and priors_resolved.csv), summed. Every networkmodel fit with the default
   config changes (B4–B7); B1–B3 (protwise, notebook 04) are unchanged. `priors_legacy.toml` reproduces the v0.6.0 prior.
 - **c_k pooling** (`[group.c_k] pooling`): `"none"` (default) or `"fixed_tau"` (μ fitted, τ fixed, default 1.0).
   Estimating τ jointly with the kinases under MAP was removed (it collapses τ; KNOWN_ISSUES N27/N29).
 - **Restart from stall (N26 2b).** An L-BFGS-B run that stops `near_converged` is restarted once with a fresh
   L-BFGS-B from its end point (fits, multistart starts, data-only reference, profile refits); `restarts` and
   `status_before_restart` are recorded. Results change where a stop was near_converged.
+- New option, default unchanged: `[networkmodel] parameterisation = "softplus" | "log"` (`--parameterisation`):
+  optimizer coordinate of the positive parameters (T1.1). The softplus default is bit-identical to before; the
+  coordinate is recorded per run and readers of a finished run use the run's own value.
 - KNOWN_ISSUES N26 corrected: the objective's noise at tol 1e-8 is ≈ 3e-9 (not 1e-5); comparison thresholds adopted.
 - New, separate validation environment `validation/petab` (PEtab / pyPESTO / AMICI, own lock; main lock unchanged).
 

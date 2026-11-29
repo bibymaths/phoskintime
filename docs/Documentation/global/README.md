@@ -415,9 +415,17 @@ relative paths are resolved against the config file's folder). The objective add
   geometric middle of the parameter's design box and s = (ln max − ln min)/4 (the design bounds at ±2 sd). c_k:
   centred on the KinOpt β when β > 0; when β ≤ 0 or missing, on the design middle (recorded with the source
   "KinOpt β ≤ 0: not usable as centre"; the kinases are listed in `metadata.json` `priors.fallback_centres`).
-  tf_scale: flat. Strength: one pseudo-observation per parameter, summed: κ₁ = mean over modalities of
-  noise_var_m / N_m, with N_m the run's number of observations per modality and noise_var_m the per-modality
-  residual-variance scale in the file (recorded as `priors.pseudo_observation_weight`).
+  tf_scale: flat. Strength: one pseudo-observation per parameter, summed: κ₁ = mean over modalities with
+  N_m > 0 and λ_m > 0 of λ_m · noise_var_m / N_m, with N_m the run's number of observations per modality, λ_m the
+  modality weight and noise_var_m the per-modality residual-variance scale. `noise_var` in the file selects it:
+  `"design_delta"` (default) δ² with δ = 0.1, the design-bound relative noise, for every modality; `"pilot"`
+  σ̂²_m = RSS_m / n_eff,m of one prior-off fit run before the multistart (warm-started from the first start); or a
+  table `{protein = …, mrna = …, phospho = …}`. The rule, the values and κ₁ are recorded in `metadata.json`
+  (`priors.calibration`, `priors.pseudo_observation_weight`) and in `priors_resolved.csv`.
+- **Optimizer coordinate** (`[networkmodel] parameterisation`, `--parameterisation`): `"softplus"` (default,
+  θ = softplus⁻¹(k), as in v0.6.0) or `"log"` (θ = ln k). Bounds, starts and priors map to the chosen coordinate;
+  the value is recorded in `metadata.json` `effective_settings`, and rebuilds and dashboard bundles of a finished
+  run use the run's own coordinate.
 - **c_k pooling** (`[group.c_k] pooling`): `"none"` (default; independent log-normal) or `"fixed_tau"`:
   ln c_k ~ N(μ, τ²) with exp(μ) fitted as one hyperparameter on the tail of θ (hyperprior N(mean ln design middle,
   `mu_width`², default the mean c_k sd_log)) and τ fixed by the file (`tau`, default 1.0 on the ln scale). It
