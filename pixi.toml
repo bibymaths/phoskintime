@@ -32,6 +32,7 @@ salib = "==1.5.2"
 jax = "==0.10.2"
 jaxopt = "==0.8.4"
 diffrax = "==0.7.2"
+optimistix = "==0.1.0"
 numpyro = "==0.21.0"
 
 # Graph/network tooling
