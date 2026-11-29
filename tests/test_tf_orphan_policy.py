@@ -9,8 +9,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-todo = pytest.mark.xfail(strict=True, reason="N31/N32: not implemented yet")
-
 KIN = pd.DataFrame({"protein": ["ABL2", "ABL2", "MAPK3"], "psite": ["Y_439", "S_620", "T_202"],
                     "kinase": ["ABL2", "CDK1", "MAPK3"], "alpha": [1.0, 0.0, 0.0]})
 TF = pd.DataFrame({"tf": ["NKX3-1", "TP53", "TP53", "NR1H3", "ZZZ"],
@@ -41,7 +39,6 @@ def _edges(df):
     return sorted((r.tf, r.target, float(r.alpha)) for r in df.itertuples())
 
 
-@todo
 def test_proxy_reproduces_the_previous_rewrite_and_warns_for_every_dropped_edge(caplog):
     with caplog.at_level(logging.WARNING):
         df, info = _apply("proxy")
@@ -52,14 +49,12 @@ def test_proxy_reproduces_the_previous_rewrite_and_warns_for_every_dropped_edge(
     assert "NOWHERE" in caplog.text and info["driven"] == {}
 
 
-@todo
 def test_state_keeps_every_tf_under_its_own_name():
     df, info = _apply("state")
     assert {t for t, _, _ in _edges(df)} == {"NKX3-1", "TP53", "NR1H3"} and info["proxy_map"] == {}
     assert info["orphans"] == ["NKX3-1", "NR1H3", "TP53"]
 
 
-@todo
 def test_drop_removes_orphan_edges_with_one_warning_each(caplog):
     with caplog.at_level(logging.WARNING):
         df, info = _apply("drop")
@@ -67,7 +62,6 @@ def test_drop_removes_orphan_edges_with_one_warning_each(caplog):
     assert sum("orphan TF" in r.message for r in caplog.records) == 4
 
 
-@todo
 def test_data_drive_uses_the_tfs_own_measurement_and_drops_tfs_without_it(caplog):
     with caplog.at_level(logging.WARNING):
         df, info = _apply("data_drive", measurement="mrna")
@@ -80,7 +74,6 @@ def test_data_drive_uses_the_tfs_own_measurement_and_drops_tfs_without_it(caplog
     assert df.empty and info["driven"] == {}
 
 
-@todo
 def test_unknown_policy_and_measurement_raise():
     with pytest.raises(ValueError, match="tf_orphan_policy"):
         _apply("guess")
@@ -88,7 +81,6 @@ def test_unknown_policy_and_measurement_raise():
         _apply("data_drive", measurement="x")
 
 
-@todo
 def test_index_never_redirects_an_orphan_and_beta_comes_from_the_tf():
     from networkmodel.BuildMatrix import build_tf_matrix
     from networkmodel.network import Index
@@ -102,7 +94,6 @@ def test_index_never_redirects_an_orphan_and_beta_comes_from_the_tf():
     assert M[idx.p2i["K1"], idx.p2i["O"]] == pytest.approx(-0.2)
 
 
-@todo
 @pytest.mark.parametrize("model_id", [0, 2], ids=["distributive", "combinatorial"])
 def test_driven_tf_activity_comes_from_the_data_drive(model_id, monkeypatch):
     import jax.numpy as jnp
@@ -133,7 +124,6 @@ ROWS = np.array([0, 0, 0, 1, 1, 2, 2, 3, 3])
 WTS = np.array([1.0, 0.0, 0.0, 0.25, 0.75, 0.0, 0.0, 1.0, -0.5])
 
 
-@todo
 def test_smoothing_preserves_row_sums_keeps_zero_edges_and_is_the_identity_at_zero(caplog):
     from networkmodel.tf_orphans import smooth_rows
 
@@ -152,7 +142,6 @@ def test_smoothing_preserves_row_sums_keeps_zero_edges_and_is_the_identity_at_ze
     np.testing.assert_allclose(uniform[3:5], 0.5)
 
 
-@todo
 def test_all_zero_tf_rows_become_uniform_with_a_warning_when_smoothing_is_on(caplog):
     from networkmodel.tf_orphans import smooth_rows
 
@@ -166,7 +155,6 @@ def test_all_zero_tf_rows_become_uniform_with_a_warning_when_smoothing_is_on(cap
         smooth_rows(WTS, ROWS, 1.5, zero_rows="keep", what="W")
 
 
-@todo
 def test_smooth_networks_changes_only_the_weights():
     from networkmodel.tf_orphans import smooth_networks
 
@@ -177,7 +165,6 @@ def test_smooth_networks_changes_only_the_weights():
     assert record["lambda_kin"] == 0.5 and record["kin"]["zero_before"] == 2
 
 
-@todo
 def test_config_keys():
     import networkmodel.config as nm_config
     from config_loader import load_config_toml

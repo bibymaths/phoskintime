@@ -155,6 +155,10 @@ class PhosKinConfig:
     initial_condition_policy: str = "data"  # T1.2: "data" | "steady_state_all"
     steady_state_tol: float = 1e-8  # max |dy/dt| accepted for "steady_state_all"
     observable_scaling: str = "fold_change"  # T1.3: "fold_change" | "analytic_scale" | "analytic_scale_offset"
+    tf_orphan_policy: str = "proxy"  # N31: "proxy" | "state" | "data_drive" | "drop"
+    tf_data_drive_measurement: str = "mrna"  # N31 data_drive: "mrna" | "protein" | "phospho"
+    weight_smoothing_kin: float = 0.0  # N32: λ of the kinase-site weights
+    weight_smoothing_tf: float = 0.0  # N32: λ of the TF-target weights
     weighting_method_protein: str = "uniform"
     weighting_method_rna: str = "uniform"
     weighting_method_phospho: str = "uniform"
@@ -260,6 +264,7 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories", "enable_pinn",
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
     "initial_condition_policy", "steady_state_tol", "observable_scaling",
+    "tf_orphan_policy", "tf_data_drive_measurement", "weight_smoothing_kin", "weight_smoothing_tf",
 })
 
 
@@ -443,6 +448,19 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     if observable_scaling not in ("fold_change", "analytic_scale", "analytic_scale_offset"):
         raise ValueError("[networkmodel] observable_scaling must be 'fold_change', 'analytic_scale' or "
                          f"'analytic_scale_offset', got {observable_scaling!r}.")
+    tf_orphan_policy = str(cfg.get("tf_orphan_policy", "proxy"))
+    if tf_orphan_policy not in ("proxy", "state", "data_drive", "drop"):
+        raise ValueError("[networkmodel] tf_orphan_policy must be 'proxy', 'state', 'data_drive' or 'drop', got "
+                         f"{tf_orphan_policy!r}.")
+    tf_data_drive_measurement = str(cfg.get("tf_data_drive_measurement", "mrna"))
+    if tf_data_drive_measurement not in ("mrna", "protein", "phospho"):
+        raise ValueError("[networkmodel] tf_data_drive_measurement must be 'mrna', 'protein' or 'phospho', got "
+                         f"{tf_data_drive_measurement!r}.")
+    weight_smoothing_kin = float(cfg.get("weight_smoothing_kin", 0.0))
+    weight_smoothing_tf = float(cfg.get("weight_smoothing_tf", 0.0))
+    for _name, _value in (("weight_smoothing_kin", weight_smoothing_kin), ("weight_smoothing_tf", weight_smoothing_tf)):
+        if not 0.0 <= _value <= 1.0:
+            raise ValueError(f"[networkmodel] {_name} must be in [0, 1], got {_value!r}.")
     steady_state_tol = float(cfg.get("steady_state_tol", 1e-8))
     if not steady_state_tol > 0.0:
         raise ValueError(f"[networkmodel] steady_state_tol must be > 0, got {steady_state_tol!r}.")
@@ -567,6 +585,10 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         initial_condition_policy=initial_condition_policy,
         steady_state_tol=steady_state_tol,
         observable_scaling=observable_scaling,
+        tf_orphan_policy=tf_orphan_policy,
+        tf_data_drive_measurement=tf_data_drive_measurement,
+        weight_smoothing_kin=weight_smoothing_kin,
+        weight_smoothing_tf=weight_smoothing_tf,
 
         weighting_method_protein=weighting_method_protein,
         weighting_method_rna=weighting_method_rna,

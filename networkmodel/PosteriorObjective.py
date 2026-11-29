@@ -68,75 +68,13 @@ def _build_parameter_names(theta0, slices, idx) -> list[str]:
     return parameter_names.tolist()
 
 
-def _prepare_tf_model(df_tf, df_kin, df_prot, df_rna, df_pho, kin_beta_map, tf_beta_map):
-    """Reproduce runner.py TF filtering/proxy logic."""
-    if df_tf is None or df_tf.empty:
-        return df_tf, Index(
-            df_kin,
-            tf_interactions=df_tf,
-            kin_beta_map=kin_beta_map,
-            tf_beta_map=tf_beta_map,
-        )
+def _prepare_tf_model(df_tf, df_kin, df_prot, df_rna, df_pho, kin_beta_map, tf_beta_map, **policy):
+    """(TF edges, Index) of the default policy; kept for scripts. The shared implementation is
+    networkmodel.tf_orphans.prepare_regulators (N31)."""
+    from networkmodel.tf_orphans import prepare_regulators
 
-    required = {"tf", "target"}
-    missing = required - set(df_tf.columns)
-    if missing:
-        raise ValueError(f"TF net missing columns: {missing}. Found columns: {list(df_tf.columns)}")
-
-    proteins_with_sites = set(df_kin["protein"].unique())
-    kinase_set = set(df_kin["kinase"].unique())
-
-    target_universe = (
-            set(df_kin["protein"].unique())
-            | set(df_kin["kinase"].unique())
-            | set(df_prot["protein"].unique())
-            | set(df_rna["protein"].unique())
-            | set(df_pho["protein"].unique())
-    )
-
-    df_tf_model = df_tf[df_tf["target"].isin(target_universe)].copy()
-    orphan_tfs = sorted(set(df_tf_model["tf"].unique()) - proteins_with_sites)
-
-    proxy_map = {}
-
-    def _proxy_score(orphan: str, candidate: str) -> float:
-        score = 0.0
-        if tf_beta_map and orphan in tf_beta_map:
-            score += float(tf_beta_map[orphan])
-        if kin_beta_map and candidate in kin_beta_map:
-            score += float(kin_beta_map[candidate])
-        return score
-
-    for orphan in orphan_tfs:
-        targets = df_tf_model.loc[df_tf_model["tf"] == orphan, "target"].astype(str)
-
-        cand1 = [t for t in targets if t in kinase_set]
-        cand2 = [t for t in targets if t in proteins_with_sites]
-
-        candidates = cand1 if cand1 else cand2
-        if candidates:
-            best = sorted(candidates, key=lambda c: (-_proxy_score(orphan, c), c))[0]
-            proxy_map[orphan] = best
-
-    if proxy_map:
-        df_tf_model["tf_original"] = df_tf_model["tf"]
-        df_tf_model["tf"] = df_tf_model["tf"].replace(proxy_map)
-
-    df_tf_model = df_tf_model[df_tf_model["tf"].isin(proteins_with_sites)].copy()
-
-    keep_cols = [c for c in df_tf_model.columns if c in ("tf", "target", "alpha")]
-    df_tf_model = df_tf_model[keep_cols].drop_duplicates()
-
-    idx = Index(
-        df_kin,
-        tf_interactions=df_tf_model,
-        kin_beta_map=kin_beta_map,
-        tf_beta_map=tf_beta_map,
-    )
-
-    logger.info("[PosteriorWorker] TF edges final: %d", len(df_tf_model))
-    logger.info("[PosteriorWorker] Orphan TFs proxied: %d", len(proxy_map))
-
+    _, df_tf_model, idx, _ = prepare_regulators(df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta_map=kin_beta_map,
+                                                tf_beta_map=tf_beta_map, log=logger, **policy)
     return df_tf_model, idx
 
 
@@ -234,15 +172,16 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     keep = np.fromiter(((p, s) in kin_site_pairs for (p, s) in pairs), dtype=bool, count=len(pairs))
     df_pho = df_pho.loc[keep].copy()
 
-    df_tf_model, idx = _prepare_tf_model(
-        df_tf=df_tf,
-        df_kin=df_kin,
-        df_prot=df_prot,
-        df_rna=df_rna,
-        df_pho=df_pho,
-        kin_beta_map=kin_beta_map,
-        tf_beta_map=tf_beta_map,
-    )
+    # N31, N32: the run's own regulator settings (missing = the former behaviour).
+    from networkmodel.tf_orphans import attach_tf_drive, drop_driven_observations, prepare_regulators
+
+    df_kin, df_tf_model, idx, tf_info = prepare_regulators(
+        df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map,
+        policy=str(run_eff.get("tf_orphan_policy", "proxy")),
+        measurement=str(run_eff.get("tf_data_drive_measurement", "mrna")),
+        lambda_kin=float(run_eff.get("weight_smoothing_kin", 0.0)),
+        lambda_tf=float(run_eff.get("weight_smoothing_tf", 0.0)), log=logger)
+    df_prot, df_rna, df_pho = drop_driven_observations(tf_info, df_prot, df_rna, df_pho, log=logger)
 
     df_prot = df_prot[df_prot["protein"].isin(idx.proteins)].copy()
     df_rna = df_rna[df_rna["protein"].isin(idx.proteins)].copy()
@@ -287,6 +226,7 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     }
 
     sys_obj = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
+    attach_tf_drive(sys_obj, idx, tf_info)
 
     # T1.3: the run's own observable scaling (missing = "fold_change").
     _scaling = str(run_eff.get("observable_scaling", "fold_change"))

@@ -137,6 +137,10 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "initial_condition_policy": getattr(config, "initial_condition_policy", "data"),
         "steady_state_tol": getattr(config, "steady_state_tol", 1e-8),
         "observable_scaling": getattr(config, "observable_scaling", "fold_change"),
+        "tf_orphan_policy": getattr(config, "tf_orphan_policy", "proxy"),
+        "tf_data_drive_measurement": getattr(config, "tf_data_drive_measurement", "mrna"),
+        "weight_smoothing_kin": getattr(config, "weight_smoothing_kin", 0.0),
+        "weight_smoothing_tf": getattr(config, "weight_smoothing_tf", 0.0),
         "prior_file": getattr(config, "prior_file", ""),
         "lambda_protein": config.regularization_protein,
         "lambda_rna": config.regularization_rna,
@@ -230,6 +234,18 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         default=config_defaults.get("observable_scaling", "fold_change"),
                         help="Model observable: fold change against the baseline time (default), or an analytic scale "
                              "(and offset) per series, computed in closed form at every evaluation (T1.3).")
+    parser.add_argument("--tf-orphan-policy", choices=["proxy", "state", "data_drive", "drop"],
+                        default=config_defaults.get("tf_orphan_policy", "proxy"),
+                        help="TFs that are not proteins with phosphosites (KNOWN_ISSUES N31).")
+    parser.add_argument("--tf-data-drive-measurement", choices=["mrna", "protein", "phospho"],
+                        default=config_defaults.get("tf_data_drive_measurement", "mrna"),
+                        help="The TF's own data that drive it under --tf-orphan-policy data_drive.")
+    parser.add_argument("--weight-smoothing-kin", type=float,
+                        default=config_defaults.get("weight_smoothing_kin", 0.0),
+                        help="λ in [0, 1]: smoothing of the kinase-site weights over each site's edges (N32).")
+    parser.add_argument("--weight-smoothing-tf", type=float,
+                        default=config_defaults.get("weight_smoothing_tf", 0.0),
+                        help="λ in [0, 1]: smoothing of the TF weights over each target's edges (N32).")
     parser.add_argument("--prior-file", default=config_defaults.get("prior_file", ""),
                         help="Priors file (PRIOR-A, networkmodel/priors.py); relative paths are resolved against the "
                              "config file's folder. Default: priors_lognormal.toml (PRIOR-B; priors_legacy.toml = v0.6.0).")
@@ -457,6 +473,10 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
             "steady_state_tol": float(args.steady_state_tol)}),
         **({} if getattr(args, "observable_scaling", "fold_change") == "fold_change" else
            {"observable_scaling": str(args.observable_scaling)}),
+        "tf_orphan_policy": str(getattr(args, "tf_orphan_policy", "proxy")),
+        "tf_data_drive_measurement": str(getattr(args, "tf_data_drive_measurement", "mrna")),
+        "weight_smoothing_kin": float(getattr(args, "weight_smoothing_kin", 0.0)),
+        "weight_smoothing_tf": float(getattr(args, "weight_smoothing_tf", 0.0)),
         "seeds": {"seed": int(args.seed), "pinn_seed": int(getattr(args, "pinn_seed", args.seed))},
         "optimizer": str(getattr(args, "optimizer", "projected_gradient")),
         "optimizer_criteria": (
@@ -799,103 +819,17 @@ def main():
     # logger.info(f"[Data] Observed proteins (union prot/rna/phospho): {len(observed_proteins)}")
 
     # -------------------------------------------------------------------------
-    # Sophisticated TF handling:
-    # - Keep TF edges even if TF is not present in kinase network
-    # - Proxy orphan TFs so build_tf_matrix can still be used:
-    #     Priority 1: proxy to a target that is a kinase (df_kin["kinase"])  [feedback-like]
-    #     Priority 2: proxy to a target that is a signaling protein with sites (df_kin["protein"])
-    # - Rewrite TF edges to use proxy TF names (so TF columns exist in idx universe)
-    # - Drop only edges that still cannot be represented after proxying
+    # TF regulators (KNOWN_ISSUES N31) and weight smoothing (N32): networkmodel.tf_orphans, shared with the rebuild.
     # -------------------------------------------------------------------------
+    from common.results import update_metadata as _upd_reg
+    from networkmodel.tf_orphans import drop_driven_observations, prepare_regulators, run_record
 
-    if df_tf is None or df_tf.empty:
-        df_tf_model = df_tf  # empty is fine
-        idx = Index(df_kin, tf_interactions=df_tf_model, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
-        logger.info("[TF] TF net empty; building Index without TF edges.")
-    else:
-        required = {"tf", "target"}
-        missing = required - set(df_tf.columns)
-        if missing:
-            raise ValueError(f"TF net missing columns: {missing}. Found columns: {list(df_tf.columns)}")
-
-        # proteins_with_sites = set(df_kin["protein"].unique())  # signaling layer “state-capable” proteins
-        # kinase_set = set(df_kin["kinase"].unique())  # kinases (drivers / feedback proxies)
-
-        proteins_with_sites = set(df_kin["protein"].unique())  # state-capable signaling proteins
-        kinase_set = set(df_kin["kinase"].unique())
-
-        # Build a target universe that includes anything the model might plausibly score or represent
-        target_universe = (
-                set(df_kin["protein"].unique())
-                | set(df_kin["kinase"].unique())
-                | set(df_prot["protein"].unique())
-                | set(df_rna["protein"].unique())
-                | set(df_pho["protein"].unique())
-        )
-
-        # Start with TF edges whose TARGET is in target_universe (not just proteins_with_sites)
-        df_tf_model = df_tf[df_tf["target"].isin(target_universe)].copy()
-
-        # Identify orphan TFs relative to signaling proteins-with-sites
-        orphan_tfs = sorted(set(df_tf_model["tf"].unique()) - proteins_with_sites)
-
-        # Build proxy map without modifying Index:
-        # orphan TF -> proxy protein name (must be representable in idx universe)
-        TF_PROXY_MAP = {}
-
-        # Helper: score candidate proxies (optional; keeps deterministic but informed choice)
-        def _proxy_score(orphan: str, candidate: str) -> float:
-            score = 0.0
-            if tf_beta_map and orphan in tf_beta_map:
-                score += float(tf_beta_map[orphan])
-            if kin_beta_map and candidate in kin_beta_map:
-                score += float(kin_beta_map[candidate])
-            return score
-
-        for orphan in orphan_tfs:
-            targets = df_tf_model.loc[df_tf_model["tf"] == orphan, "target"].astype(str)
-
-            # Priority 1: targets that are kinases
-            cand1 = [t for t in targets if t in kinase_set]
-
-            # Priority 2: any signaling proteins-with-sites targets
-            cand2 = [t for t in targets if t in proteins_with_sites]
-
-            candidates = cand1 if cand1 else cand2
-            if candidates:
-                # Choose best candidate by score; deterministic tie-break by name
-                best = sorted(candidates, key=lambda c: (-_proxy_score(orphan, c), c))[0]
-                TF_PROXY_MAP[orphan] = best
-
-        # Rewrite TF names to proxies where available
-        if TF_PROXY_MAP:
-            df_tf_model["tf_original"] = df_tf_model["tf"]
-            df_tf_model["tf"] = df_tf_model["tf"].replace(TF_PROXY_MAP)
-
-        # After proxying, enforce representability:
-        # TF source must now be a signaling protein-with-sites (so idx/protein universe can include it)
-        n_before_src = len(df_tf_model)
-        df_tf_model = df_tf_model[df_tf_model["tf"].isin(proteins_with_sites)].copy()
-        n_after_src = len(df_tf_model)
-
-        # Optional: keep only columns used by build_tf_matrix
-        keep_cols = [c for c in df_tf_model.columns if c in ("tf", "target", "alpha")]
-        df_tf_model = df_tf_model[keep_cols].drop_duplicates()
-
-        # Build Index with proxied TF net (Index proxy_map may still be used internally; we did not modify it)
-        idx = Index(df_kin, tf_interactions=df_tf_model, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
-
-        # Logging
-        logger.info(f"[TF] TF edges in (raw): {len(df_tf)}")
-        logger.info(
-            f"[TF] TF edges after target-in-sites filter: {len(df_tf[df_tf['target'].isin(proteins_with_sites)])}")
-        logger.info(f"[TF] Orphan TFs detected (vs proteins_with_sites): {len(orphan_tfs)}")
-        logger.info(f"[TF] Orphan TFs proxied (external map): {len(TF_PROXY_MAP)}")
-        if TF_PROXY_MAP:
-            sample = list(TF_PROXY_MAP.items())[:25]
-            logger.info(f"[TF] Proxy examples (orphan->proxy): {sample}" + (" ..." if len(TF_PROXY_MAP) > 25 else ""))
-        logger.info(f"[TF] TF edges after proxy + TF-source representability: {n_before_src} → {n_after_src}")
-        logger.info(f"[TF] TF edges final (deduped): {len(df_tf_model)}")
+    df_kin, df_tf_model, idx, tf_info = prepare_regulators(
+        df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map,
+        policy=args.tf_orphan_policy, measurement=args.tf_data_drive_measurement,
+        lambda_kin=args.weight_smoothing_kin, lambda_tf=args.weight_smoothing_tf, log=logger)
+    _upd_reg(args.output_dir, {"regulators": run_record(tf_info)})
+    df_prot, df_rna, df_pho = drop_driven_observations(tf_info, df_prot, df_rna, df_pho, log=logger)
 
     # -------------------------------------------------------------------------
     # Restrict observations to proteins present in the model index
@@ -1128,6 +1062,9 @@ def main():
     # Create System object
     # This object encapsulates the model system and provides methods for data IO, ODE integration, solver setup, and optimization
     sys = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
+    from networkmodel.tf_orphans import attach_tf_drive
+
+    attach_tf_drive(sys, idx, tf_info)
 
     if args.use_initial_condition_from_data:
         sys.attach_initial_condition_data(
@@ -1184,6 +1121,8 @@ def main():
     from networkmodel.utils import ZERO_INFLUENCE_LABEL, apply_zero_influence_mask, zero_influence_parameters
 
     _zi = zero_influence_parameters(idx, W_global, tf_mat)
+    if tf_info["driven"]:
+        _zi["data_driven"] = sorted(tf_info["driven"])
     _xl_design, _xu_design = np.array(xl, dtype=float, copy=True), np.array(xu, dtype=float, copy=True)
     xl, xu, zero_influence_mask, _zi_names = apply_zero_influence_mask(_zi, idx, slices, theta0, xl, xu)
     for _n in _zi_names:

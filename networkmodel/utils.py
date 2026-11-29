@@ -466,9 +466,6 @@ def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_TH
     for k_name in idx.kinases:
         if k_name in idx.p2i:
             drivers[idx.p2i[k_name]] = idx.k2i[k_name]
-    for orphan, proxy in getattr(idx, "proxy_map", {}).items():
-        if orphan in idx.p2i and proxy in idx.k2i:
-            drivers[idx.p2i[orphan]] = idx.k2i[proxy]
     for p_i, k_i in drivers.items():
         if p_i < tf_out.size and tf_out[p_i]:
             drives_tf[k_i] = True
@@ -492,6 +489,16 @@ def apply_zero_influence_mask(zero_influence, idx, slices, theta0, xl, xu):
     xl, xu = np.array(xl, dtype=float, copy=True), np.array(xu, dtype=float, copy=True)
     mask = np.zeros(np.asarray(theta0).shape[0], dtype=bool)
     names = []
+    for p_name in zero_influence.get("data_driven", []):  # N31: a data-driven TF's own states influence nothing
+        i = list(idx.proteins).index(p_name)
+        for group in ("A_i", "B_i", "C_i", "D_i", "E_i"):
+            if group in slices:
+                j = slices[group].start + i
+                if not mask[j]:
+                    mask[j] = True
+                    names.append(f"{group}[{p_name}]")
+    zero_influence = {**zero_influence,
+                      "E_i": [p for p in zero_influence.get("E_i", []) if p not in zero_influence.get("data_driven", [])]}
     sl = slices["c_k"]
     for k_name in zero_influence["c_k"]:
         j = sl.start + idx.k2i[k_name]

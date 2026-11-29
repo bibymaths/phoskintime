@@ -112,6 +112,9 @@ def rebuild_run(run_dir) -> RebuiltRun:
         raise FileNotFoundError(f"{meta_path} not found: a rebuild needs the run's own metadata.json.")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     eff = meta.get("effective_settings") or {}
+    if eff.get("tf_orphan_policy") == "data_drive":
+        raise ValueError(f"{meta_path}: the run used tf_orphan_policy 'data_drive'; the time-resolved rebuild does not "
+                         "reconstruct the TF drive yet.")
     missing = [k for k in ("model_code", "solver_fit", "drive_extrapolation", "drive_baseline_tau",
                            "time_points_protein", "time_points_phospho", "time_points_rna") if k not in eff]
     if missing:

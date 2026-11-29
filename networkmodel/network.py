@@ -50,45 +50,10 @@ class Index:
         self.kinases = sorted(interactions["kinase"].unique().tolist())
         self.k2i = {k: i for i, k in enumerate(self.kinases)}
 
-        # --- 2. Orphan TF Redirection (The Proxy Update) ---
-        # 
-        # "Orphan TFs" are regulators with no upstream kinase in the data.
-        # To avoid them being static, we assume feedback: if Orphan A regulates Kinase B,
-        # we treat A's activity as proportional to B (A is a "Proxy" for B).
-        proxy_map = {}
-        if tf_interactions is not None:
-            # Orphans = TFs in the regulatory network that have NO sites in the signaling data
-            proteins_with_sites = set(interactions["protein"].unique())
-            all_tfs = set(tf_interactions["tf"].unique())
-            orphan_tfs = all_tfs - proteins_with_sites
-
-            for orphan in orphan_tfs:
-                # Find targets of this orphan that are also known Kinases (Feedback Targets)
-                targets = tf_interactions.loc[tf_interactions["tf"] == orphan, "target"]
-                feedback_kinases = [t for t in targets if t in self.kinases]
-
-                if feedback_kinases:
-                    # Choose best proxy based on optimized Beta weights if available
-                    best_proxy = feedback_kinases[0]
-                    max_weight = -1.0
-
-                    for k in feedback_kinases:
-                        # Weighting: Prioritize TF-specific activity or overall Kinase activity
-                        weight = tf_beta_map.get(orphan, 0.0) if tf_beta_map else 0.0
-                        if kin_beta_map and k in kin_beta_map:
-                            weight += kin_beta_map[k]
-
-                        if weight > max_weight:
-                            max_weight = weight
-                            best_proxy = k
-
-                    # REDIRECTION: Hijack the index mapping.
-                    # This orphan now 'shares' the signaling state of its proxy kinase.
-                    self.p2i[orphan] = self.p2i[best_proxy]
-                    proxy_map[orphan] = best_proxy
-                    logger.info(f"[Proxy] Redirected Orphan {orphan} -> {best_proxy} (Beta Weight: {max_weight:.2f})")
-
-        self.proxy_map = proxy_map
+        # --- 2. Orphan TFs ---
+        # How orphan TFs become regulators is decided before the Index is built (networkmodel.tf_orphans, N31); the
+        # Index never redirects a name. proxy_map stays empty for older readers.
+        self.proxy_map = {}
 
         # --- 3. Build Site and State Offsets ---
         self.N = len(self.proteins)
@@ -160,7 +125,7 @@ class Index:
         self.kinase_indices_in_P = [self.p2i[k] for k in self.kinases if k in self.p2i]
         self.p2k = {k: i for i, k in enumerate(self.kinases)}
 
-        logger.info(f"[Model] {self.N} proteins ({len(proxy_map)} orphans rewired), "
+        logger.info(f"[Model] {self.N} proteins, "
                     f"{len(self.kinases)} kinases, {self.state_dim} state variables.")
 
     def block(self, i: int) -> slice:
@@ -460,14 +425,6 @@ class System:
                 p_idx = self.idx.p2i[k_name]
                 k_idx = self.idx.k2i[k_name]
                 driver_map[p_idx] = k_idx
-
-        # 2. Map Proxies (The Orphan Fix)
-        if hasattr(self.idx, 'proxy_map'):
-            for orphan, proxy in self.idx.proxy_map.items():
-                if orphan in self.idx.p2i:
-                    p_idx = self.idx.p2i[orphan]
-                    k_idx = self.idx.k2i[proxy]
-                    driver_map[p_idx] = k_idx
 
         if MODEL == 2:
             if S_cache is None:

@@ -137,6 +137,11 @@ INITIAL_CONDITION_POLICY = str(getattr(cfg, "initial_condition_policy", "data"))
 STEADY_STATE_TOL = float(getattr(cfg, "steady_state_tol", 1e-8))
 # OBSERVABLE_SCALING: "fold_change" (default) | "analytic_scale" | "analytic_scale_offset" (T1.3).
 OBSERVABLE_SCALING = str(getattr(cfg, "observable_scaling", "fold_change"))
+# TF regulators (N31) and weight smoothing (N32).
+TF_ORPHAN_POLICY = str(getattr(cfg, "tf_orphan_policy", "proxy"))
+TF_DATA_DRIVE_MEASUREMENT = str(getattr(cfg, "tf_data_drive_measurement", "mrna"))
+WEIGHT_SMOOTHING_KIN = float(getattr(cfg, "weight_smoothing_kin", 0.0))
+WEIGHT_SMOOTHING_TF = float(getattr(cfg, "weight_smoothing_tf", 0.0))
 # WEIGHTING_METHOD_PROTEIN: str; default "uniform"; controls protein time-point weights.
 WEIGHTING_METHOD_PROTEIN = getattr(cfg, "weighting_method_protein", "uniform")
 # WEIGHTING_METHOD_RNA: str; default "uniform"; controls RNA time-point weights.

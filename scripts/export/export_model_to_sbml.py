@@ -809,6 +809,10 @@ def rebuild_system_without_posterior_payload():
     from networkmodel.network import KinaseInput, System
     from networkmodel.utils import normalize_fc_to_t0
 
+    if cfg.TF_ORPHAN_POLICY != "proxy" or cfg.WEIGHT_SMOOTHING_KIN or cfg.WEIGHT_SMOOTHING_TF:
+        raise RuntimeError("This export rebuilds the topology with tf_orphan_policy 'proxy' and no weight smoothing "
+                           "only (KNOWN_ISSUES N31, N32).")
+
     inputs = SimpleNamespace(
         kinase_net=cfg.KINASE_NET_FILE,
         tf_net=cfg.TF_NET_FILE,

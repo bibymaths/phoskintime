@@ -257,10 +257,6 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
     for k_name in idx.kinases:
         if k_name in idx.p2i:
             driver_map_np[idx.p2i[k_name]] = idx.k2i[k_name]
-    if hasattr(idx, "proxy_map"):
-        for orphan, proxy in idx.proxy_map.items():
-            if orphan in idx.p2i and proxy in idx.k2i:
-                driver_map_np[idx.p2i[orphan]] = idx.k2i[proxy]
     driver_map = jnp.asarray(driver_map_np, dtype=jnp.int32)
     model_id = int(MODEL) if model_id is None else int(model_id)
     N = int(idx.N)
@@ -304,6 +300,15 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
                                                          np.asarray(sys.kin.Kmat, dtype=np.float64))
     kin_slopes = jnp.asarray(_drive.slopes, dtype=jnp.float64)
 
+    # N31 tf_orphan_policy "data_drive": the activity of these proteins is a PCHIP drive through their own data.
+    tf_drive = getattr(sys, "tf_drive", None)
+    if tf_drive is not None:
+        _tf = KinaseDrive(np.asarray(tf_drive.grid, dtype=np.float64), np.asarray(tf_drive.values, dtype=np.float64))
+        tf_index = jnp.asarray(tf_drive.protein_index, dtype=jnp.int32)
+        tf_grid = jnp.asarray(tf_drive.grid, dtype=jnp.float64)
+        tf_values = jnp.asarray(tf_drive.values, dtype=jnp.float64)
+        tf_slopes = jnp.asarray(_tf.slopes, dtype=jnp.float64)
+
     def _aux(t, y, args):
         par = _params(args)
 
@@ -327,6 +332,8 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
                 total_p = y[off + 1] + jnp.sum(vals)
             p_vals.append(jnp.where(drv >= 0, Kt[jnp.maximum(drv, 0)], total_p))
         P_vec = jnp.stack(p_vals) if p_vals else jnp.asarray([], dtype=jnp.float64)
+        if tf_drive is not None:
+            P_vec = P_vec.at[tf_index].set(_tf.evaluate(t, xp=jnp, grid=tf_grid, Kmat=tf_values, slopes=tf_slopes))
         TF_inputs = (TF @ P_vec) / jnp.maximum(tf_deg, 1e-12)
         synth_vals = [_synth(par["A_i"][i], par["tf_scale"], TF_inputs[i]) for i in range(N)]
         synth = jnp.stack(synth_vals) if synth_vals else jnp.asarray([], dtype=jnp.float64)
