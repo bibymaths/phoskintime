@@ -37,7 +37,7 @@ from networkmodel.config import (
     WEIGHTING_METHOD_RNA,
 )
 from networkmodel.io import load_data
-from networkmodel.network import Index, KinaseInput, System
+from networkmodel.network import KinaseInput, System
 from networkmodel.params import init_raw_params
 from networkmodel.utils import normalize_fc_to_t0, calculate_bio_bounds, n_eff_from_loss_data
 

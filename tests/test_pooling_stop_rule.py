@@ -3,12 +3,11 @@ diagnostic only, non-convergence flagged, and an indefinite Hessian direction le
 instead of aborting."""
 from __future__ import annotations
 
-import math
 
 import numpy as np
 import pytest
 
-from tests.test_pooling_general import KAPPA, _c_k_prior, _draw, _run, _small
+from tests.test_pooling_general import KAPPA, _c_k_prior, _draw, _run
 
 
 @pytest.fixture(autouse=True)
