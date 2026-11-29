@@ -10,7 +10,7 @@ Key design goals:
 - High-throughput simulation through JAX numeric arrays, Diffrax integration, and sparse topologies.
 - Stable, bounded regulation dynamics (saturating transcription/translation modifiers).
 - Optimization-ready API (parameter packing/unpacking, single scalar JAXopt loss aggregation).
-- Explicit handling of missing network coverage (proxy logic for orphan TFs).
+- Orphan TFs (TFs without phosphosites in the kinase network) are replaced by a proxy, one of their own targets; this is a known defect (KNOWN_ISSUES N31; see "Orphan TFs" below).
 
 ---
 
@@ -312,16 +312,74 @@ $$
 
 ## Biological Interpretations
 
-### Proxy Logic for Orphan TFs
+### Orphan TFs: current behaviour (proxy) — a known defect, KNOWN_ISSUES N31
 
-A common issue is missing phosphoproteomics coverage for TFs in the GRN. If a TF \(t\) is absent from observed/proxied inputs, leaving it constant can break feedback loops and reduce realism.
+An *orphan TF* is a transcription factor in the TF network (`tf_net`) that is not a protein with phosphosites in the
+kinase network (`kinase_net`). The current code does not give an orphan TF a state of its own. Before the model index
+is built, the runner (`networkmodel/runner.py`; repeated in `networkmodel/PosteriorObjective.py` for the profile
+workers) does three things:
 
-We therefore use a **proxy strategy**: if an orphan TF \(t\) is known (via the GRN or curated links) to regulate a kinase \(k\), we approximate TF activity as proportional to the kinase proxy:
-$$
-P_t(t) \propto \tilde{u}_k(t)
-$$
+1. It keeps the TF edges whose target is anywhere in the model or the data.
+2. It replaces each orphan TF by one of its **own targets**, the "proxy". It prefers a target that is a kinase and
+   otherwise takes a target protein with sites. Among several candidates it picks the largest TFOpt β(TF) +
+   KinOpt β(candidate), with ties broken by name.
+3. It renames the TF in every edge to the proxy. Edges whose TF is still not a protein with sites are dropped; the
+   log shows only edge counts, no warning.
 
-In practice, this “rewiring” injects dynamics into otherwise disconnected TF nodes while preserving the sign/structure of feedback loops.
+The TF matrix gets weight α·β per edge. α is the TFOpt edge weight. β is looked up under the proxy's name, so the
+TF's own TFOpt β is never used. Duplicate edges are summed, and each target's TF input is divided by its row sum
+Σ\|α·β\|. When the proxy is a kinase, its activity is c_k·K(t): its observed protein trajectory scaled by c_k.
+
+Consequences:
+
+- **Causality is reversed.** An orphan TF's activity is taken from a gene it regulates.
+- **A loop appears that is not in the input network.** A TF that regulates a kinase turns into that kinase regulating
+  its own transcription, a positive self-feedback.
+- **c_k does double duty.** The proxy kinase's c_k enters transcription as well as phosphorylation.
+- **TFOpt α and β have no effect** when each target ends with a single TF column. The row normalisation cancels α,
+  and β is the proxy's (1.0 by default).
+
+**Worked example, B4** (ABL2 subnetwork, `results_node_subnetworks/ABL2/`). The proteins with sites are ABL2 and
+MAPK3, so all three TFs are orphans.
+
+Before: the input TF network, with TFOpt α.
+
+| TF | target | α |
+|---|---|---|
+| NKX3-1 | ABL2 | 0.7351 |
+| NR1H3 | ABL2 | 0.2649 |
+| TP53 | ABL2 | 3.5e-17 |
+| TP53 | MAPK3 | 0.1515 |
+
+All three TFs are proxied to ABL2. TP53's two candidates, ABL2 and MAPK3, are both kinases, and ABL2 scores higher.
+
+After: the model's TF matrix (`network_tf_mat.csv` of the run).
+
+| TF (proxy) | target | weight | TF input after row normalisation |
+|---|---|---|---|
+| ABL2 | ABL2 | 1.0 (= 0.7351 + 0.2649 + 3.5e-17) | `c_k[ABL2]·K_ABL2(t)` |
+| ABL2 | MAPK3 | 0.1515 | `c_k[ABL2]·K_ABL2(t)` |
+
+ABL2's transcription is driven by ABL2's own kinase activity, and MAPK3's by ABL2's. Every B4–B7 fit so far contains
+this loop.
+
+`Index` (`network.py`), the driver map and `build_tf_matrix` also contain proxy code, with different rules. That code
+never runs, because the runner removes every orphan TF first.
+
+### Planned (S5): `tf_orphan_policy` (not implemented)
+
+The fix planned for S5 adds a config setting, `tf_orphan_policy`, with four modes. None of them exists yet.
+
+- `"proxy"` is the current behaviour described above. It is kept so earlier results can be reproduced exactly, and
+  stays the default until the v0.7.0 contract-freeze decision.
+- `"state"` gives the orphan TF its own mRNA and protein state, as TF targets without sites already have. Its
+  activity is its simulated protein, fitted to its own data where present. This matches the intended model.
+- `"data_drive"` takes the TF's activity from a PCHIP drive built from its own measured data, using the kinase-drive
+  machinery and its extrapolation setting. Which measurement is used (phosphosite, protein or mRNA) is configurable
+  and recorded in the run manifest.
+- `"drop"` removes orphan-TF edges, so their targets get constant synthesis. Each removal is logged as a warning.
+
+In the non-proxy modes, β comes from the TF itself.
 
 ---
 
@@ -357,7 +415,7 @@ The package is structured to separate data management, topology construction, ph
 
 | Module | Description |
 | --- | --- |
-| `network.py` | Topology engine. Defines the `Index` class mapping biological entities to state-vector indices. Implements proxy rewiring and builds sparse interaction structures. |
+| `network.py` | Topology engine. Defines the `Index` class mapping biological entities to state-vector indices and builds sparse interaction structures. Its own orphan-TF proxy code never runs; the live proxy step is in the runner (KNOWN_ISSUES N31). |
 | `models.py` | Physics kernels for distributive, sequential, combinatorial, and saturating kinetics. |
 | `jax_backend.py` | Diffrax integration, JAX observables, weighted multimodal losses, and `jaxopt.ProjectedGradient` helpers. |
 | `simulate.py` | Simulation orchestration. Runs the Diffrax solve and produces measured/observable outputs aligned to experimental time points. |
