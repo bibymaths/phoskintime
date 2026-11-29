@@ -489,14 +489,17 @@ def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_ma
 
     try:
         result = fit_pools(prior, make_problem, _fit, theta0=theta0, lower=xl, upper=xu, fixed=fixed_mask,
-                           kappa=float(kappa), ln_theta=lambda raw: jnp.log(P.to_physical_jax(raw)), logger=logger)
+                           kappa=float(kappa), ln_theta=lambda raw: jnp.log(P.to_physical_jax(raw)), logger=logger,
+                           on_iteration=lambda rec: update_metadata(args.output_dir, {"pooling": rec}))
     except EmpiricalBayesError as exc:  # recorded, then the run fails
         if exc.record is not None:
             update_metadata(args.output_dir, {"pooling": exc.record})
         raise
     record = result["record"]
     update_metadata(args.output_dir, {"pooling": record})
-    log = logger.info if record["status"] == "converged" else logger.warning
+    for flag in record["flags"]:
+        logger.warning("[EmpiricalBayes] %s", flag)
+    log = logger.info if record["converged"] else logger.warning
     log("[EmpiricalBayes] %s after %d iterations: %s", record["status"], record["iterations"],
         "; ".join(f"{g}: mu {v['mu']:.4f}, tau {v['tau']:.4f}" for g, v in record["pools"].items()))
     return result["prior"], result["theta"]

@@ -92,14 +92,6 @@ def _run(d, sigma, informed, **kw):
     return prior, out
 
 
-def _settled(out, pool="c_k", tol=1e-3):
-    """The parameter part of the stop rule on the last iteration (the objective part needs more than 20 iterations of
-    plain EM from a distant start: linear rate about 0.5)."""
-    h = out["history"][-1]
-    return (abs(h["mu"][pool] - h["mu_fit"][pool]) < tol
-            and abs(h["tau"][pool] - h["tau_fit"][pool]) / h["tau_fit"][pool] < tol)
-
-
 def _draw(K, seed, mu=-2.0, tau=0.8, sigma=SIGMA):
     rng = np.random.default_rng(seed)
     truth = rng.normal(mu, tau, K)
@@ -112,7 +104,7 @@ def test_a_recovers_mu_and_tau_with_half_the_members_informed():
     _, out = _run(d, SIGMA, informed)
     mu, tau = out["values"]["c_k"]
     z = out["theta"]
-    assert out["status"] != "empirical_bayes_floor" and out["iterations"] <= 20 and _settled(out)
+    assert out["status"] == "converged" and out["iterations"] <= 50
     assert abs(mu - mu_true) <= 3 * tau_true / math.sqrt(K)
     assert abs(tau - tau_true) / tau_true <= 0.30
     assert np.all(np.abs(z[informed] - d[informed]) <= 0.02 * np.abs(d[informed] - mu) + 1e-3)
@@ -137,7 +129,7 @@ def test_c_strong_outlier_stays_inside_its_data_only_interval():
     informed = informed.copy()
     informed[0] = True
     _, out = _run(d, sigma, informed)
-    assert out["status"] != "empirical_bayes_floor" and _settled(out)
+    assert out["status"] == "converged"
     assert abs(out["theta"][0] - d[0]) <= 1.96 * 0.01
 
 
@@ -159,7 +151,7 @@ def test_d_scaling_and_hvp_cg_matches_the_exact_hessian(K):
     mu, tau = out["values"]["c_k"]
     print(f"K={K}: status={out['status']} iterations={out['iterations']} mu={mu:.4f} tau={tau:.4f} "
           f"tau_rel_error={abs(tau - 0.8) / 0.8:.3f} wall_per_iteration={wall / out['iterations']:.3f}s")
-    assert out["status"] != "empirical_bayes_floor" and _settled(out)
+    assert out["status"] == "converged"
 
 
 def test_e_group_with_one_member_raises():
@@ -253,17 +245,9 @@ def test_not_converged_is_reported():
         return {"theta": z0, "objective": float(len(calls)), "ln_members": {"g": np.array([-1.0, 1.0])},
                 "V": {"g": np.array([0.1, 0.1])}}
 
-    out = run_empirical_bayes({"g": (0.0, 1.0)}, inner, theta0=np.zeros(1), max_iter=3)
-    assert out["status"] == "empirical_bayes_not_converged" and out["iterations"] == 3 == len(calls)
-    assert len(out["history"]) == 3 and {"mu", "tau", "objective", "V"} <= set(out["history"][0])
-
-
-def test_non_positive_definite_hessian_is_an_error():
-    from networkmodel.empirical_bayes import EmpiricalBayesError, ln_variances
-
-    with pytest.raises(EmpiricalBayesError, match="positive definite"):
-        ln_variances(lambda z: z[0] ** 2 - z[1] ** 2, np.zeros(2), ln_theta=lambda z: z, members=np.arange(2),
-                     free=np.ones(2, bool), kappa=1.0)
+    out = run_empirical_bayes({"g": (0.0, 1.0)}, inner, theta0=np.zeros(1), max_iter=2)
+    assert out["status"] == "empirical_bayes_not_converged" and out["iterations"] == 2 == len(calls)
+    assert len(out["history"]) == 2 and {"mu", "tau", "objective", "V"} <= set(out["history"][0])
 
 
 def test_variances_of_members_that_are_not_free_are_nan_and_use_the_chain_rule():

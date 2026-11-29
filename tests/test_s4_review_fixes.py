@@ -48,7 +48,7 @@ def test_m2_pseudo_observations_other_than_one_are_refused():
                   kappa=prior.strength / 4.0, ln_theta=lambda z: z)
 
 
-def test_m3_a_failed_laplace_step_keeps_the_record():
+def test_m3_a_failed_outer_iteration_keeps_the_record():
     import jax.numpy as jnp
 
     from networkmodel.empirical_bayes import EmpiricalBayesError, fit_pools
@@ -60,13 +60,18 @@ def test_m3_a_failed_laplace_step_keeps_the_record():
             pass
 
         def objective(self, z):
-            return z[0] ** 2 - z[1] ** 2  # indefinite
+            return jnp.sum(z * z)
+
+    def fit(problem, th, label):
+        if label != "none":
+            raise RuntimeError("inner fit failed")
+        return th, 1.0
 
     with pytest.raises(EmpiricalBayesError) as exc:
-        fit_pools(prior, Problem, lambda problem, th, label: (th, 1.0), theta0=np.zeros(2), lower=-np.ones(2),
-                  upper=np.ones(2), fixed=None, kappa=prior.strength, ln_theta=lambda z: z)
+        fit_pools(prior, Problem, fit, theta0=np.zeros(2), lower=-np.ones(2), upper=np.ones(2), fixed=None,
+                  kappa=prior.strength, ln_theta=lambda z: z)
     rec = exc.value.record
-    assert rec["status"] == "empirical_bayes_failed" and "positive definite" in rec["error"]
+    assert rec["status"] == "empirical_bayes_failed" and "inner fit failed" in rec["error"]
     assert rec["history"] == [] and rec["none_objective"] == 1.0
     assert jnp is not None
 

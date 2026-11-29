@@ -10,8 +10,6 @@ import pytest
 
 from tests.test_pooling_general import KAPPA, _c_k_prior, _draw, _run, _small
 
-todo = pytest.mark.xfail(strict=True, reason="DECISIONS_S5 2: not implemented yet")
-
 
 @pytest.fixture(autouse=True)
 def _x64():
@@ -42,7 +40,6 @@ def _fixed_point(m):
     return mu, tau
 
 
-@todo
 def test_converged_needs_two_consecutive_small_changes_and_ignores_the_objective():
     from networkmodel.empirical_bayes import MAX_ITER, run_empirical_bayes
 
@@ -56,7 +53,6 @@ def test_converged_needs_two_consecutive_small_changes_and_ignores_the_objective
     assert out["history"][0]["objective_rel_change"] is None
 
 
-@todo
 def test_a_single_small_change_followed_by_a_large_one_does_not_stop():
     from networkmodel.empirical_bayes import run_empirical_bayes
 
@@ -66,7 +62,6 @@ def test_a_single_small_change_followed_by_a_large_one_does_not_stop():
     assert out["status"] == "converged" and out["iterations"] == 4
 
 
-@todo
 def test_changes_are_relative():
     """mu = -6 moving by 3e-3 per iteration is a relative change of 5e-4: settled."""
     from networkmodel.empirical_bayes import hyper_change
@@ -75,7 +70,6 @@ def test_changes_are_relative():
     assert hyper_change((0.0, 1.0), (0.002, 1.0)) == pytest.approx(0.002)  # |mu| < 1: absolute
 
 
-@todo
 def test_synthetic_tests_now_converge_within_50_iterations():
     for K, seed in ((60, 5), (10, 11), (200, 11)):
         d, informed = _draw(K, seed)
@@ -83,7 +77,6 @@ def test_synthetic_tests_now_converge_within_50_iterations():
         assert out["status"] == "converged" and out["iterations"] <= 50
 
 
-@todo
 def test_indefinite_direction_excludes_only_the_members_in_it():
     from networkmodel.empirical_bayes import ln_variances
 
@@ -96,7 +89,6 @@ def test_indefinite_direction_excludes_only_the_members_in_it():
         assert np.isnan(V[1]) and info["indefinite"] == [1]
 
 
-@todo
 def test_a_pool_without_any_variance_keeps_tau_and_is_not_converged():
     from networkmodel.empirical_bayes import run_empirical_bayes
 
@@ -109,7 +101,6 @@ def test_a_pool_without_any_variance_keeps_tau_and_is_not_converged():
     assert out["history"][0]["V"]["g"]["n_used"] == 0
 
 
-@todo
 def test_fit_pools_flags_indefinite_members_and_non_convergence_in_record_and_priors_file(tmp_path):
     import jax.numpy as jnp
 

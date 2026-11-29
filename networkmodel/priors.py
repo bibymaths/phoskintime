@@ -460,11 +460,12 @@ class Prior:
                 for r in self.rows]
         return replace(self, rows=rows, pool_rows=[])
 
-    def with_pool_values(self, values, iteration=None, shifts=None) -> "Prior":
+    def with_pool_values(self, values, iteration=None, shifts=None, flags=None) -> "Prior":
         """A copy with the empirical_bayes pools at the given (mu, tau): members become lognormal(exp(mu), tau)."""
         rows = [dict(r) for r in self.rows]
         pool_rows = []
-        note = EB_NOTE + ("" if iteration is None else f", iteration {iteration}")
+        note = EB_NOTE + ("" if iteration is None else f", iteration {iteration}") + "".join(f"; {f}" for f in
+                                                                                             (flags or []))
         for g, ks in self.pools("empirical_bayes").items():
             mu, tau = (float(v) for v in values[g])
             for k in ks:
