@@ -126,6 +126,7 @@ def test_gradient_through_the_closed_form_matches_finite_differences():
         _, data, mode, _ = _loss_setup(scaling)
         f = lambda Yt: multimodal_loss_from_trajectory(Yt, data, mode, networkmodel_layout=True)[0]  # noqa: E731
         Y0 = _trajectory(2)
+        assert float(f(jnp.asarray(Y0))) != _loss(_loss_setup(None)[1], mode, jnp.asarray(Y0))[0]  # scaling is applied
         g = np.asarray(jax.grad(f)(jnp.asarray(Y0)))
         h = 1e-6
         fd = np.zeros_like(Y0)
