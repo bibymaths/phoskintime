@@ -13,7 +13,9 @@ All notable changes to this project are documented here.
   `noise_var = "design_delta"`: δ² = 0.01 per modality; options `"pilot"`, σ̂² = RSS/n_eff of one prior-off fit, and a
   per-modality table; rule and values recorded in metadata.json and priors_resolved.csv), summed. Every networkmodel fit with the default
   config changes (B4–B7); B1–B3 (protwise, notebook 04) are unchanged. `priors_legacy.toml` reproduces the v0.6.0 prior.
-- **c_k pooling** (`[group.c_k] pooling`): `"none"` (default) or `"fixed_tau"` (μ fitted, τ fixed, default 1.0).
+- **Pooling** (`[group.<name>] pooling`, any group but `tf_scale`, optional `group_by` subgroups): `"none"` (default),
+  `"fixed_tau"` (μ fitted, τ fixed, default 1.0) or `"empirical_bayes"` (μ, τ from a Laplace-approximate marginal
+  likelihood in an outer loop around the fit). Options only; the default is unchanged.
   Estimating τ jointly with the kinases under MAP was removed (it collapses τ; KNOWN_ISSUES N27/N29).
 - **Restart from stall (N26 2b).** An L-BFGS-B run that stops `near_converged` is restarted once with a fresh
   L-BFGS-B from its end point (fits, multistart starts, data-only reference, profile refits); `restarts` and

@@ -539,13 +539,30 @@ relative paths are resolved against the config file's folder). The objective add
   θ = softplus⁻¹(k), as in v0.6.0) or `"log"` (θ = ln k). Bounds, starts and priors map to the chosen coordinate;
   the value is recorded in `metadata.json` `effective_settings`, and rebuilds and dashboard bundles of a finished
   run use the run's own coordinate.
-- **c_k pooling** (`[group.c_k] pooling`): `"none"` (default; independent log-normal) or `"fixed_tau"`:
-  ln c_k ~ N(μ, τ²) with exp(μ) fitted as one hyperparameter on the tail of θ (hyperprior N(mean ln design middle,
-  `mu_width`², default the mean c_k sd_log)) and τ fixed by the file (`tau`, default 1.0 on the ln scale). It
-  appears as `c_k_hyper[mu]` in `parameter_status.csv`, `priors_resolved.csv` and `metadata.json`. Estimating τ jointly
-  with the members under point estimation (MAP) was removed: the objective then drives τ to its lower bound and pools
-  all kinases (observed on B5; KNOWN_ISSUES N27/N29). An empirical-Bayes mode (μ and τ from a Laplace-approximate
-  marginal likelihood) is planned; full posterior sampling of the hierarchical model belongs to the NUTS phase.
+- **Pooling** (`[group.<name>] pooling`, any group except `tf_scale`, which is a single parameter; family
+  `lognormal`): three modes. With `group_by = "<file.csv>"` (columns `entity`, `subgroup`, relative to the priors
+  file) each subgroup is pooled on its own; entities not listed form the subgroup `default`. Fixed parameters (no data
+  influence) are never pooled. The default is `"none"`.
+    - `"none"`: independent log-normal priors.
+    - `"fixed_tau"`: ln θ ~ N(μ, τ²) with exp(μ) fitted as one hyperparameter on the tail of θ (hyperprior
+      N(mean ln design middle, `mu_width`², default the members' mean sd_log)) and τ fixed by the file (`tau`,
+      default 1.0 on the ln scale). It appears as `c_k_hyper[mu]` (`<group>_hyper[<subgroup>][mu]`).
+    - `"empirical_bayes"`: μ and τ from a Laplace-approximate marginal likelihood, in an outer loop of at most 20
+      iterations around the usual fit. Run 0 fits with the independent prior (`"none"`); each iteration then fits with
+      (μ, τ) fixed, warm-started from the previous optimum, computes the posterior variances V_k of ln θ from the
+      exact Hessian of the penalised objective at the optimum (Hessian-vector products and conjugate gradients above
+      500 free parameters; members at a bound are left out of the τ update), and updates μ = mean(ln θ̂_k) and τ by
+      a MAP step on S = Σ((ln θ̂_k − μ)² + V_k) with ln τ ~ N(0, 1). It stops when μ and τ change by less than 1e-3
+      and the objective by less than 1e-7 relative. τ at the floor 0.05 is an error, not a result; no convergence in
+      20 iterations is recorded as `empirical_bayes_not_converged`, with the last iterate. Needs strength
+      `"pseudo_observation"`. Recorded in `metadata.json` `pooling` (per iteration: μ, τ, objective terms, V_k
+      summary; final μ, τ and each member's shift in ln θ against `"none"`) and as `<group>_pool[...]` rows in
+      `priors_resolved.csv`. The variances assume one residual scale for all modalities, so they are approximate when
+      λ_m · noise_var_m / N_m differs between modalities.
+- Why τ is not simply fitted: estimating τ jointly with the group members under point estimation (MAP) was removed.
+  The objective then drives τ to its lower bound and pools every member to one value (observed on B5; KNOWN_ISSUES
+  N27/N29). Empirical Bayes is the point-estimate approximation of the hierarchical model; full posterior sampling of
+  that model belongs to the NUTS phase.
 - **`priors_legacy.toml`** reproduces the v0.6.0 prior exactly: `lambda_prior · mean over all parameters of
   (θ − default)²` on the linear scale.
 
