@@ -518,6 +518,22 @@ Stability:
 Reproducibility:
 - Keep `config.toml` and interaction maps under version control.
 - Persist fitted parameter sets and seeds for optimization runs; log solver tolerances and objective weights.
+## Initial state (`initial_condition_policy`)
+
+`[networkmodel] initial_condition_policy` (`--initial-condition-policy`) selects how a solve starts:
+
+- `"data"` (default): the state built from the data (`use_initial_condition_from_data`): mRNA at its first observed
+  value, protein and phosphosites from the t = 0 data. It does not depend on the parameters and is generally not a
+  rest point of the model.
+- `"steady_state_all"`: pre-equilibration. Every state starts at the steady state of the current parameters under the
+  pre-stimulus kinase drive (its first knot, held): f(t₀, y*, θ) = 0, solved by Newton's method from the data-built
+  state, with gradients by the implicit function theorem. A rest point is accepted only if max |f| ≤
+  `steady_state_tol` (default 1e-8), no state is below −`steady_state_tol` and all eigenvalues of ∂f/∂y have negative
+  real part; otherwise the evaluation is non-finite. The measured t = 0 values then become model predictions. A site
+  without kinase inflow rests at 0, so its predicted fold change stays 1. The run records the policy, the rest point
+  (`initial_conditions_steady_state.csv`) and |f| at both states (`metadata.json` `pre_equilibration`); rebuilds use
+  the run's own policy. protwise is not affected.
+
 ## Priors file (objective prior)
 
 The fit's prior term is declared in a priors file, `[networkmodel] prior_file` in `config.toml` (or `--prior-file`;

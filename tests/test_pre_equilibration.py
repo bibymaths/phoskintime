@@ -8,8 +8,6 @@ import pytest
 
 from tests.test_rhs_parity import _make_sys, _random_params
 
-todo = pytest.mark.xfail(strict=True, reason="T1.2: not implemented yet")
-
 
 @pytest.fixture(autouse=True)
 def _x64():
@@ -29,7 +27,6 @@ def _toy(y, p):
 P = np.array([2.0, 0.5, 1.5, 0.3])
 
 
-@todo
 def test_residual_and_gradient_of_the_steady_state():
     import jax
     import jax.numpy as jnp
@@ -48,7 +45,6 @@ def test_residual_and_gradient_of_the_steady_state():
     assert np.all(np.isfinite(H))
 
 
-@todo
 def test_unstable_negative_or_unsolved_states_are_not_accepted():
     import jax.numpy as jnp
 
@@ -66,7 +62,6 @@ def test_unstable_negative_or_unsolved_states_are_not_accepted():
     assert rep["max_abs_rate"] == 0.0 and rep["max_real_eigenvalue"] == pytest.approx(1.0) and rep["min_state"] == 1.0
 
 
-@todo
 @pytest.mark.parametrize("model_id", [0, 1, 2, 4], ids=["distributive", "sequential", "combinatorial", "saturation"])
 def test_network_steady_state_is_a_rest_point_of_the_fit_rhs(model_id, monkeypatch):
     import jax.numpy as jnp
@@ -86,7 +81,6 @@ def test_network_steady_state_is_a_rest_point_of_the_fit_rhs(model_id, monkeypat
     assert float(np.min(y)) >= -1e-8
 
 
-@todo
 def test_config_key_and_default():
     from config_loader import load_config_toml
     import networkmodel.config as nm_config
@@ -96,7 +90,6 @@ def test_config_key_and_default():
     assert nm_config.INITIAL_CONDITION_POLICY == "data"
 
 
-@todo
 def test_config_rejects_an_unknown_policy(tmp_path):
     from pathlib import Path
 
@@ -109,7 +102,6 @@ def test_config_rejects_an_unknown_policy(tmp_path):
         load_config_toml(tmp_path / "c.toml")
 
 
-@todo
 def test_system_y0_follows_the_policy():
     from networkmodel.network import System
 

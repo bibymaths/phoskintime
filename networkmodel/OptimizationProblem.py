@@ -175,7 +175,8 @@ class GlobalODEScalarObjective:
             "rna": self.lambdas.get("rna", 1.0),
             "phospho": self.lambdas.get("phospho", 1.0),
         }
-        y0 = sys.y0() if hasattr(sys, "y0") else None
+        # The data-built state: the initial state under "data", Newton's guess under "steady_state_all" (T1.2).
+        y0 = sys.data_y0() if hasattr(sys, "data_y0") else (sys.y0() if hasattr(sys, "y0") else None)
         self._y0 = y0
         self.solver_config = solver_config
         self._objective = make_simple_objective(
@@ -234,7 +235,16 @@ class GlobalODEScalarObjective:
             return {"available": False, "reason": "no networkmodel system/initial state"}
         cfg = self.solver_config if self.solver_config is not None else networkmodel_solver_config()
         rhs = make_networkmodel_rhs(self.sys, self.slices)
-        _, stats = solve_diffrax(self._y0, self.time_grid, params=jnp.asarray(x, dtype=jnp.float64), rhs=rhs,
+        start = self._y0
+        if getattr(self.sys, "ic_policy", "data") == "steady_state_all":  # T1.2: the solve the objective does
+            from networkmodel.backend import network_steady_state
+
+            rest = network_steady_state(rhs, jnp.asarray(x, dtype=jnp.float64), self._y0, t0=self.time_grid[0],
+                                        tol=self.sys.steady_state_tol)
+            if not bool(jnp.all(jnp.isfinite(rest))):
+                return {"available": False, "reason": "no accepted steady state at these parameters"}
+            start = rest
+        _, stats = solve_diffrax(start, self.time_grid, params=jnp.asarray(x, dtype=jnp.float64), rhs=rhs,
                                  config=cfg, return_stats=True)
         stats["available"] = True
         return stats

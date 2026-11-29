@@ -288,6 +288,10 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
 
     sys_obj = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
 
+    # T1.2: the run's own initial-condition policy (missing = "data").
+    sys_obj.ic_policy = str(run_eff.get("initial_condition_policy", "data"))
+    sys_obj.steady_state_tol = float(run_eff.get("steady_state_tol", 1e-8))
+
     if args.use_initial_condition_from_data:
         sys_obj.attach_initial_condition_data(
             df_prot=df_prot,

@@ -134,6 +134,8 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "seed": config.seed,
         "lambda_prior": config.regularization_lambda,
         "parameterisation": getattr(config, "parameterisation", "softplus"),
+        "initial_condition_policy": getattr(config, "initial_condition_policy", "data"),
+        "steady_state_tol": getattr(config, "steady_state_tol", 1e-8),
         "prior_file": getattr(config, "prior_file", ""),
         "lambda_protein": config.regularization_protein,
         "lambda_rna": config.regularization_rna,
@@ -216,6 +218,13 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--parameterisation", choices=["softplus", "log"],
                         default=config_defaults.get("parameterisation", "softplus"),
                         help="Optimizer coordinate of the positive parameters: softplus (default) or log (T1.1).")
+    parser.add_argument("--initial-condition-policy", choices=["data", "steady_state_all"],
+                        default=config_defaults.get("initial_condition_policy", "data"),
+                        help="Initial state: data-built (default) or the steady state of all states under the "
+                             "pre-stimulus drive (T1.2).")
+    parser.add_argument("--steady-state-tol", type=float,
+                        default=config_defaults.get("steady_state_tol", 1e-8),
+                        help="Accepted max |dy/dt| of the steady state (steady_state_all).")
     parser.add_argument("--prior-file", default=config_defaults.get("prior_file", ""),
                         help="Priors file (PRIOR-A, networkmodel/priors.py); relative paths are resolved against the "
                              "config file's folder. Default: priors_lognormal.toml (PRIOR-B; priors_legacy.toml = v0.6.0).")
@@ -437,6 +446,10 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         "drive_extrapolation": str(_nmc.DRIVE_EXTRAPOLATION),
         "drive_baseline_tau": float(_nmc.DRIVE_BASELINE_TAU),
         "parameterisation": str(getattr(args, "parameterisation", "softplus")),
+        # recorded only when not the default (a missing key means "data"; T1.2)
+        **({} if getattr(args, "initial_condition_policy", "data") == "data" else
+           {"initial_condition_policy": str(args.initial_condition_policy),
+            "steady_state_tol": float(args.steady_state_tol)}),
         "seeds": {"seed": int(args.seed), "pinn_seed": int(getattr(args, "pinn_seed", args.seed))},
         "optimizer": str(getattr(args, "optimizer", "projected_gradient")),
         "optimizer_criteria": (
@@ -503,6 +516,36 @@ def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_ma
     log("[EmpiricalBayes] %s after %d iterations: %s", record["status"], record["iterations"],
         "; ".join(f"{g}: mu {v['mu']:.4f}, tau {v['tau']:.4f}" for g, v in record["pools"].items()))
     return result["prior"], result["theta"]
+
+
+def _record_pre_equilibration(output_dir, sys, idx):
+    """T1.2: write the fitted steady state and how far it and the data-built state are from rest (metadata
+    "pre_equilibration"; initial_conditions_steady_state.csv). ``sys`` holds the picked parameters."""
+    from common.initial_conditions import steady_state_report
+    from common.results import update_metadata
+    from networkmodel.backend import make_networkmodel_rhs
+
+    rest, data = sys.y0(), sys.data_y0()
+    rhs = make_networkmodel_rhs(sys)
+    args = (sys.c_k, sys.A_i, sys.B_i, sys.C_i, sys.D_i, sys.Dp_i, sys.E_i,
+            np.asarray([sys.tf_scale], dtype=np.float64))
+    t0 = float(sys.kin.grid[0])
+    f = lambda y, p: rhs(t0, y, p)  # noqa: E731
+    at_rest, at_data = steady_state_report(f, rest, args), steady_state_report(f, data, args)
+    update_metadata(output_dir, {"pre_equilibration": {
+        "policy": "steady_state_all", "tolerance": float(sys.steady_state_tol), "drive_time": t0,
+        "at_steady_state": at_rest, "at_data_state": at_data}})
+    rows = []
+    for i, protein in enumerate(idx.proteins):
+        start = int(idx.offset_y[i])
+        stop = int(idx.offset_y[i + 1]) if i + 1 < len(idx.proteins) else rest.size
+        for k in range(start, stop):
+            rows.append({"protein": protein, "state_index": k, "block_position": k - start,
+                         "data_y0": float(data[k]), "steady_state_y0": float(rest[k])})
+    pd.DataFrame(rows).to_csv(os.path.join(output_dir, "initial_conditions_steady_state.csv"), index=False)
+    logger.info("[Model] Pre-equilibration at the fitted parameters: max |dy/dt| %.3g (data-built state: %.3g), "
+                "largest real eigenvalue %.3g.", at_rest["max_abs_rate"], at_data["max_abs_rate"],
+                at_rest["max_real_eigenvalue"])
 
 
 def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
@@ -1071,6 +1114,12 @@ def main():
         sys.set_initial_conditions()
         _dump_y0(sys, args.output_dir)
         logger.info("[Model] Initial conditions set from data.")
+    # T1.2: set after the data-built state is written; under "steady_state_all" that state is only Newton's guess.
+    sys.ic_policy = str(getattr(args, "initial_condition_policy", "data"))
+    sys.steady_state_tol = float(getattr(args, "steady_state_tol", 1e-8))
+    if sys.ic_policy != "data":
+        logger.info("[Model] initial_condition_policy %s: the fit starts every solve at the steady state of its "
+                    "parameters (tolerance %g).", sys.ic_policy, sys.steady_state_tol)
 
     # 5) Precompute loss data on solver time grid
     solver_times = np.unique(np.concatenate([args.time_points_protein, args.time_points_rna, args.time_points_phospho]))
@@ -1792,6 +1841,9 @@ def main():
 
     if not _is_pinn_runtime() or str(pinn_config.mode).lower() == "hybrid":
         sys.update(**params)
+
+    if getattr(sys, "ic_policy", "data") == "steady_state_all":
+        _record_pre_equilibration(args.output_dir, sys, idx)
 
     if args.sensitivity:
         run_sensitivity_analysis(

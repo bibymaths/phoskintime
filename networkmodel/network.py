@@ -385,8 +385,34 @@ class System:
         networkmodel.models remain as test oracles only."""
         raise NotImplementedError("System.rhs is retired (KNOWN_ISSUES N10); use networkmodel.simulate.jax_rhs_value.")
 
+    ic_policy = "data"  # [networkmodel] initial_condition_policy: "data" | "steady_state_all" (T1.2)
+    steady_state_tol = 1e-8
+
     def y0(self) -> np.ndarray:
-        """Return a copy of the initial state vector
+        """Initial state under the run's policy: the data-built state, or ("steady_state_all") the rest point of the
+        current parameters under the pre-stimulus drive."""
+        if getattr(self, "ic_policy", "data") == "steady_state_all":
+            return self.steady_state_y0()
+        return System.data_y0(self)
+
+    def steady_state_y0(self) -> np.ndarray:
+        """Rest point under the drive's first-knot value for the CURRENT parameters (T1.2)."""
+        from networkmodel.backend import make_networkmodel_rhs, network_steady_state
+
+        rhs = getattr(self, "_cached_jax_rhs", None)
+        if rhs is None:
+            rhs = self._cached_jax_rhs = make_networkmodel_rhs(self)
+        params = (self.c_k, self.A_i, self.B_i, self.C_i, self.D_i, self.Dp_i, self.E_i,
+                  np.asarray([self.tf_scale], dtype=np.float64))
+        rest = np.asarray(network_steady_state(rhs, params, self.data_y0(), t0=float(self.kin.grid[0]),
+                                               tol=self.steady_state_tol), dtype=np.float64)
+        if not np.all(np.isfinite(rest)):
+            raise RuntimeError("No accepted steady state (residual, positivity or stability) for these parameters; "
+                               "initial_condition_policy = 'steady_state_all'.")
+        return rest
+
+    def data_y0(self) -> np.ndarray:
+        """Return a copy of the data-built initial state vector
         
         Returns:
             Computed result from this routine.

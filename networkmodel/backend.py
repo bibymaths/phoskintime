@@ -974,6 +974,16 @@ def prior_term_from_theta(prior, theta, slices, rates=None):
     return prior.term(rates, P.to_physical_jax(theta[n_model:n_model + prior.n_hyper]))
 
 
+def network_steady_state(rhs, params, guess, *, t0, tol: float | None = None):
+    """Rest point of the network RHS with the drive held at its value at ``t0`` (the pre-stimulus drive), as a function
+    of ``params`` (theta or a parameter dict/tuple), with implicit gradients (T1.2). NaN if not accepted."""
+    from common.initial_conditions import STEADY_STATE_TOL, nonlinear_steady_state
+
+    t0 = jnp.asarray(t0, dtype=jnp.float64)
+    return nonlinear_steady_state(lambda y, p: rhs(t0, y, p), guess, params,
+                                  tol=STEADY_STATE_TOL if tol is None else float(tol))
+
+
 def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequence[float], weights=None, defaults=None,
                           prior_weight=0.0, *, networkmodel_layout: bool = False, return_breakdown: bool = False,
                           y0=None, sys=None, slices=None, pinn_config=None, pinn_spec=None, solver_config=None,
@@ -1046,12 +1056,27 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
     # N5: same config as export and diagnostics; a rebuild passes the run's own recorded config (N7 6a).
     solver_cfg = networkmodel_solver_config() if solver_config is None else solver_config
 
+    # T1.2: the policy is the System's ("data": y0 is the constant data-built state; "steady_state_all": the rest
+    # point under the pre-stimulus drive, a function of theta, with the data-built state as Newton's guess).
+    ic_policy = str(getattr(sys, "ic_policy", "data"))
+    ss_tol = getattr(sys, "steady_state_tol", None)
+    if ic_policy not in ("data", "steady_state_all"):
+        raise ValueError(f"initial_condition_policy must be 'data' or 'steady_state_all', got {ic_policy!r}")
+    if ic_policy == "steady_state_all" and model_rhs is None:
+        raise ValueError("initial_condition_policy 'steady_state_all' needs the network right-hand side")
+
     def objective(theta):
         theta = jnp.asarray(theta, dtype=jnp.float64)
+        ok = None
         if model_rhs is not None:
             physical_params = _unpack_theta_jax(theta, slices)
             rates = _flatten_params_for_slices_jax(physical_params, slices)
-            Y = solve_diffrax(y0, t, params=theta, rhs=model_rhs, config=solver_cfg, adjoint=adjoint)
+            start = y0
+            if ic_policy == "steady_state_all":
+                rest = network_steady_state(model_rhs, theta, y0, t0=t[0], tol=ss_tol)
+                ok = jnp.all(jnp.isfinite(rest))
+                start = jnp.where(ok, rest, y0)  # solvable start; the value is NaN below when there is no rest point
+            Y = solve_diffrax(start, t, params=theta, rhs=model_rhs, config=solver_cfg, adjoint=adjoint)
         else:
             rates = jax.nn.softplus(theta)
             Y = solve_diffrax(y0, t, params=rates, config=solver_cfg, adjoint=adjoint)
@@ -1064,6 +1089,8 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
             prior_term = prior_term_from_theta(prior, theta, slices, rates=rates)
             total = total + prior_term
             breakdown["prior"] = prior_term
+        if ok is not None:  # no accepted steady state: a non-finite value, handled by the optimizer's stop path
+            total = jnp.where(ok, total, jnp.nan)
         if return_breakdown:
             breakdown["scalar_total"] = jnp.asarray(total, dtype=jnp.float64)
             return jnp.asarray(total, dtype=jnp.float64), breakdown

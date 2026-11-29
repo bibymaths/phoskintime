@@ -29,6 +29,9 @@ All notable changes to this project are documented here.
 
 ### Phase MX (branch mx/2026-12), no result changes
 
+- networkmodel option `[networkmodel] initial_condition_policy = "steady_state_all"` (pre-equilibration of all states
+  under the pre-stimulus drive, implicit gradients; `steady_state_tol`). Default `"data"`, unchanged. `optimistix` is
+  now a direct dependency (same version as before, `pixi.lock` unchanged).
 - networkmodel: a restarted profile run resumes. The reference and every finished parameter are checkpointed in
   `<output_dir>/profile_checkpoints/` (written atomically); rerunning the same command into the same output folder
   repeats the fit and takes finished profiles from there. A checkpoint is used only if the fit, inputs, settings,

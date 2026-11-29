@@ -132,6 +132,9 @@ DRIVE_EXTRAPOLATION = str(getattr(cfg, "drive_extrapolation", "hold"))
 DRIVE_BASELINE_TAU = float(getattr(cfg, "drive_baseline_tau", 60.0))
 # PARAMETERISATION: optimizer coordinate of the positive parameters, "softplus" (default) | "log" (T1.1).
 PARAMETERISATION = str(getattr(cfg, "parameterisation", "softplus"))
+# INITIAL_CONDITION_POLICY: "data" (default) | "steady_state_all" (T1.2); STEADY_STATE_TOL: accepted max |dy/dt|.
+INITIAL_CONDITION_POLICY = str(getattr(cfg, "initial_condition_policy", "data"))
+STEADY_STATE_TOL = float(getattr(cfg, "steady_state_tol", 1e-8))
 # WEIGHTING_METHOD_PROTEIN: str; default "uniform"; controls protein time-point weights.
 WEIGHTING_METHOD_PROTEIN = getattr(cfg, "weighting_method_protein", "uniform")
 # WEIGHTING_METHOD_RNA: str; default "uniform"; controls RNA time-point weights.

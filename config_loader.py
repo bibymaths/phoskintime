@@ -152,6 +152,8 @@ class PhosKinConfig:
     drive_extrapolation: str = "hold"
     drive_baseline_tau: float = 60.0
     parameterisation: str = "softplus"  # T1.1: optimizer coordinate "softplus" | "log"
+    initial_condition_policy: str = "data"  # T1.2: "data" | "steady_state_all"
+    steady_state_tol: float = 1e-8  # max |dy/dt| accepted for "steady_state_all"
     weighting_method_protein: str = "uniform"
     weighting_method_rna: str = "uniform"
     weighting_method_phospho: str = "uniform"
@@ -256,6 +258,7 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "weighting_method_phospho", "sensitivity_analysis", "sensitivity_levels", "sensitivity_metric",
     "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories", "enable_pinn",
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
+    "initial_condition_policy", "steady_state_tol",
 })
 
 
@@ -431,6 +434,13 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     parameterisation = str(cfg.get("parameterisation", "softplus"))
     if parameterisation not in ("softplus", "log"):
         raise ValueError(f"[networkmodel] parameterisation must be 'softplus' or 'log', got {parameterisation!r}.")
+    initial_condition_policy = str(cfg.get("initial_condition_policy", "data"))
+    if initial_condition_policy not in ("data", "steady_state_all"):
+        raise ValueError("[networkmodel] initial_condition_policy must be 'data' or 'steady_state_all', got "
+                         f"{initial_condition_policy!r}.")
+    steady_state_tol = float(cfg.get("steady_state_tol", 1e-8))
+    if not steady_state_tol > 0.0:
+        raise ValueError(f"[networkmodel] steady_state_tol must be > 0, got {steady_state_tol!r}.")
     if drive_extrapolation not in ("hold", "baseline"):
         raise ValueError(f"[networkmodel] drive_extrapolation must be 'hold' or 'baseline', got {drive_extrapolation!r}.")
     if drive_extrapolation == "baseline" and not drive_baseline_tau > 0.0:
@@ -549,6 +559,8 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         drive_extrapolation=drive_extrapolation,
         drive_baseline_tau=drive_baseline_tau,
         parameterisation=parameterisation,
+        initial_condition_policy=initial_condition_policy,
+        steady_state_tol=steady_state_tol,
 
         weighting_method_protein=weighting_method_protein,
         weighting_method_rna=weighting_method_rna,
