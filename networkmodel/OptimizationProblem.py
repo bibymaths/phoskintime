@@ -194,6 +194,10 @@ class GlobalODEScalarObjective:
             pinn_spec=pinn_spec,
             solver_config=solver_config,
         )
+        self._second_order_kwargs = dict(
+            loss_data=loss_data, mode=self.data_mode, time_grid=self.time_grid, weights=objective_weights,
+            defaults=self.defaults, prior_weight=float(self.lambdas.get("prior", 0.0)), prior=self.prior,
+            networkmodel_layout=True, y0=y0, sys=sys, slices=slices, solver_config=solver_config)
         self._objective_raw = make_simple_objective(
             loss_data,
             self.data_mode,
@@ -234,6 +238,13 @@ class GlobalODEScalarObjective:
                                  config=cfg, return_stats=True)
         stats["available"] = True
         return stats
+
+    def second_order_objective(self):
+        """The same penalised objective, differentiable twice in forward mode (jacfwd of jacfwd): for the exact Hessian
+        of the empirical-Bayes Laplace step."""
+        kwargs = dict(self._second_order_kwargs)
+        return make_simple_objective(kwargs.pop("loss_data"), kwargs.pop("mode"), kwargs.pop("time_grid"),
+                                     adjoint="forward", **kwargs)
 
     def objective(self, x):
         """Evaluate the scalar objective

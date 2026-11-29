@@ -65,14 +65,15 @@ def pool_update(m, V, tau0: float = TAU0, s_tau: float = S_TAU):
     return mu, tau_update(S, int(ok.sum()), tau0, s_tau), int(ok.sum())
 
 
-def ln_variances(f, theta, *, ln_theta, members, free, kappa, method: str = "auto"):
+def ln_variances(f, theta, *, ln_theta, members, free, kappa, method: str = "auto", derivatives: str = "reverse"):
     """Laplace posterior variance of ln θ for the coordinates ``members`` of the raw vector ``theta``.
 
     ``f``: the full penalised objective (data + all priors) of the raw vector; ``ln_theta``: raw -> ln physical
     (elementwise); ``free``: mask of coordinates that are neither fixed nor at an active bound. Returns one value per
     member, NaN where the member is not free. method "hessian" (exact jax.hessian), "cg" (Hessian-vector products and
     conjugate gradients, exact diagonal entries of H⁻¹ for the members) or "auto" (hessian up to 500 free
-    coordinates)."""
+    coordinates). derivatives "reverse" (grad/jacrev) or "forward" (jacfwd throughout, for an ODE objective built with
+    the forward-mode adjoint: the default adjoint cannot be differentiated twice)."""
     import jax
     import jax.numpy as jnp
 
@@ -86,9 +87,13 @@ def ln_variances(f, theta, *, ln_theta, members, free, kappa, method: str = "aut
     want = [(i, pos[int(k)]) for i, k in enumerate(members) if free[k]]
     var_raw = np.full(members.size, np.nan)
     if want:
-        grad = jax.grad(f)
+        if derivatives not in ("reverse", "forward"):
+            raise ValueError(f"unknown derivatives {derivatives!r}")
+        forward = derivatives == "forward"
+        grad = jax.jacfwd(f) if forward else jax.grad(f)
         if method == "hessian":
-            H = np.asarray(jax.jit(jax.jacrev(grad))(theta), float)[np.ix_(idx, idx)]
+            second = jax.jacfwd(grad) if forward else jax.jacrev(grad)
+            H = np.asarray(jax.jit(second)(theta), float)[np.ix_(idx, idx)]
             H = 0.5 * (H + H.T)
             try:
                 L = np.linalg.cholesky(H)
@@ -102,7 +107,11 @@ def ln_variances(f, theta, *, ln_theta, members, free, kappa, method: str = "aut
                 var_raw[i] = diag[j]
         elif method == "cg":
             ij = jnp.asarray(idx)
-            hvp = jax.jit(lambda v: jax.grad(lambda x: jnp.vdot(grad(x)[ij], v))(theta)[ij])
+            if forward:
+                full = jnp.zeros_like(theta)
+                hvp = jax.jit(lambda v: jax.jvp(grad, (theta,), (full.at[ij].set(v),))[1][ij])
+            else:
+                hvp = jax.jit(lambda v: jax.grad(lambda x: jnp.vdot(grad(x)[ij], v))(theta)[ij])
             for i, j in want:
                 var_raw[i] = _cg_diagonal(lambda v: np.asarray(hvp(jnp.asarray(v)), float), idx.size, j)
         else:
@@ -216,8 +225,10 @@ def fit_pools(prior, make_problem, fit, *, theta0, lower, upper, fixed, kappa, l
         free = ~fixed & ~at_bound
         members = np.concatenate([np.asarray(ks, int) for ks in pools.values()])
         lap = time.perf_counter()
-        V = ln_variances(problem.objective, theta, ln_theta=ln_theta, members=members, free=free, kappa=kappa,
-                         method=method)
+        second = getattr(problem, "second_order_objective", None)  # an ODE objective: forward-mode Hessian
+        V = ln_variances(problem.objective if second is None else second(), theta, ln_theta=ln_theta,
+                         members=members, free=free, kappa=kappa, method=method,
+                         derivatives="reverse" if second is None else "forward")
         ln = np.asarray(ln_theta(theta), float)
         out, start = {"theta": theta, "objective": float(objective), "ln_members": {}, "V": {}}, 0
         for g, ks in pools.items():

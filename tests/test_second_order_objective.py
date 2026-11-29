@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tests.dummy_fixtures import DummyNetworkIndex, NETWORK_TIME_POINTS, networkmodel_dummy_frames
+from tests.dummy_fixtures import networkmodel_dummy_frames
 
 
 def _objective(adjoint):
@@ -14,15 +14,14 @@ def _objective(adjoint):
     from networkmodel.cache import prepare_fast_loss_data
 
     ensure_jax_float64()
-    prot, rna, pho = networkmodel_dummy_frames()
-    data = prepare_fast_loss_data(DummyNetworkIndex(), prot, rna, pho, NETWORK_TIME_POINTS)
+    idx, prot, rna, pho, times = networkmodel_dummy_frames()
+    data = prepare_fast_loss_data(idx, prot, rna, pho, times)
     kw = {} if adjoint is None else {"adjoint": adjoint}
-    return make_simple_objective(data, detect_data_mode(loss_data=data), NETWORK_TIME_POINTS,
+    return make_simple_objective(data, detect_data_mode(loss_data=data), times,
                                  y0=np.ones(6), networkmodel_layout=True,
                                  solver_config=DiffraxSolverConfig(rtol=1e-10, atol=1e-10), **kw)
 
 
-@pytest.mark.xfail(strict=True, reason="POOLING_GENERAL: no second-order objective yet")
 def test_forward_adjoint_gives_the_exact_hessian():
     import jax
     import jax.numpy as jnp
@@ -38,7 +37,6 @@ def test_forward_adjoint_gives_the_exact_hessian():
     np.testing.assert_allclose(H, fd, rtol=1e-3, atol=1e-7)
 
 
-@pytest.mark.xfail(strict=True, reason="POOLING_GENERAL: ln_variances has no forward-mode derivatives yet")
 def test_ln_variances_forward_matches_reverse():
     import jax.numpy as jnp
 

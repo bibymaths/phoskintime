@@ -467,8 +467,11 @@ def networkmodel_solver_config() -> DiffraxSolverConfig:
 
 
 def solve_diffrax(y0, t_eval, params=None, rhs=None, config: DiffraxSolverConfig | None = None,
-                  return_stats: bool = False):
+                  return_stats: bool = False, adjoint: str | None = None):
     """Solve an ODE trajectory with Diffrax
+
+    ``adjoint="forward"`` (diffrax ForwardMode) is for second derivatives (the empirical-Bayes Laplace step): same
+    solve, forward-mode differentiation only. Default: diffrax's own (reverse mode).
 
     ``return_stats=True`` (DECISIONS_C1 item 6) also returns the solver statistics: num_steps, num_accepted_steps,
     num_rejected_steps, max_steps, max_steps_fraction, solver, rtol, atol (eager calls only; the trajectory is the
@@ -515,6 +518,9 @@ def solve_diffrax(y0, t_eval, params=None, rhs=None, config: DiffraxSolverConfig
         args = jnp.asarray(params, dtype=jnp.float64)
 
     term = diffrax.ODETerm(rhs or _default_rhs)
+    if adjoint not in (None, "forward"):
+        raise ValueError(f"adjoint must be None or 'forward', got {adjoint!r}")
+    extra = {} if adjoint is None else {"adjoint": diffrax.ForwardMode()}
     try:
         sol = diffrax.diffeqsolve(
             term,
@@ -527,6 +533,7 @@ def solve_diffrax(y0, t_eval, params=None, rhs=None, config: DiffraxSolverConfig
             saveat=diffrax.SaveAt(ts=ts),
             stepsize_controller=diffrax.PIDController(rtol=cfg.rtol, atol=cfg.atol),
             max_steps=cfg.max_steps,
+            **extra,
         )
     except Exception as exc:
         raise RuntimeError(f"Diffrax solver failed with {cfg.solver_name}: {exc}") from exc
@@ -970,7 +977,7 @@ def prior_term_from_theta(prior, theta, slices, rates=None):
 def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequence[float], weights=None, defaults=None,
                           prior_weight=0.0, *, networkmodel_layout: bool = False, return_breakdown: bool = False,
                           y0=None, sys=None, slices=None, pinn_config=None, pinn_spec=None, solver_config=None,
-                          prior=None):
+                          prior=None, adjoint: str | None = None):
     """Create the scalar trajectory objective
 
     The prior term comes only from ``prior`` (a networkmodel.priors.Prior, PRIOR-A); ``defaults`` and
@@ -1044,10 +1051,10 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
         if model_rhs is not None:
             physical_params = _unpack_theta_jax(theta, slices)
             rates = _flatten_params_for_slices_jax(physical_params, slices)
-            Y = solve_diffrax(y0, t, params=theta, rhs=model_rhs, config=solver_cfg)
+            Y = solve_diffrax(y0, t, params=theta, rhs=model_rhs, config=solver_cfg, adjoint=adjoint)
         else:
             rates = jax.nn.softplus(theta)
-            Y = solve_diffrax(y0, t, params=rates, config=solver_cfg)
+            Y = solve_diffrax(y0, t, params=rates, config=solver_cfg, adjoint=adjoint)
         if Y.shape[1] != state_dim:
             raise ValueError(f"Solved trajectory state width {Y.shape[1]} does not match expected {state_dim}.")
         total, breakdown = multimodal_loss_from_trajectory(
