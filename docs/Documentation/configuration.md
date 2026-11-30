@@ -58,6 +58,11 @@ their own configuration; PhosKinTime only reads their result workbooks. See
 
 Controls the per-protein ODE fitting pipeline (`protwise/models/`, `protwise/paramest/`, `protwise/sensitivity/`, `protwise/steady/`).
 
+- `model`: `distmod` | `succmod` | `randmod`.
+- `kinase_drive`: `"constant"` (default; constant phosphorylation rates, results unchanged) | `"kinopt"` (rate
+  $S_j u_j(t)$ with $u_j$ the KinOpt-α-weighted mean of the kinases' protein fold changes; KNOWN_ISSUES P10). See
+  "Time-varying kinase drive" on the [Protein Wise Models](models/README.md) page. Any other value is an error.
+
 ### `[ode.bounds]`
 
 Parameter bounds for ODE model fitting.

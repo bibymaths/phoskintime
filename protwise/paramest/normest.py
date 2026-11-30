@@ -176,7 +176,11 @@ def _masked_mse(pred, obs):
     return jnp.sum(jnp.where(finite, (pred - jnp.where(finite, obs, 0.0)) ** 2, 0.0)) / n
 
 
-def protwise_objective(theta, target, init_cond, num_psites, time_points, mode_weights, model_name: str | None = None):
+def protwise_objective(theta, target, init_cond, num_psites, time_points, mode_weights, model_name: str | None = None,
+                       drive=None):
+    # drive: optional kinase drive (KNOWN_ISSUES P10); None = the legacy constant-input RHS (bit-identical path).
+    # The initial state (init_cond, ic_policy "steady_state") is the steady state of the constant model, i.e. of the
+    # driven model with the drive held at its t0 value u = 1.
     model = _canonical_model_name(model_name)
     if callable(init_cond):  # Round 2 item 13: initial state from the IC policy, from the current parameters
         n_model = get_num_params(model, num_psites)
@@ -185,7 +189,7 @@ def protwise_objective(theta, target, init_cond, num_psites, time_points, mode_w
     else:
         params = from_opt_space(theta, model)
         y0 = jnp.asarray(init_cond, dtype=jnp.float64)
-    rhs = make_local_model_rhs(model, num_psites)
+    rhs = make_local_model_rhs(model, num_psites, drive)
     grid, t_idx, rna_idx = rna_time_grid(time_points, int(mode_weights["n_rna"]), mode_weights.get("rna_times"))
     sol = solve_diffrax(
         y0,
@@ -215,8 +219,11 @@ def protwise_objective(theta, target, init_cond, num_psites, time_points, mode_w
     return jnp.asarray(total, dtype=jnp.float64)
 
 
-def normest(gene, pr_data, p_data, r_data, init_cond, num_psites, time_points, bounds):
-    """Estimate local-model parameters with a deterministic JAXopt projected-gradient path."""
+def normest(gene, pr_data, p_data, r_data, init_cond, num_psites, time_points, bounds, drive=None):
+    """Estimate local-model parameters with a deterministic JAXopt projected-gradient path.
+
+    ``drive``: optional protwise.models.kinase_drive.SiteDrive ([ode] kinase_drive = "kinopt"); None = legacy.
+    """
     model = _canonical_model_name(ODE_MODEL)
     expected_state = 2 + ((1 << int(num_psites)) - 1 if model == "randmod" else int(num_psites))
     ic_dim = init_cond.state_dim if callable(init_cond) else len(init_cond)
@@ -264,7 +271,7 @@ def normest(gene, pr_data, p_data, r_data, init_cond, num_psites, time_points, b
         logger.warning("[%s] Masked NaN targets (P8): %s", gene, masked)
 
     def objective(x):
-        return protwise_objective(x, target, init_cond, num_psites, time_points, mode, model)
+        return protwise_objective(x, target, init_cond, num_psites, time_points, mode, model, drive)
 
     initial_value = float(objective(theta0))
     scaled_initial_value = float(objective(np.concatenate([np.clip(theta0_phys * 2.0, lower_phys, upper_phys),
@@ -289,7 +296,7 @@ def normest(gene, pr_data, p_data, r_data, init_cond, num_psites, time_points, b
                 initial_value, at_lower)
     logger.info("[%s] Optimizer iterations: %s", gene, opt_info["iterations"])
 
-    rhs = make_local_model_rhs(model, num_psites)
+    rhs = make_local_model_rhs(model, num_psites, drive)
     grid, t_idx, rna_idx = rna_time_grid(time_points, mrna.size)
     y0_final = init_cond.value(final_params) if callable(init_cond) else np.asarray(init_cond, dtype=np.float64)
     sol_grid = np.asarray(solve_diffrax(y0_final, grid,

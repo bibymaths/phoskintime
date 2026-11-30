@@ -24,9 +24,13 @@ def process_gene(
         bounds,
         out_dir=OUT_DIR,
         seed=SENSITIVITY_SEED,
+        drive_inputs=None,
 ):
     """
     Process a single gene by estimating its parameters and generating plots.
+
+    ``drive_inputs`` (KNOWN_ISSUES P10): a protwise.models.kinase_drive.ProtwiseDriveInputs when
+    ``[ode] kinase_drive = "kinopt"``; None (default, "constant") runs the legacy constant-input model unchanged.
 
     Args:
         gene (str): Gene name.
@@ -88,11 +92,21 @@ def process_gene(
     ic = InitialCondition(gene, _canonical_model_name(ODE_MODEL), num_psites, Pr_data, P_data, policy=IC_POLICY)
     init_cond = ic
 
+    # Optional time-varying kinase drive (KNOWN_ISSUES P10). With drive_inputs None (the default "constant") no
+    # keyword is added to any call below, so the legacy calls are made exactly as before.
+    drive, drive_report, drive_kw = None, None, {}
+    if drive_inputs is not None:
+        drive, drive_report = drive_inputs.for_gene(gene, psite_values)
+        if drive is not None:
+            drive_kw = {"drive": drive}
+        logger.info(f"[{gene}]      Kinase drive: {drive_report['counts']['sites_driven']} of {num_psites} site(s) "
+                    f"driven by {len(drive_report.get('kinases', []))} kinase series")
+
     logger.info(f"[{gene}]      Fitting to data...")
 
     # Estimate parameters
     model_fits, estimated_params, seq_model_fit, errors, regularization_val, opt_info = estimate_parameters(
-        gene, Pr_data, P_data, R_data, init_cond, num_psites, time_points, bounds
+        gene, Pr_data, P_data, R_data, init_cond, num_psites, time_points, bounds, **drive_kw
     )
 
     # Error Metrics
@@ -130,7 +144,7 @@ def process_gene(
         gene_psite_dict_local[name] = [value]
 
     # Solve ODE with final parameters
-    sol_full, _ = solve_ode(final_params, init_cond, num_psites, time_points)
+    sol_full, _ = solve_ode(final_params, init_cond, num_psites, time_points, **drive_kw)
 
     # Generate Labels
     labels = generate_labels(num_psites, ODE_MODEL)
@@ -160,7 +174,7 @@ def process_gene(
                            sol_full, num_psites, psite_values, time_points)
 
     # Simulate wild-type
-    sol_wt, p_fit_wt = solve_ode(final_params, init_cond, num_psites, time_points)
+    sol_wt, p_fit_wt = solve_ode(final_params, init_cond, num_psites, time_points, **drive_kw)
 
     # Generate combinations for knockouts
     knockout_combinations = generate_knockout_combinations(num_psites)
@@ -173,7 +187,7 @@ def process_gene(
         final_params_ko = apply_knockout(final_params, knockout_setting, num_psites)
 
         # Solve ODE with knockout settings
-        sol_ko, p_fit_ko = solve_ode(final_params_ko, init_cond, num_psites, time_points)
+        sol_ko, p_fit_ko = solve_ode(final_params_ko, init_cond, num_psites, time_points, **drive_kw)
 
         # Create a descriptive title for the plot and report
         knockout_name = []
@@ -228,10 +242,11 @@ def process_gene(
         perturbation_analysis, trajectories_w_params = sensitivity_analysis(Pr_data, P_data, R_data, final_params,
                                                                             time_points,
                                                                             num_psites, psite_values, labels, init_cond,
-                                                                            gene, out_dir=out_dir, seed=seed)
+                                                                            gene, out_dir=out_dir, seed=seed,
+                                                                            **drive_kw)
 
     # Return Results
-    return {
+    result = {
         "gene": gene,
         "labels": labels,
         "psite_labels": psite_values,
@@ -258,6 +273,9 @@ def process_gene(
         "knockout_results": knockout_results,
         "regularization": regularization_val
     }
+    if drive_inputs is not None:  # kinase drive fallback counts for metadata.json (P10); absent under "constant"
+        result["kinase_drive"] = drive_report
+    return result
 
 
 def _phospho_tail(seq_model_fit, num_psites, n_t):
@@ -270,7 +288,7 @@ def _phospho_tail(seq_model_fit, num_psites, n_t):
 
 
 def process_gene_wrapper(gene, protein_data, kinase_data, mrna_data, time_points, bounds, out_dir=OUT_DIR,
-                         seed=SENSITIVITY_SEED):
+                         seed=SENSITIVITY_SEED, drive_inputs=None):
     """
     Wrapper function to process a gene.
 
@@ -282,10 +300,12 @@ def process_gene_wrapper(gene, protein_data, kinase_data, mrna_data, time_points
         time_points (list): List of time points for the experiment.
         bounds (tuple): Bounds for parameter estimation.
         out_dir (str, optional): Output directory for saving results. Defaults to OUT_DIR.
+        drive_inputs (optional): ProtwiseDriveInputs for [ode] kinase_drive = "kinopt"; None = legacy model.
 
     Returns:
         dict: A dictionary containing the results of the gene processing.
     """
+    drive_kw = {} if drive_inputs is None else {"drive_inputs": drive_inputs}
     return process_gene(
         gene=gene,
         protein_data=protein_data,
@@ -295,4 +315,5 @@ def process_gene_wrapper(gene, protein_data, kinase_data, mrna_data, time_points
         bounds=bounds,
         out_dir=out_dir,
         seed=seed,
+        **drive_kw,
     )

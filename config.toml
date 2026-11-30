@@ -57,6 +57,21 @@ logs_dir = ""
 # output folders and filenames.
 model = "distmod"
 
+# Time-varying kinase drive (KNOWN_ISSUES P10). Default "constant" until the owner's v0.7.0 freeze decision.
+#
+# Supported options:
+#   constant = legacy model: every phosphorylation rate S_j is constant (results unchanged)
+#   kinopt   = the rate of site j is S_j * u_j(t), with
+#              u_j(t) = sum_k alpha_jk K_k(t) / sum_k alpha_jk
+#              alpha_jk = KinOpt "Alpha Values" ([ode.inputs] psite_excel),
+#              K_k(t)   = protein fold change of kinase k ([ode.inputs] protein_excel, rows with an
+#                         empty Psite) divided by its first value, monotone cubic (PCHIP) interpolation,
+#                         end values held outside the measured times. u_j(t0) = 1, so S_j is the rate
+#                         at t0 and the steady-state initial condition is the constant model's.
+#              A site without kinase edges, with sum alpha = 0, or whose kinases have no protein
+#              series uses u_j = 1; the counts are logged and written to metadata.json (kinase_drive).
+kinase_drive = "constant"
+
 
 # ------------------------------------------------------------
 # PARAMETER BOUNDS

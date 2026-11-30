@@ -65,7 +65,46 @@ Each state $X_j$:
 
 - $ \frac{dX_j}{dt} = \sum_{\text{phospho from}} S_i X_{src} - (\sum_i S_i + D_j) X_j + \sum_{\text{dephospho to}} S_i X_{src} $
 
---- 
+---
+
+### **Time-varying kinase drive (optional, KNOWN_ISSUES P10)**
+
+With constant rates every protwise fit relaxes monotonically from its initial state to a fixed point within minutes,
+while the data change over hours (KNOWN_ISSUES P10). The option `[ode] kinase_drive` lets the phosphorylation rates
+follow the measured kinase abundances:
+
+| `kinase_drive` | Phosphorylation rate of site $j$ |
+|---|---|
+| `"constant"` (default) | $S_j$ (the models above, unchanged) |
+| `"kinopt"` | $S_j \, u_j(t)$ |
+
+$$
+u_j(t) = \frac{\sum_k \alpha_{jk} K_k(t)}{\sum_k \alpha_{jk}} = 1 + \sum_k w_{jk}\,\bigl(K_k(t) - 1\bigr),
+\qquad w_{jk} = \frac{\alpha_{jk}}{\sum_{k'} \alpha_{jk'}}
+$$
+
+- $\alpha_{jk}$: KinOpt "Alpha Values" (columns Gene, Psite, Kinase, Alpha) of the KinOpt workbook
+  (`[ode.inputs] psite_excel`; see [External tools](../external_tools.md)).
+- $K_k(t)$: protein fold change of kinase $k$ from the MS table (`[ode.inputs] protein_excel`, rows with an empty
+  Psite, columns x1..xn on the protein time grid), divided by its value at the first time, so $K_k(t_0) = 1$;
+  monotone cubic Hermite interpolation (PCHIP, `networkmodel.kinase_drive.KinaseDrive`, the same interpolant as the
+  network model), end values held outside the measured times.
+- $u_j(t_0) = 1$ exactly, so $S_j$ keeps its meaning as the rate at $t_0$, and the steady-state initial condition
+  (`ic_policy = "steady_state"`) is computed with the drive held at $u = 1$, i.e. it is the constant model's steady
+  state.
+- The drive multiplies every phosphorylation flux of site $j$: distributive $S_j P$; successive $S_j P_{j-1}$ (and the
+  matching loss term of $P_{j-1}$); random $S_j P$ and $S_j X_m$ for every state $m$ without site $j$. Degradation,
+  dephosphorylation (the fixed rate 1), the parameter vector and its order are unchanged.
+- Fallbacks, each logged as a warning and counted in `metadata.json` (`kinase_drive`): a site without kinase edges,
+  a site whose edges have $\sum_k \alpha_{jk} = 0$, or a site none of whose kinases has a usable protein series uses
+  $u_j \equiv 1$; a kinase without a usable protein series (absent, first value missing or $\le 0$, fewer than two
+  values) enters with $K_k \equiv 1$; a missing α counts as 0; a negative α is an error.
+- The default stays `"constant"` until the owner's v0.7.0 freeze decision; under `"constant"` the code path and every
+  result are identical to the model without this option. The entry check
+  `pixi run python scripts/analysis/protwise_drive_check.py --out <dir> --seed 0` fits synthetic transient data with
+  both settings.
+
+---
 
 ## Weights
 

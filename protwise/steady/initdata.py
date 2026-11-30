@@ -155,6 +155,8 @@ class InitialCondition:
 
         xp = jnp if xp is None else xp
         if self.policy == "steady_state":
+            # The constant-input RHS on purpose: under [ode] kinase_drive = "kinopt" (P10) the steady state is taken
+            # with the drive held at its t0 value u = 1, which is exactly this model.
             rhs = make_local_model_rhs(self.model, self.num_psites)
             steady = conditional_linear_steady_state(
                 lambda y: rhs(0.0, y, jnp.asarray(params, dtype=jnp.float64)), self.measured, jnp)

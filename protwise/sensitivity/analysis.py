@@ -155,13 +155,15 @@ def _perturb_solve(i_X_tuple):
     Worker: solve ODE for one perturbed parameter set and compute Y.
     This is called in parallel threads; solve_ode may internally use JAX+Diffrax.
     """
-    i, X, init_cond, num_psites, time_points = i_X_tuple
+    # An optional 6th element is the kinase drive ([ode] kinase_drive = "kinopt", P10); absent under "constant".
+    i, X, init_cond, num_psites, time_points, *extra = i_X_tuple
+    drive_kw = {"drive": extra[0]} if extra else {}
     # unpack parameters: first 4 core then S-sites then D-sites
     A, B, C, D, *rest = X
     S_list = rest[:num_psites]
     D_list = rest[num_psites:]
     params = (A, B, C, D, *S_list, *D_list)
-    solution, flat_psite_mRNA = solve_ode(params, init_cond, num_psites, time_points)
+    solution, flat_psite_mRNA = solve_ode(params, init_cond, num_psites, time_points, **drive_kw)
     # convert to NumPy for Numba function, if solve_ode returns JAX arrays
     solution_np = np.asarray(solution, dtype=np.float64)
     Y_val = _compute_Y(solution_np, num_psites)
@@ -170,12 +172,15 @@ def _perturb_solve(i_X_tuple):
 
 def _sensitivity_analysis(pr_data, p_data, rna_data, popt, time_points, num_psites,
                           psite_labels, state_labels, init_cond, gene, out_dir=OUT_DIR,
-                          seed=SENSITIVITY_SEED):
+                          seed=SENSITIVITY_SEED, drive=None):
     """
     Perform Morris sensitivity analysis using the current ODE model.
 
     Uses thread-based parallelism so it is compatible with JAX/Diffrax in solve_ode.
+    ``drive``: optional kinase drive ([ode] kinase_drive = "kinopt", P10); None = legacy constant-input model.
     """
+    extra = () if drive is None else (drive,)
+    drive_kw = {} if drive is None else {"drive": drive}
 
     # Build SALib problem definition
     if ODE_MODEL == "randmod":
@@ -197,7 +202,7 @@ def _sensitivity_analysis(pr_data, p_data, rna_data, popt, time_points, num_psit
     trajectories_with_params = []
 
     tasks = [
-        (i, X, init_cond, num_psites, time_points)
+        (i, X, init_cond, num_psites, time_points) + extra
         for i, X in enumerate(param_values)
     ]
 
@@ -276,7 +281,7 @@ def _sensitivity_analysis(pr_data, p_data, rna_data, popt, time_points, num_psit
     cutoff_idx = 8
 
     # True model fit with estimated parameters
-    model_fit, _ = solve_ode(popt, init_cond, num_psites, time_points)
+    model_fit, _ = solve_ode(popt, init_cond, num_psites, time_points, **drive_kw)
 
     plotter = Plotter(gene, out_dir)
     plotter.plot_time_state_grid(all_states, time_points, state_labels)

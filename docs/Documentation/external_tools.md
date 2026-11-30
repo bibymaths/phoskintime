@@ -52,6 +52,7 @@ Notes:
   `metadata.json` `inputs_report.tfopt.tf_level_beta_source`.
 - KinOpt 0.11.0 and TFOpt 0.2.0 also write `KKT`, `KKT Multipliers` and `Prediction Check` sheets; they are not part of
   the contract. The summary sheet (`Summary` in KinOpt, `Optimization Results` in TFOpt) is read for provenance only.
+- protwise reads KinOpt's `Alpha Values` too when `[ode] kinase_drive = "kinopt"` (its time-varying kinase drive, P10).
 - **protwise is a second stage after KinOpt/TFOpt, by design.** It fits the `Estimated` sheets: the phosphosite and
   mRNA curves that KinOpt and TFOpt fitted. It does not fit the observed series in input1/input3. protwise results
   therefore depend on KinOpt/TFOpt and are not an independent analysis of the data.

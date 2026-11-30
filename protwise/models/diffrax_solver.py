@@ -114,14 +114,42 @@ def aggregate_randmod_site_phospho(sol, num_psites: int):
     return ph_site
 
 
-def make_local_model_rhs(model_name: str | None, num_psites: int):
+def make_local_model_rhs(model_name: str | None, num_psites: int, drive=None):
     """Return a Diffrax-compatible RHS matching the selected local ODE model.
 
     The same function object is returned for the same (model, number of sites), so
     Diffrax's jit cache, which is keyed on the vector field, is reused across solves
     instead of re-tracing and recompiling on every call.
+
+    ``drive`` (KNOWN_ISSUES P10, ``[ode] kinase_drive = "kinopt"``): a
+    :class:`protwise.models.kinase_drive.SiteDrive`; the phosphorylation rate of site j becomes S_j * u_j(t).
+    ``drive=None`` (the default, ``kinase_drive = "constant"``) returns the legacy cached RHS unchanged.
     """
-    return _make_local_model_rhs_cached(_canonical_model_name(model_name), int(num_psites))
+    if drive is None:
+        return _make_local_model_rhs_cached(_canonical_model_name(model_name), int(num_psites))
+    return _make_driven_rhs_cached(_canonical_model_name(model_name), int(num_psites), drive)
+
+
+def _driven_rhs(t, y, params, base, num_psites: int, drive):
+    """Legacy RHS ``base`` with every per-site phosphorylation rate S_j = params[4 + j] replaced by S_j * u_j(t).
+
+    All three local models (distmod/protwise, succmod, randmod) keep S_1..S_n at params[4:4 + n] and use S_j only as
+    the rate of phosphorylating site j, so scaling that slice applies the drive to every phosphorylation flux of
+    site j (distmod: S_j P; succmod: S_j X_{j-1} and its loss term in the upstream state; randmod: S_j P and S_j X_m
+    for every subset m without site j). With u = 1 the scaled slice is bitwise equal to the original (x * 1.0 == x).
+    """
+    u = drive.u(t, xp=jnp)
+    p = jnp.asarray(params, dtype=jnp.float64)
+    p = p.at[4:4 + num_psites].multiply(u)
+    return base(t, y, p)
+
+
+@lru_cache(maxsize=256)
+def _make_driven_rhs_cached(model: str, n: int, drive):
+    # Keyed on the drive object (identity), so the solves of one gene share one vector field (jit cache, X13).
+    if int(getattr(drive, "n_sites", -1)) != n:
+        raise ValueError(f"kinase drive has {getattr(drive, 'n_sites', None)} sites but the {model} model has {n}.")
+    return partial(_driven_rhs, base=_make_local_model_rhs_cached(model, n), num_psites=n, drive=drive)
 
 
 @lru_cache(maxsize=None)
@@ -189,8 +217,12 @@ def split_flat_fit(flat, num_psites: int, n_t: int, n_rna: int | None = None):
     return flat[:n_r], flat[n_r:n_r + n_t], flat[n_r + n_t:].reshape(num_psites, n_t)
 
 
-def solve_protwise_ode(params, init_cond, num_psites, t, model_name: str | None = None, rna_times=None):
-    """Solve the selected local ODE model with the centralized Diffrax backend."""
+def solve_protwise_ode(params, init_cond, num_psites, t, model_name: str | None = None, rna_times=None, drive=None):
+    """Solve the selected local ODE model with the centralized Diffrax backend.
+
+    ``drive``: optional time-varying kinase drive (``[ode] kinase_drive = "kinopt"``, see make_local_model_rhs);
+    None (default) solves the legacy constant-input model.
+    """
     from config.constants import ODE_MODEL  # defer to avoid circular imports at module load
 
     # model_name=None intentionally means "use global ODE_MODEL". Mechanism-specific
@@ -200,7 +232,7 @@ def solve_protwise_ode(params, init_cond, num_psites, t, model_name: str | None 
     params_arr = np.asarray(params, dtype=np.float64).reshape(-1)
     if params_arr.size != expected_params:
         raise ValueError(f"{model} expects {expected_params} parameters for {num_psites} sites, got {params_arr.size}.")
-    rhs = make_local_model_rhs(model, num_psites)
+    rhs = make_local_model_rhs(model, num_psites, drive)
     grid, t_idx, rna_idx = rna_time_grid(t, None, rna_times)
     sol_grid = np.asarray(
         solve_diffrax(

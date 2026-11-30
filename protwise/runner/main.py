@@ -71,9 +71,20 @@ def _effective_settings(config: dict) -> dict:
         USE_REGULARIZATION
     from networkmodel.backend import DiffraxSolverConfig
     from protwise.paramest.normest import REGULARIZATION_WEIGHT
+    from protwise.models.kinase_drive import DRIVE_EXTRAPOLATION, configured_kinase_drive
 
+    kinase_drive = configured_kinase_drive()
     return {
         "model": ODE_MODEL,
+        # [ode] kinase_drive (KNOWN_ISSUES P10): "constant" = legacy constant inputs; "kinopt" = S_j * u_j(t).
+        "kinase_drive": kinase_drive if kinase_drive == "constant" else {
+            "option": kinase_drive,
+            "rate": "S_j * u_j(t), u_j(t) = sum_k alpha_jk K_k(t) / sum_k alpha_jk, K_k(t0) = 1",
+            "alpha": "KinOpt 'Alpha Values' ([ode.inputs] psite_excel)",
+            "kinase_series": "protein rows of [ode.inputs] protein_excel / value at the first time, PCHIP",
+            "extrapolation": DRIVE_EXTRAPOLATION,
+            "steady_state": "computed with u = 1 (drive held at its t0 value)",
+        },
         "loss_function": "mean squared error per layer (mRNA, protein, phospho) divided by the layer scale"
                          + (f" + {REGULARIZATION_WEIGHT:g} * mean(params^2)" if USE_REGULARIZATION else ""),
         "optimizer": "jaxopt.ProjectedGradient, maxiter=200, tol=1e-7, start at the box midpoint",
@@ -150,6 +161,10 @@ def main(argv: list[str] | None = None):
         return
 
     validate_ode_inputs(config)
+    # [ode] kinase_drive (KNOWN_ISSUES P10); validated here, before any output is written.
+    from protwise.models.kinase_drive import configured_kinase_drive
+
+    kinase_drive = configured_kinase_drive()
     out_dir, out_results_dir = initialize_run_contract(config, args, logger)
 
     # Set up the logger
@@ -200,16 +215,30 @@ def main(argv: list[str] | None = None):
     # are unchanged. Absent files raise ExternalResultsMissing (a FileNotFoundError).
     from common.external_results import KINOPT, TFOPT, read_external_results
     from common.results import update_metadata
-    kinase_res = read_external_results(config["input_excel_psite"], KINOPT, sheets=("Estimated",),
-                                       required_columns={"Estimated": ()})
+    if kinase_drive == "constant":  # legacy: only the "Estimated" sheet
+        kinase_res = read_external_results(config["input_excel_psite"], KINOPT, sheets=("Estimated",),
+                                           required_columns={"Estimated": ()})
+    else:  # "kinopt" (P10): also the "Alpha Values" sheet (contract columns Gene, Psite, Kinase, Alpha)
+        kinase_res = read_external_results(config["input_excel_psite"], KINOPT, sheets=("Estimated", "Alpha Values"),
+                                           required_columns={"Estimated": ()})
     mrna_res = read_external_results(config["input_excel_rna"], TFOPT, sheets=("Estimated",),
                                      required_columns={"Estimated": ()})
     kinase_data = kinase_res.sheets["Estimated"]
     mrna_data = mrna_res.sheets["Estimated"]
     update_metadata(out_dir, {"external_results": [
-        kinase_res.provenance(role="phosphosite time courses (protwise)"),
+        kinase_res.provenance(role="phosphosite time courses (protwise)" if kinase_drive == "constant" else
+                              "phosphosite time courses and kinase-site alpha (protwise, kinase_drive = kinopt)"),
         mrna_res.provenance(role="mRNA time courses (protwise)"),
     ]})
+
+    drive_inputs = None
+    if kinase_drive != "constant":
+        from protwise.models.kinase_drive import ProtwiseDriveInputs
+
+        drive_inputs = ProtwiseDriveInputs.from_tables(kinase_res.sheets["Alpha Values"], protein_data,
+                                                       config["time_points"])
+        logger.info("Kinase drive (%s): %d kinase protein series, %d alpha rows", kinase_drive,
+                    drive_inputs.report["protein_series"], drive_inputs.report["alpha_rows"])
 
     if mrna_data.empty and kinase_data.empty and protein_data.empty:
         logger.error("No data found in the input files.")
@@ -261,6 +290,7 @@ def main(argv: list[str] | None = None):
 
     results = []
     failed_genes = {}
+    drive_kw = {} if drive_inputs is None else {"drive_inputs": drive_inputs}
     for gene in genes:
         logger.info(f"[{gene}]      Processing...")
         try:
@@ -273,6 +303,7 @@ def main(argv: list[str] | None = None):
                 config["bounds"],
                 out_dir=out_dir,
                 seed=config["seed"],
+                **drive_kw,
             )
         except Exception as exc:  # P8 (c): isolate the gene, report it, continue
             logger.exception(f"[{gene}]      Failed; continuing with the other genes (P8).")
@@ -284,7 +315,18 @@ def main(argv: list[str] | None = None):
     update_metadata(out_dir, {"failed_genes": failed_genes, "masked_targets": masked_targets,
                               "initial_conditions": {str(r["gene"]): r.get("initial_conditions") for r in results},
                               "optimizer": {str(r["gene"]): r.get("optimizer") for r in results}})
-    not_conv = sorted(str(r["gene"]) for r in results if (r.get("optimizer") or {}).get("status") == "not_converged")
+    # Kinase drive record (P10): the option, and under "kinopt" the input report and the per-gene fallback counts.
+    if drive_inputs is None:
+        update_metadata(out_dir, {"kinase_drive": {"option": kinase_drive}})
+    else:
+        from protwise.models.kinase_drive import summarize_reports
+
+        per_gene = {str(r["gene"]): r.get("kinase_drive") for r in results}
+        totals = summarize_reports(per_gene)
+        update_metadata(out_dir, {"kinase_drive": {"option": kinase_drive, "inputs": drive_inputs.report,
+                                                   "totals": totals, "per_gene": per_gene}})
+        logger.info("Kinase drive totals: %s", totals)
+    not_conv =sorted(str(r["gene"]) for r in results if (r.get("optimizer") or {}).get("status") == "not_converged")
     if not_conv:
         logger.warning("%d gene(s) not converged (metadata.json optimizer): %s", len(not_conv), not_conv)
     if failed_genes:

@@ -159,29 +159,17 @@ pixi run python scripts/analysis/find_protein_accumulators.py \
 
 **When to run:** After `networkmodel` has produced optimized parameters.
 
-**Inputs:**
-- `data/input2.csv` (kinase network)
-- `data/input4.csv` (TF network)
-- `data/input1.csv` (MS/protein data)
-- `data/input3.csv` (RNA data)
-- `data/input1.csv` (phospho data, can overlap with MS)
-- KinOpt and TFOpt result workbooks (`--kinopt`, `--tfopt`; Excel `.xlsx`, defaults from `config.toml`)
-- `--output-dir` (required): a networkmodel results folder containing `fitted_params_picked.json`
+**Inputs:** `--output-dir` (required): a networkmodel results folder. The script rebuilds the run's own network and
+fitted System (`networkmodel.PosteriorObjective.load_run_system`: its inputs, weights, tf_orphan_policy, smoothing),
+so no input paths are passed. Rates as the right-hand side uses them: the phospho signal resets at E_i + mean Dp_i +
+D_i, and D_i is protein degradation (B_i is mRNA degradation). The kinetic lag is signed.
 
 **Outputs:**
 - `<output-dir>/Mechanistic_Discovery_Report.xlsx` (one sheet per insight)
 
 **Example:**
 ```bash
-pixi run python scripts/analysis/mechanistic_insights.py \
-  --kinase-net data/input2.csv \
-  --tf-net     data/input4.csv \
-  --ms         data/input1.csv \
-  --rna        data/input3.csv \
-  --phospho    data/input1.csv \
-  --kinopt     data/kinopt_results.xlsx \
-  --tfopt      data/tfopt_results.xlsx \
-  --output-dir results_model_global
+pixi run python scripts/analysis/mechanistic_insights.py --output-dir results_model_global
 ```
 
 ---
@@ -194,9 +182,9 @@ pixi run python scripts/analysis/mechanistic_insights.py \
 **When to run:** After `networkmodel` optimization has completed; requires result files in
 `--results-dir`.
 
-**Inputs:**
-- RNA data, kinase/TF network files (from `config.toml` defaults)
-- JSON parameter files in `--results-dir`
+**Inputs:** `--results-dir` (the run is rebuilt with `load_run_system`), `--samples`, `--cores` (spawned workers).
+Parameters varied (±50 % of the fitted value): c_k of every kinase; for every TF of the model C_i, D_i, A_i, B_i; and
+tf_scale. A protein with failed simulations is not analysed.
 
 **Outputs:**
 - Plotly HTML plots for parameter rankings over time:
@@ -295,7 +283,9 @@ For a fitted result with 17 modeled proteins/genes, 36 phosphosites, and 27 kina
 
 ### Scope and limitations
 
-- Only the **distributive** networkmodel kinetics are supported. Other topologies (`sequential`, `combinatorial`, `saturating`) require separate reaction definitions and tests.
+- This SBML-only command exports **distributive** runs from their saved exports. `make_plan` supports every family
+  (distributive, sequential, combinatorial, saturation; v0.7.0) and the PEtab export (`scripts/export/export_petab.py`)
+  uses it for any model; see docs/Documentation/global/options_v0_7.md.
 - Exported coefficients represent the **picked fitted solution**, not the posterior mean.
 - Only numeric (post-proxy) TF network coefficients survive in the saved exported TF matrix. Original TF names that were proxied are not recoverable from those matrix exports alone. The **effective model** remains reconstructable.
 - The SBML contains a time-dependent kinase boundary input as a `piecewise` assignment, explicit catalytic/reaction modifiers, and reaction kinetics for RNA, protein, and phosphosite species.

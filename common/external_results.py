@@ -11,7 +11,8 @@ Contract (sheet -> required columns), derived from what PhosKinTime actually rea
     "Beta Values":  Kinase, Psite, Beta
         networkmodel/io.py: kinase priors; rows with an empty Psite are the kinase-level values.
     "Estimated":    Gene, Psite (+ time columns x1..x14)
-        protwise/runner/main.py: phosphosite time courses (config [ode.inputs] psite_excel).
+        protwise/runner/main.py: phosphosite time courses (config [ode.inputs] psite_excel); with
+        [ode] kinase_drive = "kinopt" (P10) protwise also reads "Alpha Values" for its kinase drive.
         protwise asks this module only for the sheet's presence and checks the columns itself.
 
 ``tfopt_results.xlsx`` (TFOpt)
