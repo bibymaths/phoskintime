@@ -1300,6 +1300,11 @@ def main():
         optimizer=args.optimizer,
     )
 
+    # Final phase: every run keeps its rebuild payload (θ̂, the raw box incl. masks, names, inputs), so later analyses
+    # (milestone profiles, experiment design T1.6, posterior, PEtab export) can rebuild its objective.
+    _run_payload = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas, output_dir=args.output_dir)
+    logger.info("[Output] Rebuild payload: %s", _run_payload)
+
     profile_summary = None  # pre-merge item 5: profile results feed the identifiability labels
     profile_reference = None  # DECISIONS_C1 item 1: data-only reference optimum and threshold
     profile_refinement = None  # DECISIONS_C1_REFINE A: reference refinement rounds
