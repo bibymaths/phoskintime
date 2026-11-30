@@ -82,6 +82,14 @@ mechanistic hypotheses, including:
 - **Saturation Model:** Phosphorylation dynamics follow saturating kinetics, where phosphorylation rates approach an
   upper limit as kinase input or substrate availability increases.
 
+## Design principle
+
+PhosKinTime is meant to be agnostic to data, disease and condition. Its core is the models, the solver and the
+optimiser. Every study-specific fact (files, identifiers, time points, value kind, reference, conditions) is meant to
+enter through one canonical input schema, and no dataset-specific constants are to live in the code. The schema and
+its loader are planned (KNOWN_ISSUES N37). Today the inputs are read as described in the docs, and the time grids are
+set in `config.toml`.
+
 --- 
 
 ## KinOpt and TFOpt (standalone tools)

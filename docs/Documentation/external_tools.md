@@ -47,6 +47,13 @@ Notes:
 - Extra sheets and extra columns are allowed. KinOpt and TFOpt usually also write sheets
   such as `Observed` and `Residuals`; the contract ignores them.
 - Column names are case-sensitive. Note `Psite` (KinOpt) versus `PSite` (TFOpt).
+- **protwise is a second stage after KinOpt/TFOpt, by design.** It fits the `Estimated` sheets: the phosphosite and
+  mRNA curves that KinOpt and TFOpt fitted. It does not fit the observed series in input1/input3. protwise results
+  therefore depend on KinOpt/TFOpt and are not an independent analysis of the data.
+- In the KinOpt workbook, α is the contribution of a kinase to a protein's phosphosite (it sums to 1 per site). β is
+  the contribution of the kinase's own protein level and phosphosites to the kinase itself (it sums to 1 per kinase
+  and is signed). TFOpt is analogous: α is a TF's contribution to a target mRNA, and β is the contribution of the TF's
+  own level and phosphosites to the TF. networkmodel reads α and only the kinase- or TF-level β (the empty-Psite rows).
 
 ### Optional `Metadata` sheet
 
