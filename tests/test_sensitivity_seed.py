@@ -1,4 +1,4 @@
-"""S7: one seed is threaded through the protwise Morris analysis and the networkmodel sensitivity
+"""S7: one seed is threaded through the networkmodel sensitivity
 analysis (sampling AND the bootstrap confidence intervals of SALib's analyze), honouring --seed."""
 import inspect
 
@@ -19,25 +19,6 @@ def test_salib_morris_is_deterministic_for_a_fixed_seed():
     np.testing.assert_array_equal(X1, X2)
     for key in ("mu", "mu_star", "sigma", "mu_star_conf"):
         np.testing.assert_array_equal(np.asarray(S1[key]), np.asarray(S2[key]))
-
-
-def test_protwise_seed_reaches_morris_sample_and_analyze(monkeypatch):
-    import protwise.sensitivity.analysis as an
-
-    assert "seed" in inspect.signature(an._sensitivity_analysis).parameters
-    src = inspect.getsource(an._sensitivity_analysis)
-    assert "seed=seed" in src.split("morris.sample(")[1].split(")")[0]
-    assert "seed=seed" in src.split("Si = analyze(")[1].split(")")[0]
-
-
-def test_protwise_cli_seed_reaches_process_gene():
-    from config.config import extract_config, parse_args
-    from protwise.paramest import core
-
-    cfg = extract_config(parse_args(["--seed", "123"]))
-    assert cfg["seed"] == 123
-    assert "seed" in inspect.signature(core.process_gene).parameters
-    assert "seed" in inspect.signature(core.process_gene_wrapper).parameters
 
 
 def test_networkmodel_sensitivity_takes_the_run_seed():

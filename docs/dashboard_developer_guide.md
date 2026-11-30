@@ -56,7 +56,6 @@ Registry rules:
 
 Important file-format examples:
 
-- ProtWise protein input is CSV because the runner reads it with `pd.read_csv`.
 - Networkmodel network/data inputs are CSV because `networkmodel.io.load_data` uses default `pd.read_csv`.
 - Previous KinOpt/TFOpt prior result inputs are Excel workbooks where the backend uses Excel readers. KinOpt and TFOpt are external tools and have no launchable registry entry; see [External tools](Documentation/external_tools.md).
 
@@ -157,7 +156,6 @@ tests/dashboard/test_workflow_panels.py
 tests/test_result_contract.py
 tests/test_external_results.py
 tests/test_networkmodel_runner_config.py
-tests/test_protwise_config_handling.py
 ```
 
 Docs build:

@@ -19,10 +19,8 @@ Do not assume a custom config was used unless `metadata.json` and `config_resolv
 | Task | Purpose | Backend command/module | Example |
 | --- | --- | --- | --- |
 | `prep` | Preprocessing cleanup. | `python -m processing.cleanup` | `pixi run prep` |
-| `model` | ProtWise model runner. | `python -m protwise.runner.main` | `pixi run model --conf config.toml --outdir results/example_protwise` |
 | `networkmodel` | Global network model runner. | `python -m networkmodel.runner` | `pixi run networkmodel --conf config.toml --output-dir results/example_networkmodel` |
 | `phoskintime` | Typer workflow wrapper. | `python -m config.cli` | `pixi run phoskintime --help` |
-| `phoskintime-all` | Typer wrapper `all` command. | `python -m config.cli all` | `pixi run phoskintime-all` |
 | `network-dashboard` | Legacy Networkmodel dashboard launcher. | `streamlit run scripts/apps/run_dashboard.py --` | `pixi run network-dashboard --output-dir <results folder>` |
 | `dashboard` | Unified no-code dashboard. | `streamlit run dashboard/app.py` | `pixi run dashboard` |
 | `dashboard-dev` | Unified dashboard with reload-on-save. | `streamlit run dashboard/app.py --server.runOnSave=true` | `pixi run dashboard-dev` |
@@ -33,7 +31,7 @@ Do not assume a custom config was used unless `metadata.json` and `config_resolv
 | `docs-serve` | Serve documentation. | `zensical serve` | `pixi run -e docs docs-serve` |
 | `docs-build` | Build documentation. | `zensical build` | `pixi run -e docs docs-build` |
 
-KinOpt and TFOpt are separate tools and have no Pixi task or CLI command in PhosKinTime. Their result workbooks are inputs to `model`, `networkmodel` and `all`; see [External tools](Documentation/external_tools.md).
+KinOpt and TFOpt are separate tools and have no Pixi task or CLI command in PhosKinTime. Their result workbooks are inputs to `networkmodel`; see [External tools](Documentation/external_tools.md).
 
 ## Typer wrapper commands (`config/cli.py`)
 
@@ -54,21 +52,6 @@ pixi run phoskintime prep
 
 Dashboard integration: registered as `prep`.
 
-### `model`
-
-- Purpose: run ProtWise protein-wise ODE fitting.
-- Backend module: `protwise.runner.main`.
-- Required inputs: protein CSV, phosphosite Excel workbook, RNA/TFOpt Excel workbook.
-- Config support: `--conf`; custom config values are used unless overridden by explicit CLI fields.
-- Output directory flag: `--outdir` / `--output-dir`.
-- Example:
-
-```bash
-pixi run phoskintime model --conf config.toml --outdir results/example_protwise
-```
-
-Dashboard integration: registered as `protwise-model` / Pixi task `model`.
-
 ### `networkmodel`
 
 - Purpose: run the integrated global network model.
@@ -83,21 +66,6 @@ pixi run phoskintime networkmodel --conf config.toml --outdir results/example_ne
 ```
 
 Dashboard integration: registered as `networkmodel`.
-
-### `all`
-
-- Purpose: run preprocessing, check the KinOpt/TFOpt result files, then run the ProtWise model stage. It does not run KinOpt or TFOpt.
-- Backend modules: `processing.cleanup`, the result-file check in `common/external_results.py`, `protwise.runner.main`.
-- Config support: `--model-conf`. The same file locates the KinOpt/TFOpt result workbooks (`[ode.inputs]`).
-- If a result workbook is missing or does not meet the file contract, the command stops before the model stage with exit code 2.
-- Output directory flag: `--outdir` / `--output-dir` as a base directory for stage outputs.
-- Example:
-
-```bash
-pixi run phoskintime-all --outdir results/example_all
-```
-
-Dashboard integration: registered as `phoskintime-all`.
 
 ### `clean`
 
@@ -133,23 +101,6 @@ Dashboard integration: not a dashboard workflow.
 - Their result workbooks (`kinopt_results.xlsx`, `tfopt_results.xlsx`) are read through the file contract in `common/external_results.py`.
 - Dashboard status: result-browsable in the KinOpt and TFOpt panels; not executable.
 - See [External tools](Documentation/external_tools.md).
-
-### ProtWise / model
-
-- Command name: `model`.
-- Purpose: protein-wise ODE fitting.
-- Backend module: `protwise.runner.main`.
-- Required inputs: protein CSV, phosphosite Excel workbook, RNA/TFOpt Excel workbook.
-- Config support: `--conf`.
-- Output directory flag: `--outdir` / `--output-dir`.
-- Example:
-
-```bash
-pixi run model --conf config.toml --outdir results/example_protwise
-```
-
-- Expected outputs: result workbook, plots, report, logs, provenance, standard folders.
-- Dashboard status: executable and result-browsable.
 
 ### Networkmodel
 
@@ -218,5 +169,4 @@ These are not Pixi tasks. Run them with `pixi run python scripts/<folder>/<scrip
 
 - Do not document YAML/JSON execution config support unless the target runner implements YAML/JSON loading; dashboard `--conf` assignments are restricted to `.toml`.
 - Do not document TSV/XLSX execution support for Networkmodel network/data inputs unless the backend reader is extended beyond default `pandas.read_csv`.
-- Do not document Excel support for ProtWise protein input unless the backend reader changes from `pd.read_csv`.
 - Dashboard upload preview can read more formats than a specific workflow can execute.

@@ -27,7 +27,6 @@ body:
       description: Which module or component is affected?
       options:
         - external results (KinOpt/TFOpt workbooks)
-        - protwise
         - networkmodel
         - networkpruning
         - dashboard

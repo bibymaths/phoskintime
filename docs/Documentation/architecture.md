@@ -5,21 +5,11 @@ pipeline from raw experimental inputs to final outputs.
 
 ---
 
-## Two Modeling Stacks
+## Modeling stack
 
-PhosKinTime provides two complementary but distinct modeling workflows:
-
-### Local (per-protein) workflow
-
-Fits individual protein ODE models to per-site phosphoproteomics time series. Each protein/site
-is handled independently. Parameter estimation (`protwise/paramest/normest.py`) uses the JAX/Diffrax
-optimizer and solver helpers of `networkmodel/backend.py`.
-
-Packages involved: `processing`, `protwise` (`models`, `paramest`, `sensitivity`, `steady`,
-`plotting`, `knockout`, `runner`).
-
-KinOpt and TFOpt are separate tools. Their result workbooks are inputs to this workflow and to the
-global workflow; see [External tools](external_tools.md).
+PhosKinTime has one model, the global network model. (The per-protein `protwise` workflow was removed in v0.7.0.)
+KinOpt and TFOpt are separate tools; their result workbooks are inputs to the network model; see
+[External tools](external_tools.md).
 
 ### Global (network-scale) workflow
 
@@ -43,11 +33,6 @@ flowchart TD
 
     D["KinOpt / TFOpt result workbooks\n(external tools, read via\ncommon/external_results.py)"]
 
-    subgraph local ["Local Per-Protein Workflow"]
-        F["protwise/\n• models/ (ODE models)\n• paramest/normest.py\n• sensitivity/analysis.py (Morris)"]
-        G["protwise/plotting/\n• fits, PCA, t-SNE,\n• sensitivity indices, reports"]
-    end
-
     subgraph global_wf ["Global Network Workflow"]
         H["networkmodel/runner.py\n• data loading\n• topology assembly\n• orchestration"]
         I["networkmodel/OptimizationProblem.py\n• scalar objective wrapper"]
@@ -63,8 +48,6 @@ flowchart TD
 
     A --> prep
     prep --> D
-    D --> F
-    F --> G
     prep --> H
     D --> H
     H --> I
@@ -74,12 +57,7 @@ flowchart TD
     H --> L
     H --> N
     N --> M
-    G --> M
 ```
-
-> **Note:** The `all` CLI command runs `prep → check KinOpt/TFOpt result files → model` only. It
-> does not run KinOpt or TFOpt, and it does **not** invoke `networkmodel`. Run `pixi run networkmodel` separately after
-> the local pipeline completes.
 
 ---
 
@@ -88,13 +66,6 @@ flowchart TD
 | Package | Role |
 |---|---|
 | `processing/` | Raw data cleaning and network mapping |
-| `protwise/models/` | Per-protein ODE definitions and solvers |
-| `protwise/paramest/` | Parameter estimation (`normest.py`) |
-| `protwise/sensitivity/` | Morris sensitivity analysis (local ODE models) |
-| `protwise/steady/` | Steady-state initial condition computation |
-| `protwise/plotting/` | Static publication-ready plots and HTML reports |
-| `protwise/knockout/` | Knockout / perturbation analysis |
-| `protwise/runner/` | Entry point of the per-protein workflow (`python -m protwise.runner.main`) |
 | `networkmodel/` | Network-scale coupled ODE simulation and calibration |
 | `networkpruning/` | Network preprocessing and pruning helpers |
 | `common/frechet/` | Discrete Fréchet distance metric (Numba JIT) |
@@ -104,31 +75,16 @@ flowchart TD
 | `dashboard/` | Unified Streamlit dashboard (`pixi run dashboard`) |
 | `scripts/` | Stand-alone post-processing and analysis utilities |
 
----|---|
-| `processing/` | Raw data cleaning and network mapping |
-| `models/` | Per-protein ODE definitions and solvers |
-| `paramest/` | Parameter estimation (`normest.py`) |
-| `sensitivity/` | Morris sensitivity analysis (local ODE models) |
-| `steady/` | Steady-state initial condition computation |
-| `plotting/` | Static publication-ready plots and HTML reports |
-| `networkmodel/` | Network-scale coupled ODE simulation and calibration |
-| `frechet/` | Discrete Fréchet distance metric (Numba JIT) |
-| `knockout/` | Network knockout / perturbation analysis |
-| `config/` | CLI, constants, logging, shared configuration helpers |
-| `config_loader.py` | Root-level `config.toml` loader (LRU-cached) |
-| `scripts/` | Stand-alone post-processing and analysis utilities |
 
 ---
 
-## Local vs Global: When to Use Which
+## Which tool for which goal
 
 | Goal | Use |
 |---|---|
 | Fit kinase → phosphosite contributions | External KinOpt tool ([External tools](external_tools.md)) |
 | Fit TF → mRNA regulation | External TFOpt tool ([External tools](external_tools.md)) |
-| Fit individual protein phosphorylation dynamics | Local workflow (`protwise`) |
 | System-level network simulation | `networkmodel` (requires KinOpt/TFOpt result workbooks) |
-| Sensitivity of individual ODE parameters | `protwise/sensitivity/analysis.py` |
 | Sensitivity of global coupled model parameters | `networkmodel/sensitivity.py` |
 | Interactive exploration of results | Unified dashboard (`pixi run dashboard`); legacy networkmodel dashboard (`pixi run network-dashboard`) |
 
@@ -142,7 +98,6 @@ phoskintime/
 ├── config_loader.py    Shared config.toml loader
 ├── config.toml         Project configuration
 ├── processing/         Data preprocessing and mapping
-├── protwise/           Per-protein ODE workflow (models, paramest, sensitivity, steady, plotting, knockout, runner)
 ├── networkmodel/       Global coupled ODE pipeline
 ├── networkpruning/     Network preprocessing and pruning
 ├── common/             Shared helpers (Fréchet distance, result provenance, external result-file contract)
@@ -150,7 +105,6 @@ phoskintime/
 ├── dashboard/          Unified Streamlit dashboard
 ├── scripts/            Stand-alone analysis, export, figure and app scripts
 ├── notebooks/          Tutorial notebooks
-├── examples/           Small example scripts
 ├── tests/              Test suite
 └── docs/               Documentation sources
 ```

@@ -10,7 +10,7 @@ PhosKinTime pipeline.
 The configuration file is `config.toml` at the project root. It is loaded by two modules:
 
 - **`config_loader.py`** — the root-level loader. Provides `load(mode, section)` (LRU-cached)
-  and `load_config_toml()`. Used by the local pipeline and as the backbone for `networkmodel`.
+  and `load_config_toml()`. Used by `config/constants.py` (paths) and as the backbone for `networkmodel`.
 - **`networkmodel/config.py`** — loads `config.toml` via `config_loader.load_config_toml()` and
   exports constants for the global model pipeline.
 
@@ -46,48 +46,14 @@ Global project paths. Used by all pipeline stages.
 
 ---
 
+The `[ode]` section (the protwise ODE pipeline) was removed in v0.7.0 together with protwise; a config file that still
+contains it is read without error, and the section is ignored.
+
 ## KinOpt and TFOpt settings
 
 `config.toml` has no `[tfopt]` or `[kinopt]` section. KinOpt and TFOpt are separate tools with
 their own configuration; PhosKinTime only reads their result workbooks. See
 [External tools](external_tools.md).
-
----
-
-## Section: `[ode]`
-
-Controls the per-protein ODE fitting pipeline (`protwise/models/`, `protwise/paramest/`, `protwise/sensitivity/`, `protwise/steady/`).
-
-- `model`: `distmod` | `succmod` | `randmod`.
-- `kinase_drive`: `"constant"` (default; constant phosphorylation rates, results unchanged) | `"kinopt"` (rate
-  $S_j u_j(t)$ with $u_j$ the KinOpt-α-weighted mean of the kinases' protein fold changes; KNOWN_ISSUES P10). See
-  "Time-varying kinase drive" on the [Protein Wise Models](models/README.md) page. Any other value is an error.
-
-### `[ode.bounds]`
-
-Parameter bounds for ODE model fitting.
-
-### `[ode.time]`
-
-Time point grid for ODE integration.
-
-### `[ode.fit]`
-
-Fit settings including loss type and composite weighting.
-
-### `[ode.sensitivity.morris]`
-
-Morris sensitivity analysis settings (trajectories, levels).
-
-### `[ode.plot]`
-
-Plotting options.
-
-### `[ode.inputs]` / `[ode.output]`
-
-Input file names and output directory. `psite_excel` is the KinOpt result workbook and
-`rna_excel` the TFOpt result workbook; both come from the external tools
-([External tools](external_tools.md)).
 
 ---
 
@@ -228,6 +194,5 @@ The global path uses Diffrax through `DiffraxSolverConfig`. Current solver names
 
 | Section | Consumer |
 |---|---|
-| `[paths]` | `config_loader.py`, all subpackages |
-| `[ode]` | `protwise/models/`, `protwise/paramest/`, `protwise/sensitivity/`, `protwise/steady/` |
+| `[paths]` | `config_loader.py`, `config/constants.py` (logging and the stand-alone table tool) |
 | `[networkmodel]` | `networkmodel/config.py`, `networkmodel/runner.py` |

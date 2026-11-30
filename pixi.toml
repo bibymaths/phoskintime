@@ -103,7 +103,7 @@ pygraphviz = "==1.14"
 pygraphviz = "==1.14"
 
 # Make the repository root importable in every environment and from any working
-# directory: library packages (protwise, networkmodel, config, ...) are imported by
+# directory: library packages (networkmodel, config, ...) are imported by
 # their top-level names. Applies to `pixi run`, `pixi shell` and `pixi shell-hook`.
 [activation.env]
 PYTHONPATH = "$PIXI_PROJECT_ROOT"
@@ -134,13 +134,10 @@ coverage-badge = "mkdir -p docs/assets && coverage-badge -o docs/assets/coverage
 coverage-all = "pytest --cov=. --cov-report=term-missing --cov-report=xml && mkdir -p docs/assets && coverage-badge -o docs/assets/coverage.svg -f"
 
 # Smoke-test core package imports.
-check-import = "python -c \"import protwise, networkmodel, networkpruning, common, config, processing; print('project imports ok')\""
+check-import = "python -c \"import networkmodel, networkpruning, common, config, processing; print('project imports ok')\""
 
 # Run preprocessing cleanup.
 prep = "python -m processing.cleanup"
-
-# Run protein-wise model workflow.
-model = "python -m protwise.runner.main"
 
 # Run global network model workflow.
 networkmodel = "python -m networkmodel.runner"
@@ -151,8 +148,6 @@ time-resolved = "python -m networkmodel.time_resolved"
 # Run main PhosKinTime CLI.
 phoskintime = "python -m config.cli"
 
-# Run complete PhosKinTime CLI workflow.
-phoskintime-all = "python -m config.cli all"
 
 # Run the legacy networkmodel dashboard: pixi run network-dashboard --output-dir <results folder>
 network-dashboard = "streamlit run scripts/apps/run_dashboard.py --"

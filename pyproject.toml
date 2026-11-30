@@ -61,12 +61,6 @@ omit = [
 [tool.coverage.report]
 fail_under = 60
 include = [
-    "protwise/paramest/normest.py",
-    "protwise/models/diffrax_solver.py",
-    "protwise/models/distmod.py",
-    "protwise/models/protwise.py",
-    "protwise/models/randmod.py",
-    "protwise/models/succmod.py",
     "networkmodel/BayesianInference.py",
     "networkmodel/OptimizationProblem.py",
     "networkmodel/backend.py",

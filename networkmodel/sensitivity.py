@@ -40,7 +40,7 @@ from networkmodel.config import (
 )
 from networkmodel.simulate import simulate_and_measure
 
-from config.config import setup_logger
+from config.logconf import setup_logger
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 

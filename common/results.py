@@ -77,7 +77,7 @@ def package_version() -> str | None:
 # code it ran (N31 chain note, 2026-11-30: git_commit recorded the working directory's HEAD, not the snapshot's code).
 CODE_ROOT = Path(__file__).resolve().parents[1]
 # Library code covered by the code fingerprint.
-CODE_PACKAGES = ("common", "config", "networkmodel", "networkpruning", "protwise", "processing")
+CODE_PACKAGES = ("common", "config", "networkmodel", "networkpruning", "processing")
 CODE_FILES = ("config_loader.py",)
 
 

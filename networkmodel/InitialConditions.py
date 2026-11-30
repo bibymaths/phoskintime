@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from networkmodel.config import MODEL, RESULTS_DIR
-from config.config import setup_logger
+from config.logconf import setup_logger
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 

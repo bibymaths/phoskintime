@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Removed
+
+- **protwise** (the per-protein ODE workflow) and everything only it used (owner decision, 2026-11-30): the
+  `protwise/` package, the `model` and `all` CLI commands and the `model` / `phoskintime-all` pixi tasks, the
+  dashboard's ProtWise launcher, panel and "PhosKinTime all" entry, the `[ode]` section of `config.toml`,
+  `config/config.py`, `config/helpers/`, `common/utils/latexit.py`, the protwise report helpers in
+  `common/utils/display.py`, the linear initial-condition helpers in `common/initial_conditions.py`,
+  `networkmodel.backend.optimize_scalar_objective_tracked`, the protwise branch of
+  `scripts/export/export_model_documentation.py`, `scripts/analysis/protwise_drive_check.py`,
+  `examples/protwise_optimization_sanity.py`, notebook 03, the protwise documentation pages (models, steady state,
+  parameter estimation, confidence intervals, knockout, plotting) and their tests. Baselines B1 and B3 (protwise) leave
+  the parity set. The network model is unchanged: networkmodel modules now import `setup_logger` from
+  `config.logconf`, and `config/constants.py` keeps only the `[paths]` constants (the shared log folder is now
+  `<logs_dir>/phoskintime_logs`). KNOWN_ISSUES entries on protwise are kept and marked closed.
+
 ## [0.7.0a1] - 2026-11-30
 
 Pre-release. A software release of the work since v0.6.0: the optimiser and identifiability work (branch opt/2026-12)

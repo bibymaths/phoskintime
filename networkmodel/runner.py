@@ -600,7 +600,7 @@ def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
     """Create output/provenance files after config and CLI precedence are resolved."""
     from common.results import attach_file_console_logger, ensure_result_dir, write_command, write_metadata, \
         write_resolved_config
-    from config.config import setup_logger
+    from config.logconf import setup_logger
 
     global logger
     from config.logconf import redirect_file_logs

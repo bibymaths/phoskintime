@@ -42,11 +42,10 @@ for generous technical support with server access, package experimentation, and 
 
 ## Educational notebooks
 
-Executable educational notebooks are available under `notebooks/` and cover end-to-end dummy-data workflows for protein-wise ODE fitting and network-level modeling.
+Executable educational notebooks are available under `notebooks/` and cover an end-to-end dummy-data workflow for network-level modeling.
 
 | Notebook | Module | What it demonstrates |
 | -------- | ------ | -------------------- |
-| `03_protwise_educational_workflow.ipynb` | `phoskintime.protwise` | Mode-aware protein-wise ODE fitting with Diffrax-based ODE solving and JAXopt parameter estimation. |
 | `04_networkmodel_educational_workflow.ipynb` | `phoskintime.networkmodel` | Network-level multimodal loss handling, adjacency interpretation, JAX/Diffrax solving, multistart ranking, and exports. |
 
 Run them interactively with `pixi run -e dev jupyter lab notebooks/` or as executable tests with
@@ -142,26 +141,6 @@ the pipeline.
 Run all commands from the repository root. `pixi run phoskintime <command>` runs `python -m config.cli <command>`;
 inside `pixi shell` you can call `python -m config.cli <command>` directly.
 
-### Run All Stages
-Run preprocessing, the KinOpt/TFOpt result-file check, and the model:
-```bash
-pixi run phoskintime all
-# or
-pixi run phoskintime-all
-```
-
-> **Note:** The `all` command runs `prep → check KinOpt/TFOpt result files → model` only. It does not run KinOpt or
-> TFOpt, and it stops before the model stage if their result files are missing or malformed. It does **not** invoke the
-> global network simulation (`networkmodel`). To run the global model, use:
-> ```bash
-> pixi run networkmodel
-> # or
-> pixi run phoskintime networkmodel
-> ```
-> The global model reads the KinOpt and TFOpt result workbooks named by `kinopt` and `tfopt` in the `[networkmodel]`
-> section of `config.toml`. These files come from the standalone tools; see
-> [External tools](Documentation/external_tools.md).
-
 ### Run Preprocessing Only
 Execute only the preprocessing stage:
 ```bash
@@ -170,13 +149,17 @@ pixi run prep
 pixi run phoskintime prep
 ```
 
-### Run the Model
-Execute the modeling stage:
+### Run the Network Model
 ```bash
-pixi run model
+pixi run networkmodel
 # or
-pixi run phoskintime model
+pixi run phoskintime networkmodel
 ```
+
+The network model reads the KinOpt and TFOpt result workbooks named by `kinopt` and `tfopt` in the `[networkmodel]`
+section of `config.toml`. These files come from the standalone tools; see
+[External tools](Documentation/external_tools.md). The protein-wise model (`protwise`) and the `model` / `all`
+commands were removed in v0.7.0.
 
 ### Quick Start: Setting up environment
 

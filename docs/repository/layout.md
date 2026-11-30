@@ -11,13 +11,11 @@ A folder-level map of the repository. Each package or folder has its own README 
 | `config/` | Typer CLI (`cli.py`, run with `pixi run phoskintime`), constants, logging, configuration helpers. |
 | `dashboard/` | Unified Streamlit dashboard (`app.py`, run with `pixi run dashboard`): workflow registry, command builder, runner, result parser, components and workflow panels. |
 | `docs/` | Documentation sources for the documentation site (`mkdocs.yml`). |
-| `examples/` | Small example scripts. |
 | `global_model/` | Compatibility package so that old pickled dashboard bundles still load; the code lives in `networkmodel/`. |
 | `networkmodel/` | Global network-scale ODE model: data loading, topology, JAX/Diffrax backend, optimization, inference, sensitivity, export, legacy Streamlit dashboard. Run with `pixi run networkmodel`. |
 | `networkpruning/` | Network preprocessing and pruning helpers used by `networkmodel`. |
-| `notebooks/` | Tutorial notebooks (ProtWise, Network Model). |
+| `notebooks/` | Tutorial notebook (Network Model). |
 | `processing/` | Preprocessing (`cleanup.py`, run with `pixi run prep`) and result mapping (`map.py`). Raw inputs go in `processing/raw/`, which is not in the repository. |
-| `protwise/` | Per-protein ODE workflow: models, parameter estimation, sensitivity, steady state, knockout, plotting, runner. Run with `pixi run model`. |
 | `scripts/` | Stand-alone scripts on top of the library packages (see below). |
 | `tests/` | Test suite (`pixi run -e dev test`). |
 

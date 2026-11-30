@@ -303,4 +303,3 @@ def test_inference_modules_import_without_running_heavy_workflows():
     import networkmodel.PosteriorObjective  # noqa: F401
     import networkmodel.PosteriorWorker  # noqa: F401
     import networkmodel.ProfileWorker  # noqa: F401
-    import protwise.paramest.BayesianInference  # noqa: F401

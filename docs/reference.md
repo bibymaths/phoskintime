@@ -8,65 +8,13 @@
 
 ::: processing.map
 
-## ODE Modelling & Parameter Estimation
+## Configuration, logging and utilities
 
-### Configuration
- 
 ::: config.cli
-::: config.config
 ::: config.constants
 ::: config.logconf
-
-### Core Functions
-
-::: protwise.paramest.normest
-::: protwise.paramest.toggle
-
-### Weights for Curve Fitting
-
-::: protwise.models.weights
-
-### Parameter Estimation
-
-::: protwise.paramest.core
-
-### Confidence Intervals using Linearization
-
-::: protwise.paramest.identifiability.ci
-
-### Knockout Analysis
-
-::: protwise.knockout.helper
-
-### Perturbation & Parameter Sensitivity Analysis
-
-::: protwise.sensitivity.analysis
-
-### Model Diagram
-
-::: protwise.models.diagram.helpers
-
-### Protein Wise Model Types
-
-::: protwise.models.distmod
-::: protwise.models.randmod
-::: protwise.models.succmod
-
-### Steady-State Calculation
-
-::: protwise.steady.initdist
-::: protwise.steady.initrand
-::: protwise.steady.initsucc
-
-### Plotting
-
-::: protwise.plotting.plotting
-
-### Utility Functions
-
 ::: common.utils.display
 ::: common.utils.tables
-::: common.utils.latexit 
 
 ## Global ODE Model
 

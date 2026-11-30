@@ -1,4 +1,4 @@
-"""Persistent JAX compilation cache shared by protwise, networkmodel and the notebooks.
+"""Persistent JAX compilation cache shared by networkmodel and the notebooks.
 
 Compiled XLA executables are written to disk and reused by later processes, so a repeated
 run skips XLA compilation (tracing still happens). The cache stores compiled code only;

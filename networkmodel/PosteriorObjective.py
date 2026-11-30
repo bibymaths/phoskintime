@@ -41,7 +41,7 @@ from networkmodel.network import KinaseInput, System
 from networkmodel.params import init_raw_params
 from networkmodel.utils import normalize_fc_to_t0, calculate_bio_bounds, n_eff_from_loss_data
 
-from config.config import setup_logger
+from config.logconf import setup_logger
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 

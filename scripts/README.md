@@ -1,6 +1,6 @@
 # scripts/
 
-These are stand-alone scripts that sit on top of the library packages (`protwise`, `networkmodel`, …). They are not part of the library: nothing in the library imports them. The dashboard calls the `analysis/` scripts.
+These are stand-alone scripts that sit on top of the library packages (`networkmodel`, `networkpruning`, …). They are not part of the library: nothing in the library imports them. The dashboard calls the `analysis/` scripts.
 
 | Folder | Contents |
 |---|---|

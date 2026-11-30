@@ -12,7 +12,7 @@ from networkmodel.backend import (
     validate_loss_data,
 )
 
-from config.config import setup_logger
+from config.logconf import setup_logger
 from networkmodel.config import RESULTS_DIR
 
 logger = setup_logger(log_dir=RESULTS_DIR)
@@ -168,8 +168,7 @@ class GlobalODEScalarObjective:
         logger.info("[Objective] Single scalar objective initialized for mode %s", self.data_mode.data_mode)
         logger.info("[Objective] Parameter vector size: %d", self.n_var)
         # Global networkmodel scalar objective combines weighted modality MSEs on
-        # fold-change observables. The networkmodel_layout flag keeps the global
-        # state-to-observation mapping separate from protwise's shared-backend path.
+        # fold-change observables (networkmodel_layout: the global state-to-observation mapping).
         objective_weights = {
             "protein": self.lambdas.get("protein", 1.0),
             "rna": self.lambdas.get("rna", 1.0),

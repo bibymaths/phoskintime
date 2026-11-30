@@ -7,7 +7,6 @@ import pytest
 from dashboard.workflow_panels.analysis import build_analysis_command, discover_analysis_outputs
 from dashboard.workflow_panels.kinopt import discover_kinopt_panel
 from dashboard.workflow_panels.networkmodel import discover_networkmodel_panel
-from dashboard.workflow_panels.protwise import discover_protwise_panel
 from dashboard.workflow_panels.tfopt import discover_tfopt_panel
 
 
@@ -40,33 +39,24 @@ def test_missing_files_do_not_crash_panel_discovery(tmp_path):
 
     kin_data = discover_kinopt_panel(root)
     tf_data = discover_tfopt_panel(root)
-    prot_data = discover_protwise_panel(root)
     net_data = discover_networkmodel_panel(root)
 
     assert kin_data.messages
     assert tf_data.messages
-    assert prot_data.messages
     assert net_data.messages
 
 
-def test_protwise_and_networkmodel_discovery(tmp_path):
-    prot = tmp_path / "protwise"
+def test_networkmodel_discovery(tmp_path):
     net = tmp_path / "network"
-    _standard_dirs(prot)
     _standard_dirs(net)
-    (prot / "tables" / "fit_residuals.csv").write_text("a\n1\n", encoding="utf-8")
-    (prot / "plots" / "sensitivity.png").write_bytes(b"png")
     (net / "scalar_objective.csv").write_text("scalar_objective\n1\n", encoding="utf-8")
     (net / "pred_prot_picked.csv").write_text("protein,pred_fc\nA,1\n", encoding="utf-8")
     (net / "artifacts" / "dashboard_bundle.pkl").write_bytes(b"bundle")
     (net / "optimization").mkdir()
     (net / "optimization" / "best_fit.csv").write_text("x\n1\n", encoding="utf-8")
 
-    prot_data = discover_protwise_panel(prot)
     net_data = discover_networkmodel_panel(net)
 
-    assert "tables/fit_residuals.csv" in prot_data.tables
-    assert len(prot_data.plots) == 1
     assert net_data.primary_result == net.resolve() / "artifacts" / "dashboard_bundle.pkl"
     assert "scalar_objective.csv" in net_data.tables
     assert "optimization/best_fit.csv" in net_data.tables

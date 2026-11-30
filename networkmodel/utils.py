@@ -6,7 +6,7 @@ import re
 import numpy as np
 import pandas as pd
 from numba import njit
-from config.config import setup_logger
+from config.logconf import setup_logger
 from networkmodel.config import MODEL, RESULTS_DIR
 
 logger = setup_logger(log_dir=RESULTS_DIR)

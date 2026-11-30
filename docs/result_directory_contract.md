@@ -30,7 +30,7 @@ results/<run_id>/
 | `tables/` | Required folder, contents optional | Tabular outputs and mirrored legacy tables. | `.csv`, `.tsv`, `.xlsx`, `.xls`, `.json`, `.npy`, `.npz`, `.parquet` | All workflows as applicable | Listed lazily; shown with `st.dataframe` where supported. |
 | `plots/` | Required folder, contents optional | Static and interactive figures. | `.png`, `.jpg`, `.jpeg`, `.svg`, `.html`, sometimes `.pdf` | Optimization, fitting, analysis workflows | Displayed with image/HTML viewers. |
 | `logs/` | Required folder, contents optional | Auxiliary logs beyond root `console.log`. | Text/log files | Workflows and analysis scripts | Listed in Logs tab. |
-| `reports/` | Required folder, contents optional | Human-readable reports. | `.html`, `.md`, `.pdf` | ProtWise, Networkmodel, analysis scripts | Rendered when possible; downloadable. |
+| `reports/` | Required folder, contents optional | Human-readable reports. | `.html`, `.md`, `.pdf` | Networkmodel, analysis scripts | Rendered when possible; downloadable. |
 | `artifacts/` | Required folder, contents optional | Serialized states and non-table artifacts. | `.pkl`, `.pickle`, `.joblib`, arbitrary files | Networkmodel, analyses, dashboard bundles | Downloadable; some workflow panels may parse known artifacts. |
 
 ## Metadata schema
@@ -91,7 +91,7 @@ The dashboard result parser recognizes selected legacy outputs so older runs can
 
 Legacy support is compatibility behavior. New workflow code should still write the standard folders and provenance files.
 
-Integrated `phoskintime-all` runs may contain a child workflow result folder `protwise/` beneath the parent run directory. KinOpt and TFOpt are not run by `phoskintime-all`. The parent directory records launcher-level provenance, while each child directory remains independently browseable with its own tables, plots, reports, logs, artifacts, and provenance where produced.
+Result folders of former `phoskintime-all` runs (removed in v0.7.0) may contain child workflow result folders beneath the parent run directory; the dashboard still discovers them.
 
 ## Workflow-specific expected outputs
 
@@ -101,16 +101,6 @@ KinOpt and TFOpt are separate tools and their result folders are not written by 
 dashboard's KinOpt and TFOpt panels look for `kinopt_results.xlsx` / `tfopt_results.xlsx` in the
 selected directory or its `tables/` folder and check the workbook against the file contract in
 `common/external_results.py`. See [External tools](Documentation/external_tools.md).
-
-### ProtWise
-
-Expected outputs include:
-
-- protein-wise ODE fit workbook/tables;
-- residuals, fitted predictions, sensitivity outputs when generated;
-- goodness-of-fit and diagnostic plots;
-- `report.html` under `reports/` or mirrored from top level;
-- provenance and resolved config.
 
 ### Networkmodel
 

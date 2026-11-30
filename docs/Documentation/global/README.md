@@ -535,7 +535,7 @@ Reproducibility:
   real part; otherwise the evaluation is non-finite. The measured t = 0 values then become model predictions. A site
   without kinase inflow rests at 0, so its predicted fold change stays 1. The run records the policy, the rest point
   (`initial_conditions_steady_state.csv`) and |f| at both states (`metadata.json` `pre_equilibration`); rebuilds use
-  the run's own policy. protwise is not affected.
+  the run's own policy.
 
 ## Observable scaling (`observable_scaling`)
 

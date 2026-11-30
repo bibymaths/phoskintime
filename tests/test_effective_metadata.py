@@ -35,9 +35,3 @@ def test_networkmodel_effective_settings_written(tmp_path):
     assert eff["cores"] == 80 and eff["model"] == "distributive"  # existing block is merged, not replaced
 
 
-def test_protwise_effective_settings():
-    from protwise.runner.main import _effective_settings
-
-    eff = _effective_settings({"bounds": {"A": [0, 1]}, "seed": 7})
-    assert eff["solver"]["rtol"] == 1e-6 and eff["seeds"]["sensitivity"] == 7
-    assert eff["rna_times"][0] == 4.0 and "bootstraps_used" not in eff

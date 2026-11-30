@@ -74,7 +74,7 @@ Uploaded files are saved under:
 dashboard_uploads/<run_id>/
 ```
 
-Supported upload extensions are `.csv`, `.tsv`, `.xlsx`, `.yaml`, `.yml`, `.json`, and `.txt`. Workflow execution validation may be stricter than upload validation. Config files passed as `--conf` currently must be `.toml`, and Networkmodel execution inputs plus the ProtWise protein input currently use CSV readers in the backend, so those assigned data inputs must be `.csv`.
+Supported upload extensions are `.csv`, `.tsv`, `.xlsx`, `.yaml`, `.yml`, `.json`, and `.txt`. Workflow execution validation may be stricter than upload validation. Config files passed as `--conf` currently must be `.toml`, and Networkmodel execution inputs currently use CSV readers in the backend, so those assigned data inputs must be `.csv`.
 
 ## Download results
 
@@ -92,7 +92,6 @@ pixi run -e dev test
 Workflow examples:
 
 ```bash
-pixi run model --conf config.toml --outdir results/example_protwise
 pixi run networkmodel --conf config.toml --output-dir results/example_networkmodel
 ```
 

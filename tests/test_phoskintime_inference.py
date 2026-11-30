@@ -143,7 +143,7 @@ def test_dashboard_imports_inference_outputs(tmp_path, monkeypatch):
 
 def test_forbidden_stack_not_in_inference_active_paths():
     root = pathlib.Path(__file__).resolve().parents[1]
-    paths = [root / "networkmodel" / "BayesianInference.py", root / "protwise" / "paramest" / "BayesianInference.py"]
+    paths = [root / "networkmodel" / "BayesianInference.py"]
     text = "\n".join(p.read_text() for p in paths)
     for term in ["from pymoo", "import pymoo", "scipy.optimize", "from scipy.integrate", "solve_ivp(", "odeint("]:
         assert term not in text

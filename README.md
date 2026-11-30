@@ -127,23 +127,19 @@ Run all commands from the repository root.
 pixi run check-import                      # check that the packages import
 pixi run phoskintime --help                # list the CLI commands
 pixi run prep                              # preprocessing; writes the processed inputs to data/
-pixi run model --conf config.toml          # protein-wise ODE model (protwise)
 pixi run networkmodel --conf config.toml   # global coupled network model (networkmodel)
-pixi run phoskintime all                   # prep, check KinOpt/TFOpt result files, then model
 pixi run dashboard                         # Streamlit dashboard
 ```
 
-`pixi run phoskintime <command>` runs `python -m config.cli <command>`. The model stages read KinOpt/TFOpt result
-workbooks; see [External tools](docs/Documentation/external_tools.md).
+`pixi run phoskintime <command>` runs `python -m config.cli <command>` (`prep`, `networkmodel`, `clean`). The network
+model reads the KinOpt/TFOpt result workbooks; see [External tools](docs/Documentation/external_tools.md).
 
-`pixi run phoskintime all` needs KinOpt/TFOpt result files: set `psite_excel` and `rna_excel` under `[ode.inputs]` in
-`config.toml` first (see [External tools](docs/Documentation/external_tools.md)).
+The protein-wise ODE model (`protwise`) and the `model` / `all` commands were removed in v0.7.0 (see the CHANGELOG).
 
 ## Repository layout
 
 | Path              | Contents                                                                                    |
 |-------------------|---------------------------------------------------------------------------------------------|
-| `protwise/`       | Protein-wise ODE models, parameter estimation, steady state, sensitivity, knockout, plots   |
 | `networkmodel/`   | Global coupled signaling-GRN model                                                          |
 | `networkpruning/` | Network preprocessing and pruning                                                           |
 | `processing/`     | Data preprocessing (`pixi run prep`)                                                        |
@@ -152,7 +148,6 @@ workbooks; see [External tools](docs/Documentation/external_tools.md).
 | `dashboard/`      | Streamlit dashboard (`dashboard/app.py`)                                                    |
 | `scripts/`        | Stand-alone analysis, export, figure and app scripts                                        |
 | `notebooks/`      | Educational notebooks                                                                       |
-| `examples/`       | Small runnable examples                                                                     |
 | `global_model/`   | Compatibility aliases for old pickled dashboard bundles                                     |
 | `tests/`          | Test suite                                                                                  |
 | `docs/`           | Documentation sources                                                                       |
@@ -175,7 +170,7 @@ Known scientific and modelling issues that are not yet fixed are listed in [KNOW
 
 **Input weights (KNOWN_ISSUES N38).** The shipped KinOpt workbook was produced with a KinOpt defect (K1) that builds
 each kinase's activity from another protein's series. Every KinOpt α and β is therefore suspect: the network model's
-kinase–site weights and its β-based c_k prior centres, and every protwise fit of the `Estimated` curves. Results on
+kinase–site weights and its β-based c_k prior centres. Results on
 the current inputs are provisional until KinOpt is rerun. The TFOpt workbook has unexplained estimates (T6).
 
 Parameter values of the network model are reported as estimates only when profile likelihoods show that the data bound them on both sides (label "estimate (two-sided)"). Profiles are data-only: the prior is off for the reference optimum (a refit from the fitted values) and for every profile refit; the grid is log-spaced in physical units around the data-only optimum out to both bounds; only converged refits count, and a side with fewer than two of them is "not assessed"; a side is bounded when the data-only objective rises by at least χ²(1, 0.95)·f_ref/n_eff (n_eff = number of residuals). Under the default data term (a sum of modality MSEs) this threshold is approximate (KNOWN_ISSUES N6); with `observation_model = "log_fc_gaussian"` (v0.7.0, the −log likelihood of ln fold changes with per-modality σ) it is the exact likelihood-ratio threshold χ²(1, 0.95)/2 nats, and `profile_method = "continuation"` adds warm starts and an envelope check to the profile refits (KNOWN_ISSUES N30; see the v0.7.0 options page). Usable profile refits are converged (KKT ≤ 1e-6) or near-converged (≤ 1e-5, the objective noise level); labels resting on near-converged points end in "(approximate: near-converged)". The data-only reference is the best usable refit from the fitted values and the best kept multistart solutions. parameter_status.csv also gives value_fit (the fitted value), value_data_only (the data-only optimum), the profile interval (profile_lower, profile_upper: where the data-only objective crosses the threshold; a flat side extends to its bound) and fit_inside_interval; a fitted value outside its interval is marked "fitted value set by the prior" and is not a point estimate. If a profile point beats the data-only reference by more than 1e-5, the reference is refitted from that point and all profiles are recomputed (at most three rounds); parameters still beaten afterwards are "not assessed (reference unstable)". Every fitted value is listed in `parameter_status.csv` (and in metadata.json `parameter_status`) with its label: "upper limit only", "lower limit only" or "not identifiable (flat)" from a profile; "not assessed" when no profile was run; "below / above resolvable rate" when it sits at a bound set by the sampling design; "not identifiable: no data influence" when the network gives it no effect on the data. Values with any of these labels are model settings that reproduce the fit, not measurements. On the ABL2 subnetwork, 1 to 2 of 15 to 16 interior parameters per model are two-sided estimates (KNOWN_ISSUES N27).
@@ -190,7 +185,6 @@ JAX/JAXopt/Diffrax implementation.
 
 | Notebook                                               | Module                     | What it demonstrates                                                                                                                                                                                                                                      |
 |--------------------------------------------------------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `notebooks/03_protwise_educational_workflow.ipynb`     | `phoskintime.protwise`     | Protein-wise ODE modeling with mRNA/protein/phosphosite modalities, mode-aware fitting logic, Diffrax-based ODE solving, JAXopt parameter estimation, multistart ranking, residual plots, and CSV/JSON exports.                                           |
 | `notebooks/04_networkmodel_educational_workflow.ipynb` | `phoskintime.networkmodel` | Network-level multimodal data handling, adjacency construction, alpha/beta projection utilities, missing-modality cases, Diffrax/JAX-based solving, local constrained optimization, ranked multistart outputs, mode exports, and network/parameter plots. |
 
 Run the notebooks interactively:

@@ -29,7 +29,7 @@ only what PhosKinTime actually reads.
 |---|---|---|---|
 | `Alpha Values` | `Gene`, `Psite`, `Kinase`, `Alpha` | `networkmodel/io.py` | Kinase→site edge weights (merged on Gene/Psite/Kinase). |
 | `Beta Values` | `Kinase`, `Psite`, `Beta` | `networkmodel/io.py` | Kinase priors. Rows with an empty `Psite` are the kinase-level values. |
-| `Estimated` | `Gene`, `Psite` (+ time columns `x1`..`x14`) | `protwise/runner/main.py` | Phosphosite time courses. |
+| `Estimated` | `Gene`, `Psite` (+ time columns `x1`..`x14`) | dashboard KinOpt panel, `scripts/analysis/curve_similarity.py` | Fitted phosphosite time courses (display and comparison only; not a model input). |
 
 ### TFOpt: `tfopt_results.xlsx`
 
@@ -37,13 +37,12 @@ only what PhosKinTime actually reads.
 |---|---|---|---|
 | `Alpha Values` | `mRNA`, `TF`, `Value` | `networkmodel/io.py` | TF→target edge weights (merged on mRNA/TF). |
 | `Beta Values` | `TF`, `PSite`, `Value` | `networkmodel/io.py` | TF priors. Rows with an empty `PSite` are the TF-level values. |
-| `Estimated` | `mRNA` (+ time columns `x1`..`x9`) | `protwise/runner/main.py` | mRNA time courses. |
+| `Estimated` | `mRNA` (+ time columns `x1`..`x9`) | dashboard TFOpt panel, `scripts/analysis/curve_similarity.py` | Fitted mRNA time courses (display and comparison only). |
 
 Notes:
 
 - Each consumer checks only the sheets it reads. networkmodel checks `Alpha Values` and
-  `Beta Values`; protwise checks only that `Estimated` is present and then checks its
-  columns itself.
+  `Beta Values`. Since v0.7.0 (protwise removed) no model stage reads `Estimated`.
 - Extra sheets and extra columns are allowed. KinOpt and TFOpt usually also write sheets
   such as `Observed` and `Residuals`; the contract ignores them.
 - Column names are case-sensitive. Note `Psite` (KinOpt) versus `PSite` (TFOpt).
@@ -52,10 +51,6 @@ Notes:
   `metadata.json` `inputs_report.tfopt.tf_level_beta_source`.
 - KinOpt 0.11.0 and TFOpt 0.2.0 also write `KKT`, `KKT Multipliers` and `Prediction Check` sheets; they are not part of
   the contract. The summary sheet (`Summary` in KinOpt, `Optimization Results` in TFOpt) is read for provenance only.
-- protwise reads KinOpt's `Alpha Values` too when `[ode] kinase_drive = "kinopt"` (its time-varying kinase drive, P10).
-- **protwise is a second stage after KinOpt/TFOpt, by design.** It fits the `Estimated` sheets: the phosphosite and
-  mRNA curves that KinOpt and TFOpt fitted. It does not fit the observed series in input1/input3. protwise results
-  therefore depend on KinOpt/TFOpt and are not an independent analysis of the data.
 - In the KinOpt workbook, α is the contribution of a kinase to a protein's phosphosite (it sums to 1 per site). β is
   the contribution of the kinase's own protein level and phosphosites to the kinase itself (it sums to 1 per kinase
   and is signed). TFOpt is analogous: α is a TF's contribution to a target mRNA, and β is the contribution of the TF's
@@ -107,22 +102,15 @@ All in `config.toml`. Relative paths are resolved against the repository root.
 |---|---|---|---|
 | `[networkmodel] kinopt` | KinOpt | networkmodel (priors) | `data/kinopt_results.xlsx` |
 | `[networkmodel] tfopt` | TFOpt | networkmodel (priors) | `data/tfopt_results.xlsx` |
-| `[ode.inputs] psite_excel` | KinOpt | protwise (`Estimated`) | `""` (must be set) |
-| `[ode.inputs] rna_excel` | TFOpt | protwise (`Estimated`) | `""` (must be set) |
 
-The same paths can be given on the command line: `--kinopt` / `--tfopt` for networkmodel,
-`--input-excel-psite` / `--input-excel-rna` for protwise.
+The same paths can be given on the command line: `--kinopt` / `--tfopt`.
 
-What happens when a file is missing differs between the two consumers:
+What happens when a file is missing:
 
 - **networkmodel:** the KinOpt/TFOpt files are optional. If one is not configured or does
   not exist, a WARNING is logged, all edges of that kind get alpha = 1.0, no priors are
   used, and the provenance says `priors: none`. A file that exists but breaks the contract
   is an error.
-- **protwise:** both files are required. A missing or malformed file is an error.
-- **`pixi run phoskintime all`** (prep → check → model) checks both `[ode.inputs]` files
-  after preprocessing and stops with exit code 2 before the model stage if one is missing
-  or malformed. It does not run KinOpt or TFOpt.
 
 ## Errors
 

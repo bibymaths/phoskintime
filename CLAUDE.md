@@ -7,10 +7,9 @@ Guidance for contributors and coding agents working in this repository.
 Library packages live at the repository root (no `src/`).
 
 - `common/` – shared code: result-directory contract (`results.py`), KinOpt/TFOpt file contract (`external_results.py`), Fréchet distance, table/LaTeX utilities.
-- `config/` – CLI (`config/cli.py`, typer), protwise config parsing, constants, logging setup.
+- `config/` – CLI (`config/cli.py`, typer: `prep`, `networkmodel`, `clean`), paths (`constants.py`), logging setup.
 - `config_loader.py`, `config.toml` – networkmodel config loader and the single config file for all workflows.
 - `processing/` – preprocessing and mapping (`pixi run prep`).
-- `protwise/` – protein-wise ODE models and fitting (`pixi run model`).
 - `networkmodel/` – global network model, JAX backend, Bayesian inference (`pixi run networkmodel`).
 - `networkpruning/` – network pruning.
 - `global_model/` – backward-compatibility shim so old pickled dashboard bundles still load; do not add code here.
@@ -21,8 +20,7 @@ Library packages live at the repository root (no `src/`).
   - `figures/egfr_cbc2026/` – EGFR inference and CBC 2026 poster scripts, kept unchanged as provenance;
   - `apps/` – stand-alone Streamlit launchers;
   - `legacy/` – older tools kept for reference.
-- `notebooks/` – educational notebooks (03 protwise, 04 networkmodel).
-- `examples/` – small runnable examples.
+- `notebooks/` – educational notebook (04 networkmodel).
 - `tests/` – pytest suite.
 - `docs/` – documentation sources (zensical, configured by `mkdocs.yml`).
 - `__init__.py`, `__main__.py` at the root keep the legacy `python phoskintime <cmd>` entry working.
@@ -31,7 +29,7 @@ Library packages live at the repository root (no `src/`).
 
 ## Import convention
 
-- Import library code by its top-level name: `protwise`, `networkmodel`, `networkpruning`,
+- Import library code by its top-level name: `networkmodel`, `networkpruning`,
   `config`, `config_loader`, `common`, `processing`, `dashboard`.
 - Never `import phoskintime.*`, never set `PYTHONPATH=.:..`, and never depend on the
   checkout folder's name.
@@ -57,8 +55,8 @@ Library packages live at the repository root (no `src/`).
 pytest configuration lives in `pyproject.toml`. `pixi.toml` is the environment manifest;
 `pyproject.toml` holds project metadata and tool configuration only.
 
-`pixi run phoskintime all` runs preprocessing, checks the KinOpt/TFOpt result files, then
-the protwise model. It does not run networkmodel, KinOpt or TFOpt.
+The protein-wise model (`protwise`) and the `model` / `all` commands were removed in v0.7.0 (owner decision,
+2026-11-30). The CLI has `prep`, `networkmodel` and `clean`; KinOpt and TFOpt are not run here.
 
 ## Hard rules
 

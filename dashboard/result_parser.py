@@ -25,7 +25,7 @@ LEGACY_TABLE_NAMES = {
 LEGACY_ANALYSIS_DIRS = ("optimization", "profiles", "posterior", "plots")
 PROVENANCE_FILES = ("metadata.json", "command.txt", "console.log", "config_resolved.yaml")
 STANDARD_SUBDIRS = {"tables", "plots", "logs", "reports", "artifacts"}
-CHILD_WORKFLOW_DIRS = {"tfopt", "kinopt", "protwise", "networkmodel"}
+CHILD_WORKFLOW_DIRS = {"tfopt", "kinopt", "networkmodel"}
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,7 @@ def _is_report_like_html(path: Path) -> bool:
 
 
 def _is_child_result_dir(path: Path) -> bool:
-    """Detect immediate nested workflow outputs such as phoskintime-all stage folders."""
+    """Detect immediate nested workflow outputs (e.g. the stage folders of a former phoskintime-all run)."""
     if not path.is_dir() or path.name in STANDARD_SUBDIRS:
         return False
     if path.name in CHILD_WORKFLOW_DIRS:

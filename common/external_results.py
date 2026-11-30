@@ -11,9 +11,8 @@ Contract (sheet -> required columns), derived from what PhosKinTime actually rea
     "Beta Values":  Kinase, Psite, Beta
         networkmodel/io.py: kinase priors; rows with an empty Psite are the kinase-level values.
     "Estimated":    Gene, Psite (+ time columns x1..x14)
-        protwise/runner/main.py: phosphosite time courses (config [ode.inputs] psite_excel); with
-        [ode] kinase_drive = "kinopt" (P10) protwise also reads "Alpha Values" for its kinase drive.
-        protwise asks this module only for the sheet's presence and checks the columns itself.
+        dashboard KinOpt panel and scripts/analysis/curve_similarity.py: fitted phosphosite time courses
+        (display and Observed-vs-Estimated comparison only; not a model input since protwise was removed, v0.7.0).
 
 ``tfopt_results.xlsx`` (TFOpt)
     "Alpha Values": mRNA, TF, Value
@@ -21,8 +20,8 @@ Contract (sheet -> required columns), derived from what PhosKinTime actually rea
     "Beta Values":  TF, PSite, Value
         networkmodel/io.py: TF priors; rows with an empty PSite are the TF-level values.
     "Estimated":    mRNA (+ time columns x1..x9)
-        protwise/runner/main.py: mRNA time courses (config [ode.inputs] rna_excel); columns
-        checked by protwise itself, as above.
+        dashboard TFOpt panel and scripts/analysis/curve_similarity.py: fitted mRNA time courses (display and
+        comparison only, as above).
 
 Each consumer validates only the sheets it reads. Extra sheets and extra columns are allowed. TFOpt 0.2.0's optional
 "Beta Values" column ``Source`` (protein | mrna | site) is counted, not required. The summary sheet ("Summary" in

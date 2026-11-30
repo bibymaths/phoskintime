@@ -7,7 +7,7 @@ import pandas as pd
 
 from networkmodel.config import RESULTS_DIR
 from networkmodel.simulate import simulate_diffrax, simulate_pinn_diffrax
-from config.config import setup_logger
+from config.logconf import setup_logger
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 

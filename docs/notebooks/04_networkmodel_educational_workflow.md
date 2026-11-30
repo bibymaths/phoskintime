@@ -801,4 +801,4 @@ print("Saved files:", sorted(p.name for p in output_dir.iterdir()))
 - **Network handling:** adjacency was built for interpretation; alpha/beta projection utilities showed the constraints used by block-structured parameterizations.
 - **Solving:** Diffrax-based ODE solving and JAXopt local optimization estimated scalar parameters.
 - **Outputs:** ranked multistart solution ensemble, parameter CSVs, layer prediction CSVs, mode metadata, dashboard bundle, and plots.
-- **Difference from protwise:** `protwise` fits one protein/site local model at a time, while `networkmodel` is designed to fit coupled network-level dynamics across proteins and interaction topology.
+- **Scope:** `networkmodel` fits coupled network-level dynamics across proteins and interaction topology.

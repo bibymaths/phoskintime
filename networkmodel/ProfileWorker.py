@@ -34,7 +34,7 @@ import pandas as pd
 from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
 from networkmodel.BayesianInference import _param_names
 from networkmodel.optimizers import minimize_bounded
-from config.config import setup_logger
+from config.logconf import setup_logger
 
 
 def _write_status(path: Path, status: dict) -> None:

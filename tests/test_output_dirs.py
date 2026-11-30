@@ -1,4 +1,4 @@
-"""X11: workflow output (logs, protwise diagrams/sensitivity plots) follows the run's output directory.
+"""X11: workflow output (logs) follows the run's output directory.
 
 No hard-coded shared folder may be created or written when a run redirects its logs and passes
 its own output directory.
@@ -41,30 +41,6 @@ def test_redirect_file_logs_moves_existing_and_future_loggers(tmp_path):
     assert any((tmp_path / "explicit").iterdir()), "an unrelated log_dir is not redirected"
     file_handlers = [h for h in before.handlers if isinstance(h, logging.FileHandler)]
     assert len(file_handlers) == 1
-
-
-def test_illustrate_writes_to_given_out_dir(tmp_path):
-    pytest.importorskip("graphviz")
-    import inspect
-
-    from protwise.models.diagram import illustrate
-
-    assert "out_dir" in inspect.signature(illustrate).parameters
-    try:
-        illustrate("GENEX", 2, out_dir=tmp_path)
-    except Exception as exc:  # graphviz binary missing
-        if "ExecutableNotFound" in type(exc).__name__:
-            pytest.skip("graphviz 'dot' executable not available")
-        raise
-    assert list(tmp_path.glob("GENEX_phospho_diagram*.png"))
-
-
-def test_sensitivity_analysis_accepts_out_dir():
-    import inspect
-
-    from protwise.sensitivity import sensitivity_analysis
-
-    assert "out_dir" in inspect.signature(sensitivity_analysis).parameters
 
 
 def test_importing_constants_creates_no_output_folders(tmp_path):

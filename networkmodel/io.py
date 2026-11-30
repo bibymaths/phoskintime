@@ -49,7 +49,7 @@ import pandas as pd
 
 from common.external_results import KINOPT, TFOPT, absent_provenance, is_absent, read_external_results
 from common.results import file_sha256
-from config.config import setup_logger
+from config.logconf import setup_logger
 from networkmodel.config import RESULTS_DIR, SCALING_METHOD, TIME_POINTS_PROTEIN, TIME_POINTS_RNA
 from networkmodel.utils import _find_col, _normcols, process_and_scale_raw_data
 

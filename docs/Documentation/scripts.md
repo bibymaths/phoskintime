@@ -217,7 +217,7 @@ Major backend workflows accept an explicit `--outdir`/`--output-dir` option so a
 
 ## Unified dashboard integration and legacy script status
 
-The unified dashboard provides workflow-specific result panels for KinOpt and TFOpt result workbooks (produced by the external tools; see [External tools](external_tools.md)), ProtWise, Networkmodel, and advanced analyses. Analysis scripts remain callable backends; the dashboard builds parameterized commands and writes outputs under the selected run directory instead of duplicating scientific computations in Streamlit.
+The unified dashboard provides workflow-specific result panels for KinOpt and TFOpt result workbooks (produced by the external tools; see [External tools](external_tools.md)), Networkmodel, and advanced analyses. Analysis scripts remain callable backends; the dashboard builds parameterized commands and writes outputs under the selected run directory instead of duplicating scientific computations in Streamlit.
 
 ## `export_model_to_sbml.py` (`scripts/export/`)
 

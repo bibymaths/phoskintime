@@ -74,7 +74,6 @@ def test_populate_standard_subdirs_copies_legacy_outputs(tmp_path):
 
 def test_major_cli_parsers_expose_outdir_flags():
     parser_files = [
-        Path("config/config.py"),
         Path("networkmodel/runner.py"),
         Path("config/cli.py"),
     ]

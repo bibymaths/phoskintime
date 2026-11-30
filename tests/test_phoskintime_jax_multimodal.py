@@ -232,15 +232,6 @@ def test_optimizer_failure_has_clear_error(caplog):
     assert "JAXopt failed" in "\n".join(r.message for r in caplog.records)
 
 
-def test_protwise_uses_jaxopt_diffrax_path_structurally():
-    import protwise.paramest.normest as normest
-    source = pathlib.Path(normest.__file__).read_text()
-    assert "optimize_scalar_objective" in source
-    assert "solve_diffrax" in source
-    assert "curve_fit" not in source
-    assert "scipy.optimize" not in source
-
-
 def test_dashboard_bundle_and_dashboard_loader_accept_scalar_fields(tmp_path, monkeypatch):
     mode = DataMode(("protein",), "protein", False, True, False)
     res = JaxoptResult(X=np.asarray([[0.1, 0.2]]), F=np.asarray([[0.03]]), objective_value=0.03,
@@ -278,7 +269,7 @@ def test_old_config_options_warn(caplog):
     assert it_lines and all("iteration limit" in line and "ignored" not in line for line in it_lines)
 
 
-def test_forbidden_stack_not_in_active_networkmodel_protwise_paths():
+def test_forbidden_stack_not_in_active_networkmodel_paths():
     root = pathlib.Path(__file__).resolve().parents[1]
     active_paths = [
         root / "networkmodel" / "backend.py",
@@ -286,11 +277,6 @@ def test_forbidden_stack_not_in_active_networkmodel_protwise_paths():
         root / "networkmodel" / "runner.py",
         root / "networkmodel" / "simulate.py",
         root / "networkmodel" / "mode_outputs.py",
-        root / "protwise" / "paramest" / "normest.py",
-        root / "protwise" / "models" / "diffrax_solver.py",
-        root / "protwise" / "models" / "distmod.py",
-        root / "protwise" / "models" / "succmod.py",
-        root / "protwise" / "models" / "randmod.py",
     ]
     text = "\n".join(p.read_text() for p in active_paths)
     forbidden = ["from pymoo", "import pymoo", "scipy.optimize", "curve_fit", "from scipy.integrate", "solve_ivp(",

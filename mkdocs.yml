@@ -44,7 +44,6 @@ nav:
   - Releases:
       - v0.6.0: releases/v0.6.0.md
   - Tutorials:
-      - ProtWise: notebooks/03_protwise_educational_workflow.md
       - Network Model: notebooks/04_networkmodel_educational_workflow.md
   - Documentation:
       - Architecture & Data Flow: Documentation/architecture.md
@@ -53,16 +52,10 @@ nav:
       - Decision report N31 (orphan TFs): Documentation/decisions/N31_orphan_tf.md
       - Processing & Mapping: Documentation/processing/README.md
       - Configuration: Documentation/config/README.md
-      - Protein Wise Models: Documentation/models/README.md
       - Global Network Pruning: Documentation/pruning/README.md
       - Global Network Model: Documentation/global/README.md
       - Network Model Options (v0.7.0): Documentation/global/options_v0_7.md
-      - Steady State Calculation: Documentation/steady/README.md
-      - Parameter Estimation: Documentation/paramest/README.md
-      - Confidence Intervals: Documentation/identifiability/README.md
       - Sensitivity Analysis: Documentation/sensitivity/README.md
-      - Knockout Analysis: Documentation/knockout/README.md
-      - Plotting: Documentation/plotting/README.md
       - Utils: Documentation/utils/README.md
       - Dashboard: Documentation/dashboard.md
       - Dashboard Quickstart: dashboard_quickstart.md
@@ -120,7 +113,6 @@ plugins:
       include_source: true
 
 watch:
-  - protwise
   - networkmodel
   - common
   - config

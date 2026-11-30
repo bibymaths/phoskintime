@@ -27,7 +27,6 @@ import pandas as pd
 try:
     from export_model_to_sbml import (
         build_network_genes,
-        detect_protwise_model,
         find_col,
         first_existing,
         get_gene_column,
@@ -36,7 +35,6 @@ try:
         infer_network_model_id,
         parse_kinopt_xlsx,
         parse_networkmodel_tables,
-        parse_protwise_parameters,
         parse_tfopt_xlsx,
         resolve_family,
         safe_id,
@@ -523,38 +521,6 @@ def network_equations_markdown(results_dir: Path, parsed: dict[str, Any], genes:
     return "\n".join(lines)
 
 
-def protwise_equations_markdown(latex_files: list[Path]) -> str:
-    if latex_files:
-        try:
-            content = latex_files[0].read_text(errors="ignore")
-            return (
-                    "Existing LaTeX model equations were found and are used as the preferred equation reference:\n\n"
-                    f"`{latex_files[0]}`\n\n"
-                    "```tex\n" + content[:6000] + "\n```"
-            )
-        except Exception:
-            pass
-    return r"""
-The local protwise/distmod equations are grounded in `protwise.models.distmod` and the Diffrax implementation in `protwise/models/diffrax_solver.py`.
-
-Let \(R\) be mRNA, \(P\) unphosphorylated protein, and \(X_i\) phosphorylated site \(i\).
-
-\[
-\frac{dR}{dt}=A-BR
-\]
-
-\[
-\frac{dP}{dt}=CR-\left(D+\sum_i S_i\right)P+\sum_i X_i
-\]
-
-\[
-\frac{dX_i}{dt}=S_iP-(1+D_i)X_i
-\]
-
-Here \(A,B,C,D\) are the fitted base kinetic rates, \(S_i\) are site phosphorylation rates, and \(D_i\) are site dephosphorylation/degradation rates.
-"""
-
-
 def kin_tf_equations_markdown(family: str) -> str:
     if family == "kinopt":
         return (
@@ -621,61 +587,6 @@ def network_metadata_and_tables(results_dir: Path) -> tuple[dict[str, Any], list
     if not site_table.empty:
         tables.append(("Networkmodel labelled site parameters used in explicit equations", site_table))
     return metadata, tables, network_equations_markdown(results_dir, parsed, genes, model_id)
-
-
-def protwise_model_kind(entry: dict[str, Any]) -> str:
-    """Infer protwise model kind from path plus fitted parameter names."""
-    path_text = str(entry.get("path", "")).lower()
-    if "succ" in path_text or "successive" in path_text or "sequential" in path_text:
-        return "succmod"
-    if "rand" in path_text or "random" in path_text:
-        return "randmod"
-    return detect_protwise_model(entry["params"])
-
-
-def protwise_metadata_and_tables(results_dir: Path) -> tuple[dict[str, Any], list[tuple[str, pd.DataFrame]], str]:
-    parsed = parse_protwise_parameters(results_dir)
-
-    rows: list[dict[str, Any]] = []
-    for entry in parsed["gene_params"]:
-        gene = entry["gene"]
-        model = protwise_model_kind(entry)
-        for pname, value in entry["params"].items():
-            rows.append({
-                "Gene": gene,
-                "Model": model,
-                "Parameter": str(pname),
-                "Value": value,
-                "Source": str(entry["path"]),
-            })
-
-    table = pd.DataFrame(rows)
-
-    metadata = {
-        "equation_source_files": [
-            "protwise/models/diffrax_solver.py",
-            "protwise/models/distmod.py",
-            "protwise/models/succmod.py",
-            "protwise/models/randmod.py",
-        ],
-        "equation_source_functions": ["_dist_rhs", "_succ_rhs", "_rand_rhs", "ode_core"],
-        "parameter_source_files": [str(p) for p in parsed["files_parsed"]],
-        "schema_source_functions": [
-            "protwise/paramest/core.py::process_gene",
-            "common/utils/display.py::save_result",
-        ],
-        "skipped_files": [str(p) for p in parsed["files_skipped"]],
-        "warnings": parsed.get("warnings", []),
-        "protwise_n_proteins": len(parsed["gene_params"]),
-        "protwise_table_layout": "long: one fitted parameter per row",
-    }
-
-    equations = (
-        "Protwise equations are rendered protein-by-protein in the LaTeX/PDF output. "
-        "The Markdown table above contains the fitted values used in those equations."
-    )
-
-    return metadata, [("Protwise fitted parameters", table)], equations
 
 
 def kin_tf_metadata_and_tables(results_dir: Path, family: str) -> tuple[
@@ -1163,130 +1074,6 @@ def latex_sub(base: str, sub: Any) -> str:
     return latex_sym(base) + r"_{" + latex_sym(sub) + r"}"
 
 
-def protwise_param_names(params: dict[str, float], prefix: str) -> list[str]:
-    def key(name: str) -> tuple[int, str]:
-        rest = str(name)[len(prefix):]
-        return (int(rest), str(name)) if rest.isdigit() else (10 ** 9, str(name))
-
-    return sorted(
-        [str(k) for k in params if str(k).startswith(prefix) and str(k)[len(prefix):].isdigit()],
-        key=key,
-    )
-
-
-def protwise_value(params: dict[str, float], name: str, default: float = 0.0) -> str:
-    return latex_value(params.get(name, default))
-
-
-def latex_protwise_equations(results_dir: Path) -> str:
-    parsed = parse_protwise_parameters(results_dir)
-    out: list[str] = []
-
-    out.append(r"\section{Equations}")
-    out.append(r"\allowdisplaybreaks")
-    out.append(
-        "Protwise equations are rendered separately for each protein using the fitted values "
-        "from its final parameter row. For distributive models, every site state is fed from "
-        "the unphosphorylated protein pool. For successive models, site states form an ordered chain."
-    )
-
-    for entry in parsed["gene_params"]:
-        gene = entry["gene"]
-        params = entry["params"]
-        model_kind = protwise_model_kind(entry)
-
-        A = protwise_value(params, "A")
-        B = protwise_value(params, "B")
-        C = protwise_value(params, "C")
-        D = protwise_value(params, "D")
-
-        s_names = protwise_param_names(params, "S")
-        n_sites = len(s_names)
-
-        R = latex_sub("R", gene)
-        Rt = R + "(t)"
-        P = latex_sub("P", gene)
-        Pt = P + "(t)"
-
-        out.append(r"\subsection{" + latex_escape(gene) + r"}")
-        out.append(r"Detected Protwise topology: \texttt{" + latex_escape(model_kind) + r"}.")
-        out.append(r"\begin{align*}")
-        out.append(rf"\frac{{d\,{R}}}{{dt}} &= {A} - {B}\,{Rt} \\")
-
-        if model_kind == "succmod":
-            if n_sites == 0:
-                out.append(rf"\frac{{d\,{P}}}{{dt}} &= {C}\,{Rt} - {D}\,{Pt} \\")
-            else:
-                X1 = latex_sub("X1", gene)
-                S1 = protwise_value(params, s_names[0])
-                out.append(
-                    rf"\frac{{d\,{P}}}{{dt}} &= {C}\,{Rt} - {D}\,{Pt} "
-                    rf"- {S1}\,{Pt} + {X1}(t) \\"
-                )
-
-                for i, s_name in enumerate(s_names, start=1):
-                    Xi = latex_sub(f"X{i}", gene)
-                    Xit = Xi + "(t)"
-                    Si = protwise_value(params, s_name)
-                    Di = protwise_value(params, f"D{i}")
-
-                    upstream = Pt if i == 1 else latex_sub(f"X{i - 1}", gene) + "(t)"
-
-                    if i < n_sites:
-                        Xnext = latex_sub(f"X{i + 1}", gene) + "(t)"
-                        Snext = protwise_value(params, f"S{i + 1}")
-                        out.append(
-                            rf"\frac{{d\,{Xi}}}{{dt}} &= {Si}\,{upstream} + {Xnext} "
-                            rf"- \left({Snext} + 1 + {Di} + {D}\right){Xit} \\"
-                        )
-                    else:
-                        out.append(
-                            rf"\frac{{d\,{Xi}}}{{dt}} &= {Si}\,{upstream} "
-                            rf"- \left(1 + {Di} + {D}\right){Xit} \\"
-                        )
-
-        elif model_kind == "randmod":
-            out.append(
-                rf"\frac{{d\,{P}}}{{dt}} &= {C}\,{Rt} - {D}\,{Pt}"
-                r"\quad\text{ plus random/combinatorial phosphorylation-state transitions.}\\"
-            )
-            out.append(
-                r"\text{Random-model state equations are not expanded here because the explicit state-combination schema is not stored in the fitted parameter table.}\\"
-            )
-
-        else:
-            p_loss_terms = []
-            p_gain_terms = []
-
-            for i, s_name in enumerate(s_names, start=1):
-                Si = protwise_value(params, s_name)
-                Xi = latex_sub(f"X{i}", gene)
-                p_loss_terms.append(rf"{Si}\,{Pt}")
-                p_gain_terms.append(rf"{Xi}(t)")
-
-            rhs_p = rf"{C}\,{Rt} - {D}\,{Pt}"
-            for term in p_loss_terms:
-                rhs_p += rf" - {term}"
-            for term in p_gain_terms:
-                rhs_p += rf" + {term}"
-
-            out.append(rf"\frac{{d\,{P}}}{{dt}} &= {rhs_p} \\")
-
-            for i, s_name in enumerate(s_names, start=1):
-                Xi = latex_sub(f"X{i}", gene)
-                Xit = Xi + "(t)"
-                Si = protwise_value(params, s_name)
-                Di = protwise_value(params, f"D{i}")
-                out.append(
-                    rf"\frac{{d\,{Xi}}}{{dt}} &= {Si}\,{Pt} "
-                    rf"- \left(1 + {Di} + {D}\right){Xit} \\"
-                )
-
-        out.append(r"\end{align*}")
-
-    return "\n".join(out)
-
-
 def latex_kinopt_equations(results_dir: Path) -> str:
     wb = first_existing(results_dir, ("kinopt_results.xlsx",))
     if wb is None:
@@ -1422,8 +1209,6 @@ def build_latex(results_dir: Path, family: str, metadata: dict[str, Any], tables
                 int(metadata.get("networkmodel_model_id", infer_network_model_id(results_dir))),
             )
         )
-    elif family == "protwise":
-        parts.append(latex_protwise_equations(results_dir))
     elif family == "kinopt":
         parts.append(latex_kinopt_equations(results_dir))
     elif family == "tfopt":
@@ -1467,8 +1252,6 @@ def generate_documentation(results_dir: Path, output_dir: Path, family: str, ver
     output_dir.mkdir(parents=True, exist_ok=True)
     if family == "networkmodel":
         metadata, tables, equations = network_metadata_and_tables(results_dir)
-    elif family == "protwise":
-        metadata, tables, equations = protwise_metadata_and_tables(results_dir)
     elif family in {"kinopt", "tfopt"}:
         metadata, tables, equations = kin_tf_metadata_and_tables(results_dir, family)
     else:
@@ -1490,7 +1273,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Export PhosKinTime model documentation.")
     ap.add_argument("--results-dir", required=True)
     ap.add_argument("--output-dir", required=True)
-    ap.add_argument("--model-family", choices=["networkmodel", "protwise", "kinopt", "tfopt"], default=None)
+    ap.add_argument("--model-family", choices=["networkmodel", "kinopt", "tfopt"], default=None)
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
 
@@ -1511,9 +1294,6 @@ def main() -> None:
     if family == "networkmodel":
         print("- networkmodel equations grounded in networkmodel/backend.py::make_networkmodel_rhs")
         print("- networkmodel objective/observables grounded in multimodal_loss_from_trajectory")
-    elif family == "protwise":
-        print(
-            "- protwise equations grounded in actual ODE/Diffrax implementations and existing LaTeX files when present")
     else:
         print("- KinOpt/TFOpt schemas grounded in actual workbook export sheets")
     print("\nOutputs:")

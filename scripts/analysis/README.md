@@ -21,7 +21,6 @@ v0.7.0 analyses (not in the dashboard panel; see docs/Documentation/global/optio
 | `kinopt_ensemble.py` | one networkmodel fit per accepted KinOpt start and the spread of the fitted parameters | `--conf`, `--kinopt`, `--kinopt-run-dir`, `--out`, `--tol` | `<out>/member_<id>/`, `kinopt_ensemble_*.csv`, `.md` |
 | `lk1_entry_checks.py` | LK-1 entry checks: σ recovery, coverage, GP-smoothed coverage (N36), profile valley | `--out`, `--reps`, `--seed` | `<out>/lk1_entry_checks.json`, `.md` |
 | `lk2_sbc.py` | LK-2 entry checks: simulation-based calibration, chain diagnostics, agreement with LK-1 profiles | `--out`, `--reps`, `--seed` | `<out>/lk2_entry_checks.json`, `.md` |
-| `protwise_drive_check.py` | P10 entry check: constant vs driven protwise model on synthetic transients | `--out`, `--seed` | `<out>/` JSON and markdown |
 
 Example:
 

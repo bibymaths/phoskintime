@@ -25,9 +25,7 @@ The launcher registry exposes only structured, known commands. It builds argumen
 | Workflow | What it launches | Typical inputs |
 | --- | --- | --- |
 | `prep` | preprocessing cleanup task | files referenced by the current project config |
-| `protwise-model` | `python -m protwise.runner.main` | protein/phosphosite data and optional config |
 | `networkmodel` | `python -m networkmodel.runner` | kinase network, TF network, omics tables, optional config |
-| `phoskintime-all` | `python -m config.cli all` | project-level configuration and data files |
 
 The dashboard does not invent new CLI flags. If an option is not listed in the workflow registry, it is not generated.
 
@@ -62,7 +60,7 @@ dashboard_uploads/<run_id>/
 
 Uploads are not written into `data/` and are not modified silently. The dashboard checks for empty files, unsupported extensions, unreadable files, and duplicate filenames after sanitization. CSV, TSV, and Excel inputs can be previewed with pandas before they are assigned to a workflow.
 
-Workflow-specific validation follows the backend readers. ProtWise protein input and Networkmodel kinase network, TF network, MS/protein, RNA, and phosphoproteomics inputs must be CSV files because those runners read them with `pandas.read_csv`. Excel remains valid only for workflow inputs that are actually read as Excel, such as ProtWise phosphosite/RNA files or previous KinOpt/TFOpt result workbooks.
+Workflow-specific validation follows the backend readers. Networkmodel kinase network, TF network, MS/protein, RNA, and phosphoproteomics inputs must be CSV files because those runners read them with `pandas.read_csv`. Excel remains valid only for workflow inputs that are actually read as Excel, such as KinOpt/TFOpt result workbooks.
 
 ## Command preview and execution
 
@@ -86,11 +84,10 @@ If standard contract files are missing, the browser reports them clearly and sti
 
 ## Workflow-specific panels
 
-The result browser includes workflow tabs for KinOpt, TFOpt, ProtWise, Networkmodel, and advanced analyses.
+The result browser includes workflow tabs for KinOpt, TFOpt, Networkmodel, and advanced analyses.
 
 - **KinOpt** displays a `kinopt_results.xlsx` workbook produced by the external KinOpt tool, read through the file contract in `common/external_results.py`: contract warnings, the file's SHA-256, its sheets, and existing plots.
 - **TFOpt** displays a `tfopt_results.xlsx` workbook produced by the external TFOpt tool, read the same way.
-- **ProtWise** displays ODE prediction tables, residual/fits files, sensitivity outputs, and generated plots or reports.
 - **Networkmodel** supports both the standardized result layout and legacy Networkmodel outputs such as `dashboard_bundle.pkl`, scalar objective CSVs, convergence history, predictions, optimization summaries, profiles, and posterior outputs.
 - **Advanced analysis** exposes parameterized command wrappers for existing scripts such as TF/kinase counts, curve similarity, protein accumulator detection, subnetwork export, mechanistic insights, and temporal sensitivity. These analyses are not run automatically on page load.
 
@@ -105,14 +102,6 @@ Optional visualization packages are imported only when the affected panel is use
 3. Enter the base results folder, for example `results`.
 4. Select a run folder.
 5. Review metadata, tables, plots, logs, reports, artifacts, and workflow-specific tabs.
-
-### Run ProtWise/model
-
-1. Open **Run workflow**.
-2. Select `ProtWise model (protwise-model)`.
-3. Assign the required protein/phosphosite inputs and optional config file.
-4. Preview the command and run it.
-5. Use the ProtWise panel to inspect predictions, residuals, fits, sensitivity files, plots, and reports.
 
 ### Run Networkmodel
 

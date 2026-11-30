@@ -28,7 +28,7 @@ def test_validation_panel_helper_reports_duplicate_and_unknown_role(tmp_path):
     two = tmp_path / "a-file.csv"
     one.write_text("a\n1\n", encoding="utf-8")
     two.write_text("a\n2\n", encoding="utf-8")
-    workflow = get_workflow("protwise-model")
+    workflow = get_workflow("networkmodel")
 
     problems = validate_dashboard_setup(workflow, [one, two], {"unknown": str(one)})
 
@@ -43,14 +43,6 @@ def _write_file(path):
 
 def _validation_problems(workflow_key: str, role: str, path):
     return validate_input_assignments(get_workflow(workflow_key), {role: str(path)})
-
-
-def test_protwise_protein_input_accepts_csv_and_rejects_xlsx(tmp_path):
-    csv = _write_file(tmp_path / "protein.csv")
-    xlsx = _write_file(tmp_path / "protein.xlsx")
-
-    assert _validation_problems("protwise-model", "protein_file", csv) == []
-    assert any(".csv" in problem for problem in _validation_problems("protwise-model", "protein_file", xlsx))
 
 
 def test_networkmodel_kinase_network_accepts_only_csv(tmp_path):
@@ -108,9 +100,7 @@ def test_workflow_config_inputs_accept_only_toml(tmp_path):
     json_config = _write_file(tmp_path / "config.json")
 
     for workflow_key, role in (
-            ("protwise-model", "config"),
             ("networkmodel", "config"),
-            ("phoskintime-all", "model_config"),
     ):
         assert _validation_problems(workflow_key, role, toml) == []
         for invalid in (yaml, yml, json_config):

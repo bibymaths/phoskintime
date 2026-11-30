@@ -1,7 +1,7 @@
 """Inference utilities for PhosKinTime scalar JAXopt/Diffrax models.
 
 The functions here operate on a caller-provided scalar JAX objective and numeric
-parameter vectors. They are shared by networkmodel and protwise wrappers and keep
+parameter vectors. They are used by the networkmodel workflow and keep
 pandas/matplotlib work outside differentiated functions.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ from networkmodel.backend import (
     project_bounds,
 )
 
-from config.config import setup_logger
+from config.logconf import setup_logger
 from networkmodel.config import RESULTS_DIR
 from networkmodel.optimizers import minimize_bounded
 

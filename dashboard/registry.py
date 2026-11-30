@@ -62,10 +62,6 @@ WORKFLOWS: dict[str, WorkflowDescriptor] = {
         "tfopt.local", "TFOpt local", "Local transcription-factor optimisation results.",
         result_workflow_keys=("tfopt.local",), expected_output_folder="results",
     ),
-    "protwise.runner": WorkflowDescriptor(
-        "protwise.runner", "ProtWise", "ProtWise ODE modelling results.",
-        result_workflow_keys=("protwise.runner",), expected_output_folder="results",
-    ),
     "networkmodel.runner": WorkflowDescriptor(
         "networkmodel.runner", "Network model", "Integrated global network model results.",
         result_workflow_keys=("networkmodel.runner",), expected_output_folder="results",
@@ -84,32 +80,6 @@ WORKFLOWS: dict[str, WorkflowDescriptor] = {
         output_dir_arg=None,
         expected_output_folder="results/prep",
         result_workflow_keys=("prep",),
-    ),
-    "protwise-model": WorkflowDescriptor(
-        key="protwise-model",
-        label="ProtWise model",
-        description="Run the ProtWise ODE model via protwise.runner.main.",
-        pixi_task="model",
-        python_module="protwise.runner.main",
-        accepted_arguments=(
-            ArgumentSpec("conf", "--conf", "path", "Optional model configuration file."),
-            ArgumentSpec("input_excel_protein", "--input-excel-protein", "path", "Protein input CSV file."),
-            ArgumentSpec("input_excel_psite", "--input-excel-psite", "path", "Phosphosite input Excel file."),
-            ArgumentSpec("input_excel_rna", "--input-excel-rna", "path", "RNA input Excel file."),
-        ),
-        required_inputs=("protein CSV", "phosphosite Excel", "RNA Excel"),
-        input_assignments=(
-            InputSpec("config", "TOML config file", "conf", "Optional ProtWise TOML config file.",
-                      extensions=(".toml",)),
-            InputSpec("protein_file", "Protein CSV file", "input_excel_protein",
-                      "Protein input CSV file read by ProtWise.", extensions=(".csv",)),
-            InputSpec("phosphosite_file", "Phosphosite file", "input_excel_psite", "Phosphosite input Excel file.",
-                      extensions=(".xlsx",)),
-            InputSpec("rna_file", "RNA/mRNA file", "input_excel_rna", "RNA input Excel file.", extensions=(".xlsx",)),
-        ),
-        output_dir_arg="--outdir",
-        expected_output_folder="results/protwise-model",
-        result_workflow_keys=("protwise.runner",),
     ),
     "networkmodel": WorkflowDescriptor(
         key="networkmodel",
@@ -160,25 +130,6 @@ WORKFLOWS: dict[str, WorkflowDescriptor] = {
         output_dir_arg="--output-dir",
         expected_output_folder="results/networkmodel",
         result_workflow_keys=("networkmodel.runner",),
-    ),
-    "phoskintime-all": WorkflowDescriptor(
-        key="phoskintime-all",
-        label="PhosKinTime all",
-        description="Run config.cli all: preprocessing, check of the external KinOpt/TFOpt result files, ProtWise model.",
-        pixi_task="phoskintime-all",
-        python_module="config.cli",
-        module_args=("all",),
-        accepted_arguments=(
-            ArgumentSpec("model_conf", "--model-conf", "path", "ProtWise config file."),
-        ),
-        input_assignments=(
-            InputSpec("model_config", "ProtWise TOML config file", "model_conf", "TOML config for ProtWise stage.",
-                      extensions=(".toml",)),
-        ),
-        output_dir_arg="--outdir",
-        expected_output_folder="results/phoskintime-all",
-        result_workflow_keys=("phoskintime.all",),
-        safe_for_dashboard=True,
     ),
 }
 

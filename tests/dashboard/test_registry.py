@@ -30,33 +30,25 @@ def test_infer_workflow_from_legacy_networkmodel_tables(tmp_path):
 def test_registered_workflows_contains_result_and_launcher_entries():
     keys = {descriptor.key for descriptor in registered_workflows()}
 
-    assert {"kinopt.local", "tfopt.local", "protwise.runner", "networkmodel.runner", "unknown"} <= keys
-    assert {"prep", "protwise-model", "networkmodel", "phoskintime-all"} <= keys
+    assert {"kinopt.local", "tfopt.local", "networkmodel.runner", "unknown"} <= keys
+    assert {"prep", "networkmodel"} <= keys
+    assert not {"protwise.runner", "protwise-model", "phoskintime-all"} & keys  # removed in v0.7.0
     assert not {"kinopt-local", "tfopt-local"} & keys  # KinOpt/TFOpt are external tools
 
 
 def test_launchable_registry_entries_include_command_metadata():
     workflows = {workflow.key: workflow for workflow in launchable_workflows()}
 
-    protwise = workflows["protwise-model"]
-    assert protwise.pixi_task == "model"
-    assert protwise.python_module == "protwise.runner.main"
-    assert protwise.output_dir_arg == "--outdir"
-    assert protwise.accepted_arguments
-    assert get_workflow("networkmodel").output_dir_arg == "--output-dir"
+    network = workflows["networkmodel"]
+    assert network.pixi_task == "networkmodel"
+    assert network.python_module == "networkmodel.runner"
+    assert network.output_dir_arg == "--output-dir"
+    assert network.accepted_arguments
 
 
 def _spec(workflow_key: str, role: str):
     workflow = get_workflow(workflow_key)
     return next(spec for spec in workflow.input_assignments if spec.role == role)
-
-
-def test_protwise_protein_input_matches_csv_backend_reader():
-    spec = _spec("protwise-model", "protein_file")
-
-    assert spec.extensions == (".csv",)
-    assert "CSV" in spec.label
-    assert "Excel" not in spec.description
 
 
 def test_networkmodel_input_specs_match_csv_backend_readers():
@@ -70,9 +62,7 @@ def test_networkmodel_input_specs_match_csv_backend_readers():
 
 def test_config_input_specs_match_toml_only_runners():
     for workflow_key, roles in {
-        "protwise-model": ("config",),
         "networkmodel": ("config",),
-        "phoskintime-all": ("model_config",),
     }.items():
         for role in roles:
             spec = _spec(workflow_key, role)

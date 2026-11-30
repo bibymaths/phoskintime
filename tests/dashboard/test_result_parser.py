@@ -77,8 +77,8 @@ def test_discovers_legacy_local_excel_outputs(tmp_path):
     assert {item.name for item in inventory.tables} == {"kinopt_results.xlsx", "tfopt_results.xlsx"}
 
 
-def test_protwise_report_like_html_is_report_not_plot(tmp_path):
-    root = tmp_path / "protwise"
+def test_report_like_html_is_report_not_plot(tmp_path):
+    root = tmp_path / "run"
     root.mkdir()
     (root / "Protein-wise_report.html").write_text("<html>report</html>", encoding="utf-8")
     (root / "fit.html").write_text("<html>plot</html>", encoding="utf-8")
@@ -99,7 +99,7 @@ def test_all_workflow_parent_discovers_child_result_directories(tmp_path):
     (root / "console.log").write_text("done", encoding="utf-8")
     (root / "config_resolved.yaml").write_text("workflow: all\n", encoding="utf-8")
 
-    for child in ("tfopt", "kinopt", "protwise"):
+    for child in ("tfopt", "kinopt", "networkmodel"):
         child_root = root / child
         (child_root / "tables").mkdir(parents=True)
         (child_root / "plots").mkdir()
@@ -111,7 +111,7 @@ def test_all_workflow_parent_discovers_child_result_directories(tmp_path):
 
     inventory = discover_result_directory(root)
 
-    assert [path.name for path in inventory.child_runs] == ["kinopt", "protwise", "tfopt"]
+    assert [path.name for path in inventory.child_runs] == ["kinopt", "networkmodel", "tfopt"]
     assert inventory.has_content
-    child_inventory = discover_result_directory(root / "protwise")
-    assert {item.relative_path for item in child_inventory.tables} == {"tables/protwise_summary.csv"}
+    child_inventory = discover_result_directory(root / "networkmodel")
+    assert {item.relative_path for item in child_inventory.tables} == {"tables/networkmodel_summary.csv"}
