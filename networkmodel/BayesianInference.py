@@ -232,6 +232,12 @@ def _run_one_start(ctx: InferenceContext, start_id: int, seed: int, theta_start:
             "kkt_residual": float(res.kkt_residual),
             "restarts": int(getattr(res, "restarts", 0)),  # N26 2b: fresh restart from a near_converged stop
             "status_before_restart": str(getattr(res, "status_before_restart", "")),
+            # A4: KinOpt/TFOpt acceptance record per start (optimizers.acceptance_record / scipy-slsqp)
+            "optimizer_success": bool(res.success),
+            "max_residual": float(res.max_residual),
+            "kkt_stationarity": float(res.kkt_stationarity),
+            "kkt_passed": bool(res.kkt_passed),
+            "accepted": bool(res.accepted),
             "active_set_size": len(res.active_lower) + len(res.active_upper),
             "runtime_seconds": elapsed,
             "data_mode": ctx.mode.data_mode,
@@ -252,6 +258,8 @@ def _run_one_start(ctx: InferenceContext, start_id: int, seed: int, theta_start:
             "number_of_iterations": 0,
             "solver_status": "failed",
             "optimizer_status": "failed",
+            "optimizer_success": False,
+            "accepted": False,
             "runtime_seconds": elapsed,
             "data_mode": ctx.mode.data_mode,
             "available_layers": ",".join(ctx.mode.available_layers),
@@ -259,19 +267,59 @@ def _run_one_start(ctx: InferenceContext, start_id: int, seed: int, theta_start:
         return row, np.full_like(ctx.theta0, np.nan, dtype=np.float64)
 
 
-def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, max_workers: int = 1) -> dict:
+MULTISTART_PARALLEL = ("threads", "processes", "sequential")
+
+
+def select_best_start(summary: pd.DataFrame, optimizer: str) -> tuple[int, str]:
+    """(start_id, rule) of the start that is kept.
+
+    scipy-slsqp (KinOpt/TFOpt rule): the accepted start with the lowest objective (then the lowest start id); if no
+    start is accepted, a warning and the lowest objective among the starts that ran. Other optimizers (unchanged):
+    the lowest objective among the starts that ran."""
+    ran = summary[summary["success"].astype(bool)]
+    if str(optimizer) == "scipy-slsqp" and "accepted" in summary:
+        acc = ran[ran["accepted"].fillna(False).astype(bool)]
+        if len(acc):
+            return int(acc.sort_values(["final_objective", "start_id"]).iloc[0]["start_id"]), "accepted, lowest objective"
+        logger.warning("[Inference] No start passed the acceptance rule (success, bound residual <= 1e-10, KKT passed); "
+                       "keeping the lowest objective.")
+        return int(ran.sort_values("final_objective").iloc[0]["start_id"]), "no start accepted: lowest objective"
+    return int(ran.sort_values("final_objective").iloc[0]["start_id"]), "lowest objective"
+
+
+def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, max_workers: int = 1,
+                   parallel: str = "threads", payload: str | Path | None = None) -> dict:
+    """Run ``n_starts`` fits from the starts of generate_multistart_initials and keep one (select_best_start).
+
+    ``parallel`` (multistart_parallel; used when max_workers > 1): "threads" (the former behaviour, one process),
+    "processes" (spawned worker processes, each with XLA/OpenMP/BLAS limited to one thread; each worker rebuilds the
+    objective from the run's payload, ``payload`` = posterior_run_config.json, so its results are those of the
+    sequential path), or "sequential"."""
     out = Path(ctx.output_dir) / "optimization"
     plot_dir = Path(ctx.output_dir) / "plots" / "multistart"
     out.mkdir(parents=True, exist_ok=True)
     plot_dir.mkdir(parents=True, exist_ok=True)
+    if parallel not in MULTISTART_PARALLEL:
+        raise ValueError(f"multistart_parallel must be one of {MULTISTART_PARALLEL}, got {parallel!r}")
     strategy = configure_jax_parallelism(max_workers=max_workers, logger_obj=logger)
     n_tail = sum(1 for _n in (getattr(ctx, "parameter_names", None) or []) if "_hyper[" in str(_n))  # PRIOR-B pooling
     starts = generate_multistart_initials(ctx.theta0, ctx.lower, ctx.upper, n_starts, seed, ctx.fixed_mask,
                                           ctx.fixed_values, n_tail=n_tail)
     rows: list[dict] = []
     params_by_start: list[np.ndarray] = []
-    if strategy["effective_workers"] > 1:
-        with ThreadPoolExecutor(max_workers=strategy["effective_workers"]) as ex:
+    workers = strategy["effective_workers"]
+    mode = "sequential" if workers <= 1 else parallel
+    if mode == "processes":
+        if payload is None:
+            raise ValueError("multistart_parallel = 'processes' needs the run's payload (posterior_run_config.json)")
+        from networkmodel.multistart_workers import solve_starts_in_processes
+
+        for row, params in solve_starts_in_processes(payload, [(i, seed + i, starts[i]) for i in range(len(starts))],
+                                                     n_workers=min(workers, len(starts))):
+            rows.append(row)
+            params_by_start.append((row["start_id"], params))
+    elif mode == "threads":
+        with ThreadPoolExecutor(max_workers=workers) as ex:
             futs = [ex.submit(_run_one_start, ctx, i, seed + i, starts[i]) for i in range(len(starts))]
             for fut in as_completed(futs):
                 row, params = fut.result()
@@ -290,7 +338,7 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
     if success.empty:
         summary.to_csv(out / "multistart_summary.csv", index=False)
         raise RuntimeError("All multistart optimization runs failed see optimization/multistart_summary.csv.")
-    best_start = int(success.sort_values("final_objective").iloc[0]["start_id"])
+    best_start, selection_rule = select_best_start(summary, ctx.optimizer)
     summary["selected_best"] = summary["start_id"] == best_start
     param_rows = []
     for row in rows:
@@ -312,7 +360,8 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
     param_df.to_csv(out / "multistart_parameters.csv", index=False)
     best_df.to_csv(out / "best_fit.csv", index=False)
     _plot_multistart(summary, param_df, names, plot_dir)
-    return {"summary": summary, "parameters": param_df, "best": best_df, "best_start_id": best_start, "output_dir": out}
+    return {"summary": summary, "parameters": param_df, "best": best_df, "best_start_id": best_start, "output_dir": out,
+            "selection_rule": selection_rule, "parallel": mode}
 
 
 def _plot_multistart(summary: pd.DataFrame, params: pd.DataFrame, names: Sequence[str], plot_dir: Path) -> None:

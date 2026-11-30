@@ -511,7 +511,9 @@ def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_ma
         ctx = InferenceContext(objective_fun=problem.objective, theta0=theta_start, lower=xl, upper=xu, mode=mode,
                                output_dir=out, parameter_names=parameter_names, maxiter=args.max_iter, tol=1e-6,
                                optimizer=args.optimizer)
-        ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores)
+        ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores,
+                            parallel="threads" if str(getattr(args, "multistart_parallel", "threads")) == "processes"
+                            else str(getattr(args, "multistart_parallel", "threads")))
         best = ms["best"].drop(columns=["start_id", "seed", "success", "selected_best"], errors="ignore").iloc[0]
         f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
         return np.asarray(best.values, float)[: len(theta_start)], f
@@ -1190,12 +1192,20 @@ def main():
     _ms_solutions = None  # DECISIONS_C1_FINAL item 2: kept multistart solutions for the profile reference
     if args.n_starts > 1:
         try:
-            ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores)
+            _parallel = str(getattr(args, "multistart_parallel", "threads"))
+            _payload = None
+            if _parallel == "processes" and int(args.cores) > 1:  # A4: workers rebuild the objective from the payload
+                _payload = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas,
+                                                   output_dir=args.output_dir)
+            ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores,
+                                parallel=_parallel, payload=_payload)
             # P3 decision 6: the status of every start and the start kept (lowest objective) in metadata.json.
             from common.results import update_metadata as _upd_ms
 
             _ms_cols = ["start_id", "convergence_status", "final_objective", "kkt_residual",
-                        "number_of_iterations", "stop_reason", "selected_best", "restarts", "status_before_restart"]
+                        "number_of_iterations", "stop_reason", "selected_best", "restarts", "status_before_restart",
+                        "optimizer_success", "max_residual", "kkt_stationarity", "kkt_passed", "accepted",
+                        "runtime_seconds"]
             _ms_rows = ms["summary"].reindex(columns=_ms_cols).to_dict(orient="records")
             _upd_ms(args.output_dir, {"multistart": {
                 "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
@@ -1205,6 +1215,10 @@ def main():
                               "numpy.random.default_rng(seed) (one stream; the per-start 'seed' column of "
                               "multistart_summary.csv is a label, not the stream seed)",
                 "best_start_id": int(ms["best_start_id"]), "starts": _ms_rows,
+                "selection_rule": ms.get("selection_rule", "lowest objective"), "parallel": ms.get("parallel"),
+                "accepted_starts": int(ms["summary"].get("accepted", pd.Series(dtype=bool)).fillna(False).sum()),
+                "acceptance_rule": "optimizer success, bound residual <= 1e-10, KKT verdict passed "
+                                   "(networkmodel.optimizers.kkt_box)",
                 "status_counts": ms["summary"]["convergence_status"].value_counts().to_dict()}})
             for _r in _ms_rows:
                 logger.info("[Multistart] start %s: %s, objective %.10g, KKT %.3g%s", _r["start_id"],
