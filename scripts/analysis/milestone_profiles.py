@@ -28,6 +28,17 @@ def free_indices(run: Path) -> list[int]:
     return [int(i) for i in np.flatnonzero(hi > lo)]
 
 
+BASE_LABELS = ("estimate (two-sided)", "upper limit only", "lower limit only", "not identifiable (flat)", "not assessed")
+
+
+def base_label(label: str) -> str:
+    """The label without its qualifiers ("(approximate: …)", "(lower side not assessed)"): the longest base it starts
+    with. (A greedy regex on the last parenthesis also removed "(two-sided)" and "(flat)".)"""
+    label = str(label)
+    hits = [b for b in BASE_LABELS if label.startswith(b)]
+    return max(hits, key=len) if hits else label
+
+
 def labels(run: Path, summary: pd.DataFrame, reference: dict) -> pd.DataFrame:
     from networkmodel import parameterisation as P
     from networkmodel.utils import identifiability_from_profile
@@ -40,6 +51,8 @@ def labels(run: Path, summary: pd.DataFrame, reference: dict) -> pd.DataFrame:
     f_ref, thr = float(reference["f_ref"]), float(reference["threshold"])
     sp = lambda x: float(P.to_physical_np(x, "logaddexp"))  # noqa: E731
     data_fit = float(reference.get("f_at_theta_hat", np.nan))
+    # One verdict per run (repeated on every row): the fit's data term lies within the profile threshold of the
+    # data-only optimum, i.e. θ̂ is inside the data-only confidence region at the profile threshold.
     inside = bool(np.isfinite(data_fit) and data_fit - f_ref <= thr)
     rows = []
     for pname, pdf in summary.groupby("parameter_name"):
@@ -68,7 +81,7 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     md = ["# Milestone profiles (data-only profile likelihoods)", "",
           "| run | threshold | f_ref | reference status | two-sided | upper only | lower only | flat | not assessed | "
-          "fit inside interval |", "|---|---|---|---|---|---|---|---|---|---|"]
+          "data term at θ̂ − f_ref | fit inside interval |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for run in map(Path, args.runs):
         P.set_mode_from_run(run)
         payload = run / "posterior_payload" / "posterior_run_config.json"
@@ -79,11 +92,13 @@ def main(argv=None) -> int:
         ref = res.get("reference") or json.loads((run / "profiles" / "profile_reference.json").read_text())
         tab = labels(run, res["summary"], ref)
         tab.to_csv(out / f"{run.name}_labels.csv", index=False)
-        c = tab["label"].str.replace(r" \(.*\)$", "", regex=True).value_counts()
+        c = tab["label"].map(base_label).value_counts()
+        excess = float(ref.get("f_at_theta_hat", np.nan)) - float(ref["f_ref"])
         md.append(f"| {run.name} | {float(ref['threshold']):.4g} | {float(ref['f_ref']):.8g} | {ref.get('status')} | "
                   f"{c.get('estimate (two-sided)', 0)} | {c.get('upper limit only', 0)} | "
                   f"{c.get('lower limit only', 0)} | {c.get('not identifiable (flat)', 0)} | "
-                  f"{c.get('not assessed', 0)} | {bool(tab['fit_inside_interval'].all()) if len(tab) else '—'} |")
+                  f"{c.get('not assessed', 0)} | {excess:.4g} ({excess / float(ref['threshold']):.2f} × threshold) | "
+                  f"{bool(tab['fit_inside_interval'].all()) if len(tab) else '—'} |")
     (out / "milestone_profiles.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print(f"[milestone_profiles] wrote {out / 'milestone_profiles.md'}")
     return 0
