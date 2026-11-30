@@ -90,54 +90,16 @@ def _load_data_for_posterior_context(args, cfg: dict):
     return df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta_map, tf_beta_map
 
 
-def build_networkmodel_posterior_context(run_config_path: str | Path, chain_output_dir: str | Path,
-                                        *, prior_off: bool = False) -> InferenceContext:
-    """Rebuild an InferenceContext from saved posterior run config.
+def build_run_system(args, cfg: dict, run_eff: dict):
+    """The run's network and System as its fit built them, from the run's own inputs and recorded settings: data
+    loading and scaling, the mechanistic site filter, the regulators (tf_orphan_policy, weight smoothing; N31, N32),
+    the observation filters, W and the TF matrix, the kinase/TF drives and the initial conditions. Shared by the
+    posterior/profile rebuild and the analysis scripts (DECISIONS_S6 3c), so they use the fitted network.
 
-    This function intentionally reconstructs the objective in a fresh process. ``prior_off=True`` rebuilds the
-    data-only objective (prior weight 0), used by the profile likelihood (DECISIONS_C1 item 1).
-    """
-    run_config_path = Path(run_config_path)
-    with open(run_config_path) as f:
-        cfg = json.load(f)
-
-    base_output_dir = Path(cfg["output_dir"])
-    payload_dir = Path(cfg["payload_dir"])
-
-    theta0 = np.load(payload_dir / "posterior_theta0.npy")
-    lower = np.load(payload_dir / "posterior_lower.npy")
-    upper = np.load(payload_dir / "posterior_upper.npy")
-
-    with open(payload_dir / "posterior_parameter_names.json") as f:
-        saved_parameter_names = json.load(f)
-
-    args = SimpleNamespace(
-        kinase_net=cfg["kinase_net"],
-        tf_net=cfg["tf_net"],
-        ms=cfg["ms"],
-        rna=cfg["rna"],
-        phospho=cfg["phospho"],
-        kinopt=cfg["kinopt"],
-        tfopt=cfg["tfopt"],
-        output_dir=str(base_output_dir),
-        cores=int(cfg.get("rebuild_cores", 1)),
-        max_iter=int(cfg.get("max_iter", cfg.get("n_gen", 50))),  # n_gen: former name
-        seed=int(cfg.get("seed", 0)),
-        lambda_prior=float(cfg["lambdas"]["prior"]),
-        lambda_protein=float(cfg["lambdas"]["protein"]),
-        lambda_rna=float(cfg["lambdas"]["rna"]),
-        lambda_phospho=float(cfg["lambdas"]["phospho"]),
-        normalize_fc_steady=bool(cfg.get("normalize_fc_steady", False)),
-        use_initial_condition_from_data=bool(cfg.get("use_initial_condition_from_data", False)),
-        scan=False,
-        sensitivity=False,
-        solver="jaxopt",
-    )
-
-    # N7 (6a): the run's own recorded settings, never the current config.toml.
-    from networkmodel.run_settings import load_run_settings, solver_config_from
-
-    run_eff = load_run_settings(base_output_dir)
+    ``args``: inputs (kinase_net, tf_net, ms, rna, phospho, kinopt, tfopt), cores, normalize_fc_steady,
+    use_initial_condition_from_data; ``cfg``: optional preprocessed_kinase_net; ``run_eff``: load_run_settings(run).
+    Returns a SimpleNamespace (idx, df_kin, df_tf_model, tf_info, df_prot, df_rna, df_pho, kin_in, W_global, tf_mat,
+    tf_deg, defaults, sys, kin_beta_map, tf_beta_map)."""
     from networkmodel import parameterisation as _param_mode
 
     _param_mode.set_mode(str(run_eff.get("parameterisation", "softplus")))  # T1.1: the run's own coordinate
@@ -230,8 +192,6 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     sys_obj = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
     attach_tf_drive(sys_obj, idx, tf_info)
 
-    # T1.3: the run's own observable scaling (missing = "fold_change").
-    _scaling = str(run_eff.get("observable_scaling", "fold_change"))
     # T1.2: the run's own initial-condition policy (missing = "data").
     sys_obj.ic_policy = str(run_eff.get("initial_condition_policy", "data"))
     sys_obj.steady_state_tol = float(run_eff.get("steady_state_tol", 1e-8))
@@ -243,6 +203,93 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
             df_pho=df_pho,
         )
         sys_obj.set_initial_conditions()
+
+    return SimpleNamespace(idx=idx, df_kin=df_kin, df_tf_model=df_tf_model, tf_info=tf_info, df_prot=df_prot,
+                           df_rna=df_rna, df_pho=df_pho, kin_in=kin_in, W_global=W_global, tf_mat=tf_mat, tf_deg=tf_deg,
+                           defaults=defaults, sys=sys_obj, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
+
+
+def load_run_system(run_dir, *, params_file: str = "fitted_params_picked.json", cores: int = 1):
+    """The fitted System of a finished run (its network per build_run_system, its fitted parameters), from the run's
+    metadata.json (command_arguments) and recorded settings. Input paths are the run's; relative ones resolve against
+    the working directory, as in the run (KNOWN_ISSUES N37)."""
+    import json as _json
+
+    from networkmodel.run_settings import load_run_settings
+
+    run_dir = Path(run_dir)
+    meta = _json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
+    ca = meta["command_arguments"]
+    run_eff = load_run_settings(run_dir)
+    args = SimpleNamespace(**{k: ca[k] for k in ("kinase_net", "tf_net", "ms", "rna", "phospho", "kinopt", "tfopt")},
+                           output_dir=str(run_dir), cores=int(cores),
+                           normalize_fc_steady=bool(ca.get("normalize_fc_steady", False)),
+                           use_initial_condition_from_data=bool(ca.get("use_initial_condition_from_data", False)))
+    cfg = {}
+    pruned = run_dir / "networkpruning" / "pruned_network_for_workers.csv"
+    if ca.get("enable_network_preprocessing") and pruned.is_file():
+        cfg["preprocessed_kinase_net"] = str(pruned)
+    net = build_run_system(args, cfg, run_eff)
+    fitted = _json.loads((run_dir / params_file).read_text(encoding="utf-8"))
+    net.sys.update(**{k: (np.asarray(v, dtype=np.float64) if k != "tf_scale" else float(np.ravel(v)[0]))
+                      for k, v in fitted.items() if k in net.defaults})
+    net.run_settings = run_eff
+    return net
+
+
+def build_networkmodel_posterior_context(run_config_path: str | Path, chain_output_dir: str | Path,
+                                        *, prior_off: bool = False) -> InferenceContext:
+    """Rebuild an InferenceContext from saved posterior run config.
+
+    This function intentionally reconstructs the objective in a fresh process. ``prior_off=True`` rebuilds the
+    data-only objective (prior weight 0), used by the profile likelihood (DECISIONS_C1 item 1).
+    """
+    run_config_path = Path(run_config_path)
+    with open(run_config_path) as f:
+        cfg = json.load(f)
+
+    base_output_dir = Path(cfg["output_dir"])
+    payload_dir = Path(cfg["payload_dir"])
+
+    theta0 = np.load(payload_dir / "posterior_theta0.npy")
+    lower = np.load(payload_dir / "posterior_lower.npy")
+    upper = np.load(payload_dir / "posterior_upper.npy")
+
+    with open(payload_dir / "posterior_parameter_names.json") as f:
+        saved_parameter_names = json.load(f)
+
+    args = SimpleNamespace(
+        kinase_net=cfg["kinase_net"],
+        tf_net=cfg["tf_net"],
+        ms=cfg["ms"],
+        rna=cfg["rna"],
+        phospho=cfg["phospho"],
+        kinopt=cfg["kinopt"],
+        tfopt=cfg["tfopt"],
+        output_dir=str(base_output_dir),
+        cores=int(cfg.get("rebuild_cores", 1)),
+        max_iter=int(cfg.get("max_iter", cfg.get("n_gen", 50))),  # n_gen: former name
+        seed=int(cfg.get("seed", 0)),
+        lambda_prior=float(cfg["lambdas"]["prior"]),
+        lambda_protein=float(cfg["lambdas"]["protein"]),
+        lambda_rna=float(cfg["lambdas"]["rna"]),
+        lambda_phospho=float(cfg["lambdas"]["phospho"]),
+        normalize_fc_steady=bool(cfg.get("normalize_fc_steady", False)),
+        use_initial_condition_from_data=bool(cfg.get("use_initial_condition_from_data", False)),
+        scan=False,
+        sensitivity=False,
+        solver="jaxopt",
+    )
+
+    # N7 (6a): the run's own recorded settings, never the current config.toml.
+    from networkmodel.run_settings import load_run_settings, solver_config_from
+
+    run_eff = load_run_settings(base_output_dir)
+    net = build_run_system(args, cfg, run_eff)
+    idx, df_prot, df_rna, df_pho = net.idx, net.df_prot, net.df_rna, net.df_pho
+    tf_mat, kin_in, defaults, sys_obj = net.tf_mat, net.kin_in, net.defaults, net.sys
+    # T1.3: the run's own observable scaling (missing = "fold_change").
+    _scaling = str(run_eff.get("observable_scaling", "fold_change"))
 
     solver_times = np.unique(
         np.concatenate([args.time_points_protein, args.time_points_rna, args.time_points_phospho])

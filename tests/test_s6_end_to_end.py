@@ -129,3 +129,60 @@ def test_rebuild_of_pre_equilibration_and_saturation_runs(tmp_path):
         out, conf = _run(tmp_path, name, flags, until_payload=True, **kw)
         rb, _ = _assert_rebuild_is_the_fit(tmp_path / name, out, conf)
         assert rb["ic_policy"] == ("steady_state_all" if name == "pre_eq_rb" else "data")
+
+
+def _fitted_networks_equal(out, rb):
+    _assert_same_network(_fit_network(out), _rebuilt_network(rb))
+
+
+ANALYSIS_SCRIPT = r'''
+import json, sys
+import numpy as np
+from scripts.analysis.temporal_sensitivity import setup_gsa_system
+
+s, idx, df_tf = setup_gsa_system(sys.argv[1])
+json.dump({"proteins": list(idx.proteins), "kinases": list(idx.kinases),
+           "sites": [[str(x) for x in row] for row in idx.sites],
+           "W": np.asarray(s.W_global.toarray()).tolist(), "tf_mat": np.asarray(s.tf_mat.toarray()).tolist(),
+           "c_k": np.asarray(s.c_k).tolist(), "tf_scale": float(s.tf_scale)}, open(sys.argv[2], "w"))
+'''
+
+
+@pytest.mark.parametrize("policy", ["state", "proxy"])
+def test_analysis_scripts_use_the_fitted_network(tmp_path, policy):
+    """3c: temporal_sensitivity builds the fitted network (the run's policy, weights, scaling) with its fitted
+    parameters. 3f (proxy, the network mechanistic_insights builds): its report takes transcriptional strength from the
+    model's TF terms, not from E_i (N8)."""
+    import os
+    import subprocess
+    import sys
+
+    from tests.synthetic_network import ROOT
+
+    flags = ["--tf-orphan-policy", policy, "--weight-smoothing-kin", "0.3"]
+    out, conf = _run(tmp_path, policy, flags)
+    env = dict(os.environ, PHOSKINTIME_NETWORKMODEL_CONFIG=str(conf), MPLBACKEND="Agg")
+    dump = tmp_path / "gsa.json"
+    proc = subprocess.run([sys.executable, "-c", ANALYSIS_SCRIPT, str(out), str(dump)], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=1800)
+    assert proc.returncode == 0, proc.stderr[-3000:]
+    rb = json.loads(dump.read_text())
+    _fitted_networks_equal(out, rb)
+    fitted = json.loads((out / "fitted_params_picked.json").read_text())
+    np.testing.assert_allclose(rb["c_k"], fitted["c_k"], rtol=1e-12)
+    if policy != "proxy":
+        return
+    p = {k: str(v) for k, v in json.loads((out / "metadata.json").read_text())["command_arguments"].items()
+         if k in ("kinase_net", "tf_net", "ms", "rna", "phospho", "kinopt", "tfopt")}
+    cmd = [sys.executable, "scripts/analysis/mechanistic_insights.py", "--output-dir", str(out), "--cores", "1"]
+    for k, v in p.items():
+        cmd += [f"--{k.replace('_', '-')}", v]
+    proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
+    assert proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
+    sat = pd.read_excel(out / "Mechanistic_Discovery_Report.xlsx", sheet_name="3_Saturation")
+    assert "TF_Efficacy_Alpha" not in sat.columns and "Transcription_Gain" in sat.columns
+    assert np.all(np.isfinite(sat["Transcription_Gain"])) and np.all(sat["Transcription_Gain"] > 0)
+    e_i = dict(zip(rb["proteins"], fitted["E_i"]))
+    assert not np.allclose(sat["Transcription_Gain"], [e_i[q] for q in sat["Protein"]])  # not E_i any more
+    loops = pd.read_excel(out / "Mechanistic_Discovery_Report.xlsx", sheet_name="4_Feedback_Gain")
+    assert "Efficacy_Alpha" not in loops.columns and "TF_Weight" in loops.columns

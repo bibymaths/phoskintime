@@ -87,13 +87,18 @@ def test_outer_loop_keeps_mu_and_tau_when_every_member_is_indefinite():
     assert out["values"]["g"] == (0.5, 1.0) and out["status"] == "empirical_bayes_not_converged"
 
 
-def test_temporal_sensitivity_keeps_its_orphan_redirection():
-    from networkmodel.network import Index
-    from scripts.analysis.temporal_sensitivity import redirect_orphan_tfs
+def test_temporal_sensitivity_uses_the_shared_rebuild(monkeypatch):
+    """DECISIONS_S6 3c: no redirection of its own any more; the fitted network comes from load_run_system (checked end
+    to end in tests/test_s6_end_to_end.py)."""
+    from types import SimpleNamespace
 
-    kin = pd.DataFrame({"protein": ["K1", "T"], "psite": ["S_1", "S_2"], "kinase": ["K1", "K1"]})
-    tf = pd.DataFrame({"tf": ["ORPHAN", "NOKIN"], "target": ["K1", "T"]})
-    idx = Index(kin, tf_interactions=tf)
-    before = idx.p2i["NOKIN"]
-    redirect_orphan_tfs(idx, kin, tf)
-    assert idx.p2i["ORPHAN"] == idx.p2i["K1"] and idx.proxy_map == {"ORPHAN": "K1"} and idx.p2i["NOKIN"] == before
+    import networkmodel.PosteriorObjective as po
+    import scripts.analysis.temporal_sensitivity as ts
+
+    assert not hasattr(ts, "redirect_orphan_tfs")
+    seen = {}
+    fake = SimpleNamespace(sys="SYS", idx=SimpleNamespace(proteins=["A"]), df_tf_model=pd.DataFrame({"tf": ["T"]}),
+                           tf_info={"policy": "state"})
+    monkeypatch.setattr(po, "load_run_system", lambda d: seen.setdefault("dir", d) and fake)
+    assert ts.setup_gsa_system("RUN") == ("SYS", fake.idx, fake.df_tf_model) and seen["dir"] == "RUN"
+

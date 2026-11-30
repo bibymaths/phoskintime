@@ -29,6 +29,12 @@ All notable changes to this project are documented here.
 - New, separate validation environment `validation/petab` (PEtab / pyPESTO / AMICI, own lock; main lock unchanged).
 
 ### Phase MX (branch mx/2026-12), no result changes
+- Changed output (S6): `scripts/analysis/mechanistic_insights.py` takes transcriptional strength from the model's TF
+  terms, not from E_i (a dephosphorylation rate; N8). The `3_Saturation` sheet now has `Transcription_Gain`
+  (max_t synth_i(t)/A_i) instead of `TF_Efficacy_Alpha`, and `4_Feedback_Gain` has `TF_Weight` (the row-normalised TF
+  matrix weight) instead of `Efficacy_Alpha`. `scripts/analysis/temporal_sensitivity.py` uses the fitted network and
+  parameters of the run via `networkmodel.PosteriorObjective.load_run_system`, the code the rebuild uses (N31, 3c).
+  Its output changes for every run.
 - S6 (options only; defaults unchanged): `observable_scaling` scales are bounded below by 1e-6, with signed offsets
   (`analytic_scale_offset` gave negative scales without the bound; DECISIONS_S6 3a). New `data_drive_fallback` =
   `"state"` (default) | `"drop"` for TFs without the chosen data under `tf_orphan_policy = "data_drive"`. Runs that
