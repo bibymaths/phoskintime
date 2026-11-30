@@ -3,7 +3,7 @@
 Runs in this folder's environment (pixi run --manifest-path validation/petab/pixi.toml compare -- --problem <yaml>);
 it reads only the exported files and never imports PhosKinTime. In the order of the ROADMAP VAL entry check:
 
-1. forward: AMICI (CVODES, rtol = atol = 1e-8 unless --rtol/--atol) simulates the problem at θ̂ (the parameter table's
+1. forward: AMICI (CVODES, rtol = atol = 1e-12 unless --rtol/--atol) simulates the problem at θ̂ (the parameter table's
    nominal values); every measurement row's simulated observable is compared with PhosKinTime's prediction
    (phoskintime_reference.tsv). Pass: max relative difference <= --forward-tol (1e-6).
 2. objective: AMICI's −log likelihood at θ̂ minus the predicted constant (phoskintime_reference.json) against
@@ -15,7 +15,7 @@ it reads only the exported files and never imports PhosKinTime. In the order of 
    against PhosKinTime's milestone labels CSV (--labels, columns parameter, lower, upper), matched by parameterName.
 
 Writes <problem dir>/amici_comparison.json and .md; exit code 0 when the forward check (and, if run, the optimum
-check: PhosKinTime's objective within --objective-tol of pyPESTO's best) passes.
+check: pyPESTO's objective at PhosKinTime's θ̂ within --objective-tol of pyPESTO's best) passes.
 """
 from __future__ import annotations
 
@@ -32,8 +32,10 @@ import pandas as pd
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--problem", required=True, type=Path)
-    ap.add_argument("--rtol", type=float, default=1e-8)
-    ap.add_argument("--atol", type=float, default=1e-8)
+    # 1e-12: at 1e-8 CVODES's own error reaches ~3e-6 relative on fast early transients (B4, 2026-11-30), so the
+    # forward check would measure AMICI's integration error rather than the model's equivalence.
+    ap.add_argument("--rtol", type=float, default=1e-12)
+    ap.add_argument("--atol", type=float, default=1e-12)
     ap.add_argument("--forward-tol", type=float, default=1e-6)
     ap.add_argument("--objective-tol", type=float, default=1e-4, help="relative")
     ap.add_argument("--starts", type=int, default=0)
@@ -101,9 +103,18 @@ def main(argv=None) -> int:
                for k, v in x.items()}
         dist = {k: abs(math.log(lin[k]) - math.log(nominal[k])) for k in lin if nominal.get(k, 0) > 0 and lin[k] > 0}
         f_best = float(best.fval)
+        # pyPESTO's objective is −log likelihood − log prior density (PEtab priors, normalised), which differs from
+        # PhosKinTime's objective by more than the likelihood constant whenever priors are present. The comparison is
+        # therefore made on pyPESTO's own objective: its value at θ̂ against the best it finds.
+        x_hat = []
+        for pid in pp.x_names:
+            v, sc = float(nominal[pid]), scale.get(pid)
+            x_hat.append(math.log10(v) if sc == "log10" else math.log(v) if sc == "log" else v)
+        f_hat = float(pp.objective(pp.get_reduced_vector(np.asarray(x_hat))))
         f_pkt = ref["objective_at_theta_hat"] + ref["constant_offset"]
-        out["optimum"] = {"pypesto_best_fval": f_best, "phoskintime_objective_plus_constant": f_pkt,
-                          "relative_difference": (f_pkt - f_best) / max(abs(f_best), 1e-12),
+        out["optimum"] = {"pypesto_best_fval": f_best, "pypesto_fval_at_theta_hat": f_hat,
+                          "phoskintime_objective_plus_constant": f_pkt,
+                          "relative_difference": (f_hat - f_best) / max(abs(f_best), 1e-12),
                           "n_starts": args.starts, "fvals": [float(r.fval) for r in res.optimize_result.list],
                           "max_abs_ln_theta_diff": max(dist.values()) if dist else float("nan"),
                           "ln_theta_diff": dist}
@@ -146,8 +157,9 @@ def main(argv=None) -> int:
              f"{out['objective']['difference']:.3g})"]
     if "optimum" in out:
         o = out["optimum"]
-        lines.append(f"- optimum ({o['n_starts']} starts): pyPESTO best {o['pypesto_best_fval']:.10g}, PhosKinTime "
-                     f"{o['phoskintime_objective_plus_constant']:.10g} (relative {o['relative_difference']:.3g}); "
+        lines.append(f"- optimum ({o['n_starts']} starts): pyPESTO best {o['pypesto_best_fval']:.10g}, pyPESTO at "
+                     f"PhosKinTime's θ̂ {o['pypesto_fval_at_theta_hat']:.10g} (relative {o['relative_difference']:.3g}; "
+                     f"> 0 means pyPESTO found a lower point); "
                      f"max |Δ ln θ| {o['max_abs_ln_theta_diff']:.3g}: {'pass' if o['passed'] else 'FAIL'}")
     for name, e in (out.get("profiles") or {}).items():
         lines.append(f"- profile {name}: pyPESTO {e['pypesto_interval']}, PhosKinTime "

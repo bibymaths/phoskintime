@@ -42,7 +42,9 @@ pixi run --manifest-path validation/petab/pixi.toml compare --problem <abs. path
 
 The exporter checks the SBML reaction plan against PhosKinTime's JAX right-hand side and every observable formula
 against PhosKinTime's own predictions at θ̂ before writing. `compare_amici.py` writes `amici_comparison.json/.md` next to
-the problem: (1) the simulated observables against `phoskintime_reference.tsv` (pass ≤ 1e-6 relative), (2) AMICI's
-−log likelihood at θ̂ minus the predicted constant against PhosKinTime's data term, (3) pyPESTO's best optimum against
-PhosKinTime's objective, (4) pyPESTO profile intervals against PhosKinTime's milestone labels. Use absolute paths: the
+the problem: (1) the simulated observables against `phoskintime_reference.tsv` (pass ≤ 1e-6 relative; AMICI at
+rtol = atol = 1e-12 by default, since at 1e-8 its own integration error reaches ~3e-6), (2) AMICI's −log likelihood at
+θ̂ minus the predicted constant against PhosKinTime's data term, (3) pyPESTO's best optimum against pyPESTO's own
+objective at PhosKinTime's θ̂ (pyPESTO adds the PEtab priors as normalised log-densities, so its objective is not
+PhosKinTime's objective plus a constant; pass when pyPESTO finds no point lower than θ̂ by more than `--objective-tol`), (4) pyPESTO profile intervals against PhosKinTime's milestone labels. Use absolute paths: the
 task runs in this folder.
