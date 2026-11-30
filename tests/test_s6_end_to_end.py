@@ -1,0 +1,131 @@
+"""DECISIONS_S6 item 2: end-to-end runs of the networkmodel runner on a small synthetic network (no real data).
+
+a. the fit objective under pre-equilibration (initial_condition_policy = "steady_state_all");
+b. the posterior/profile rebuild (PosteriorObjective) under every non-default tf_orphan_policy and weight smoothing:
+   the rebuilt network, observations and objective must be the fit's;
+c. the saturation model end to end.
+
+Each case runs the runner in its own process (minutes each, mostly JIT compilation), so the module runs only with
+PHOSKINTIME_E2E=1 (run cases in parallel as separate pytest processes; .mx/tools/run_e2e.sh)."""
+from __future__ import annotations
+
+import json
+import os
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tests.synthetic_network import rebuild, run_networkmodel
+
+pytestmark = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1",
+                                reason="end-to-end runner runs: set PHOSKINTIME_E2E=1")
+
+CASES = {
+    "state": ["--tf-orphan-policy", "state"],
+    "data_drive_mrna": ["--tf-orphan-policy", "data_drive", "--tf-data-drive-measurement", "mrna"],
+    "data_drive_phospho": ["--tf-orphan-policy", "data_drive", "--tf-data-drive-measurement", "phospho"],
+    "drop": ["--tf-orphan-policy", "drop"],
+    "proxy_smoothing": ["--weight-smoothing-kin", "0.3", "--weight-smoothing-tf", "0.3"],
+    "state_smoothing": ["--tf-orphan-policy", "state", "--weight-smoothing-kin", "0.1", "--weight-smoothing-tf", "1"],
+}
+
+
+def _fit_network(out):
+    """W and the TF matrix as the fit wrote them (network_W_global.csv, network_tf_mat.csv), as label dicts."""
+    w = pd.read_csv(out / "network_W_global.csv")
+    t = pd.read_csv(out / "network_tf_mat.csv")
+    return ({(r.Site, r.Kinase): r.Weight for r in w.itertuples()},
+            {(r.Target, r.Source_TF): r.Weight for r in t.itertuples()})
+
+
+def _rebuilt_network(rb):
+    labels = [f"{p}_{s}" for p, sites in zip(rb["proteins"], rb["sites"]) for s in sites]
+    W = np.asarray(rb["W"])
+    T = np.asarray(rb["tf_mat"])
+    return ({(labels[i], rb["kinases"][j]): W[i, j] for i, j in zip(*np.nonzero(W))},
+            {(rb["proteins"][i], rb["proteins"][j]): T[i, j] for i, j in zip(*np.nonzero(T))})
+
+
+def _assert_same_network(fit, rebuilt):
+    for a, b in zip(fit, rebuilt):
+        a = {k: v for k, v in a.items() if v != 0.0}
+        assert set(a) == set(b)
+        for k in a:
+            assert b[k] == pytest.approx(a[k], rel=1e-12, abs=0.0), k
+
+
+def _run(tmp_path, name, flags, **kw):
+    out, conf, rc = run_networkmodel(tmp_path / name, flags=flags, **kw)
+    assert rc == 0, (tmp_path / name / "run.log").read_text()[-4000:]
+    return out, conf
+
+
+def _fit_objective(out):
+    """The fit's objective at its selected start (optimization/multistart_summary.csv): theta-hat of the payload."""
+    ms = pd.read_csv(out / "optimization" / "multistart_summary.csv")
+    return float(ms.loc[ms["selected_best"], "final_objective"].iloc[0])
+
+
+def _assert_rebuild_is_the_fit(tmp_path, out, conf):
+    rb = rebuild(out, conf, tmp_path)
+    _assert_same_network(_fit_network(out), _rebuilt_network(rb))
+    obs = {m: len(pd.read_csv(out / "observations_scaled" / f"{m}.csv")) for m in ("protein", "rna", "phospho")}
+    assert rb["n_obs"] == obs
+    meta = json.loads((out / "metadata.json").read_text())
+    driven = sorted((meta.get("regulators") or {}).get("data_driven") or {})
+    assert (rb["tf_drive"] or {"names": []})["names"] == driven
+    assert rb["objective_at_theta0"] == pytest.approx(_fit_objective(out), rel=1e-9)
+    return rb, meta
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_rebuild_reproduces_the_fit_network_and_objective(tmp_path, case):
+    """2b: under every non-default regulator setting the rebuilt objective is the fit's."""
+    out, conf = _run(tmp_path, case, CASES[case], until_payload=True)
+    rb, meta = _assert_rebuild_is_the_fit(tmp_path, out, conf)
+    record = meta["regulators"]
+    assert record["policy"] == ("proxy" if case.startswith("proxy") else CASES[case][1])
+    if case.startswith("data_drive"):
+        assert rb["tf_drive"] is not None and rb["tf_drive"]["names"]
+
+
+def test_fit_objective_under_pre_equilibration_is_the_loss_at_rest(tmp_path):
+    """2a: constant kinase drive and steady_state_all: the solve starts at the rest point and stays there, so every
+    predicted fold change is 1 and each modality term is mean((y - 1)^2), whatever the parameters."""
+    out, conf = _run(tmp_path, "pre_eq", ["--tf-orphan-policy", "state", "--initial-condition-policy",
+                                          "steady_state_all"], flat_kinases=True)
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["effective_settings"]["initial_condition_policy"] == "steady_state_all"
+    pe = meta["pre_equilibration"]
+    assert pe["at_steady_state"]["max_abs_rate"] <= pe["tolerance"]
+    picked = json.loads((out / "picked_objectives.json").read_text())
+    for modality, key, pred in (("protein", "protein", "pred_prot_picked.csv"), ("rna", "mrna", "pred_rna_picked.csv"),
+                                ("phospho", "phospho", "pred_phospho_picked.csv")):
+        p = pd.read_csv(out / pred)
+        np.testing.assert_allclose(p["pred_fc"], 1.0, rtol=0, atol=1e-6)
+        y = pd.read_csv(out / "observations_scaled" / f"{modality}.csv")["fc"].to_numpy(float)
+        assert picked[key] == pytest.approx(np.mean((y - 1.0) ** 2), rel=1e-6)
+
+
+def test_saturation_model_runs_end_to_end(tmp_path):
+    """2c: the saturation model (model 4) fits, exports and rebuilds on the synthetic case."""
+    out, conf = _run(tmp_path, "saturation", ["--tf-orphan-policy", "state"], model="saturation")
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["effective_settings"]["model_code"] == 4
+    for pred in ("pred_prot_picked.csv", "pred_rna_picked.csv", "pred_phospho_picked.csv"):
+        assert np.all(np.isfinite(pd.read_csv(out / pred)["pred_fc"]))
+    assert (out / "parameter_status.csv").is_file()
+    picked = json.loads((out / "picked_objectives.json").read_text())
+    assert np.isfinite(picked["scalar_score"]) and picked["scalar_score"] == pytest.approx(_fit_objective(out),
+                                                                                          rel=1e-9)
+
+
+def test_rebuild_of_pre_equilibration_and_saturation_runs(tmp_path):
+    """2a/2c: the rebuild also reproduces a steady_state_all run and a saturation-model run."""
+    for name, flags, kw in (("pre_eq_rb", ["--tf-orphan-policy", "state", "--initial-condition-policy",
+                                           "steady_state_all"], {}),
+                            ("saturation_rb", ["--tf-orphan-policy", "state"], {"model": "saturation"})):
+        out, conf = _run(tmp_path, name, flags, until_payload=True, **kw)
+        rb, _ = _assert_rebuild_is_the_fit(tmp_path / name, out, conf)
+        assert rb["ic_policy"] == ("steady_state_all" if name == "pre_eq_rb" else "data")
