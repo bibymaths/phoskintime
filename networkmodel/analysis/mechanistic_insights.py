@@ -20,7 +20,7 @@ and 4 take the transcriptional strength from the model's TF terms (DECISIONS_S6 
 over basal synthesis A_i, and the row-normalised TF matrix weight. Insight 2 reports the signed lag (it was clipped at
 0 before v0.7.0; a negative lag means the protein signal leads the mRNA).
 
-Usage: pixi run python scripts/analysis/mechanistic_insights.py --output-dir <run folder>
+Usage: pixi run phoskintime analyze insights --output-dir <run folder>
 
 License: BSD-3-Clause
 Author: Abhinav Mishra

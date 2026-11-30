@@ -1,7 +1,7 @@
 """LK-2 entry checks on a small model (ROADMAP LK-2 ENTRY CHECK): simulation-based calibration, clean NUTS
 diagnostics, agreement with the LK-1 profile intervals.
 
-The model is the closed-form relaxation of scripts/analysis/lk1_entry_checks.py (three series, θ = (ln A_s, ln B_s),
+The model is the closed-form relaxation of tools/lk1_entry_checks.py (three series, θ = (ln A_s, ln B_s),
 42 log fold changes), wrapped in networkmodel.bayes.PosteriorSpec, so the NumPyro model, the NUTS settings and the
 diagnostics are the ones a networkmodel run uses (networkmodel.bayes):
 
@@ -12,7 +12,7 @@ diagnostics are the ones a networkmodel run uses (networkmodel.bayes):
 3. Agreement with LK-1: with wide priors (width × 3), the posterior 95 % interval of each ln θ_j against its profile
    likelihood-ratio interval (χ²(1, 0.95)/2 threshold, σ profiled): their overlap (intersection over union) ≥ 0.8.
 
-Usage: pixi run python scripts/analysis/lk2_sbc.py --out <folder> [--reps 100] [--seed 0]
+Usage: pixi run python tools/lk2_sbc.py --out <folder> [--reps 100] [--seed 0]
 Writes <out>/lk2_entry_checks.json and .md; exit code 0 if every check passes.
 """
 from __future__ import annotations

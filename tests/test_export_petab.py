@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
-import scripts.export.export_model_to_sbml as ex
+import networkmodel.exchange.sbml as ex
 
 jax = pytest.importorskip("jax")
 jax.config.update("jax_enable_x64", True)
@@ -72,7 +72,7 @@ def test_family_specific_structure():
                                                  (1, 1, ["X_EGFR_Y_1172"]), (2, 0, ["M_EGFR_1", "M_EGFR_3"]),
                                                  (2, 1, ["M_EGFR_2", "M_EGFR_3"])])
 def test_phospho_occupancy_observable(model, site, expected):
-    from scripts.export.export_petab import series_formula
+    from networkmodel.exchange.petab import series_formula
 
     s = Sys(model)
     plan = ex.make_plan(s, s.p, model_code=model)
@@ -90,7 +90,7 @@ def test_petab_export_end_to_end(tmp_path):
     predictions at θ̂ (the exporter's self-check raises otherwise)."""
     import pandas as pd
 
-    from scripts.export.export_petab import export
+    from networkmodel.exchange.petab import export
     from tests.synthetic_network import run_networkmodel
 
     out, _conf, rc = run_networkmodel(tmp_path / "run")

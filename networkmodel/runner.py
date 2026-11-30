@@ -1,6 +1,6 @@
 #! usr/bin/python
 
-"""Run the command-line networkmodel workflow that loads data, builds topology, optimizes parameters, and writes outputs; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.analysis, networkmodel.buildmat, networkmodel.cache, networkmodel.config, networkmodel.dashboard_bundle, networkmodel.export, networkmodel.BayesianInference, networkmodel.io, networkmodel.jax_backend, networkmodel.mode_outputs, networkmodel.network, networkmodel.optproblem, networkmodel.params, networkmodel.scan, networkmodel.sensitivity, networkmodel.simulate, networkmodel.steadystate, networkmodel.utils."""
+"""Run the command-line networkmodel workflow that loads data, builds topology, optimizes parameters, and writes outputs; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.analysis, networkmodel.buildmat, networkmodel.cache, networkmodel.config, networkmodel.export, networkmodel.BayesianInference, networkmodel.io, networkmodel.jax_backend, networkmodel.mode_outputs, networkmodel.network, networkmodel.optproblem, networkmodel.params, networkmodel.scan, networkmodel.sensitivity, networkmodel.simulate, networkmodel.steadystate, networkmodel.utils."""
 
 import os
 
@@ -630,7 +630,7 @@ def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
 
 def _import_runtime_dependencies() -> None:
     """Import networkmodel runtime modules only after --conf selected the config file."""
-    global np, pd, save_dashboard_bundle, run_hyperparameter_scan, run_sensitivity_analysis
+    global np, pd, run_hyperparameter_scan, run_sensitivity_analysis
     global _dump_y0, build_W_parallel, build_tf_matrix, prepare_fast_loss_data, load_data
     global Index, KinaseInput, System, GlobalODEScalarObjective, build_weight_functions
     global init_raw_params, unpack_params, simulate_and_measure, simulate_pinn_and_measure, simulate_pinn_diffrax, normalize_fc_to_t0, _base_idx
@@ -661,7 +661,6 @@ def _import_runtime_dependencies() -> None:
     from networkmodel.SteadyStateAnalysis import simulate_until_steady, plot_steady_state_all, steady_state_tail_report
     from networkmodel.backend import JaxoptResult, detect_data_mode, warn_deprecated_backend_options
     from networkmodel.cache import prepare_fast_loss_data
-    from networkmodel.dashboard_bundle import save_dashboard_bundle
     from networkmodel.export import (
         export_S_rates,
         export_kinase_activities,
@@ -1891,23 +1890,18 @@ def main():
         val = float(params['tf_scale'])
         logger.info(f"  {'TF Saturation Scale':<40} = {val:>12.6g}")
 
-    bundle_path = save_dashboard_bundle(
-        output_dir=args.output_dir,
-        args=args,
-        res=res,
-        slices=slices,
-        xl=xl,
-        xu=xu,
-        defaults=defaults,
-        lambdas=lambdas,
-        solver_times=solver_times,
-        df_prot=df_prot,
-        df_rna=df_rna,
-        df_pho=df_pho,
-        frechet_scores=frechet_scores,
-        picked_index=int(I),
-    )
-    logger.info(f"[Dashboard] Saved dashboard bundle: {bundle_path}")
+    # The candidate selection (formerly only inside the dashboard pickle): Fréchet distance per candidate solution,
+    # by layer (weighted by the lambdas into the total), the candidate's objective, and the selected one.
+    _sel = pd.DataFrame({
+        "candidate": np.arange(len(frechet_scores), dtype=int),
+        "frechet_total": np.asarray(frechet_scores, dtype=float),
+        **{f"frechet_{name}": [float(sum(b.get(key, {}).values())) for b in solution_breakdowns]
+           for name, key in (("protein", "prot"), ("rna", "rna"), ("phospho", "phospho"))},
+        "objective": np.asarray(F, dtype=float).reshape(len(frechet_scores), -1)[:, 0],
+        "selected": np.arange(len(frechet_scores)) == int(I)})
+    os.makedirs(os.path.join(args.output_dir, "optimization"), exist_ok=True)
+    _sel.to_csv(os.path.join(args.output_dir, "optimization", "frechet_selection.csv"), index=False)
+    logger.info("[Output] Saved candidate selection: optimization/frechet_selection.csv")
 
     if getattr(args, "export_fluxes", False) and not getattr(args, "export_time_resolved", False):
         logger.warning("[Output] --export-fluxes has no effect without --export-time-resolved.")

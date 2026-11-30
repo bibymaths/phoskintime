@@ -34,7 +34,7 @@ This environment is not used by PhosKinTime's workflows; it holds only the cross
 
 ```bash
 # 1. in the PhosKinTime environment: export a finished run (every model family; posterior_payload/ needed)
-pixi run python scripts/export/export_petab.py --run <run folder> --out <abs. path>/petab_<run>
+pixi run phoskintime export petab --run <run folder> --out <abs. path>/petab_<run>
 # 2. in this environment: AMICI forward check first, then the optimum (pyPESTO starts) and profiles
 pixi run --manifest-path validation/petab/pixi.toml compare --problem <abs. path>/petab_<run>/problem.yaml \
     [--starts 20] [--profile-parameters "C_i[MAPK3],c_k[MAPK8]" --labels <milestone labels csv>]

@@ -116,31 +116,6 @@ def test_numpyro_posterior_runs_or_dependency_error_and_saves(tmp_path):
     assert (tmp_path / "plots" / "posterior" / "credible_intervals.png").exists()
 
 
-def test_dashboard_imports_inference_outputs(tmp_path, monkeypatch):
-    (tmp_path / "optimization").mkdir()
-    (tmp_path / "profiles").mkdir()
-    (tmp_path / "posterior").mkdir()
-    pd.DataFrame({"final_objective": [0.1]}).to_csv(tmp_path / "optimization" / "multistart_summary.csv", index=False)
-    pd.DataFrame({"parameter_name": ["k"], "objective_value": [0.1]}).to_csv(
-        tmp_path / "profiles" / "profile_likelihood_summary.csv", index=False)
-    pd.DataFrame({"parameter": ["k"], "mean": [0.2]}).to_csv(tmp_path / "posterior" / "posterior_summary.csv",
-                                                             index=False)
-    fake_streamlit = types.SimpleNamespace(image=lambda *a, **k: None, video=lambda *a, **k: None,
-                                           markdown=lambda *a, **k: None)
-    fake_px = types.SimpleNamespace(scatter=lambda *a, **k: types.SimpleNamespace(add_trace=lambda *a, **k: None,
-                                                                                  update_layout=lambda *a, **k: None))
-    fake_go = types.SimpleNamespace(Scatter=lambda *a, **k: object())
-    monkeypatch.setitem(sys.modules, "streamlit", fake_streamlit)
-    monkeypatch.setitem(sys.modules, "plotly", types.SimpleNamespace(express=fake_px, graph_objects=fake_go))
-    monkeypatch.setitem(sys.modules, "plotly.express", fake_px)
-    monkeypatch.setitem(sys.modules, "plotly.graph_objects", fake_go)
-    dashboard = importlib.reload(importlib.import_module("networkmodel.dashboard_app"))
-    outputs = dashboard._load_inference_outputs(tmp_path)
-    assert outputs["multistart_summary"] is not None
-    assert outputs["profile_likelihood"] is not None
-    assert outputs["posterior_summary"] is not None
-
-
 def test_forbidden_stack_not_in_inference_active_paths():
     root = pathlib.Path(__file__).resolve().parents[1]
     paths = [root / "networkmodel" / "BayesianInference.py"]

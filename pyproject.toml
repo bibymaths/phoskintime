@@ -1,5 +1,10 @@
-# Project metadata and tool configuration only. pixi.toml stays the source of truth for
-# environments and dependencies; this file has no [build-system] and is not a pixi manifest.
+# Project metadata, packaging and tool configuration. pixi.toml stays the source of truth for the environments and
+# dependencies of development and of reproduced runs (pixi.lock); this file is not a pixi manifest. The [build-system]
+# builds the sdist and wheel that the release workflow publishes to PyPI (trusted publishing, environment `pypi`).
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "phoskintime"
@@ -35,6 +40,22 @@ classifiers = [
 Homepage = "https://bibymaths.github.io/phoskintime/"
 Documentation = "https://bibymaths.github.io/phoskintime/"
 Repository = "https://github.com/bibymaths/phoskintime"
+Changelog = "https://github.com/bibymaths/phoskintime/blob/global/CHANGELOG.md"
+Issues = "https://github.com/bibymaths/phoskintime/issues"
+
+[project.scripts]
+phoskintime = "config.cli:app"
+
+[tool.setuptools]
+py-modules = ["config_loader"]
+
+[tool.setuptools.packages.find]
+include = ["networkmodel", "networkmodel.*", "networkpruning", "networkpruning.*", "common", "common.*",
+           "config", "config.*", "processing", "processing.*"]
+
+[tool.setuptools.package-data]
+"common.bundle" = ["contract/*/*.json", "schema/*.json"]
+"networkmodel.app" = ["static/*"]
 
 [tool.ruff]
 target-version = "py312"
@@ -66,6 +87,5 @@ include = [
     "networkmodel/backend.py",
     "networkmodel/cache.py",
     "networkmodel/config.py",
-    "networkmodel/dashboard_bundle.py",
     "networkmodel/mode_outputs.py",
 ]

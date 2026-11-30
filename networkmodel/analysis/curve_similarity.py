@@ -33,7 +33,7 @@ Outputs:
 
 Each output includes per-row distance, validity flags, ranks, and basic metadata columns (if present).
 
-Usage: python scripts/analysis/curve_similarity.py [--tfopt-xlsx=<path>] [--kinopt-xlsx=<path>] [--out-dir=<path>]
+Usage: pixi run phoskintime analyze similarity [--tfopt-xlsx=<path>] [--kinopt-xlsx=<path>] [--out-dir=<path>]
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -315,7 +315,7 @@ def main(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse command-line arguments for dashboard and terminal execution."""
+    """Parse the command-line arguments (`phoskintime analyze` passes them through)."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tfopt-xlsx", default="data/tfopt_results.xlsx", help="Path to TFOpt result workbook.")
     parser.add_argument("--kinopt-xlsx", default="data/kinopt_results.xlsx", help="Path to KinOpt result workbook.")

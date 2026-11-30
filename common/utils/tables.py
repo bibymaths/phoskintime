@@ -137,14 +137,15 @@ def save_master_table(folder="latex", output_file="latex/all_tables.tex"):
     print(f"Generated {output_file} with {len(files)} entries.")
 
 
-if __name__ == "__main__":
+def main(argv=None) -> int:
+    """`phoskintime analyze kinopt-tables`: per-site LaTeX/CSV alpha/beta tables from a KinOpt workbook."""
     import argparse
 
     parser = argparse.ArgumentParser(
         description="Write per-site LaTeX/CSV alpha/beta tables from a KinOpt result workbook.")
     parser.add_argument("xlsx", help="KinOpt result workbook (kinopt_results.xlsx) produced by the KinOpt tool.")
     parser.add_argument("--outdir", default=str(OUT_DIR), help="Output directory (default: config OUT_DIR).")
-    cli_args = parser.parse_args()
+    cli_args = parser.parse_args(argv)
 
     # Define the input and output paths
     xlsx_file_path = cli_args.xlsx
@@ -165,3 +166,8 @@ if __name__ == "__main__":
     save_master_table("latex", "master.tex")
 
     logger.info(f"LaTeX and CSV tables have been saved to {output_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

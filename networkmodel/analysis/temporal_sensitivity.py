@@ -6,7 +6,7 @@ Temporal Sensitivity Analysis Script
 This script performs global sensitivity analysis (GSA) on a mechanistic model to identify the most influential parameters.
 It uses the SALib library for Sobol' indices and Saltelli sampling to quantify parameter importance.
 
-Usage: python scripts/analysis/temporal_sensitivity.py --results-dir results --samples 128
+Usage: pixi run phoskintime analyze temporal --results-dir results --samples 128
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -157,12 +157,12 @@ def plot_temporal_heatmap(temporal_results, target_protein, output_dir):
     return filename
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Run Global Sensitivity Analysis (GSA) for all proteins.")
     parser.add_argument("--results-dir", required=True, help="Directory containing fitted model parameters.")
     parser.add_argument("--samples", type=int, default=128,
                         help="Number of samples for Saltelli sequence (default: 128).")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     results_dir = Path(args.results_dir)
     if not results_dir.exists():

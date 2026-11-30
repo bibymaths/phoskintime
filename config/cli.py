@@ -1,99 +1,150 @@
-"""
-Command‑line entry point for the phoskintime pipeline.
+"""The ``phoskintime`` command line (``pixi run phoskintime <command>``, i.e. ``python -m config.cli``).
 
-Usage
---------------
-# Run from the repository root through pixi (the `phoskintime` task is
-# `python -m config.cli`; see pixi.toml).
+PhosKinTime is used three ways: this command line, the guided app (``phoskintime app``) and the library
+(``networkmodel.api``). KinOpt and TFOpt are separate tools; their result workbooks are inputs here (see the External
+tools page).
 
-# preprocessing
-pixi run phoskintime prep
-
-# KinOpt and TFOpt are separate tools (github.com/bibymaths/KinOpt and TFOpt).
-# Their result workbooks are inputs here; see the 'External tools' docs page.
-
-# run the integrated Global Model
-pixi run phoskintime networkmodel
-
-# write / check / summarise the run bundle of a finished network-model run (phoskintime-vis reads it)
-pixi run phoskintime bundle create <run folder> [--zip] [--out PATH]
-pixi run phoskintime bundle verify <bundle folder or .pkt.zip>
-pixi run phoskintime bundle inspect <bundle folder or .pkt.zip>
-
-# remove caches and build artifacts
-pixi run phoskintime clean
+    phoskintime example my-project                  # a synthetic example project (config.toml, inputs, workbooks)
+    phoskintime validate --conf my-project/config.toml
+    phoskintime run --conf my-project/config.toml   # one network-model run (any runner option after it)
+    phoskintime bundle inspect <run>/<run>.pkt.zip  # the run bundle for phoskintime-vis (create / verify / inspect)
+    phoskintime analyze --list                      # post-run analyses: summary, profiles, design, insights, ...
+    phoskintime export sbml|petab ...               # exchange formats
+    phoskintime app                                 # the guided app in the browser
+    phoskintime prep                                # preprocessing of the raw inputs (processing.cleanup)
+    phoskintime clean                               # caches and build artifacts
 """
 import os
 import shutil
-from pathlib import Path
 import subprocess as sp
 import sys
+from pathlib import Path
+
 import typer
 
 # …/phoskintime
 ROOT = Path(__file__).resolve().parent.parent
-# current venv’s python
+# current venv's python
 PY = sys.executable
+#: Options that pass every further argument through to the underlying module.
+PASS_THROUGH = {"allow_extra_args": True, "ignore_unknown_options": True, "help_option_names": []}
 
 
-def _run(cmd: list[str]) -> None:
-    """
-    Echo + run from the package root.
-    Args:
-        cmd: List of command line arguments.
-    Returns:
-        None
-    """
+def _run(cmd: list[str]) -> int:
+    """Echo and run ``python -m <cmd>`` from the repository root; returns its exit code."""
     typer.echo(f"$ {' '.join(cmd)}")
-    sp.check_call([PY, "-m", *cmd], cwd=ROOT)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
+    return sp.call([PY, "-m", *cmd], cwd=ROOT, env=env)
 
 
-def _python_module(module: str, cfg: Path | None, outdir: Path | None = None) -> list[str]:
-    """
-    Return `python module [--conf path]`.
-
-    Args:
-        module: Python module to run.
-        cfg: Path to the configuration file (optional).
-    Returns:
-        List of command line arguments.
-    """
-    cmd = [module]
-    if cfg is not None:
-        cmd += ["--conf", str(cfg)]
-    if outdir is not None:
-        cmd += ["--outdir", str(outdir)]
-    return cmd
-
-
-app = typer.Typer(help="CLI shortcuts for the phoskintime workflow")
+app = typer.Typer(help="PhosKinTime: signalling and gene-regulation network model (command line).",
+                  no_args_is_help=True)
 
 
 @app.command()
 def prep():
-    """
-    Preprocess data (processing.cleanup).
-    """
-    _run(["processing.cleanup"])
+    """Preprocess the raw inputs (processing.cleanup); writes input1-4 to data/."""
+    raise typer.Exit(code=_run(["processing.cleanup"]))
+
+
+@app.command(context_settings=PASS_THROUGH)
+def run(ctx: typer.Context):
+    """Run the network model: phoskintime run --conf config.toml <runner options>. Every option goes to
+    python -m networkmodel.runner (phoskintime run --help lists them). The run ends by writing its bundle
+    <run>/<run name>.pkt.zip (--no-bundle skips it)."""
+    raise typer.Exit(code=_run(["networkmodel.runner", *ctx.args]))
+
+
+@app.command(context_settings=PASS_THROUGH, hidden=True)
+def networkmodel(ctx: typer.Context):
+    """Former name of run."""
+    raise typer.Exit(code=_run(["networkmodel.runner", *ctx.args]))
+
+
+@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def validate(ctx: typer.Context,
+             conf: Path = typer.Option(ROOT / "config.toml", "--conf", exists=True, dir_okay=False,
+                                       help="config.toml of the run."),
+             verbose: bool = typer.Option(False, "--verbose", "-v", help="Also print what was read.")):
+    """Check what a run with this config would read, without fitting: input files, the KinOpt/TFOpt file contract,
+    time columns, and that the network can be built. Further runner options override the config."""
+    import json
+
+    from networkmodel.api import validate_inputs
+
+    res = validate_inputs(conf, ctx.args)
+    for w in res.warnings:
+        typer.echo(f"warning: {w}")
+    for e in res.errors:
+        typer.echo(f"error: {e}", err=True)
+    if verbose and res.counts:
+        typer.echo(json.dumps(res.counts, indent=2, default=str))
+    typer.echo("ok" if res.ok else "INVALID")
+    if not res.ok:
+        raise typer.Exit(code=1)
 
 
 @app.command()
-def networkmodel(
-        outdir: Path | None = typer.Option(None, "--outdir", "--output-dir", file_okay=False, dir_okay=True,
-                                           help="Directory for workflow outputs."),
-        conf: Path | None = typer.Option(
-            "config.toml", "--conf", file_okay=True, dir_okay=False, writable=False,
-            help="Path to global model config file. Uses config.toml by default."
-        ),
-):
-    """
-    Run the integrated Global Model (networkmodel.runner).
+def example(folder: Path = typer.Argument(..., help="New (or empty) project folder."),
+            n_starts: int = typer.Option(4, "--n-starts", help="Multistart starts of the example run."),
+            cores: int | None = typer.Option(None, "--cores", help="Cores for the run (default: up to 4).")):
+    """Write a synthetic example project: data/ (inputs and KinOpt/TFOpt workbooks, invented curves), config.toml
+    and README.md. Then: phoskintime validate --conf <folder>/config.toml and phoskintime run --conf ...."""
+    from networkmodel.example import write_example_project
 
-    This runs the unified optimization pipeline defined in the [networkmodel]
-    section of your configuration.
-    """
-    # Assuming the package is named 'networkmodel' and has a 'runner.py'
-    _run(_python_module("networkmodel.runner", conf, outdir))
+    try:
+        conf = write_example_project(folder, n_starts=n_starts, cores=cores)
+    except FileExistsError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2)
+    typer.echo(f"wrote {conf.parent} (config: {conf})")
+
+
+@app.command(name="app")
+def app_command(port: int = typer.Option(8765, "--port", help="Port on 127.0.0.1."),
+                no_browser: bool = typer.Option(False, "--no-browser", help="Do not open a browser."),
+                workspace: Path = typer.Option(Path.cwd(), "--workspace",
+                                               help="Folder for the app's projects and runs (default: here).")):
+    """The guided app in the browser: set up and validate a project, run and monitor the network model, browse runs,
+    run the analyses and download the bundle for phoskintime-vis. Local only (127.0.0.1)."""
+    from networkmodel.app.server import serve
+
+    serve(port=port, open_browser=not no_browser, workspace=workspace)
+
+
+@app.command(context_settings=PASS_THROUGH)
+def analyze(ctx: typer.Context):
+    """Post-run analyses: phoskintime analyze <name> <options>; phoskintime analyze --list lists them and
+    phoskintime analyze <name> --help shows an analysis's options."""
+    from networkmodel.analysis import ANALYSES, run_analysis
+
+    args = list(ctx.args)
+    if not args or args[0] in ("--list", "-l", "--help", "-h", "list"):
+        typer.echo("phoskintime analyze <name> <options>   (<name> --help for its options)\n")
+        for name, (_, desc) in ANALYSES.items():
+            typer.echo(f"  {name:<16} {desc}")
+        return
+    if args[0] not in ANALYSES:
+        typer.echo(f"unknown analysis {args[0]!r}; phoskintime analyze --list", err=True)
+        raise typer.Exit(code=2)
+    raise typer.Exit(code=run_analysis(args[0], args[1:]))
+
+
+@app.command(context_settings=PASS_THROUGH)
+def export(ctx: typer.Context):
+    """Exports of a finished run: phoskintime export sbml|petab <options> (<format> --help)."""
+    from networkmodel.exchange import EXPORTS, run_export
+
+    args = list(ctx.args)
+    if not args or args[0] in ("--list", "-l", "--help", "-h", "list"):
+        typer.echo("phoskintime export <format> <options>   (<format> --help for its options)\n")
+        for name, (_, desc) in EXPORTS.items():
+            typer.echo(f"  {name:<8} {desc}")
+        return
+    if args[0] not in EXPORTS:
+        typer.echo(f"unknown export {args[0]!r}; phoskintime export --list", err=True)
+        raise typer.Exit(code=2)
+    raise typer.Exit(code=run_export(args[0], args[1:]))
 
 
 bundle_app = typer.Typer(help="Run bundles (<run>.pkt / .pkt.zip): the versioned, checksummed export of a "

@@ -17,7 +17,6 @@ pandas = "==3.0.3"
 # Parquet tables of the run bundle (common/bundle); was already installed as a dependency of another package.
 pyarrow = "==24.0.0"
 scipy = "==1.17.1"
-scikit-learn = "==1.8.0"
 numba = "==0.65.1"
 
 # Plotting, visualization, and file I/O
@@ -26,8 +25,6 @@ seaborn = "==0.13.2"
 plotly = "==6.6.0"
 openpyxl = "==3.1.5"
 xlsxwriter = "==3.2.9"
-adjusttext = "==1.3.0"
-ansi2html = "==1.9.2"
 
 # Optimization, sensitivity analysis, and modeling utilities
 salib = "==1.5.2"
@@ -38,11 +35,8 @@ optimistix = "==0.1.0"
 numpyro = "==0.21.0"
 
 # Graph/network tooling
-graphviz = "==14.1.2"
-python-graphviz = "==0.21"
 pydot = "==4.0.1"
 networkx = "==3.6.1"
-gravis = "==0.1.0"
 imageio = "==2.37.0"
 
 # Bioinformatics / annotation utilities
@@ -52,7 +46,6 @@ mygene = "==3.2.2"
 tqdm = "==4.67.3"
 python-dotenv = "==1.2.2"
 typer = "==0.25.1"
-streamlit = "==1.58.0"
 jinja2 = "==3.1.6"
 tomli = "==2.4.1"
 git-cliff = "==2.13.1"
@@ -141,7 +134,9 @@ check-import = "python -c \"import networkmodel, networkpruning, common, config,
 # Run preprocessing cleanup.
 prep = "python -m processing.cleanup"
 
-# Run global network model workflow.
+# Run the network model: pixi run run --conf config.toml (or: pixi run phoskintime run ...).
+run = "python -m config.cli run"
+# Former name of `run`.
 networkmodel = "python -m networkmodel.runner"
 
 # Run bundles (<run>.pkt / .pkt.zip) for phoskintime-vis: create / verify / inspect.
@@ -156,18 +151,12 @@ build-brand = "python tools/build_brand.py"
 # Time-resolved export of a finished networkmodel run (no refit): --run-dir <dir> [--t-end] [--export-fluxes].
 time-resolved = "python -m networkmodel.time_resolved"
 
-# Run main PhosKinTime CLI.
+# The PhosKinTime command line: pixi run phoskintime --help.
 phoskintime = "python -m config.cli"
 
 
-# Run the legacy networkmodel dashboard: pixi run network-dashboard --output-dir <results folder>
-network-dashboard = "streamlit run scripts/apps/run_dashboard.py --"
-
-# Launch Streamlit dashboard.
-dashboard = "streamlit run dashboard/app.py"
-
-# Launch dashboard with live reload.
-dashboard-dev = "streamlit run dashboard/app.py --server.runOnSave=true"
+# The guided app in the browser (set up, validate, run, results and bundle): pixi run app [--port 8765].
+app = "python -m config.cli app"
 
 # Serve documentation locally.
 docs-serve = "zensical serve"

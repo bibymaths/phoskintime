@@ -10,7 +10,7 @@ term (f its value at θ̂; stated in the report).
 Writes <out>/<run name>/experiment_design.json and <out>/experiment_design_report.md (one table per run: designs ×
 rank, Δ log det F, smallest eigenvalue on the flat subspace, predicted two-sided count; the near-null combinations).
 
-Usage: pixi run python scripts/analysis/experiment_design.py --runs <run1> [<run2> ...] --out <folder>
+Usage: pixi run phoskintime analyze design --runs <run1> [<run2> ...] --out <folder>
          [--points 10] [--seed 0] [--rank-tol 1e-6]
 """
 from __future__ import annotations

@@ -138,7 +138,7 @@ def _fitted_networks_equal(out, rb):
 ANALYSIS_SCRIPT = r'''
 import json, sys
 import numpy as np
-from scripts.analysis.temporal_sensitivity import setup_gsa_system
+from networkmodel.analysis.temporal_sensitivity import setup_gsa_system
 
 s, idx, df_tf = setup_gsa_system(sys.argv[1])
 json.dump({"proteins": list(idx.proteins), "kinases": list(idx.kinases),
@@ -173,7 +173,7 @@ def test_analysis_scripts_use_the_fitted_network(tmp_path, policy):
     if policy != "proxy":
         return
     # A5: the script rebuilds the run's own network (load_run_system); it takes only the run folder.
-    cmd = [sys.executable, "scripts/analysis/mechanistic_insights.py", "--output-dir", str(out), "--cores", "1"]
+    cmd = [sys.executable, "-m", "networkmodel.analysis.mechanistic_insights", "--output-dir", str(out), "--cores", "1"]
     proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
     assert proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
     sat = pd.read_excel(out / "Mechanistic_Discovery_Report.xlsx", sheet_name="3_Saturation")

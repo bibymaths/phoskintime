@@ -4,7 +4,7 @@
 The run is rebuilt from its own payload (posterior_payload/: the fit's network, settings, priors and θ̂), so the
 exported problem is the fit's objective, not a re-implementation of the config:
 
-- SBML (scripts/export/export_model_to_sbml.make_plan, every model family 0/1/2/4, checked against the JAX RHS with
+- SBML (networkmodel.exchange.sbml.make_plan, every model family 0/1/2/4, checked against the JAX RHS with
   verify_rhs) plus one event at the first RNA time that stores R_<gene> in R4_<gene> (the RNA reference: a PEtab
   observable cannot read a state at another time);
 - observables: protein total / its initial value, phospho site occupancy / its initial value (sequential: states
@@ -25,7 +25,7 @@ Refused (no PEtab v1 form here): initial_condition_policy steady_state_all (θ-d
 observable_scaling other than fold_change (T1.3), tf_orphan_policy data_drive (TF data drive), weight_smoothing_estimate
 (fitted λ), prior hyperparameters (pooling).
 
-Usage: pixi run python scripts/export/export_petab.py --run <run folder> --out <folder>
+Usage: pixi run phoskintime export petab --run <run folder> --out <folder>
 Then:  pixi run --manifest-path validation/petab/pixi.toml compare -- --problem <folder>/problem.yaml
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from scripts.export.export_model_to_sbml import make_plan, num, sid, verify_rhs, write_sbml
+from networkmodel.exchange.sbml import make_plan, num, sid, verify_rhs, write_sbml
 
 
 def name_map(idx) -> dict[str, str]:

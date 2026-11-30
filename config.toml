@@ -129,7 +129,7 @@ missing_alpha_policy = "one"
 
 # KinOpt alpha/beta: "workbook" (default: the selected start) | "ensemble_mean" (mean over the accepted KinOpt starts
 # with an objective within kinopt_ensemble_tol of the best) | "ensemble_member" (start kinopt_ensemble_member; the
-# script scripts/analysis/kinopt_ensemble.py fits every member). KinOpt's alpha are not uniquely determined
+# analysis `phoskintime analyze kinopt-ensemble` fits every member). KinOpt's alpha are not uniquely determined
 # (KNOWN_ISSUES N32); the per-start results are read from the KinOpt run folder (General/multistart_params.npz).
 kinopt_alpha_source = "workbook"
 kinopt_run_dir = ""
@@ -155,7 +155,7 @@ ck_prior_centre = "kinopt_beta"
 # RUN SETTINGS
 # ------------------------------------------------------------
 # Directory where all outputs, logs, plots, fitted parameters,
-# diagnostics, and dashboard files will be written.
+# diagnostics, and the run bundle will be written.
 #
 # Use a scenario-specific name to avoid overwriting previous runs.
 output_dir = "results_ABL2_network_hybrid"

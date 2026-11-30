@@ -14,7 +14,7 @@ extra runner flags), and writes:
 - <out>/kinopt_ensemble.md: the same as a table.
 
 Usage:
-    pixi run python scripts/analysis/kinopt_ensemble.py --conf config.toml --kinopt <workbook> \
+    pixi run phoskintime analyze kinopt-ensemble --conf config.toml --kinopt <workbook> \
         --kinopt-run-dir <KinOpt run folder> --out <folder> [--tol 0.01] [--max-members 20] [-- <runner flags>]
 """
 from __future__ import annotations

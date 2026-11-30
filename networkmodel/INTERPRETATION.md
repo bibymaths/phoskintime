@@ -2,7 +2,7 @@
 
 This document describes how to read outputs that are currently produced by the integrated `networkmodel` scalar JAXopt
 workflow. It covers fitted trajectories, scalar objective diagnostics, parameter summaries, sensitivity outputs,
-inference outputs, and dashboard files written by the implemented modules in this package.
+inference outputs, and the run bundle written by the implemented modules in this package.
 
 ## What this module does not do
 
@@ -134,11 +134,10 @@ Multistart summaries compare solutions from multiple bounded starting vectors. P
 raw parameter indices and re-evaluate objective behavior across a grid. Posterior sampling uses the optional NumPyro
 path in `inference.py` when that dependency is available.
 
-## Dashboard outputs
+## Run bundle
 
-The dashboard utilities load saved output files from the result directory and render static tables, figures, and
-scalar-run summaries. The dashboard does not recompute the ODE solution; it presents files that were already exported by
-the run.
+Every run ends by writing its run bundle `<run>/<run name>.pkt.zip` (docs: Run bundle): the run's tables (Parquet),
+provenance and checksums. PhosKinTime-Vis reads it; it does not recompute the ODE solution.
 
 ## Recommended checks after a run
 

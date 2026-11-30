@@ -12,7 +12,7 @@ protein abundance changes despite flat or low mRNA changes (e.g., due to
 post-transcriptional regulation or high stability).
 
 Usage:
-    python scripts/analysis/find_protein_accumulators.py --prot pred_prot_picked.csv --rna pred_rna_picked.csv
+    pixi run phoskintime analyze accumulators --prot pred_prot_picked.csv --rna pred_rna_picked.csv
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -24,7 +24,7 @@ from pathlib import Path
 import pandas as pd
 
 
-def parse_args():
+def parse_args(argv=None):
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
         description="Identify 'Accumulator' proteins (High Protein FC / Low RNA FC)."
@@ -47,11 +47,11 @@ def parse_args():
         default=100.0,
         help="The ratio threshold to define an accumulator (default: 100.0)."
     )
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
-def main():
-    args = parse_args()
+def main(argv=None):
+    args = parse_args(argv)
 
     # Validate file paths
     prot_path = Path(args.prot)

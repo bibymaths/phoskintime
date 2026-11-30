@@ -1,7 +1,7 @@
-"""scripts/analysis/milestone_profiles.py: label counting (a greedy regex once dropped "(two-sided)" and "(flat)")."""
+"""networkmodel/analysis/milestone_profiles.py: label counting (a greedy regex once dropped "(two-sided)" and "(flat)")."""
 import pytest
 
-from scripts.analysis.milestone_profiles import base_label
+from networkmodel.analysis.milestone_profiles import base_label
 
 
 @pytest.mark.parametrize("label, base", [

@@ -10,7 +10,7 @@ weight (N32)".
 
 Writes <out>.md and <out>.csv.
 
-Usage: pixi run python scripts/analysis/summary_table.py --runs B4=<run> B4-slsqp=<run> ... --out <path stem>
+Usage: pixi run phoskintime analyze summary --runs B4=<run> B4-slsqp=<run> ... --out <path stem>
          [--labels-dir <milestone out>]
 """
 from __future__ import annotations

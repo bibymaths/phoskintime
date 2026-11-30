@@ -21,7 +21,7 @@ on the measured protein/RNA times (14 times from 0.5 to 960 min), three series w
    lower one; the legacy walk stays in the upper basin, the continuation walk (warm start from θ̂ + envelope check)
    finds the lower valley.
 
-Usage: pixi run python scripts/analysis/lk1_entry_checks.py --out <folder> [--reps 200] [--seed 0]
+Usage: pixi run python tools/lk1_entry_checks.py --out <folder> [--reps 200] [--seed 0]
 Writes <out>/lk1_entry_checks.json and .md; exit code 0 if every check passes.
 """
 from __future__ import annotations

@@ -9,7 +9,7 @@ none). The profile settings (profile_method, n_eff_rule, observation model) are 
 
 Writes <run>/profiles/ (as the runner does) and <out>/<run name>_labels.csv, <out>/milestone_profiles.md.
 
-Usage: pixi run python scripts/analysis/milestone_profiles.py --runs <run1> [<run2> ...] --out <folder>
+Usage: pixi run phoskintime analyze profiles --runs <run1> [<run2> ...] --out <folder>
          [--grid-size 10] [--workers 1] [--indices 0,3,5]
 """
 from __future__ import annotations

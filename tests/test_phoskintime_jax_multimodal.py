@@ -13,7 +13,6 @@ import jax
 import jax.numpy as jnp
 
 from networkmodel.cache import prepare_fast_loss_data
-from networkmodel.dashboard_bundle import save_dashboard_bundle
 from networkmodel.backend import (
     DataMode,
     DiffraxSolverConfig,
@@ -230,33 +229,6 @@ def test_optimizer_failure_has_clear_error(caplog):
     with pytest.raises(RuntimeError, match="JAXopt failed"):
         optimize_scalar_objective(lambda x: jnp.asarray(jnp.nan), np.zeros(1), np.zeros(1), np.ones(1), maxiter=1)
     assert "JAXopt failed" in "\n".join(r.message for r in caplog.records)
-
-
-def test_dashboard_bundle_and_dashboard_loader_accept_scalar_fields(tmp_path, monkeypatch):
-    mode = DataMode(("protein",), "protein", False, True, False)
-    res = JaxoptResult(X=np.asarray([[0.1, 0.2]]), F=np.asarray([[0.03]]), objective_value=0.03,
-                       params=np.asarray([0.1, 0.2]), state=None, data_mode=mode, loss_breakdown={})
-    save_dashboard_bundle(tmp_path, args={"solver": "jaxopt"}, res=res, slices={}, xl=np.zeros(2), xu=np.ones(2),
-                          defaults={}, lambdas={}, solver_times=[0, 1], df_prot=pd.DataFrame(), df_rna=pd.DataFrame(),
-                          df_pho=pd.DataFrame())
-    write_scalar_result_tables(tmp_path, mode, [0.03])
-
-    fake_streamlit = types.SimpleNamespace(image=lambda *a, **k: None, video=lambda *a, **k: None,
-                                           markdown=lambda *a, **k: None)
-    fake_px = types.SimpleNamespace(scatter=lambda *a, **k: types.SimpleNamespace(add_trace=lambda *a, **k: None,
-                                                                                  update_layout=lambda *a, **k: None))
-    fake_go = types.SimpleNamespace(Scatter=lambda *a, **k: object())
-    monkeypatch.setitem(sys.modules, "streamlit", fake_streamlit)
-    monkeypatch.setitem(sys.modules, "plotly", types.SimpleNamespace(express=fake_px, graph_objects=fake_go))
-    monkeypatch.setitem(sys.modules, "plotly.express", fake_px)
-    monkeypatch.setitem(sys.modules, "plotly.graph_objects", fake_go)
-    dashboard = importlib.reload(importlib.import_module("networkmodel.dashboard_app"))
-    bundle, df_objective, *_ = dashboard._load_outputs(tmp_path)
-    assert bundle["data_mode"] == "protein"
-    assert bundle["active_layers"] == ["protein"]
-    assert list(df_objective.columns)[:1] == ["scalar_objective"]
-    fig = dashboard._fig_scalar_objective(df_objective, picked_index=0)
-    assert hasattr(fig, "update_layout")
 
 
 def test_old_config_options_warn(caplog):

@@ -37,7 +37,7 @@ def test_prior_precision_regularises_and_labels():
 
 @pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1", reason="end-to-end runner runs: set PHOSKINTIME_E2E=1")
 def test_experiment_design_report_on_a_synthetic_run(tmp_path):
-    from scripts.analysis.experiment_design import analyse_run
+    from networkmodel.analysis.design_report import analyse_run
     from tests.synthetic_network import run_networkmodel
 
     out, _conf, rc = run_networkmodel(tmp_path / "run")

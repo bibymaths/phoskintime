@@ -5,7 +5,7 @@ Python script for analyzing TF and kinase counts in beta values and target gene 
 This script processes optimization results for Transcription Factors (TF) and Kinases,
 calculating statistics on phosphosites (PSites) and aggregating counts per target gene.
 
-Usage: python scripts/analysis/analyze_tf_kin_counts.py [--tfopt-xlsx=<path>] [--kinopt-xlsx=<path>] [--out-dir=<path>]
+Usage: pixi run phoskintime analyze counts [--tfopt-xlsx=<path>] [--kinopt-xlsx=<path>] [--out-dir=<path>]
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -150,7 +150,7 @@ def main(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse command-line arguments for dashboard and terminal execution."""
+    """Parse the command-line arguments (`phoskintime analyze` passes them through)."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tfopt-xlsx", default="data/tfopt_results.xlsx", help="Path to TFOpt result workbook.")
     parser.add_argument("--kinopt-xlsx", default="data/kinopt_results.xlsx", help="Path to KinOpt result workbook.")

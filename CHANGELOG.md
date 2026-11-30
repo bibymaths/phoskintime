@@ -4,7 +4,43 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Three ways to use PhosKinTime**, as KinOpt and TFOpt: the command line `phoskintime` (`example`, `validate`,
+  `run`, `bundle create|verify|inspect`, `analyze <name>`, `export sbml|petab`, `app`, `prep`, `clean`), the guided
+  app in the browser (`phoskintime app`, `networkmodel/app/`, standard library only) and the library
+  (`networkmodel.api`: `validate_inputs`, `run`, `read_results`, `make_bundle`, `check_bundle`, `write_example`).
+- **Run bundles** for PhosKinTime-Vis (`common/bundle`, contract 1.0 in `contracts/phoskintime/1.0`); every run
+  writes `<run>/<run name>.pkt.zip` (`--no-bundle`).
+- `phoskintime example`: a synthetic example project (`networkmodel/example.py`, also the end-to-end test inputs).
+- `optimization/frechet_selection.csv`: the Fréchet distance of every candidate solution and the selected one
+  (formerly only inside the dashboard pickle); the selected distances are in the bundle's `metrics`.
+- Brand marks in the KinOpt/TFOpt family style (`tools/build_brand.py`, `docs/assets/brand/`); documentation on
+  `zensical.toml` with the logo, a command-line page, an app page, a library page and the run-bundle page; README in
+  the sibling layout. The release workflow gains a `pypi` job (trusted publishing from the GitHub environment `pypi`,
+  gated by a smoke test of the installed wheel).
+
+### Changed
+
+- `scripts/` is gone: the user-facing analyses are `networkmodel/analysis/` (`phoskintime analyze`), the SBML and
+  PEtab exports `networkmodel/exchange/` (`phoskintime export`), `common/utils/tables.py` is
+  `phoskintime analyze kinopt-tables`; the LK-1/LK-2 entry checks moved to `tools/`; the EGFR/CBC 2026 poster scripts
+  to `docs/provenance/egfr_cbc2026/` (provenance, not entry points).
+- The docs deployment builds with the pinned Zensical of the pixi docs environment and deploys from `global`
+  (it was set to `main`).
+
 ### Removed
+
+- Both Streamlit dashboards (`dashboard/`, `networkmodel/dashboard_app.py`, the `dashboard`, `dashboard-dev` and
+  `network-dashboard` tasks), the dashboard pickle `artifacts/dashboard_bundle.pkl` (`networkmodel/dashboard_bundle.py`;
+  PhosKinTime-Vis reads the run bundle instead), the compatibility package `global_model/`,
+  `common.external_results.inspect_external_results` (dashboard only), the legacy Streamlit app
+  `scripts/legacy/compare_mechanisms.py` and `scripts/export/export_model_documentation.py` (failed at import since
+  before v0.7.0, KNOWN_ISSUES V26). Their last commit is 6d73041.
+- Dependencies used only by removed code (owner approval): streamlit, ansi2html, gravis (default environment),
+  adjusttext, scikit-learn, graphviz, python-graphviz; pixi.lock drops 22 packages, no version changes.
+- `mkdocs.yml` (replaced by `zensical.toml`), and outdated documentation (dashboard guides, the old CLI reference,
+  the scripts page, unreferenced images and the LC-MS background page).
 
 - **protwise** (the per-protein ODE workflow) and everything only it used (owner decision, 2026-11-30): the
   `protwise/` package, the `model` and `all` CLI commands and the `model` / `phoskintime-all` pixi tasks, the

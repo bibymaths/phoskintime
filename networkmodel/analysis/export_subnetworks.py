@@ -16,7 +16,7 @@ Also writes:
 Optionally writes:
   <outdir>.zip  (zip of the outdir contents)
 
-Usage: python scripts/analysis/export_subnetworks.py --hops 2 --outdir <outdir> <input2> <input4>
+Usage: pixi run phoskintime analyze subnetworks --hops 2 --outdir <outdir> <input2> <input4>
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -464,7 +464,7 @@ def export_subnetworks(
     return index_path, zip_path
 
 
-def main() -> int:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="Export per-shared-node subnetworks in the original input2/input4 layouts."
     )
@@ -495,7 +495,7 @@ def main() -> int:
         help="Do not sort kinase set strings; keep first-seen order.",
     )
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     input2_path = Path(args.input2)
     input4_path = Path(args.input4)

@@ -4,8 +4,6 @@ A bundle is the external, versioned form of a run for phoskintime-vis and other 
 ``provenance/`` (the run's metadata, configuration, logs and, when small enough, copies of its inputs), ``tables/``
 (Parquet, typed by ``tables.json``) and ``arrays/`` (``.npy``). The run folder is read, never modified. Every table of
 the contract is present or listed in ``manifest.missing`` with the reason; ``null`` means missing, never 0.
-
-The internal pickle ``artifacts/dashboard_bundle.pkl`` (the legacy Streamlit dashboard) is unrelated and unchanged.
 """
 from __future__ import annotations
 
@@ -181,6 +179,16 @@ def _metrics(run: Path, traj: pd.DataFrame, out: BuiltTables):
     if so is not None:
         rows.append({"workflow": WORKFLOW, "scenario": "fit", "layer": None, "protein": None,
                      "metric": "objective", "value": float(pd.read_csv(so)["scalar_objective"].iloc[0])})
+    sel = _first(run, "optimization/frechet_selection.csv")
+    if sel is not None:
+        f = pd.read_csv(sel)
+        f = f[f["selected"].astype(str).str.lower().eq("true")]
+        if len(f):
+            for layer, col in ((None, "frechet_total"), ("protein", "frechet_protein"), ("rna", "frechet_rna"),
+                               ("phospho", "frechet_phospho")):
+                if col in f:
+                    rows.append({"workflow": WORKFLOW, "scenario": "fit", "layer": layer, "protein": None,
+                                 "metric": "frechet_distance", "value": float(f[col].iloc[0])})
     ref = run / "profiles" / "profile_reference.json"
     if ref.is_file():
         r = json.loads(ref.read_text(encoding="utf-8"))
