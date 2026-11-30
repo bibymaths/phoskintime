@@ -76,6 +76,7 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -
                                                  rank_tol=rank_tol)
         except Exception as exc:  # a stiff point may fail; reported, not dropped
             res["points"][label] = {"failed": repr(exc)}
+    out.mkdir(parents=True, exist_ok=True)
     (out / "experiment_design.json").write_text(json.dumps(res, indent=2, default=float) + "\n", encoding="utf-8")
     return res
 
