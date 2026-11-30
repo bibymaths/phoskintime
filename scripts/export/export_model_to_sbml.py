@@ -65,6 +65,11 @@ class ExportPlan:
     raw_kinase_grid: list[float] = field(default_factory=list)
     raw_kinase_matrix: list[list[float]] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
+    # VAL (final phase): the model family, the SBML species of every state index (the JAX state layout), and events
+    # [(id, trigger formula, [(target, formula)])] (the PEtab export stores R(t_rna_base) with one).
+    model_code: int = 0
+    state_map: list[str] = field(default_factory=list)
+    events: list = field(default_factory=list)
 
 
 def sid(prefix: str, *parts: object) -> str:
@@ -308,15 +313,26 @@ def _species_ids(genes: list[str], sites: dict[str, list[str]], kinases: list[st
         raise ValueError("SBML SId collision after sanitizing gene/site names")
 
 
+MODEL_NAMES = {0: "distributive", 1: "sequential", 2: "combinatorial", 4: "saturation"}
+
+
 def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | None = None,
-              drive_baseline_tau: float | None = None) -> ExportPlan:
-    """Build reaction and assignment definitions directly from System topology."""
+              drive_baseline_tau: float | None = None, model_code: int = 0) -> ExportPlan:
+    """Build reaction and assignment definitions directly from System topology.
+
+    ``model_code`` (VAL): 0 distributive (the former only case), 1 sequential (state j+1 = "exactly j+1 sites
+    phosphorylated", residue order; species X_<gene>_<site j>), 2 combinatorial (one species M_<gene>_<mask> per
+    phosphorylation pattern), 4 saturation (as distributive with C·R/(1+R) translation and S·P/(1+P)
+    phosphorylation). Every family mirrors networkmodel.backend.make_networkmodel_rhs term by term; verify_rhs checks
+    it against that RHS."""
+    if model_code not in MODEL_NAMES:
+        raise ValueError(f"Unknown model code {model_code}; supported {sorted(MODEL_NAMES)}")
     idx = sys_obj.idx
     genes = list(map(str, idx.proteins))
     kinases = list(map(str, idx.kinases))
     sites = {str(g): list(map(str, idx.sites[i])) for i, g in enumerate(genes)}
     _species_ids(genes, sites, kinases)
-    plan = ExportPlan(genes, sites, kinases)
+    plan = ExportPlan(genes, sites, kinases, model_code=int(model_code))
     grid = np.asarray(sys_obj.kin.grid, dtype=float)
     Kmat = np.asarray(sys_obj.kin.Kmat, dtype=float)
     if Kmat.shape != (len(kinases), len(grid)):
@@ -379,12 +395,26 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
         add_assignment(kid, f"{ckid} * ({piecewise_pchip(grid, Kmat[k], drive.slopes[k], drive.extrapolation, drive.tau)})")
 
     # Create all dynamic species/parameters first to make cross-references explicit.
+    state_map = [None] * int(y0.size)
+    protein_states: dict[str, list[str]] = {}
     for i, gene in enumerate(genes):
         off = int(idx.offset_y[i])
         add_species(sid("R", gene), float(y0[off]))
-        add_species(sid("P", gene), float(y0[off+1]))
-        for j, site in enumerate(sites[gene]):
-            add_species(sid("X", gene, site), float(y0[off+2+j]))
+        state_map[off] = sid("R", gene)
+        if model_code == 2:
+            n_states = 1 << len(sites[gene])
+            protein_states[gene] = [sid("M", gene, m) for m in range(n_states)]
+            for m, name in enumerate(protein_states[gene]):
+                add_species(name, float(y0[off + 1 + m]))
+                state_map[off + 1 + m] = name
+        else:
+            add_species(sid("P", gene), float(y0[off+1]))
+            state_map[off + 1] = sid("P", gene)
+            protein_states[gene] = [sid("P", gene)]
+            for j, site in enumerate(sites[gene]):
+                add_species(sid("X", gene, site), float(y0[off+2+j]))
+                state_map[off + 2 + j] = sid("X", gene, site)
+                protein_states[gene].append(sid("X", gene, site))
         for pname, short in (("A_i", "A"), ("B_i", "B"), ("C_i", "C"),
                              ("D_i", "D"), ("E_i", "E")):
             add_param(sid(short, gene), float(fitted[pname][i]))
@@ -437,38 +467,68 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
                 regulators.append(driver_expr)
             else:
                 driver_expr = sid("Ptotal", source)
-                regulators.append(sid("P", source))
-                regulators.extend(sid("X", source, site) for site in sites[source])
+                regulators.extend(protein_states[source])
             source_terms.append(f"({num(w)}) * {driver_expr}")
         tfid = sid("TFinput", gene)
         qid = sid("q", gene)
         add_assignment(tfid, f"({' + '.join(source_terms) if source_terms else '0'}) / ({num(tf_deg[i])})")
         add_assignment(qid, f"{tfid} / (1 + abs({tfid}))")
-        add_assignment(sid("Ptotal", gene), " + ".join(
-            [sid("P", gene)] + [sid("X", gene, s) for s in sites[gene]]))
+        add_assignment(sid("Ptotal", gene), " + ".join(protein_states[gene]))
         # Directly mirrors networkmodel/backend.py::_synth and networkmodel/models.py.
         synth = (f"piecewise({sid('A',gene)} * (1 + tf_scale * {qid} / "
                  f"(1 + {qid} + 0.000001)), geq({qid}, 0), "
                  f"{sid('A',gene)} / (1 + tf_scale * abs({qid})))")
         add_assignment(sid("synth", gene), synth)
 
-        R, P = sid("R", gene), sid("P", gene)
+        R = sid("R", gene)
         B, C, D, E = (sid(t, gene) for t in ("B", "C", "D", "E"))
         add_reaction("transcription", gene, [], [R], regulators, sid("synth", gene))
         add_reaction("mrna_decay", gene, [R], [], [], f"{B} * {R}")
-        add_reaction("translation", gene, [], [P], [R], f"{C} * {R}")
-        add_reaction("protein_decay", gene, [P], [], [], f"{D} * {P}")
-
-        for site in sites[gene]:
-            X = sid("X", gene, site)
-            S = sid("S", gene, site)
-            Dp = sid("Dp", gene, site)
-            site_index = int(idx.offset_s[i]) + sites[gene].index(site)
-            signed_drive = bool(np.any(all_drives[site_index] < -1e-10))
-            add_reaction("phosphorylation", f"{gene}_{site}", [P], [X],
-                         site_modifiers[(gene, site)], f"{S} * {P}", reversible=signed_drive)
-            add_reaction("dephosphorylation", f"{gene}_{site}", [X], [P], [], f"{E} * {X}")
-            add_reaction("phospho_decay", f"{gene}_{site}", [X], [], [], f"({D} + {Dp}) * {X}")
+        site_ids = [(site, sid("S", gene, site), sid("Dp", gene, site),
+                     bool(np.any(all_drives[int(idx.offset_s[i]) + j] < -1e-10)))
+                    for j, site in enumerate(sites[gene])]
+        if model_code == 2:
+            # Combinatorial (backend MODEL == 2): translation into the unphosphorylated pattern; pattern m decays at
+            # D + Σ_{j in m} Dp_j (N9); site j is phosphorylated at S_j from patterns without bit j and
+            # dephosphorylated at E from patterns with it.
+            M = protein_states[gene]
+            add_reaction("translation", gene, [], [M[0]], [R], f"{C} * {R}")
+            for m, Mm in enumerate(M):
+                dps = [Dp for j, (_s, _S, Dp, _sg) in enumerate(site_ids) if m & (1 << j)]
+                add_reaction("decay", f"{gene}_m{m}", [Mm], [], [], f"({' + '.join([D] + dps)}) * {Mm}")
+                for j, (site, S, _Dp, signed_drive) in enumerate(site_ids):
+                    bit = 1 << j
+                    if m & bit:
+                        add_reaction("dephosphorylation", f"{gene}_{site}_m{m}", [Mm], [M[m ^ bit]], [], f"{E} * {Mm}")
+                    else:
+                        add_reaction("phosphorylation", f"{gene}_{site}_m{m}", [Mm], [M[m | bit]],
+                                     site_modifiers[(gene, site)], f"{S} * {Mm}", reversible=signed_drive)
+        elif model_code == 1:
+            # Sequential (backend MODEL == 1): P0 -> X_0 -> X_1 ... in residue order; step j at S_j from the previous
+            # state; E returns X_j to the previous state; X_j decays at D + Dp_j.
+            P = sid("P", gene)
+            add_reaction("translation", gene, [], [P], [R], f"{C} * {R}")
+            add_reaction("protein_decay", gene, [P], [], [], f"{D} * {P}")
+            prev = P
+            for site, S, Dp, signed_drive in site_ids:
+                X = sid("X", gene, site)
+                add_reaction("phosphorylation", f"{gene}_{site}", [prev], [X], site_modifiers[(gene, site)],
+                             f"{S} * {prev}", reversible=signed_drive)
+                add_reaction("dephosphorylation", f"{gene}_{site}", [X], [prev], [], f"{E} * {X}")
+                add_reaction("phospho_decay", f"{gene}_{site}", [X], [], [], f"({D} + {Dp}) * {X}")
+                prev = X
+        else:
+            # Distributive (0) and saturation (4: C·R/(1+R) translation, S·P/(1+P) phosphorylation).
+            P = sid("P", gene)
+            sat = model_code == 4
+            add_reaction("translation", gene, [], [P], [R], f"{C} * {R} / (1 + {R})" if sat else f"{C} * {R}")
+            add_reaction("protein_decay", gene, [P], [], [], f"{D} * {P}")
+            for site, S, Dp, signed_drive in site_ids:
+                X = sid("X", gene, site)
+                add_reaction("phosphorylation", f"{gene}_{site}", [P], [X], site_modifiers[(gene, site)],
+                             f"{S} * {P} / (1 + {P})" if sat else f"{S} * {P}", reversible=signed_drive)
+                add_reaction("dephosphorylation", f"{gene}_{site}", [X], [P], [], f"{E} * {X}")
+                add_reaction("phospho_decay", f"{gene}_{site}", [X], [], [], f"({D} + {Dp}) * {X}")
 
     plan.counts = {"genes": len(genes), "kinases": len(kinases),
                    "sites": sum(map(len, sites.values())), "species": len(plan.species),
@@ -477,10 +537,13 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
     # Basic structural invariants: network requires nonzero reaction and modifier counts.
     if not plan.reactions or not plan.counts["reaction_modifiers"]:
         raise ValueError("Empty reaction/modifier graph; cannot export for cy3sbml")
-    plan.notes += ["Exported from fitted PhosKinTime networkmodel (MODEL=0 distributive).",
+    if any(v is None for v in state_map):
+        raise ValueError("Not every state of the model has an SBML species")
+    plan.state_map = state_map
+    plan.notes += [f"Exported from fitted PhosKinTime networkmodel (MODEL={model_code} {MODEL_NAMES[model_code]}).",
                   "Every reaction and modifier is explicit for reaction graph visualization.",
                   "Fitted physical parameters are read from fitted_params_picked.json.",
-                  "Kinase inputs are observed piecewise-constant time series, multiplied by fitted gains c_k.",
+                  "Kinase inputs: the PCHIP drive through the observed kinase fold changes, times the fitted gains c_k.",
                   "TF input uses TF @ P_vec with degree normalization and kinase/proxy driver mapping.",
                   "States and time are dimensionless in this SBML representation (fit uses normalized fold changes).",
                   "Do not reinterpret experimental kinase abundance proxies as measured catalytic activities."]
@@ -537,15 +600,11 @@ def evaluate_reaction_plan_rhs(plan: ExportPlan, sys_obj, t: float, y: np.ndarra
     unknown functions are rejected.  This checks what the SBML contains rather
     than retesting a second handwritten model RHS.
     """
-    idx = sys_obj.idx
     y = np.asarray(y, dtype=float)
     env: dict[str, float] = {k: float(v) for k, v in plan.parameters.items() if v is not None}
-    for i, gene in enumerate(plan.genes):
-        off = int(idx.offset_y[i])
-        env[sid("R", gene)] = float(y[off])
-        env[sid("P", gene)] = float(y[off+1])
-        for j, site in enumerate(plan.sites[gene]):
-            env[sid("X", gene, site)] = float(y[off+2+j])
+    state_map = plan.state_map or _distributive_state_map(plan, sys_obj.idx)
+    for k, name in enumerate(state_map):
+        env[name] = float(y[k])
     env["time"] = float(t)
     visiting: set[str] = set()
 
@@ -623,12 +682,19 @@ def evaluate_reaction_plan_rhs(plan: ExportPlan, sys_obj, t: float, y: np.ndarra
         for name in reaction.products:
             rhs[name] += rate
     out = np.zeros_like(y)
+    for k, name in enumerate(state_map):
+        out[k] = rhs[name]
+    return out
+
+
+def _distributive_state_map(plan: ExportPlan, idx) -> list[str]:
+    """State layout R, P, X sites per gene (plans built before state_map was recorded)."""
+    out = [None] * int(idx.state_dim)
     for i, gene in enumerate(plan.genes):
         off = int(idx.offset_y[i])
-        out[off] = rhs[sid("R", gene)]
-        out[off+1] = rhs[sid("P", gene)]
+        out[off], out[off + 1] = sid("R", gene), sid("P", gene)
         for j, site in enumerate(plan.sites[gene]):
-            out[off+2+j] = rhs[sid("X", gene, site)]
+            out[off + 2 + j] = sid("X", gene, site)
     return out
 
 
@@ -646,7 +712,7 @@ def verify_rhs(plan: ExportPlan, sys_obj, fitted: dict, *, reference_backend: st
         import jax.numpy as jnp
         from networkmodel.backend import make_networkmodel_rhs
         jax.config.update("jax_enable_x64", True)
-        reference_fun = make_networkmodel_rhs(sys_obj)
+        reference_fun = make_networkmodel_rhs(sys_obj, model_id=plan.model_code)
         reference_params = {name: jnp.asarray(value, dtype=jnp.float64)
                             for name, value in fitted.items()}
     else:
@@ -688,8 +754,9 @@ def write_sbml(plan: ExportPlan, xml_path: Path) -> dict[str, Any]:
         raise RuntimeError("Install python-libsbml in your PhosKinTime environment: uv pip install python-libsbml")
     doc = libsbml.SBMLDocument(3, 2)
     model = doc.createModel()
-    _sbml_check(model.setId("PhosKinTime_fitted_distributive"), "model ID")
-    _sbml_check(model.setName("PhosKinTime fitted distributive signalling network"), "model name")
+    family = MODEL_NAMES.get(int(plan.model_code), "distributive")
+    _sbml_check(model.setId(f"PhosKinTime_fitted_{family}"), "model ID")
+    _sbml_check(model.setName(f"PhosKinTime fitted {family} signalling network"), "model name")
     model.setTimeUnits("dimensionless")
     model.setSubstanceUnits("dimensionless")
     model.setExtentUnits("dimensionless")
@@ -705,7 +772,7 @@ def write_sbml(plan: ExportPlan, xml_path: Path) -> dict[str, Any]:
     comp.setSize(1.0)
     comp.setUnits("dimensionless")
 
-    assigned = set(plan.assignments)
+    assigned = set(plan.assignments) | {target for _e, _t, assigns in plan.events for target, _f in assigns}
     for name, initial in plan.species.items():
         sp = model.createSpecies()
         sp.setId(name)
@@ -757,6 +824,19 @@ def write_sbml(plan: ExportPlan, xml_path: Path) -> dict[str, Any]:
             raise ValueError(f"Could not parse kinetic law for {r.id}: {r.formula}")
         kinetic = rx.createKineticLaw()
         _sbml_check(kinetic.setMath(ast), f"kinetic law {r.id}")
+
+    for event_id, trigger, assigns in plan.events:
+        ev = model.createEvent()
+        ev.setId(event_id)
+        ev.setUseValuesFromTriggerTime(True)
+        trig = ev.createTrigger()
+        trig.setInitialValue(False)
+        trig.setPersistent(True)
+        _sbml_check(trig.setMath(libsbml.parseL3Formula(trigger)), f"event trigger {event_id}")
+        for target, formula in assigns:
+            ea = ev.createEventAssignment()
+            ea.setVariable(target)
+            _sbml_check(ea.setMath(libsbml.parseL3Formula(formula)), f"event assignment {event_id}")
 
     assert model.getNumReactions() == len(plan.reactions)
     assert model.getNumSpecies() == len(plan.species)
