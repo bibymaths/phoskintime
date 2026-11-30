@@ -2,24 +2,31 @@
 """
 Mechanistic Discovery Script
 
-This script analyzes the optimized model to extract 4 biological insights:
+This script analyzes a fitted networkmodel run to extract 4 biological insights:
 1. Refractory Period (Flash vs Stable signaling).
 2. Kinetic Lag (Time delay between protein signal and RNA response).
 3. Transcriptional Saturation (Digital switching behavior).
 4. Feedback Gain (Revolving door loops).
 
-Insights 3 and 4 take the transcriptional strength from the model's TF terms (KNOWN_ISSUES N8; DECISIONS_S6 3f): the
-gain of TF-driven synthesis over basal synthesis A_i, and the row-normalised TF matrix weight. E_i is the protein-level
-dephosphorylation rate in the right-hand side, not a transcriptional efficacy, and is no longer used here.
+The fitted System is rebuilt by the code the fit used (networkmodel.PosteriorObjective.load_run_system: the run's
+inputs, weights, scaling, tf_orphan_policy, weight smoothing and fitted parameters; final phase A5, KNOWN_ISSUES N31);
+the script no longer builds its own proxy network.
 
-Usage: python scripts/analysis/mechanistic_insights.py --kinase-net input2.csv --tf-net input4.csv --ms input1.csv --rna input3.csv --phospho input5.csv --kinopt fitted_params_picked.json --tfopt fitted_params_picked.json --output-dir output
+Rates as the right-hand side uses them (KNOWN_ISSUES N8): B_i = mRNA degradation, C_i = translation, D_i = protein
+degradation, E_i = dephosphorylation of the protein's sites (back to the unphosphorylated form), Dp_i = per-site loss
+of the phosphorylated form. Insight 1 therefore uses E_i + mean Dp_i + D_i as the reset rate of the phospho signal and
+D_i as the protein's turnover (before v0.7.0 it read B_i, the mRNA degradation rate, as protein stability). Insights 3
+and 4 take the transcriptional strength from the model's TF terms (DECISIONS_S6 3f): the gain of TF-driven synthesis
+over basal synthesis A_i, and the row-normalised TF matrix weight. Insight 2 reports the signed lag (it was clipped at
+0 before v0.7.0; a negative lag means the protein signal leads the mRNA).
+
+Usage: pixi run python scripts/analysis/mechanistic_insights.py --output-dir <run folder>
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
 """
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -27,16 +34,8 @@ import numpy as np
 import pandas as pd
 from scipy.signal import correlate
 
-from networkmodel.config import (
-    TIME_POINTS_PROTEIN, TIME_POINTS_RNA, TIME_POINTS_PHOSPHO,
-    RESULTS_DIR, KINASE_NET_FILE, TF_NET_FILE, MS_DATA_FILE,
-    RNA_DATA_FILE, PHOSPHO_DATA_FILE, KINOPT_RESULTS_FILE, TFOPT_RESULTS_FILE, CORES
-)
-from networkmodel.network import Index, KinaseInput, System
-from networkmodel.BuildMatrix import build_W_parallel, build_tf_matrix
+from networkmodel.network import Index, System
 from networkmodel.simulate import simulate_and_measure
-from networkmodel.io import load_data
-from networkmodel.params import unpack_params
 from config.config import setup_logger
 
 logger = setup_logger()
@@ -95,22 +94,20 @@ def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, 
     for i, prot in enumerate(idx.proteins):
         site_start = idx.offset_s[i]
         n_sites = idx.n_sites[i]
+        if n_sites == 0:
+            continue  # no phospho signal to reset
 
-        # Calculate average dephosphorylation rate for the protein's sites
-        avg_dephos = np.mean(ode_sys.Dp_i[site_start: site_start + n_sites]) if n_sites > 0 else 0
+        # A phosphorylated site state is lost at E_i (dephosphorylation) + Dp_i (its own loss) + D_i (degradation)
+        mean_dp = float(np.mean(ode_sys.Dp_i[site_start: site_start + n_sites]))
+        reset = float(ode_sys.E_i[i]) + mean_dp + float(ode_sys.D_i[i])
+        turnover = float(ode_sys.D_i[i])  # protein degradation
 
-        # Deactivation (State D_i) and Degradation (B_i/Stability)
-        deactivation = ode_sys.D_i[i]
-        degradation = ode_sys.B_i[
-            i]  # Note: In some model versions B_i is RNA deg, check model definition. Assuming Protein degradation context here.
-
-        # Flash Index: Ratio of "Turn Off" speed to "Disappear" speed
-        flash_index = (avg_dephos + deactivation) / (degradation + 1e-9)
+        # Flash Index: how fast the phospho signal resets relative to how fast the protein turns over
         refractory_data.append({
             'Protein': prot,
-            'Signal_Reset': avg_dephos + deactivation,
-            'Protein_Stability': degradation,
-            'Flash_Index': flash_index
+            'Signal_Reset': reset,
+            'Protein_Degradation_D_i': turnover,
+            'Flash_Index': reset / (turnover + 1e-9)
         })
     df_refractory = pd.DataFrame(refractory_data).sort_values('Flash_Index', ascending=False)
 
@@ -136,7 +133,7 @@ def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, 
 
             lag_data.append({
                 'Protein': p,
-                'Lag_Minutes': max(0, lag_min),  # Lag cannot be negative in this causal model
+                'Lag_Minutes': lag_min,  # signed: > 0 the protein lags the mRNA, < 0 it leads it
                 'RNA_Peak': sub_r['pred_fc'].max(),
                 'Prot_Peak': sub_p['pred_fc'].max()
             })
@@ -221,176 +218,27 @@ def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, 
     logger.info(f"✅ Report saved to {out_path}")
 
 
-# --- 2. THE MAIN LOADER (Logic from runner.py) ---
+# --- 2. THE MAIN LOADER: the run's own fitted System ---
 
-def main():
-    parser = argparse.ArgumentParser(description="Run Mechanistic Discovery on a fitted model.")
-
-    # Input File Arguments (Defaulting to config constants)
-    parser.add_argument("--kinase-net", default=KINASE_NET_FILE, help="Path to input2.csv")
-    parser.add_argument("--tf-net", default=TF_NET_FILE, help="Path to input4.csv")
-    parser.add_argument("--ms", default=MS_DATA_FILE, help="Path to input1.csv (MS data)")
-    parser.add_argument("--rna", default=RNA_DATA_FILE, help="Path to input3.csv (RNA data)")
-    parser.add_argument("--phospho", default=PHOSPHO_DATA_FILE, help="Path to input5.csv (Phospho data)")
-    parser.add_argument("--kinopt", default=KINOPT_RESULTS_FILE)
-    parser.add_argument("--tfopt", default=TFOPT_RESULTS_FILE)
-
-    # Optimization Result Arguments
-    parser.add_argument("--output-dir", required=True, help="Directory containing fitted_params_picked.json")
-    parser.add_argument("--cores", type=int, default=CORES)
-
-    args = parser.parse_args()
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run Mechanistic Discovery on a fitted networkmodel run.")
+    parser.add_argument("--output-dir", required=True, help="the run's result folder (metadata.json, "
+                                                            "fitted_params_picked.json)")
+    parser.add_argument("--cores", type=int, default=1)
+    args = parser.parse_args(argv)
 
     out_dir = Path(args.output_dir)
-    if not out_dir.exists():
-        logger.error(f"Output directory not found: {out_dir}")
+    if not (out_dir / "fitted_params_picked.json").exists():
+        logger.error(f"Fitted parameters not found in: {out_dir}")
         sys.exit(1)
+    from networkmodel import parameterisation as P
+    from networkmodel.PosteriorObjective import load_run_system
 
-    params_file = out_dir / "fitted_params_picked.json"
-    if not params_file.exists():
-        logger.error(f"Fitted parameters not found at: {params_file}")
-        sys.exit(1)
-
-    logger.info("============================================================")
-    logger.info("Mechanistic Discovery Analysis")
-    logger.info("============================================================")
-
-    # -------------------------------------------------------------------------
-    # 1. Load Data (Standardized Logic)
-    # -------------------------------------------------------------------------
-    df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta_map, tf_beta_map = load_data(args)
-
-    # -------------------------------------------------------------------------
-    # 2. Mechanistic Phospho Filter (Logic from runner.py)
-    # -------------------------------------------------------------------------
-    # Ensure strict matching between phospho-data sites and kinase-network sites
-    for _df in (df_kin, df_pho):
-        _df["protein"] = _df["protein"].astype(str).str.strip()
-    df_kin["psite"] = df_kin["psite"].astype(str).str.strip()
-    df_pho["psite"] = df_pho["psite"].astype(str).str.strip()
-
-    kin_site_pairs = set(zip(df_kin["protein"].values, df_kin["psite"].values))
-
-    n_before = len(df_pho)
-    pairs = list(zip(df_pho["protein"].values, df_pho["psite"].values))
-    keep = np.fromiter(((p, s) in kin_site_pairs for (p, s) in pairs), dtype=bool, count=len(pairs))
-    df_pho = df_pho.loc[keep].copy()
-
-    logger.info(f"[Phospho] Mechanistic site filter: {n_before} → {len(df_pho)} (dropped {n_before - len(df_pho)})")
-
-    # -------------------------------------------------------------------------
-    # 3. Sophisticated TF Handling & Proxying (Logic from runner.py)
-    # -------------------------------------------------------------------------
-    if df_tf is None or df_tf.empty:
-        df_tf_model = df_tf
-        idx = Index(df_kin, tf_interactions=df_tf_model, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
-        logger.info("[TF] TF net empty; building Index without TF edges.")
-    else:
-        proteins_with_sites = set(df_kin["protein"].unique())  # signaling layer “state-capable” proteins
-        kinase_set = set(df_kin["kinase"].unique())
-
-        # Target universe: anything the model scores or represents
-        target_universe = (
-                set(df_kin["protein"].unique())
-                | set(df_kin["kinase"].unique())
-                | set(df_prot["protein"].unique())
-                | set(df_rna["protein"].unique())
-                | set(df_pho["protein"].unique())
-        )
-
-        # Filter TF edges
-        df_tf_model = df_tf[df_tf["target"].isin(target_universe)].copy()
-        orphan_tfs = sorted(set(df_tf_model["tf"].unique()) - proteins_with_sites)
-
-        # Build proxy map
-        TF_PROXY_MAP = {}
-
-        def _proxy_score(orphan: str, candidate: str) -> float:
-            score = 0.0
-            if tf_beta_map and orphan in tf_beta_map:
-                score += float(tf_beta_map[orphan])
-            if kin_beta_map and candidate in kin_beta_map:
-                score += float(kin_beta_map[candidate])
-            return score
-
-        for orphan in orphan_tfs:
-            targets = df_tf_model.loc[df_tf_model["tf"] == orphan, "target"].astype(str)
-            cand1 = [t for t in targets if t in kinase_set]
-            cand2 = [t for t in targets if t in proteins_with_sites]
-            candidates = cand1 if cand1 else cand2
-            if candidates:
-                best = sorted(candidates, key=lambda c: (-_proxy_score(orphan, c), c))[0]
-                TF_PROXY_MAP[orphan] = best
-
-        # Rewrite TF names
-        if TF_PROXY_MAP:
-            df_tf_model["tf"] = df_tf_model["tf"].replace(TF_PROXY_MAP)
-
-        # Enforce representability
-        df_tf_model = df_tf_model[df_tf_model["tf"].isin(proteins_with_sites)].copy()
-
-        # Build Index
-        idx = Index(df_kin, tf_interactions=df_tf_model, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
-
-        logger.info(f"[TF] Final TF edges for model: {len(df_tf_model)}")
-
-    # -------------------------------------------------------------------------
-    # 4. Restrict Observations (Logic from runner.py)
-    # -------------------------------------------------------------------------
-    df_prot = df_prot[df_prot["protein"].isin(idx.proteins)].copy()
-    df_rna = df_rna[df_rna["protein"].isin(idx.proteins)].copy()
-    df_pho = df_pho[df_pho["protein"].isin(idx.proteins)].copy()
-
-    # -------------------------------------------------------------------------
-    # 5. Build Matrices & System (Logic from runner.py)
-    # -------------------------------------------------------------------------
-    # Build Kinase Input
-    df_prot_kin = df_prot[df_prot["protein"].isin(idx.kinases)].copy()
-    kin_in = KinaseInput(idx.kinases, df_prot_kin)
-
-    # Build Sparse Matrices
-    logger.info("[Matrix] Building W_global and TF matrix...")
-    W_global = build_W_parallel(df_kin, idx, n_cores=args.cores)
-    tf_mat = build_tf_matrix(df_tf_model, idx, tf_beta_map=tf_beta_map, kin_beta_map=kin_beta_map)
-
-    # Calculate TF degree normalization
-    tf_deg = np.asarray(np.abs(tf_mat).sum(axis=1)).ravel().astype(np.float64)
-    tf_deg[tf_deg < 1e-12] = 1.0
-
-    # Initialize Defaults
-    # Note: We create defaults just to initialize the object structure.
-    # The actual values will be overwritten by the JSON load immediately after.
-    c_k_init = np.array([max(0.01, float(kin_beta_map.get(k, 1.0))) for k in idx.kinases])
-    defaults = {
-        "c_k": c_k_init,
-        "A_i": np.ones(idx.N),
-        "B_i": np.full(idx.N, 0.2),
-        "C_i": np.full(idx.N, 0.5),
-        "D_i": np.full(idx.N, 0.05),
-        "Dp_i": np.full(idx.total_sites, 0.05),
-        "E_i": np.ones(idx.N),
-        "tf_scale": 0.1
-    }
-
-    # Construct System
-    ode_sys = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
-
-    # -------------------------------------------------------------------------
-    # 6. Load Fitted Parameters
-    # -------------------------------------------------------------------------
-    logger.info(f"Loading fitted parameters from: {params_file}")
-    with open(params_file, "r") as f:
-        fitted_params = json.load(f)
-
-    # Update system with the optimized parameters
-    # The unpack logic from runner.py is implicit here as sys.update accepts dict
-    ode_sys.update(**fitted_params)
-    logger.info("✅ System successfully reconstructed and parameterized.")
-
-    # -------------------------------------------------------------------------
-    # 7. Run Discovery
-    # -------------------------------------------------------------------------
-    run_mechanistic_discovery(ode_sys, idx, df_tf_model, str(out_dir))
+    P.set_mode_from_run(out_dir)
+    net = load_run_system(out_dir, cores=args.cores)
+    logger.info("✅ System of the run rebuilt (tf_orphan_policy %s) with its fitted parameters.", net.tf_info["policy"])
+    df_tf = net.df_tf_model if net.df_tf_model is not None else pd.DataFrame(columns=["tf", "target"])
+    run_mechanistic_discovery(net.sys, net.idx, df_tf, str(out_dir))
 
 
 if __name__ == "__main__":

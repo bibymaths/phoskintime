@@ -48,26 +48,16 @@ ANALYSIS_TASKS: dict[str, AnalysisTask] = {
     "mechanistic-insights": AnalysisTask(
         "mechanistic-insights",
         "Mechanistic insights",
-        "Run the existing mechanistic insights script; inputs are passed through its CLI.",
+        "Mechanistic insights of a finished networkmodel run (its own fitted network and parameters).",
         "scripts/analysis/mechanistic_insights.py",
-        {
-            "kinase_net": "--kinase-net",
-            "tf_net": "--tf-net",
-            "ms": "--ms",
-            "rna": "--rna",
-            "phospho": "--phospho",
-            "kinopt": "--kinopt",
-            "tfopt": "--tfopt",
-            "output_dir": "--output-dir",
-            "cores": "--cores",
-        },
+        {"output_dir": "--output-dir", "cores": "--cores"},
     ),
     "temporal-sensitivity": AnalysisTask(
         "temporal-sensitivity",
         "Temporal sensitivity",
         "Run global temporal sensitivity analysis for an existing networkmodel results directory.",
         "scripts/analysis/temporal_sensitivity.py",
-        {"results_dir": "--results-dir", "samples": "--samples"},
+        {"results_dir": "--results-dir", "samples": "--samples", "cores": "--cores"},
     ),
 }
 

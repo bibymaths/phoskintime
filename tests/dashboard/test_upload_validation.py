@@ -93,14 +93,12 @@ def test_networkmodel_rna_data_accepts_only_csv(tmp_path):
     assert any(".csv" in problem for problem in _validation_problems("networkmodel", "rna_file", xlsx))
 
 
-def test_networkmodel_phospho_data_accepts_only_csv(tmp_path):
-    csv = _write_file(tmp_path / "phospho.csv")
-    tsv = _write_file(tmp_path / "phospho.tsv")
-    xlsx = _write_file(tmp_path / "phospho.xlsx")
+def test_networkmodel_has_no_separate_phospho_input():
+    """A1: phosphosite rows come from the MS file; the networkmodel task has no phospho input role."""
+    from dashboard.registry import WORKFLOWS
 
-    assert _validation_problems("networkmodel", "phosphosite_file", csv) == []
-    assert any(".csv" in problem for problem in _validation_problems("networkmodel", "phosphosite_file", tsv))
-    assert any(".csv" in problem for problem in _validation_problems("networkmodel", "phosphosite_file", xlsx))
+    roles = {spec.role for spec in WORKFLOWS["networkmodel"].input_assignments}
+    assert "phosphosite_file" not in roles and "protein_file" in roles
 
 
 def test_workflow_config_inputs_accept_only_toml(tmp_path):

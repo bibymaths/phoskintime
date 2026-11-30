@@ -60,7 +60,7 @@ def test_protwise_protein_input_matches_csv_backend_reader():
 
 
 def test_networkmodel_input_specs_match_csv_backend_readers():
-    roles = ("kinase_network", "tf_network", "protein_file", "rna_file", "phosphosite_file")
+    roles = ("kinase_network", "tf_network", "protein_file", "rna_file")  # A1: no separate phospho input
 
     for role in roles:
         spec = _spec("networkmodel", role)
