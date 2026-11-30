@@ -64,8 +64,9 @@ def test_load_data_tidy_path_and_identifiers(tmp_path):
     import networkmodel.io as io_mod
 
     kin, tf, prot, pho, rna, kb, tb = io_mod.load_data(_args(_inputs(tmp_path)))
-    assert prot.to_dict("list") == {"protein": ["EGFR"] * 3 + ["SRC"] * 3, "time": [0.0, 2.5, 7.5] * 2,
-                                    "fc": [2.0, 3.0, 4.0, 1.0, 2.0, 3.0]}
+    # time-major (the melt order of process_and_scale_raw_data, unchanged)
+    assert prot.to_dict("list") == {"protein": ["EGFR", "SRC"] * 3, "time": [0.0, 0.0, 2.5, 2.5, 7.5, 7.5],
+                                    "fc": [2.0, 1.0, 3.0, 2.0, 4.0, 3.0]}
     assert pho.to_dict("list") == {"protein": ["EGFR"] * 2, "psite": ["Y_1068"] * 2, "time": [0.0, 2.5],
                                    "fc": [4.0, 2.0]}  # NaN at x3 dropped (counted)
     assert rna.to_dict("list") == {"protein": ["EGFR", "EGFR"], "time": [4.0, 8.0], "fc": [2.0, 4.0]}

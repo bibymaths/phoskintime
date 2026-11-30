@@ -36,8 +36,9 @@ def test_runner_and_rebuild_pass_the_unfiltered_phospho_data():
 
     from networkmodel import PosteriorObjective, runner
 
-    for module in (runner, PosteriorObjective):
-        assert "drive_pho=df_pho_unfiltered" in inspect.getsource(module)
+    # Final phase A1: the runner builds its network through PosteriorObjective.build_run_system (one data path).
+    assert "drive_pho=df_pho_unfiltered" in inspect.getsource(PosteriorObjective.build_run_system)
+    assert "build_run_system(args" in inspect.getsource(runner)
 
 
 @pytest.mark.parametrize("settings, refused", [

@@ -90,32 +90,23 @@ class SiteDrive:
         self.kinase_names = list(kinase_names)
         if sum(int(n) for _, n in self.drives) != self.W.shape[1]:
             raise ValueError("SiteDrive: the kinase groups do not match the columns of W.")
-        self._jax_cache = None
-
-    def _jax_arrays(self):
-        if self._jax_cache is None:
-            import jax.numpy as jnp
-
-            self._jax_cache = (jnp.asarray(self.W),
-                               [(jnp.asarray(d.grid), jnp.asarray(d.Kmat), jnp.asarray(d.slopes)) for d, _ in
-                                self.drives])
-        return self._jax_cache
 
     def kinases(self, t, xp=np):
         """K(t) for the kinase columns of W (vector)."""
         if xp is np:
             parts = [np.asarray(d.evaluate(float(t)), dtype=np.float64) for d, _ in self.drives]
             return np.concatenate(parts) if parts else np.zeros(0)
-        _, arrays = self._jax_arrays()
-        parts = [d.evaluate(t, xp=xp, grid=g, Kmat=K, slopes=s) for (d, _), (g, K, s) in zip(self.drives, arrays)]
+        # The knots are converted at each call: a cached jnp conversion made inside a JAX trace would hold a tracer
+        # and leak it into the next solve.
+        parts = [d.evaluate(t, xp=xp, grid=xp.asarray(d.grid), Kmat=xp.asarray(d.Kmat), slopes=xp.asarray(d.slopes))
+                 for d, _ in self.drives]
         return xp.concatenate(parts) if parts else xp.zeros(0)
 
     def u(self, t, xp=np):
         """u_j(t) for every site of the gene (vector of length n_sites). xp = numpy (default) or jax.numpy."""
         if self.W.shape[1] == 0:
             return xp.ones(self.n_sites)
-        W = self.W if xp is np else self._jax_arrays()[0]
-        return 1.0 + W @ (self.kinases(t, xp=xp) - 1.0)
+        return 1.0 + xp.asarray(self.W) @ (self.kinases(t, xp=xp) - 1.0)
 
     def u_many(self, times):
         """u at many times, shape (n_sites, n_times) (numpy)."""
