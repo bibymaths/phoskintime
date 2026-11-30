@@ -249,6 +249,46 @@ class GlobalODEScalarObjective:
         stats["available"] = True
         return stats
 
+    def trajectory(self, x):
+        """(objective, Y): the objective and the solved trajectory on the objective's time grid at raw ``x``."""
+        if getattr(self, "_objective_traj", None) is None:
+            kwargs = dict(self._second_order_kwargs)
+            self._objective_traj = make_simple_objective(kwargs.pop("loss_data"), kwargs.pop("mode"),
+                                                         kwargs.pop("time_grid"), return_trajectory=True, **kwargs)
+        total, Y = self._objective_traj(jnp.asarray(x, dtype=jnp.float64))
+        return float(total), np.asarray(Y, dtype=np.float64)
+
+    def residual_table(self, x):
+        """Per-row residuals of the data term at raw ``x``: {modality: DataFrame(series, time_index, obs, pred,
+        residual, in_likelihood)}. residual = ln obs − ln pred under observation_model "log_fc_gaussian", pred − obs
+        under "linear_fc_mse"; in_likelihood: the row counts (weight > 0, not a baseline row with obs = 1)."""
+        import pandas as pd
+
+        from networkmodel.backend import OBS_KEYS, likelihood_rows, predict_observables
+        from networkmodel.baselines import FC_FLOOR
+
+        _, Y = self.trajectory(x)
+        preds = predict_observables(jnp.asarray(Y), self.loss_data, self.data_mode, networkmodel_layout=True)
+        rows = likelihood_rows(self.loss_data, self.data_mode, {"protein": self.lambdas.get("protein", 1.0),
+                                                                "rna": self.lambdas.get("rna", 1.0),
+                                                                "phospho": self.lambdas.get("phospho", 1.0)})
+        log_model = str(getattr(self.sys, "observation_model", "linear_fc_mse")) == "log_fc_gaussian"
+        out = {}
+        for m, (pred, obs, _w) in preds.items():
+            key = OBS_KEYS[m]
+            pred, obs = np.asarray(pred, dtype=float), np.asarray(obs, dtype=float)
+            p = np.asarray(self.loss_data[f"p_{key}"])
+            series = [f"{int(a)}|{int(b)}" for a, b in zip(p, self.loss_data["s_pho"])] if m == "phospho" else \
+                [str(int(a)) for a in p]
+            keep = np.zeros(pred.size, bool)
+            if m in rows:
+                keep[rows[m]["index"]] = True
+            with np.errstate(divide="ignore", invalid="ignore"):
+                res = (np.log(obs) - np.log(np.maximum(pred, FC_FLOOR))) if log_model else (pred - obs)
+            out[m] = pd.DataFrame({"series": series, "time_index": np.asarray(self.loss_data[f"t_{key}"], int),
+                                   "obs": obs, "pred": pred, "residual": res, "in_likelihood": keep})
+        return out
+
     def second_order_objective(self):
         """The same penalised objective, differentiable twice in forward mode (jacfwd of jacfwd): for the exact Hessian
         of the empirical-Bayes Laplace step."""

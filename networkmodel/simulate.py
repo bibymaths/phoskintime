@@ -105,7 +105,7 @@ def jax_rhs_value(sys, t, y):
                       dtype=np.float64)
 
 
-def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=None):
+def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=None, baseline_times=None):
     """Extract protein, RNA, and phospho measurement tables from a solved trajectory.
 
     ``scales`` (T1.3, networkmodel.observable_scaling.scales_from_trajectory): {series key: (s, b)}; a series listed
@@ -124,9 +124,10 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scal
             return s_j * h + b_j
         return model_fold_change(h, base)
 
-    prot_b = baseline_index(times, "protein")
-    rna_b = baseline_index(times, "rna")
-    pho_b = baseline_index(times, "phospho")
+    # The run's baseline times (sys.baseline_times; observable_reference), default the configured ones.
+    prot_b = baseline_index(times, "protein", baseline_times)
+    rna_b = baseline_index(times, "rna", baseline_times)
+    pho_b = baseline_index(times, "phospho", baseline_times)
 
     rows_p, rows_r, rows_pho = [], [], []
 
@@ -222,7 +223,8 @@ def simulate_and_measure(sys, idx, t_points_p, t_points_r, t_points_pho):
     times = np.unique(np.concatenate([t_points_p, t_points_r, t_points_pho]).astype(np.float64))
     Y = simulate_diffrax(sys, times, rtol=EXPORT_SOLVER_SETTINGS["rtol"], atol=EXPORT_SOLVER_SETTINGS["atol"],
                          max_steps=EXPORT_SOLVER_SETTINGS["max_steps"])
-    return measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=observable_scales(sys, idx))
+    return measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=observable_scales(sys, idx),
+                              baseline_times=getattr(sys, "baseline_times", None))
 
 
 def observable_scales(sys, idx):

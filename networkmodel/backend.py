@@ -183,14 +183,20 @@ def _default_rhs(t, y, args):
     return base - (0.05 + jnp.abs(base)) * y
 
 
+# Optional scalar parameter groups after Dp_i (weight_smoothing_estimate: λ of W and of the TF matrix; LK-1).
+AUX_SCALAR_GROUPS = ("lambda_kin", "lambda_tf")
+
+
 def _unpack_theta_jax(theta, slices):
     """Raw θ -> physical parameter dict (softplus, or exp under parameterisation "log", T1.1)"""
     from networkmodel import parameterisation as P
 
+    scalars = ("tf_scale",) + tuple(k for k in AUX_SCALAR_GROUPS if k in slices)
     if P.is_log():
-        return {k: (jnp.squeeze(jnp.exp(theta[slices[k]])) if k == "tf_scale" else jnp.exp(theta[slices[k]]))
-                for k in ("A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i")}
-    return {
+        return {k: (jnp.squeeze(jnp.exp(theta[slices[k]])) if k in scalars else jnp.exp(theta[slices[k]]))
+                for k in ("A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i") + scalars[1:]}
+    aux = {k: jnp.squeeze(jax.nn.softplus(theta[slices[k]])) for k in scalars[1:]}
+    return {**aux, 
         "A_i": jax.nn.softplus(theta[slices["A_i"]]),
         "B_i": jax.nn.softplus(theta[slices["B_i"]]),
         "C_i": jax.nn.softplus(theta[slices["C_i"]]),
@@ -251,6 +257,13 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
     W = jnp.asarray(sys.W_global.toarray(), dtype=jnp.float64)
     TF = jnp.asarray(sys.tf_mat.toarray(), dtype=jnp.float64)
     tf_deg = jnp.asarray(sys.tf_deg, dtype=jnp.float64)
+    # weight_smoothing_estimate (LK-1): W(λ) = W + λ_kin (W1 − W), TF(λ) = TF + λ_tf (TF1 − TF), and the TF row
+    # normalisation recomputed from TF(λ) (same floor rule as sys.tf_deg).
+    _targets = getattr(sys, "smoothing_targets", None)
+    W1 = None if _targets is None else jnp.asarray(_targets["W1"].toarray(), dtype=jnp.float64)
+    TF1 = None if _targets is None else jnp.asarray(_targets["TF1"].toarray(), dtype=jnp.float64)
+    W0 = None if _targets is None else jnp.asarray(_targets["W0"].toarray(), dtype=jnp.float64)
+    TF0 = None if _targets is None else jnp.asarray(_targets["TF0"].toarray(), dtype=jnp.float64)
     kin_grid = jnp.asarray(sys.kin.grid, dtype=jnp.float64)
     kin_Kmat = jnp.asarray(sys.kin.Kmat, dtype=jnp.float64)
     driver_map_np = np.full(idx.N, -1, dtype=np.int32)
@@ -314,7 +327,14 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
 
         K_raw = _drive.evaluate(t, xp=jnp, grid=kin_grid, Kmat=kin_Kmat, slopes=kin_slopes)
         Kt = K_raw * par["c_k"]
-        S_all = W @ Kt
+        W_eff, TF_eff, deg = W, TF, tf_deg
+        if W1 is not None and "lambda_kin" in par:
+            W_eff = W0 + par["lambda_kin"] * (W1 - W0)
+        if TF1 is not None and "lambda_tf" in par:
+            TF_eff = TF0 + par["lambda_tf"] * (TF1 - TF0)
+            deg = jnp.sum(jnp.abs(TF_eff), axis=1)
+            deg = jnp.where(deg < 1e-12, 1.0, deg)
+        S_all = W_eff @ Kt
 
         p_vals = []
         for i in range(N):
@@ -334,7 +354,7 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
         P_vec = jnp.stack(p_vals) if p_vals else jnp.asarray([], dtype=jnp.float64)
         if tf_drive is not None:
             P_vec = P_vec.at[tf_index].set(_tf.evaluate(t, xp=jnp, grid=tf_grid, Kmat=tf_values, slopes=tf_slopes))
-        TF_inputs = (TF @ P_vec) / jnp.maximum(tf_deg, 1e-12)
+        TF_inputs = (TF_eff @ P_vec) / jnp.maximum(deg, 1e-12)
         synth_vals = [_synth(par["A_i"][i], par["tf_scale"], TF_inputs[i]) for i in range(N)]
         synth = jnp.stack(synth_vals) if synth_vals else jnp.asarray([], dtype=jnp.float64)
         return par, {"K_raw": K_raw, "Kt": Kt, "S_all": S_all, "P_vec": P_vec, "TF_inputs": TF_inputs,
@@ -633,25 +653,16 @@ def _global_networkmodel_observable(Y, offsets, counts, n_sites, protein_idx, ti
     return fold(pred, base)
 
 
-def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weights: Mapping[str, float] | None = None,
-                                    *, networkmodel_layout: bool = False):
-    """Compute weighted multimodal loss from a trajectory
-    
-    Args:
-        Y: Input value used by this routine.
-        loss_data: Input value used by this routine.
-        mode: Input value used by this routine.
-        weights: Input value used by this routine.
-        networkmodel_layout: Input value used by this routine.
-    
-    Returns:
-        Computed result from this routine.
-    """
-    weights = weights or {}
+OBS_KEYS = {"protein": "prot", "mrna": "rna", "phospho": "pho"}
+
+
+def predict_observables(Y, loss_data: Mapping, mode: DataMode, *, networkmodel_layout: bool = False):
+    """{modality: (pred, obs, w)} of the active modalities, in the order protein, mRNA, phospho: the model observable
+    of every observation row (fold change against the baseline time, or the T1.3 analytic scaling), the observed value
+    and the row weight. The one place observables are computed; the loss reducers (multimodal_loss_from_trajectory:
+    weighted MSE; log_fc_gaussian_nll: −log likelihood of ln fold changes) work on its output (LK-1 seam)."""
     prot_map = jnp.asarray(loss_data["prot_map"], dtype=jnp.int32)
     offsets, counts = _extract_offsets(prot_map)
-    total = jnp.asarray(0.0, dtype=jnp.float64)
-    breakdown = {}
     layout = str(loss_data.get("state_layout", "standard"))
     n_sites = jnp.asarray(loss_data.get("n_sites", counts), dtype=jnp.int32)
     max_count = int(np.max(np.asarray(loss_data["prot_map"], dtype=np.int32)[:, 1])) if len(
@@ -668,6 +679,7 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
         s_j, b_j = series_scales(h, obs, w, ids, len(keys), scaling, xp=jnp)
         return s_j[ids] * h + b_j[ids]
 
+    out = {}
     if mode.fit_protein:
         p = jnp.asarray(loss_data["p_prot"], dtype=jnp.int32)
         t = jnp.asarray(loss_data["t_prot"], dtype=jnp.int32)
@@ -683,9 +695,7 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
                 pred = _scaled("protein", pred, obs, w)
         else:
             pred = Y[t, offsets[p] + 1]
-        loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
-        total = total + float(weights.get("protein", 1.0)) * loss
-        breakdown["protein"] = loss
+        out["protein"] = (pred, obs, w)
     if mode.fit_mrna:
         p = jnp.asarray(loss_data["p_rna"], dtype=jnp.int32)
         t = jnp.asarray(loss_data["t_rna"], dtype=jnp.int32)
@@ -701,9 +711,7 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
                 pred = _scaled("rna", pred, obs, w)
         else:
             pred = Y[t, offsets[p]]
-        loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
-        total = total + float(weights.get("mrna", weights.get("rna", 1.0))) * loss
-        breakdown["mrna"] = loss
+        out["mrna"] = (pred, obs, w)
     if mode.fit_phospho:
         p = jnp.asarray(loss_data["p_pho"], dtype=jnp.int32)
         s = jnp.asarray(loss_data["s_pho"], dtype=jnp.int32)
@@ -720,9 +728,94 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
                 pred = _scaled("phospho", pred, obs, w)
         else:
             pred = Y[t, offsets[p] + 2 + s]
-        loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
-        total = total + float(weights.get("phospho", 1.0)) * loss
-        breakdown["phospho"] = loss
+        out["phospho"] = (pred, obs, w)
+    return out
+
+
+def _weighted_mse(pred, obs, w):
+    return jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
+
+
+def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weights: Mapping[str, float] | None = None,
+                                    *, networkmodel_layout: bool = False):
+    """Weighted multimodal loss Σ_m λ_m · MSE_m (observation_model "linear_fc_mse", the legacy data term) and the
+    per-modality MSE breakdown, from predict_observables."""
+    weights = weights or {}
+    total = jnp.asarray(0.0, dtype=jnp.float64)
+    breakdown = {}
+    for m, (pred, obs, w) in predict_observables(Y, loss_data, mode, networkmodel_layout=networkmodel_layout).items():
+        loss = _weighted_mse(pred, obs, w)
+        lam = weights.get("protein", 1.0) if m == "protein" else (
+            weights.get("mrna", weights.get("rna", 1.0)) if m == "mrna" else weights.get("phospho", 1.0))
+        total = total + float(lam) * loss
+        breakdown[m] = loss
+    return total, breakdown
+
+
+OBSERVATION_MODELS = ("linear_fc_mse", "log_fc_gaussian")
+NOISE_SIGMA_MODES = ("profiled", "fixed")
+SIGMA_FLOOR = 1e-12  # log_fc_gaussian: σ̂_m >= this (RSS_m / n_m >= 1e-24), so ln RSS stays finite at a perfect fit
+
+
+def likelihood_rows(loss_data: Mapping, mode: DataMode, weights: Mapping[str, float] | None = None) -> dict:
+    """Static row selection of the log_fc_gaussian likelihood, per modality with data and λ_m > 0: the rows with
+    weight > 0, without baseline rows whose observed fold change is exactly 1 (the model observable is 1 there by
+    construction; the n_eff rule, utils.n_eff_per_modality). {modality: {"index", "z" = ln obs, "w", "n",
+    "sum_log_w"}}. An observed value <= 0 or not finite on a kept row is an error (a log fold change needs obs > 0)."""
+    weights = weights or {}
+    out = {}
+    for m, key, base, wkey in (("protein", "prot", "prot_base_idx", "protein"), ("mrna", "rna", "rna_base_idx", "rna"),
+                               ("phospho", "pho", "pho_base_idx", "phospho")):
+        if not getattr(mode, f"fit_{m}", False) or float(weights.get(wkey, weights.get(m, 1.0))) == 0.0:
+            continue
+        t = np.asarray(loss_data[f"t_{key}"])
+        obs = np.asarray(loss_data[f"obs_{key}"], dtype=float)
+        w = np.asarray(loss_data.get(f"w_{key}", np.ones_like(obs)), dtype=float)
+        keep = (w > 0) & ~((t == int(loss_data.get(base, 0))) & (obs == 1.0))
+        idx = np.flatnonzero(keep)
+        if np.any(~np.isfinite(obs[idx]) | (obs[idx] <= 0.0)):
+            raise ValueError(f"observation_model 'log_fc_gaussian': modality {m} has observed fold changes <= 0 or not "
+                             "finite; a log fold change needs positive values.")
+        out[m] = {"index": idx, "z": np.log(obs[idx]), "w": w[idx], "n": int(idx.size),
+                  "sum_log_w": float(np.sum(np.log(w[idx])))}
+    return out
+
+
+def log_fc_gaussian_nll(preds: Mapping, rows: Mapping, *, noise_sigma: str = "profiled", noise_delta=None):
+    """−log likelihood of the ln fold changes (observation_model "log_fc_gaussian"; LK-1, T1.4 memo §2).
+
+    z_r = ln obs_r, ẑ_r = ln pred_r (pred floored at baselines.FC_FLOOR), z_r ~ N(ẑ_r, σ_m² / w_r) per modality m.
+    noise_sigma "profiled": σ_m profiled in closed form, σ̂_m² = RSS_m / n_m (RSS_m = Σ_r w_r (z_r − ẑ_r)²), giving
+    NLL_m = (n_m/2)·ln(RSS_m/n_m) + (n_m/2)·(1 + ln 2π) − ½ Σ ln w_r, the exact minimum over σ_m.
+    "fixed": σ_m = noise_delta[m], NLL_m = n_m ln σ_m + RSS_m/(2σ_m²) + (n_m/2) ln 2π − ½ Σ ln w_r.
+    Returns (total, breakdown): breakdown[m] = NLL_m, sigma_<m>, rss_<m>, n_<m>."""
+    from networkmodel.baselines import FC_FLOOR
+
+    if noise_sigma not in NOISE_SIGMA_MODES:
+        raise ValueError(f"noise_sigma must be one of {NOISE_SIGMA_MODES}, got {noise_sigma!r}")
+    total = jnp.asarray(0.0, dtype=jnp.float64)
+    breakdown = {}
+    log2pi = float(np.log(2.0 * np.pi))
+    for m, r in rows.items():
+        if m not in preds or r["n"] == 0:
+            continue
+        pred = preds[m][0][jnp.asarray(r["index"], dtype=jnp.int32)]
+        resid = jnp.asarray(r["z"], dtype=jnp.float64) - jnp.log(jnp.maximum(pred, FC_FLOOR))
+        rss = jnp.sum(jnp.asarray(r["w"], dtype=jnp.float64) * resid ** 2)
+        n = float(r["n"])
+        if noise_sigma == "profiled":
+            var = jnp.maximum(rss / n, SIGMA_FLOOR ** 2)
+            nll = 0.5 * n * jnp.log(var) + 0.5 * n * (1.0 + log2pi) - 0.5 * r["sum_log_w"]
+            sigma = jnp.sqrt(var)
+        else:
+            sigma = float((noise_delta or {})[m])
+            nll = n * np.log(sigma) + rss / (2.0 * sigma * sigma) + 0.5 * n * log2pi - 0.5 * r["sum_log_w"]
+            sigma = jnp.asarray(sigma, dtype=jnp.float64)
+        total = total + nll
+        breakdown[m] = nll
+        breakdown[f"sigma_{m}"] = sigma
+        breakdown[f"rss_{m}"] = rss
+        breakdown[f"n_{m}"] = jnp.asarray(n, dtype=jnp.float64)
     return total, breakdown
 
 
@@ -1014,8 +1107,9 @@ def network_steady_state(rhs, params, guess, *, t0, tol: float | None = None):
 def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequence[float], weights=None, defaults=None,
                           prior_weight=0.0, *, networkmodel_layout: bool = False, return_breakdown: bool = False,
                           y0=None, sys=None, slices=None, pinn_config=None, pinn_spec=None, solver_config=None,
-                          prior=None, adjoint: str | None = None):
-    """Create the scalar trajectory objective
+                          prior=None, adjoint: str | None = None, return_trajectory: bool = False):
+    """Create the scalar trajectory objective (``return_trajectory``: the objective returns (total, Y), the solved
+    trajectory on ``time_grid``, for residual tables and sensitivities)
 
     The prior term comes only from ``prior`` (a networkmodel.priors.Prior, PRIOR-A); ``defaults`` and
     ``prior_weight`` are passed through to the quarantined PINN objective only. ``prior=None``, or a Prior with
@@ -1080,6 +1174,24 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
             f"Initial state dimension {y0.shape[0]} does not match prot_map-derived dimension {state_dim}.")
     model_rhs = make_networkmodel_rhs(sys, slices) if sys is not None and slices is not None else None
     prior_active = prior is not None and prior.active
+    # LK-1: the data term. "linear_fc_mse" (legacy): Σ_m λ_m MSE_m; "log_fc_gaussian": −log likelihood of ln FC.
+    obs_model = str(getattr(sys, "observation_model", "linear_fc_mse"))
+    if obs_model not in OBSERVATION_MODELS:
+        raise ValueError(f"observation_model must be one of {OBSERVATION_MODELS}, got {obs_model!r}")
+    lik_rows = None
+    if obs_model == "log_fc_gaussian":
+        lik_rows = likelihood_rows(loss_data, mode, weights)
+        noise_sigma = str(getattr(sys, "noise_sigma", "profiled"))
+        noise_delta = dict(getattr(sys, "noise_delta", {}) or {})
+        if prior_active and prior.mode == "penalty":
+            raise ValueError("observation_model 'log_fc_gaussian' (nats) cannot be combined with a priors file in mode "
+                             "'penalty' (objective units): use mode 'likelihood' (priors_likelihood.toml) or 'none'.")
+    elif prior_active and prior.mode == "likelihood":
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "[Objective] a priors file in mode 'likelihood' (nats) is added to the linear MSE data term (objective "
+            "units): the units do not match; use observation_model 'log_fc_gaussian' (LK-1).")
     # N5: same config as export and diagnostics; a rebuild passes the run's own recorded config (N7 6a).
     solver_cfg = networkmodel_solver_config() if solver_config is None else solver_config
 
@@ -1109,15 +1221,23 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
             Y = solve_diffrax(y0, t, params=rates, config=solver_cfg, adjoint=adjoint)
         if Y.shape[1] != state_dim:
             raise ValueError(f"Solved trajectory state width {Y.shape[1]} does not match expected {state_dim}.")
-        total, breakdown = multimodal_loss_from_trajectory(
-            Y, loss_data, mode, weights=weights, networkmodel_layout=networkmodel_layout
-        )
+        if lik_rows is None:
+            total, breakdown = multimodal_loss_from_trajectory(
+                Y, loss_data, mode, weights=weights, networkmodel_layout=networkmodel_layout
+            )
+        else:
+            preds = predict_observables(Y, loss_data, mode, networkmodel_layout=networkmodel_layout)
+            total, breakdown = log_fc_gaussian_nll(preds, lik_rows, noise_sigma=noise_sigma, noise_delta=noise_delta)
+            for _m, (_pred, _obs, _w) in preds.items():  # the linear MSE at the same θ, for comparison only
+                breakdown[f"mse_{_m}"] = _weighted_mse(_pred, _obs, _w)
         if prior_active:
             prior_term = prior_term_from_theta(prior, theta, slices, rates=rates)
             total = total + prior_term
             breakdown["prior"] = prior_term
         if ok is not None:  # no accepted steady state: a non-finite value, handled by the optimizer's stop path
             total = jnp.where(ok, total, jnp.nan)
+        if return_trajectory:
+            return jnp.asarray(total, dtype=jnp.float64), Y
         if return_breakdown:
             breakdown["scalar_total"] = jnp.asarray(total, dtype=jnp.float64)
             return jnp.asarray(total, dtype=jnp.float64), breakdown

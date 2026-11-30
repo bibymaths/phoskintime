@@ -548,15 +548,64 @@ PROFILE_RULE = (
     "(baseline rows with residual 0 by construction excluded); approximate; no proper likelihood yet (N6)")
 
 
-def profile_threshold(f_ref, n_eff):
-    """Profile threshold on the data-only objective (DECISIONS_C1 item 1): chi2(1, 0.95) x f_ref / n_eff.
+PROFILE_RULE_LIKELIHOOD = (
+    "data-only profiles of the -log likelihood (observation_model log_fc_gaussian, LK-1; sigma_m profiled at every "
+    "point; prior off for the reference and every refit); exact likelihood-ratio threshold chi2(1, 0.95) / 2 = 1.9207 "
+    "nats; with n_eff_rule 'autocorrelation' multiplied by n / n_eff (residuals correlated in time, e.g. GP-smoothed "
+    "MS means, N36: n_eff from the lag-1 autocorrelation of the residuals at the reference)")
 
-    Gaussian approximation (see PROFILE_RULE): approximate; no proper likelihood yet (N6). NaN propagates.
-    """
+
+def profile_threshold(f_ref, n_eff, *, observation_model: str = "linear_fc_mse", inflation: float = 1.0):
+    """Profile threshold on the data-only objective.
+
+    observation_model "linear_fc_mse" (DECISIONS_C1 item 1): chi2(1, 0.95) x f_ref / n_eff, a Gaussian approximation
+    (PROFILE_RULE); with n_eff_rule "autocorrelation" ``n_eff`` is the autocorrelation-adjusted count.
+    "log_fc_gaussian" (LK-1): the exact likelihood-ratio threshold chi2(1, 0.95)/2 nats, times ``inflation`` = n / n_eff
+    under n_eff_rule "autocorrelation" (1 otherwise). NaN propagates."""
     f_ref = float(f_ref)
     if not np.isfinite(f_ref):
         return float("nan")
-    return PROFILE_CHI2_95 * max(f_ref, 0.0) / max(int(n_eff), 1)
+    if observation_model == "log_fc_gaussian":
+        return 0.5 * PROFILE_CHI2_95 * float(inflation)
+    return PROFILE_CHI2_95 * max(f_ref, 0.0) / max(float(n_eff), 1.0)
+
+
+def lag1_autocorrelation(series) -> float:
+    """Pooled lag-1 autocorrelation of residual series (each a 1-D array in time order):
+    ρ = Σ_s Σ_t e_t e_(t+1) / Σ_s Σ_t e_t² (residuals not demeaned: they are deviations from the model). NaN when there
+    is no pair. The time grids are irregular; ρ is per step of the grid, an approximation (AR(1) on the index)."""
+    num = den = 0.0
+    pairs = 0
+    for e in series:
+        e = np.asarray(e, dtype=float)
+        e = e[np.isfinite(e)]
+        if e.size >= 2:
+            num += float(np.sum(e[:-1] * e[1:]))
+            den += float(np.sum(e * e))
+            pairs += e.size - 1
+    return float(num / den) if pairs and den > 0 else float("nan")
+
+
+def n_eff_autocorrelation(residuals_by_modality: dict) -> dict:
+    """N36: effective sample size per modality from the residual autocorrelation (AR(1) rule).
+
+    ``residuals_by_modality``: {modality: [residual series in time order, one per observed series]}. Per modality
+    n = number of residuals, ρ = lag1_autocorrelation, n_eff = n (1 − ρ)/(1 + ρ) for ρ > 0, clipped to [1, n]; ρ <= 0
+    or undefined gives n_eff = n (never more information than rows). Returns {modality: {"n", "rho", "n_eff"}} and
+    "total": {"n", "n_eff", "inflation" = n / n_eff}."""
+    out, n_all, ne_all = {}, 0, 0.0
+    for m, series in residuals_by_modality.items():
+        n = int(sum(np.isfinite(np.asarray(e, dtype=float)).sum() for e in series))
+        if n == 0:
+            continue
+        rho = lag1_autocorrelation(series)
+        ne = n * (1.0 - rho) / (1.0 + rho) if np.isfinite(rho) and rho > 0.0 else float(n)
+        ne = float(min(max(ne, 1.0), n))
+        out[m] = {"n": n, "rho": rho, "n_eff": ne}
+        n_all += n
+        ne_all += ne
+    out["total"] = {"n": n_all, "n_eff": ne_all, "inflation": (n_all / ne_all) if ne_all > 0 else 1.0}
+    return out
 
 
 def n_eff_from_loss_data(loss_data, mode, weights=None):

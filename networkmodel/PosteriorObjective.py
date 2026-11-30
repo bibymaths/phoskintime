@@ -58,8 +58,8 @@ def _build_parameter_names(theta0, slices, idx) -> list[str]:
                 for p, sites in zip(idx.proteins, idx.sites)
                 for s in sites
             ]
-        elif name == "tf_scale":
-            labels = ["tf_scale"]
+        elif name in ("tf_scale", "lambda_kin", "lambda_tf"):
+            labels = [name]
         else:
             labels = [f"{name}[{p}]" for p in idx.proteins]
 
@@ -229,6 +229,7 @@ def build_run_system(args, cfg: dict, run_eff: dict, *, preprocess=None, log=Non
     if opts["weight_smoothing_estimate"]:  # LK-1: W(λ), TF(λ) blended in the RHS
         tg = tf_info["smoothing"]["targets"]
         sys_obj.smoothing_targets = {
+            "W0": W_global.copy(), "TF0": tf_mat.copy(),
             "W1": build_W_parallel(df_kin.assign(alpha=tg["kin_alpha"]), idx, n_cores=int(args.cores)),
             "TF1": build_tf_matrix(df_tf_model.assign(alpha=tg["tf_alpha"]), idx, tf_beta_map=tf_beta_map)
             if df_tf_model is not None and len(df_tf_model) else tf_mat * 0.0}
@@ -237,6 +238,16 @@ def build_run_system(args, cfg: dict, run_eff: dict, *, preprocess=None, log=Non
     sys_obj.ic_policy = str(run_eff.get("initial_condition_policy", "data"))
     sys_obj.steady_state_tol = float(run_eff.get("steady_state_tol", 1e-8))
     sys_obj.observable_reference = str(opts["observable_reference"])
+    _options.check_combinations(opts, scaling_method=run_eff["scaling_method"],
+                                initial_condition_policy=sys_obj.ic_policy)
+    from networkmodel.baselines import baseline_times_for
+
+    sys_obj.baseline_times = baseline_times_for(sys_obj.observable_reference, run_eff["time_points"],
+                                                run_eff.get("baseline_times"))
+    # LK-1: the data term (backend.make_simple_objective reads these from the System).
+    sys_obj.observation_model = str(opts["observation_model"])
+    sys_obj.noise_sigma = str(opts["noise_sigma"])
+    sys_obj.noise_delta = _options.noise_delta(opts)
 
     if args.use_initial_condition_from_data:
         sys_obj.attach_initial_condition_data(df_prot=df_prot, df_rna=df_rna, df_pho=df_pho)
@@ -274,7 +285,8 @@ def load_run_system(run_dir, *, params_file: str = "fitted_params_picked.json", 
         cfg["preprocessed_kinase_net"] = str(pruned)
     net = build_run_system(args, cfg, run_eff)
     fitted = _json.loads((run_dir / params_file).read_text(encoding="utf-8"))
-    net.sys.update(**{k: (np.asarray(v, dtype=np.float64) if k != "tf_scale" else float(np.ravel(v)[0]))
+    scalars = ("tf_scale", "lambda_kin", "lambda_tf")
+    net.sys.update(**{k: (np.asarray(v, dtype=np.float64) if k not in scalars else float(np.ravel(v)[0]))
                       for k, v in fitted.items() if k in net.defaults})
     net.run_settings = run_eff
     return net
@@ -343,9 +355,9 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
         loss_data["observable_scaling"] = _scaling
     from networkmodel.baselines import baseline_index  # baseline times defined once (N7)
 
-    loss_data["prot_base_idx"] = baseline_index(solver_times, "protein", run_eff["baseline_times"])
-    loss_data["rna_base_idx"] = baseline_index(solver_times, "rna", run_eff["baseline_times"])
-    loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho", run_eff["baseline_times"])
+    loss_data["prot_base_idx"] = baseline_index(solver_times, "protein", sys_obj.baseline_times)
+    loss_data["rna_base_idx"] = baseline_index(solver_times, "rna", sys_obj.baseline_times)
+    loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho", sys_obj.baseline_times)
 
     custom_bounds = calculate_bio_bounds(
         idx, df_prot, df_rna, tf_mat, kin_in,

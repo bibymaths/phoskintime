@@ -61,7 +61,10 @@ from pathlib import Path
 
 import numpy as np
 
-GROUPS = ("c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale")
+GROUPS = ("c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale", "lambda_kin", "lambda_tf")
+# Groups a priors file need not name: without an entry they get a flat prior (the weight-smoothing λ when fitted).
+IMPLICIT_FLAT = {"lambda_kin": "weight smoothing λ_kin (fitted, LK-1): flat in its box [1e-6, 1]",
+                 "lambda_tf": "weight smoothing λ_tf (fitted, LK-1): flat in its box [1e-6, 1]"}
 FAMILIES = ("normal", "lognormal", "halfnormal", "flat", "hierarchical_lognormal")
 MODES = ("penalty", "likelihood", "none")
 GLOBAL_KEYS = {"mode", "strength", "aggregation", "source", "pseudo_observations", "noise_var"}
@@ -181,6 +184,8 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
             raise PriorSpecError(f"Parameter {name!r} belongs to no known group")
         key = f"{grp}:{ent}" if ent else grp
         entry = dict(groups.get(grp, {}))
+        if not entry and grp in IMPLICIT_FLAT:
+            entry = {"family": "flat", "source": IMPLICIT_FLAT[grp]}
         if key in entities:
             entry.update(entities[key])
             used_entities.add(key)

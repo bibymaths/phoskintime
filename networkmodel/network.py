@@ -279,7 +279,7 @@ class System:
                 self.trans_dense_available,
             ) = build_random_transitions(idx)
 
-    def update(self, c_k, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale):
+    def update(self, c_k, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale, lambda_kin=None, lambda_tf=None):
         """Update fitted system parameters
         
         Args:
@@ -300,6 +300,20 @@ class System:
         self.Dp_i[:] = Dp_i
         self.E_i[:] = E_i
         self.tf_scale = float(tf_scale)
+        targets = getattr(self, "smoothing_targets", None)
+        if targets is not None and (lambda_kin is not None or lambda_tf is not None):
+            self._cached_jax_rhs = None  # a cached export RHS holds the previous matrices
+            # weight_smoothing_estimate (LK-1): the network at the fitted λ, for every consumer that reads the
+            # System's matrices (exports, steady state, sensitivity); the fit's RHS blends from W0/TF0 itself.
+            if lambda_kin is not None:
+                self.W_global = (targets["W0"] + float(lambda_kin) * (targets["W1"] - targets["W0"])).tocsr()
+                self.fitted_lambda_kin = float(lambda_kin)
+            if lambda_tf is not None:
+                self.tf_mat = (targets["TF0"] + float(lambda_tf) * (targets["TF1"] - targets["TF0"])).tocsr()
+                deg = np.asarray(np.abs(self.tf_mat).sum(axis=1)).ravel().astype(np.float64)
+                deg[deg < 1e-12] = 1.0
+                self.tf_deg = deg
+                self.fitted_lambda_tf = float(lambda_tf)
 
     def attach_initial_condition_data(self, df_prot, df_rna, df_pho):
         """Attach optional initial-condition data frames

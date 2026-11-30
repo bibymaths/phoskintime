@@ -547,6 +547,22 @@ loss = 0
 #     lambda_protein = 0.0
 #     lambda_rna     = 0.0
 #     lambda_phospho = 1.0
+
+# Data term (LK-1). "linear_fc_mse" (default until the v0.7.0 freeze decision): sum over modalities of
+# lambda_m * weighted MSE of the fold changes (objective units; prior files in mode "penalty").
+# "log_fc_gaussian": the -log likelihood of the ln fold changes, z ~ N(z_hat, sigma_m^2) per modality (protein, mRNA,
+# phospho), in nats; needs a priors file in mode "likelihood" (priors_likelihood.toml) or "none". The lambdas only
+# select modalities there (0 = left out). noise_sigma: "profiled" (sigma_m in closed form, sigma_m^2 = RSS_m / n_m) or
+# "fixed" (sigma_m = noise_delta_<m>, the per-modality delta, also the LK-2 sigma prior centre).
+observation_model = "linear_fc_mse"
+noise_sigma = "profiled"
+noise_delta_protein = 0.1
+noise_delta_mrna = 0.1
+noise_delta_phospho = 0.1
+# Fold-change reference: "baseline_time" (default; data scaled to their first time, model divided by its value
+# there) | "control" (the data are fold changes against the unstimulated control as given: scaling_method = "none";
+# the model is divided by its pre-stimulus steady state: initial_condition_policy = "steady_state_all").
+observable_reference = "baseline_time"
 #
 #   Protein + phospho run:
 #     lambda_protein = 1.0
@@ -768,6 +784,14 @@ profile_indices = ""
 # Higher values give smoother profiles but increase runtime.
 # (Was 5 under the wrong table, so every run used the loader default 10; X8.)
 profile_grid_size = 10
+# Profile refits (KNOWN_ISSUES N30): "legacy" (default; each refit starts from the last usable point of its side) |
+# "continuation" (also warm starts from the fitted optimum and the data-only reference, an envelope check that refits
+# points a neighbour's solution beats, and a side stops after profile_stop_after points above the threshold).
+profile_method = "legacy"
+profile_stop_after = 2
+# Effective sample size behind the profile threshold: "rows" (default) | "autocorrelation" (n_eff from the lag-1
+# autocorrelation of the residuals at the reference; GP-smoothed MS means, KNOWN_ISSUES N36).
+n_eff_rule = "rows"
 
 
 # ------------------------------------------------------------

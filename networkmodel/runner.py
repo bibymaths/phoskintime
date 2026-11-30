@@ -433,8 +433,12 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
     if _meta_path.is_file():
         _existing = dict(_json.loads(_meta_path.read_text(encoding="utf-8")).get("effective_settings") or {})
     update_metadata(args.output_dir, {"effective_settings": _existing | {
-        "loss_function": "weighted mean squared error per modality (protein, RNA, phospho) + lambda_prior * prior "
-                         "penalty (networkmodel.backend objective)",
+        "loss_function": ("weighted mean squared error per modality (protein, RNA, phospho) + lambda_prior * prior "
+                          "penalty (networkmodel.backend objective)"
+                          if getattr(args, "observation_model", "linear_fc_mse") == "linear_fc_mse" else
+                          "-log likelihood of ln fold changes, z ~ N(z_hat, sigma_m^2) per modality, sigma_m "
+                          f"{getattr(args, 'noise_sigma', 'profiled')} (networkmodel.backend.log_fc_gaussian_nll) + "
+                          "the priors file's -log density (mode 'likelihood'); LK-1"),
         "lambdas": {"protein": float(args.lambda_protein), "rna": float(args.lambda_rna),
                     "phospho": float(args.lambda_phospho), "prior": float(args.lambda_prior)},
         "solver_fit": asdict(networkmodel_solver_config()),
@@ -448,7 +452,8 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         "time_points": {layer: [float(x) for x in getattr(args, f"time_points_{layer}", default)]
                         for layer, default in (("protein", _nmc.TIME_POINTS_PROTEIN), ("rna", _nmc.TIME_POINTS_RNA),
                                                ("phospho", _nmc.TIME_POINTS_PHOSPHO))},
-        "baseline_times": {k: float(v) for k, v in __import__("networkmodel.baselines", fromlist=["x"]).BASELINE_TIMES.items()},
+        "baseline_times": {k: float(v) for k, v in (getattr(args, "baseline_times", None) or __import__(
+            "networkmodel.baselines", fromlist=["x"]).BASELINE_TIMES).items()},
         "kinase_drive": "monotone cubic Hermite (PCHIP, Fritsch-Carlson) through the kinase knots, shared by fit and "
                         "export (networkmodel.kinase_drive); first value held before the first knot; no jump_ts",
         "drive_extrapolation": str(_nmc.DRIVE_EXTRAPOLATION),
@@ -819,9 +824,10 @@ def main():
     loss_data = prepare_fast_loss_data(idx, df_prot, df_rna, df_pho, solver_times)
     from networkmodel.baselines import baseline_index  # baseline times defined once (N7)
 
-    loss_data["prot_base_idx"] = baseline_index(solver_times, "protein")
-    loss_data["rna_base_idx"] = baseline_index(solver_times, "rna")
-    loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho")
+    loss_data["prot_base_idx"] = baseline_index(solver_times, "protein", sys.baseline_times)
+    loss_data["rna_base_idx"] = baseline_index(solver_times, "rna", sys.baseline_times)
+    loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho", sys.baseline_times)
+    args.baseline_times = dict(sys.baseline_times)  # recorded in effective_settings (rebuilds read the run's own)
     if str(getattr(args, "observable_scaling", "fold_change")) != "fold_change":  # T1.3
         loss_data["observable_scaling"] = str(args.observable_scaling)
         sys.observable_data = (loss_data, solver_times)  # the exports compute the same scales
@@ -852,7 +858,10 @@ def main():
     from networkmodel.utils import (WEIGHT_SET_NOTE, ZERO_INFLUENCE_LABEL, apply_zero_influence_mask,
                                     zero_influence_parameters)
 
-    _zi = zero_influence_parameters(idx, W_global, tf_mat, edge_kinases=set(df_kin["kinase"]))
+    _st = getattr(sys, "smoothing_targets", None)  # fitted λ: an edge counts if it has weight at λ = 0 or λ = 1
+    _zi = zero_influence_parameters(idx, W_global if _st is None else (abs(_st["W0"]) + abs(_st["W1"])),
+                                    tf_mat if _st is None else (abs(_st["TF0"]) + abs(_st["TF1"])),
+                                    edge_kinases=set(df_kin["kinase"]))
     if tf_info["driven"]:
         _zi["data_driven"] = sorted(tf_info["driven"])
     _xl_design, _xu_design = np.array(xl, dtype=float, copy=True), np.array(xu, dtype=float, copy=True)
@@ -921,8 +930,8 @@ def main():
                 for p, sites in zip(idx.proteins, idx.sites)
                 for s in sites
             ]
-        elif name == "tf_scale":
-            labels = ["tf_scale"]
+        elif name in ("tf_scale", "lambda_kin", "lambda_tf"):
+            labels = [name]
         else:
             labels = [f"{name}[{p}]" for p in idx.proteins]
 

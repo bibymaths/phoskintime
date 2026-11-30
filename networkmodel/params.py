@@ -4,6 +4,11 @@ import numpy as np
 
 from networkmodel.utils import inv_softplus, softplus
 
+# Optional scalar groups after Dp_i: the weight-smoothing λ of W and of the TF matrix when they are fitted
+# (weight_smoothing_estimate, LK-1), with their physical box.
+AUX_SCALAR_GROUPS = ("lambda_kin", "lambda_tf")
+LAMBDA_BOUNDS = (1e-6, 1.0)
+
 
 def _to_raw(y):
     """Physical -> raw: ln (parameterisation "log", T1.1) or the previous numba inverse softplus (default)."""
@@ -42,7 +47,9 @@ def init_raw_params(defaults, custom_bounds=None):
 
     # 1. Iterate over array-based parameters (Genes/Proteins)
     # These are vectors of length N (number of proteins)
-    for k in ["A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i"]:
+    groups = ["A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i"]
+    groups += [k for k in AUX_SCALAR_GROUPS if k in defaults]  # weight_smoothing_estimate (LK-1): λ_kin, λ_tf
+    for k in groups:
         # Transform Physical -> Raw
         raw = _to_raw(np.atleast_1d(np.asarray(defaults[k], dtype=float)))
         vecs.append(raw)
@@ -53,6 +60,8 @@ def init_raw_params(defaults, custom_bounds=None):
         curr += length
 
         # Physical bounds come from calculate_bio_bounds (N2); there is no config fallback.
+        if k in AUX_SCALAR_GROUPS and k not in custom_bounds:
+            custom_bounds = {**custom_bounds, k: LAMBDA_BOUNDS}
         if k not in custom_bounds:
             raise ValueError(f"No bounds for parameter group {k!r}: pass calculate_bio_bounds(...) as custom_bounds "
                              "(see KNOWN_ISSUES.md N2).")
@@ -97,5 +106,6 @@ def unpack_params(theta, slices):
         "D_i": _to_phys(theta[slices["D_i"]]),
         "Dp_i": _to_phys(theta[slices["Dp_i"]]),
         "E_i": _to_phys(theta[slices["E_i"]]),
-        "tf_scale": _to_phys(theta[slices["tf_scale"]])[0]
+        "tf_scale": _to_phys(theta[slices["tf_scale"]])[0],
+        **{k: _to_phys(theta[slices[k]])[0] for k in AUX_SCALAR_GROUPS if k in slices},
     }

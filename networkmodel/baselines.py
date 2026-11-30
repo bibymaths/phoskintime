@@ -35,3 +35,20 @@ def baseline_index(times, layer: str, baseline_times=None):
 def model_fold_change(values, base, xp=np):
     """Model fold change used by the loss (xp = jax.numpy) and the export (xp = numpy)."""
     return xp.maximum(values, FC_FLOOR) / xp.maximum(base, FC_FLOOR)
+
+
+def baseline_times_for(reference: str, time_points: dict, recorded: dict | None = None) -> dict:
+    """Baseline (fold-change reference) time per layer of a run.
+
+    A rebuild passes the run's ``recorded`` baseline_times (N7 6a), which win. Otherwise, observable_reference
+    "baseline_time" (the legacy rule, BASELINE_TIMES for the configured grids): the first time of each layer's grid;
+    "control" (LK-1): the first protein time for every layer, the pre-stimulus state at which the model (started at its
+    steady state, initial_condition_policy steady_state_all) is the control the data are fold changes against."""
+    if recorded:
+        return {k: float(v) for k, v in recorded.items()}
+    first = {k: float(np.asarray(time_points[k], dtype=float)[0]) for k in ("protein", "phospho", "rna")}
+    if reference == "baseline_time":
+        return {"protein": first["protein"], "phospho": first["phospho"], "rna": first["rna"]}
+    if reference == "control":
+        return {k: first["protein"] for k in ("protein", "phospho", "rna")}
+    raise ValueError(f"observable_reference must be 'baseline_time' or 'control', got {reference!r}")
