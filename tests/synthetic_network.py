@@ -120,7 +120,7 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
     conf = write_config(folder / "config.toml", model=model, profile=until_payload)
     out = folder / "out"
     cmd = [sys.executable, "-m", "networkmodel.runner", "--conf", str(conf), "--kinase-net", str(p["kinase_net"]),
-           "--tf-net", str(p["tf_net"]), "--ms", str(p["ms"]), "--phospho", str(p["ms"]), "--rna", str(p["rna"]),
+           "--tf-net", str(p["tf_net"]), "--ms", str(p["ms"]), "--rna", str(p["rna"]),
            "--kinopt", str(p["kinopt"]), "--tfopt", str(p["tfopt"]), "--output-dir", str(out), "--cores", "1",
            "--max-iter", str(max_iter), "--optimizer", "projected_gradient", *flags]
     env = dict(os.environ, MPLBACKEND="Agg")

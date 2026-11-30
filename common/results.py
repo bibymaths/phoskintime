@@ -66,19 +66,59 @@ def package_version() -> str | None:
         pass
     try:
         import tomllib
-        with Path("pixi.toml").open("rb") as fh:
+        with (CODE_ROOT / "pixi.toml").open("rb") as fh:
             return tomllib.load(fh).get("workspace", {}).get("version")
     except Exception:
         return None
 
 
-def git_commit() -> str | None:
+# The folder holding the library packages that are actually imported (common/ is one of them). Provenance refers to
+# this folder, not to the working directory: a run started from another checkout or from a code snapshot records the
+# code it ran (N31 chain note, 2026-11-30: git_commit recorded the working directory's HEAD, not the snapshot's code).
+CODE_ROOT = Path(__file__).resolve().parents[1]
+# Library code covered by the code fingerprint.
+CODE_PACKAGES = ("common", "config", "networkmodel", "networkpruning", "protwise", "processing")
+CODE_FILES = ("config_loader.py",)
+
+
+def _git(*args) -> str | None:
     try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True
-        ).strip()
+        return subprocess.check_output(["git", "-C", str(CODE_ROOT), *args], stderr=subprocess.DEVNULL,
+                                       text=True).strip()
     except Exception:
         return None
+
+
+def git_commit() -> str | None:
+    """HEAD of the git checkout that holds the imported code (None if that folder is not a git checkout)."""
+    return _git("rev-parse", "HEAD")
+
+
+def code_fingerprint() -> str:
+    """sha256 over the relative paths and contents of the imported library's Python files (CODE_PACKAGES,
+    CODE_FILES): identifies the code that ran even for a snapshot copy or an uncommitted change."""
+    import hashlib
+
+    h = hashlib.sha256()
+    files = [CODE_ROOT / f for f in CODE_FILES if (CODE_ROOT / f).is_file()]
+    for pkg in CODE_PACKAGES:
+        files.extend(sorted((CODE_ROOT / pkg).rglob("*.py")))
+    for f in files:
+        if "__pycache__" in f.parts:
+            continue
+        h.update(str(f.relative_to(CODE_ROOT)).encode())
+        h.update(b"\0")
+        h.update(f.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def code_provenance() -> dict[str, Any]:
+    """Where the code of this process comes from: its folder, the git commit there (if any), whether that checkout
+    has uncommitted changes to tracked files, and the code fingerprint."""
+    status = _git("status", "--porcelain", "--untracked-files=no")
+    return {"code_root": str(CODE_ROOT), "git_commit": git_commit(),
+            "git_dirty": None if status is None else bool(status), "code_fingerprint": code_fingerprint()}
 
 
 def pixi_environment() -> str | None:
@@ -145,6 +185,7 @@ def write_metadata(
         "output_directory": str(root),
         "package_version": package_version(),
         "git_commit": git_commit(),
+        "code": code_provenance(),
         "python_version": platform.python_version(),
         "python_executable": sys.executable,
         "pixi_environment": pixi_environment(),

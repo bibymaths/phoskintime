@@ -125,7 +125,6 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "tf_net": config.tf_net,
         "ms": config.ms_data,
         "rna": config.rna_data,
-        "phospho": config.phospho_data,
         "kinopt": config.kinopt_results,
         "tfopt": config.tfopt_results,
         "output_dir": config.results_dir,
@@ -137,11 +136,7 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "initial_condition_policy": getattr(config, "initial_condition_policy", "data"),
         "steady_state_tol": getattr(config, "steady_state_tol", 1e-8),
         "observable_scaling": getattr(config, "observable_scaling", "fold_change"),
-        "tf_orphan_policy": getattr(config, "tf_orphan_policy", "proxy"),
-        "tf_data_drive_measurement": getattr(config, "tf_data_drive_measurement", "mrna"),
-        "data_drive_fallback": getattr(config, "data_drive_fallback", "state"),
-        "weight_smoothing_kin": getattr(config, "weight_smoothing_kin", 0.0),
-        "weight_smoothing_tf": getattr(config, "weight_smoothing_tf", 0.0),
+        **dict(getattr(config, "options", {}) or {}),  # networkmodel.options registry (validated by the loader)
         "prior_file": getattr(config, "prior_file", ""),
         "lambda_protein": config.regularization_protein,
         "lambda_rna": config.regularization_rna,
@@ -212,7 +207,6 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--tf-net", default=config_defaults["tf_net"])
     parser.add_argument("--ms", default=config_defaults["ms"])
     parser.add_argument("--rna", default=config_defaults["rna"])
-    parser.add_argument("--phospho", default=config_defaults["phospho"])
     parser.add_argument("--kinopt", default=config_defaults["kinopt"])
     parser.add_argument("--tfopt", default=config_defaults["tfopt"])
     parser.add_argument("--output-dir", "--outdir", dest="output_dir", default=config_defaults["output_dir"])
@@ -235,21 +229,9 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         default=config_defaults.get("observable_scaling", "fold_change"),
                         help="Model observable: fold change against the baseline time (default), or an analytic scale "
                              "(and offset) per series, computed in closed form at every evaluation (T1.3).")
-    parser.add_argument("--tf-orphan-policy", choices=["proxy", "state", "data_drive", "drop"],
-                        default=config_defaults.get("tf_orphan_policy", "proxy"),
-                        help="TFs that are not proteins with phosphosites (KNOWN_ISSUES N31).")
-    parser.add_argument("--tf-data-drive-measurement", choices=["mrna", "protein", "phospho"],
-                        default=config_defaults.get("tf_data_drive_measurement", "mrna"),
-                        help="The TF's own data that drive it under --tf-orphan-policy data_drive.")
-    parser.add_argument("--data-drive-fallback", choices=["state", "drop"],
-                        default=config_defaults.get("data_drive_fallback", "state"),
-                        help="data_drive: a TF without the chosen data becomes its own state, or loses its edges.")
-    parser.add_argument("--weight-smoothing-kin", type=float,
-                        default=config_defaults.get("weight_smoothing_kin", 0.0),
-                        help="λ in [0, 1]: smoothing of the kinase-site weights over each site's edges (N32).")
-    parser.add_argument("--weight-smoothing-tf", type=float,
-                        default=config_defaults.get("weight_smoothing_tf", 0.0),
-                        help="λ in [0, 1]: smoothing of the TF weights over each target's edges (N32).")
+    from networkmodel.options import add_arguments as _add_option_arguments
+
+    _add_option_arguments(parser, config_defaults)  # every registered run option (networkmodel.options)
     parser.add_argument("--prior-file", default=config_defaults.get("prior_file", ""),
                         help="Priors file (PRIOR-A, networkmodel/priors.py); relative paths are resolved against the "
                              "config file's folder. Default: priors_lognormal.toml (PRIOR-B; priors_legacy.toml = v0.6.0).")
@@ -264,10 +246,12 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         default=config_defaults["scan"])
     parser.add_argument("--sensitivity", action="store_true", help="Run a sensitivity analysis after optimization.",
                         default=config_defaults["sensitivity"])
-    parser.add_argument("--optimizer", type=str, choices=["projected_gradient", "lbfgsb"],
+    parser.add_argument("--optimizer", type=lambda s: str(s).strip().lower().replace("scipy_slsqp", "scipy-slsqp"),
+                        choices=["projected_gradient", "lbfgsb", "scipy-slsqp"],
                         default=config_defaults["optimizer"],
-                        help="Bounded optimizer of the fit (networkmodel.optimizers): projected_gradient (default, "
-                             "jaxopt, maxiter = max_iter) or lbfgsb (scipy L-BFGS-B, stops on ftol/pgtol).")
+                        help="Bounded optimizer of the fit (networkmodel.optimizers): lbfgsb (default; scipy "
+                             "L-BFGS-B, stops on ftol/pgtol), projected_gradient (jaxopt, maxiter = max_iter) or "
+                             "scipy-slsqp (scipy SLSQP with the exact JAX gradient, as KinOpt/TFOpt).")
     parser.add_argument("--solver", type=str, choices=["jaxopt", "pymoo", "optuna"], default=config_defaults["solver"],
                         help="Choice of optimization solver. Legacy pymoo/optuna values map to jaxopt.")
     parser.add_argument("--enable-network-preprocessing", "--enable-hyperedge-preprocessing",
@@ -363,7 +347,6 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
             "tf_net": args.tf_net,
             "ms": args.ms,
             "rna": args.rna,
-            "phospho": args.phospho,
             "kinopt": args.kinopt,
             "tfopt": args.tfopt,
         },
@@ -482,13 +465,14 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         "data_drive_fallback": str(getattr(args, "data_drive_fallback", "state")),
         "weight_smoothing_kin": float(getattr(args, "weight_smoothing_kin", 0.0)),
         "weight_smoothing_tf": float(getattr(args, "weight_smoothing_tf", 0.0)),
+        # every registered run option as the run uses it (networkmodel.options); rebuilds read them from here
+        "options": __import__("networkmodel.options", fromlist=["x"]).effective(args),
         "seeds": {"seed": int(args.seed), "pinn_seed": int(getattr(args, "pinn_seed", args.seed))},
         "optimizer": str(getattr(args, "optimizer", "projected_gradient")),
         "optimizer_criteria": (
-            {"optimizer": "projected_gradient", "maxiter": int(getattr(args, "max_iter", 0)), "tol": 1e-6,
-             "tol_meaning": "jaxopt ProjectedGradient error (norm of the projected-gradient step) <= tol"}
-            if getattr(args, "optimizer", "projected_gradient") == "projected_gradient" else
-            {"optimizer": "lbfgsb", **__import__("networkmodel.optimizers", fromlist=["x"]).lbfgsb_criteria()}),
+            __import__("networkmodel.optimizers", fromlist=["x"]).criteria_record(
+                str(getattr(args, "optimizer", "projected_gradient")), maxiter=int(getattr(args, "max_iter", 0)),
+                options=__import__("networkmodel.options", fromlist=["x"]).effective(args))),
         "model_code": int(args.model_code) if hasattr(args, "model_code") else None,
     }})
 
@@ -625,7 +609,8 @@ def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
         args.output_dir,
         workflow="networkmodel.runner",
         args=args,
-        inputs=[args.kinase_net, args.tf_net, args.ms, args.rna, args.phospho, args.kinopt, args.tfopt],
+        inputs=[args.kinase_net, args.tf_net, args.ms, args.rna, args.kinopt, args.tfopt,
+                *([args.collectri] if getattr(args, "tf_sign_source", "beta") == "network" else [])],
         extra=_runtime_metadata_extra(args),
     )
     return args
@@ -746,352 +731,82 @@ def main():
     logger.info(f"[Args] Lambda phospho: {args.lambda_phospho}")
     logger.info(f"[Args] Network preprocessing enabled: {args.enable_network_preprocessing}")
 
-    # 1) Load
-    df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta_map, tf_beta_map = load_data(args)
-    # Provenance of the external KinOpt/TFOpt result files (sha256, optional Metadata sheet,
-    # or "priors: none" when absent); see common/external_results.py.
+    # 1) Inputs → network → System: the one path shared with the rebuild (PosteriorObjective.build_run_system).
     from common.results import update_metadata
     import networkmodel.io as _nm_io
-    update_metadata(args.output_dir, {"external_results": list(_nm_io.EXTERNAL_RESULTS_PROVENANCE)})
-    # N7: how the observations were scaled (method, baseline time, series skipped for a bad baseline).
-    update_metadata(args.output_dir, {"scaling": {k: dict(v) for k, v in _nm_io.SCALING_REPORT.items()}})
+    from networkmodel.PosteriorObjective import build_run_system, live_settings
+    from networkmodel.tf_orphans import run_record
 
-    if args.normalize_fc_steady:
-        df_prot = normalize_fc_to_t0(df_prot)
-        df_pho = normalize_fc_to_t0(df_pho)
-        logger.info("[Data] Normalized protein and phospho FC to t=0.")
-
-    # base = df_rna[df_rna["time"] == 4.0].set_index("protein")["fc"]
-    # df_rna["fc"] = df_rna.apply(lambda r: r["fc"] / base.get(r["protein"], np.nan), axis=1)
-    # df_rna = df_rna.dropna(subset=["fc"])
-
-    df_prot_raw = df_prot.copy()
-
-    # -------------------------------------------------------------------------
-    # STRICT MECHANISTIC PHOSPHO FILTER (drop any (protein, psite) not in df_kin)
-    # -------------------------------------------------------------------------
-    for _df in (df_kin, df_pho):
-        _df["protein"] = _df["protein"].astype(str).str.strip()
-    df_kin["psite"] = df_kin["psite"].astype(str).str.strip()
-    df_pho["psite"] = df_pho["psite"].astype(str).str.strip()
-
-    kin_site_pairs = set(zip(df_kin["protein"].values, df_kin["psite"].values))
-
-    df_pho_unfiltered = df_pho.copy()  # orphan TFs' own sites, for tf_data_drive_measurement = "phospho" (N31)
-    n_before = len(df_pho)
-    pairs = list(zip(df_pho["protein"].values, df_pho["psite"].values))
-    keep = np.fromiter(((p, s) in kin_site_pairs for (p, s) in pairs), dtype=bool, count=len(pairs))
-    df_pho = df_pho.loc[keep].copy()
-
-    logger.info(f"[Phospho] Mechanistic site filter: {n_before} → {len(df_pho)} (dropped {n_before - len(df_pho)})")
-
-    if args.enable_network_preprocessing:
+    def _preprocess(df_kin, df_tf, df_prot, df_pho, df_rna):
         from networkpruning import NetworkPreprocessingConfig, preprocess_networkmodel_frames
+        import dataclasses as _dc
+
         prep_config = NetworkPreprocessingConfig.from_args(args)
         if getattr(args, "network_preprocessing_keep_self_loops", False):
-            prep_config = NetworkPreprocessingConfig(
-                min_triplet_score=prep_config.min_triplet_score,
-                discovery_threshold=prep_config.discovery_threshold,
-                min_support_count=prep_config.min_support_count,
-                max_triplets=prep_config.max_triplets,
-                batch_size=prep_config.batch_size,
-                enable_motifs=prep_config.enable_motifs,
-                enable_identifiability=prep_config.enable_identifiability,
-                prune_self_loops=False,
-                prune_missing_observations=prep_config.prune_missing_observations,
-                output_subdir=prep_config.output_subdir,
-                export_sparse_tensor=prep_config.export_sparse_tensor,
-                generate_plots=prep_config.generate_plots,
-                export_csv=prep_config.export_csv,
-            )
+            prep_config = _dc.replace(prep_config, prune_self_loops=False)
         n_kin_before = len(df_kin)
-        df_kin, network_preprocessing_result = preprocess_networkmodel_frames(
-            df_kin, df_tf, df_prot, df_pho, df_rna,
-            config=prep_config, output_dir=args.output_dir, logger=logger,
-        )
+        df_kin, _ = preprocess_networkmodel_frames(df_kin, df_tf, df_prot, df_pho, df_rna, config=prep_config,
+                                                   output_dir=args.output_dir, logger=logger)
         worker_net_dir = Path(args.output_dir) / "networkpruning"
         worker_net_dir.mkdir(parents=True, exist_ok=True)
         worker_net_path = worker_net_dir / "pruned_network_for_workers.csv"
         df_kin.to_csv(worker_net_path, index=False)
         args.preprocessed_kinase_net = str(worker_net_path)
-        logger.info(
-            "[NetworkPreprocessing] Kinase triplets retained: %d → %d",
-            n_kin_before, len(df_kin),
-        )
+        logger.info("[NetworkPreprocessing] Kinase triplets retained: %d → %d", n_kin_before, len(df_kin))
+        return df_kin
 
-    # -------------------------------------------------------------------------
-    # Keep ONLY proteins that are observed in at least one modality (prot/rna/phospho)
-    # -------------------------------------------------------------------------
-    # observed_proteins = (
-    #         set(df_prot["protein"].unique())
-    #         | set(df_rna["protein"].unique())
-    #         | set(df_pho["protein"].unique())
-    # )
-    #
-    # logger.info(f"[Data] Observed proteins (union prot/rna/phospho): {len(observed_proteins)}")
+    net = build_run_system(args, {}, live_settings(args),
+                           preprocess=_preprocess if args.enable_network_preprocessing else None, log=logger)
+    # Provenance of the external KinOpt/TFOpt (and CollecTRI) files (sha256, workbook summary, per-start ensemble, or
+    # "priors: none" when absent; common/external_results.py), the input counts (N37) and the scaling (N7).
+    update_metadata(args.output_dir, {"external_results": list(_nm_io.EXTERNAL_RESULTS_PROVENANCE),
+                                      "inputs_report": {**dict(_nm_io.INPUT_REPORT), **net.report},
+                                      "scaling": {k: dict(v) for k, v in _nm_io.SCALING_REPORT.items()},
+                                      "regulators": run_record(net.tf_info)})
+    idx, df_kin, df_tf_model, tf_info = net.idx, net.df_kin, net.df_tf_model, net.tf_info
+    df_prot, df_rna, df_pho, kin_in = net.df_prot, net.df_rna, net.df_pho, net.kin_in
+    W_global, tf_mat, tf_deg, defaults, sys = net.W_global, net.tf_mat, net.tf_deg, net.defaults, net.sys
+    kin_beta_map, tf_beta_map, weight_cfg = net.kin_beta_map, net.tf_beta_map, net.weight_cfg
 
-    # -------------------------------------------------------------------------
-    # TF regulators (KNOWN_ISSUES N31) and weight smoothing (N32): networkmodel.tf_orphans, shared with the rebuild.
-    # -------------------------------------------------------------------------
-    from common.results import update_metadata as _upd_reg
-    from networkmodel.tf_orphans import drop_driven_observations, prepare_regulators, run_record
-
-    df_kin, df_tf_model, idx, tf_info = prepare_regulators(
-        df_kin, df_tf, df_prot, df_pho, df_rna, drive_pho=df_pho_unfiltered, kin_beta_map=kin_beta_map,
-        tf_beta_map=tf_beta_map,
-        policy=args.tf_orphan_policy, measurement=args.tf_data_drive_measurement,
-        fallback=getattr(args, "data_drive_fallback", "state"),
-        lambda_kin=args.weight_smoothing_kin, lambda_tf=args.weight_smoothing_tf, log=logger)
-    _upd_reg(args.output_dir, {"regulators": run_record(tf_info)})
-    df_prot, df_rna, df_pho = drop_driven_observations(tf_info, df_prot, df_rna, df_pho, log=logger)
-
-    # -------------------------------------------------------------------------
-    # Restrict observations to proteins present in the model index
-    # -------------------------------------------------------------------------
-    n_prot_before = len(df_prot)
-    n_rna_before = len(df_rna)
-    n_pho_before = len(df_pho)
-
-    df_prot = df_prot[df_prot["protein"].isin(idx.proteins)].copy()
-    df_rna = df_rna[df_rna["protein"].isin(idx.proteins)].copy()
-    df_pho = df_pho[df_pho["protein"].isin(idx.proteins)].copy()
-
-    logger.info(
-        f"[Data] Observation filtering by model index | "
-        f"Protein: {n_prot_before} → {len(df_prot)}, "
-        f"RNA: {n_rna_before} → {len(df_rna)}, "
-        f"Phospho: {n_pho_before} → {len(df_pho)}"
-    )
     # N7: the scaled observations used by the fit are saved with the run (raw input files are untouched).
     _obs_dir = os.path.join(args.output_dir, "observations_scaled")
     os.makedirs(_obs_dir, exist_ok=True)
     for _name, _df in (("protein", df_prot), ("rna", df_rna), ("phospho", df_pho)):
-        _df.to_csv(os.path.join(_obs_dir, f"{_name}.csv"), index=False)
+        _df.drop(columns=["w"], errors="ignore").to_csv(os.path.join(_obs_dir, f"{_name}.csv"), index=False)
 
-    # -------------------------------------------------------------------------
-    # Build kinase input using observed protein trajectories
-    # -------------------------------------------------------------------------
-    df_prot_kin = df_prot_raw[df_prot_raw["protein"].isin(idx.kinases)].copy()
-    kin_in = KinaseInput(idx.kinases, df_prot_kin)
-
-    # Coverage diagnostics
-    observed_kinases = set(df_prot_kin["protein"].unique())
+    observed_kinases = set(net.df_prot_raw.loc[net.df_prot_raw["protein"].isin(idx.kinases), "protein"].unique())
     missing_kinases = [k for k in idx.kinases if k not in observed_kinases]
-
-    logger.info(
-        f"[KinaseInput] Initialized with {len(idx.kinases)} kinases | "
-        f"Observed trajectories: {len(idx.kinases) - len(missing_kinases)} / {len(idx.kinases)}"
-    )
-
+    logger.info(f"[KinaseInput] Initialized with {len(idx.kinases)} kinases | "
+                f"Observed trajectories: {len(idx.kinases) - len(missing_kinases)} / {len(idx.kinases)}")
     if missing_kinases:
-        logger.warning(
-            f"[KinaseInput] {len(missing_kinases)} kinases have NO observed protein FC "
-            f"(defaulting to 1.0 driver): {missing_kinases[:25]}"
-            + (" ..." if len(missing_kinases) > 25 else "")
-        )
-
-    # -------------------------------------------------------------------------
-    # Final index summary
-    # -------------------------------------------------------------------------
-    logger.info(
-        f"[Index] Model proteins: {len(idx.proteins)} | "
-        f"Kinases: {len(idx.kinases)} | "
-        f"Total sites: {idx.total_sites}"
-    )
-
-    # -----------------------------------------------------------------------------
-    # FULL-UNIVERSE MODE (LEGACY / “args.model_code EVERYTHING” BEHAVIOR)
-    # -----------------------------------------------------------------------------
-    # Rationale
-    # ---------
-    # This pathway intentionally constructs the *largest possible* model universe by
-    # ingesting BOTH:
-    #   (i) the kinase–substrate signaling network (df_kin), and
-    #   (ii) the TF–target transcriptional network (df_tf).
-    #
-    # Consequence: idx.proteins becomes the UNION of:
-    #   - signaling targets ("protein" in df_kin)
-    #   - kinases ("kinase" in df_kin) if they also appear as proteins/TFs in unions
-    #   - TF sources ("tf" in df_tf)
-    #   - TF targets ("target" in df_tf)
-    #
-    # This is the “model everything” philosophy: every entity that appears anywhere
-    # in the regulatory or signaling topology is treated as part of the modeled state
-    # space (mRNA + protein + phospho states, where applicable).
-    #
-    # Practical implications
-    # ----------------------
-    # 1) Orphan TFs:
-    #    If a TF exists only in df_tf but does not have signaling sites in df_kin,
-    #    Index may still include it in idx.proteins. The Index class can optionally
-    #    *redirect* such orphan TFs to kinase proxies (proxy_map) to avoid creating
-    #    unsupported signaling states; however the protein name still exists as a
-    #    label in idx.proteins.
-    #
-    # 2) Kinase driving:
-    #    KinaseInput is constructed using df_prot trajectories. If a kinase has no
-    #    observed protein FC data, it defaults to a flat driver (1.0), and can still
-    #    be scaled by the optimized multiplier c_k. This preserves solvability while
-    #    implicitly assuming missing kinase dynamics.
-    #
-    # 3) Observation restriction:
-    #    After idx is built, each observation table is restricted to idx.proteins.
-    #    This ensures the optimizer scores only entities that the model explicitly
-    #    represents, and prevents “unknown proteins” from leaking into the loss.
-    #
-    # When to use
-    # -----------
-    # Use this mode when you explicitly want the ODE system to represent the full
-    # mechanistic + regulatory scope implied by the input networks, even if this
-    # increases dimensionality and introduces entities with incomplete observability.
-    # -----------------------------------------------------------------------------
-
-    # # 2) Model index to include all TFs and kinases (full topology union)
-    # idx = Index(df_kin, tf_interactions=df_tf, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
-    #
-    # # Kinase activity input trajectories (data-driven when present; defaults otherwise)
-    # kin_in = KinaseInput(idx.kinases, df_prot)
-    # logger.info(f"[KinaseInput] Initialized with {len(idx.kinases)} kinases.")
-    #
-    # # Restrict observations to the modeled protein universe (TFs + kinases + targets)
-    # df_prot = df_prot[df_prot["protein"].isin(idx.proteins)].copy()
-    # df_rna = df_rna[df_rna["protein"].isin(idx.proteins)].copy()
-    # df_pho = df_pho[df_pho["protein"].isin(idx.proteins)].copy()
-    #
-    # logger.info(f"[Index] Proteins in model (full-universe): {len(idx.proteins)}")
-
-    # New: keep the config for logging, but don't treat it as a callable
-    weight_cfg = build_weight_functions(
-        method_protein=args.weighting_method_protein,
-        method_rna=args.weighting_method_rna,
-        time_grid=args.time_points_protein,
-    )
-
+        logger.warning(f"[KinaseInput] {len(missing_kinases)} kinases have NO observed protein FC "
+                       f"(defaulting to 1.0 driver): {missing_kinases[:25]}"
+                       + (" ..." if len(missing_kinases) > 25 else ""))
+    logger.info(f"[Index] Model proteins: {len(idx.proteins)} | Kinases: {len(idx.kinases)} | "
+                f"Total sites: {idx.total_sites}")
     logger.info("[Weights] Protein weighting scheme: %s", weight_cfg["protein"])
     logger.info("[Weights] RNA weighting scheme: %s", weight_cfg["rna"])
 
-    # The scalar JAX objective uses global lambdas, so use uniform per-row weights here
-    df_prot["w"] = 1.0
-    df_rna["w"] = 1.0
+    run_network_diagnostics(idx=idx, W_global=W_global, tf_mat=tf_mat, kin_input=kin_in, df_kin=df_kin,
+                            df_tf=df_tf_model, df_prot=df_prot, df_pho=df_pho, df_rna=df_rna,
+                            output_dir=args.output_dir, logger=logger)
 
-    # 3) Build W + TF
-    # -------------------------------------------------------------------------
-    # Network Matrix Construction
-    # -------------------------------------------------------------------------
-    # Build the kinase-substrate interaction matrix (W_global) and the
-    # transcription factor regulatory matrix (tf_mat) in parallel for efficiency.
-    #
-    # W_global: Sparse matrix (sites × kinases) encoding kinase-substrate relationships
-    # tf_mat:   Sparse matrix (genes × TFs) encoding TF-target regulatory relationships
-    #
-    # Both matrices form the mechanistic backbone of the ODE system and are used
-    # throughout optimization to compute phosphorylation rates and transcriptional
-    # regulation, respectively.
-    # -------------------------------------------------------------------------
-    W_global = build_W_parallel(df_kin, idx, n_cores=args.cores)
-    tf_mat = build_tf_matrix(df_tf_model, idx, tf_beta_map=tf_beta_map, kin_beta_map=kin_beta_map)
-
-    run_network_diagnostics(
-        idx=idx,
-        W_global=W_global,
-        tf_mat=tf_mat,
-        kin_input=kin_in,
-        df_kin=df_kin,
-        df_tf=df_tf_model,
-        df_prot=df_prot,
-        df_pho=df_pho,
-        df_rna=df_rna,
-        output_dir=args.output_dir,
-        logger=logger,
-    )
-
-    # Generate labels for EVERY ROW in the matrix (one for every site in the model)
-    all_site_labels = []
-    for i, p in enumerate(idx.proteins):
-        for s in idx.sites[i]:
-            all_site_labels.append(f"{p}_{s}")
-
-    # Convert to COO format to get row/col indices directly
+    # Network matrices with labels: W (site × kinase), the TF matrix (target × TF), the kinase drive knots.
+    site_labels_arr = np.array([f"{p}_{s}" for i, p in enumerate(idx.proteins) for s in idx.sites[i]])
     w_coo = W_global.tocoo()
-
-    # Create a mapping array (faster than list comprehension for large networks)
-    site_labels_arr = np.array(all_site_labels)
-    kinase_labels_arr = np.array(idx.kinases)
-
-    df_w_export = pd.DataFrame({
-        'Site': site_labels_arr[w_coo.row],
-        'Kinase': kinase_labels_arr[w_coo.col],
-        'Weight': w_coo.data
-    })
-
-    df_w_export.to_csv(os.path.join(args.output_dir, "network_W_global.csv"), index=False)
-
-    # 2. Save tf_mat (TF -> Target mRNA)
+    pd.DataFrame({"Site": site_labels_arr[w_coo.row], "Kinase": np.array(idx.kinases)[w_coo.col],
+                  "Weight": w_coo.data}).to_csv(os.path.join(args.output_dir, "network_W_global.csv"), index=False)
     tf_coo = tf_mat.tocoo()
-
-    # (Rows = Targets, Cols = Source TFs)
     protein_labels_arr = np.array(idx.proteins)
-
-    df_tf_export = pd.DataFrame({
-        'Target': protein_labels_arr[tf_coo.row],  # Row indices -> Target Gene Names
-        'Source_TF': protein_labels_arr[tf_coo.col],  # Col indices -> Source TF Names
-        'Weight': tf_coo.data
-    })
-
-    df_tf_export.to_csv(os.path.join(args.output_dir, "network_tf_mat.csv"), index=False)
-
-    # 3. Save KinaseInput (Observed Kinase Trajectories)
-    df_kin_input = pd.DataFrame(
-        kin_in.Kmat,
-        index=idx.kinases,
-        columns=[f"t_{t}" for t in kin_in.grid]
-    )
-    df_kin_input.to_csv(os.path.join(args.output_dir, "network_kinase_inputs.csv"))
-
+    pd.DataFrame({"Target": protein_labels_arr[tf_coo.row], "Source_TF": protein_labels_arr[tf_coo.col],
+                  "Weight": tf_coo.data}).to_csv(os.path.join(args.output_dir, "network_tf_mat.csv"), index=False)
+    pd.DataFrame(kin_in.Kmat, index=idx.kinases, columns=[f"t_{t}" for t in kin_in.grid]).to_csv(
+        os.path.join(args.output_dir, "network_kinase_inputs.csv"))
     logger.info("[Output] Exporting network matrices with labels.")
 
-    # Calculate TF degree normalization (using absolute sum to handle repressors)
-    # This effectively normalizes the 'regulatory input' so genes with many TFs
-    # don't have explode synthesis rates compared to genes with few TFs.
-    tf_deg = np.asarray(np.abs(tf_mat).sum(axis=1)).ravel().astype(np.float64)
-    tf_deg[tf_deg < 1e-12] = 1.0
-
-    # Initialize Kinase Activity Multipliers (c_k) from Beta Priors
-    # We use max(0.01) to prevent zero/negative activity in the log-space parameterization
-    c_k_init = np.array([max(0.01, float(kin_beta_map.get(k, 1.0))) for k in idx.kinases])
-
-    # 4) Defaults/system
-    defaults = {
-        "c_k": c_k_init,
-        "A_i": np.ones(idx.N),
-        "B_i": np.full(idx.N, 0.05),
-        "C_i": np.full(idx.N, 0.5),
-        "D_i": np.full(idx.N, 0.05),
-        "Dp_i": np.full(idx.total_sites, 0.1),
-        "E_i": np.ones(idx.N),
-        "tf_scale": 1.0
-    }
-
-    # Model system of Data IO + ODE + solver + optimization
-    # Create System object
-    # This object encapsulates the model system and provides methods for data IO, ODE integration, solver setup, and optimization
-    sys = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
-    from networkmodel.tf_orphans import attach_tf_drive
-
-    attach_tf_drive(sys, idx, tf_info)
-
     if args.use_initial_condition_from_data:
-        sys.attach_initial_condition_data(
-            df_prot=df_prot,
-            df_rna=df_rna,
-            df_pho=df_pho
-        )
-        sys.set_initial_conditions()
         _dump_y0(sys, args.output_dir)
         logger.info("[Model] Initial conditions set from data.")
-    # T1.2: set after the data-built state is written; under "steady_state_all" that state is only Newton's guess.
-    sys.ic_policy = str(getattr(args, "initial_condition_policy", "data"))
-    sys.steady_state_tol = float(getattr(args, "steady_state_tol", 1e-8))
     if sys.ic_policy != "data":
         logger.info("[Model] initial_condition_policy %s: the fit starts every solve at the steady state of its "
                     "parameters (tolerance %g).", sys.ic_policy, sys.steady_state_tol)
@@ -1293,7 +1008,9 @@ def main():
     from networkmodel import parameterisation as _param
 
     _sp_np = lambda _x: _param.to_physical_np(_x, "logaddexp")  # noqa: E731  raw -> physical (T1.1-aware)
-    _prior_spec = _load_prior_spec(_prior_path)
+    from networkmodel.priors import with_ck_centre as _with_ck_centre
+
+    _prior_spec = _with_ck_centre(_load_prior_spec(_prior_path), str(getattr(args, "ck_prior_centre", "kinopt_beta")))
     # PRIOR-B: one pseudo-observation weighs what one data point weighs (kappa_1 = mean_m noise_var_m / N_m).
     _n_obs = {"protein": int(np.sum(loss_data.get("w_prot", []))) if mode.fit_protein else 0,
               "mrna": int(np.sum(loss_data.get("w_rna", []))) if mode.fit_mrna else 0,
@@ -1349,7 +1066,8 @@ def main():
         parameter_names = list(parameter_names) + [h["parameter"] for h in nm_prior.hyper_rows]
     _prior_sha = nm_prior.to_csv(os.path.join(args.output_dir, "priors_resolved.csv"))
     _upd_meta(args.output_dir, {"priors": {**nm_prior.metadata(_prior_sha), "n_obs": _n_obs,
-                                           "pseudo_observation_weight": _pow}})
+                                           "pseudo_observation_weight": _pow,
+                                           "ck_prior_centre": str(getattr(args, "ck_prior_centre", "kinopt_beta"))}})
     logger.info("[Prior] %s: mode %s, strength %g, aggregation %s, %d parameters + %d hyperparameters "
                 "(priors_resolved.csv); design-middle c_k centres: %s", _prior_path, nm_prior.mode,
                 nm_prior.strength, nm_prior.aggregation, nm_prior.n, nm_prior.n_hyper,

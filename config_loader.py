@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -88,7 +88,6 @@ class PhosKinConfig:
     tf_net: str | Path
     ms_data: str | Path
     rna_data: str | Path
-    phospho_data: str | Path | None
     kinopt_results: str | Path
     tfopt_results: str | Path
 
@@ -160,6 +159,9 @@ class PhosKinConfig:
     data_drive_fallback: str = "state"  # DECISIONS_S6 3b: TFs without the chosen data: "state" | "drop"
     weight_smoothing_kin: float = 0.0  # N32: λ of the kinase-site weights
     weight_smoothing_tf: float = 0.0  # N32: λ of the TF-target weights
+    # Registered run options (networkmodel.options.OPTIONS), validated; the five fields above are copies kept for
+    # networkmodel.config constants.
+    options: dict = field(default_factory=dict)
     weighting_method_protein: str = "uniform"
     weighting_method_rna: str = "uniform"
     weighting_method_phospho: str = "uniform"
@@ -256,7 +258,7 @@ def _parse_hyperedge_preprocessing_config(cfg: dict[str, Any]) -> dict[str, Any]
 # Keys load_config_toml reads directly from the [networkmodel] table (X8).
 _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "app_name", "version", "parent_package", "citation", "doi", "github_url", "docs_url", "cores", "seed",
-    "kinase_net", "tf_net", "ms", "rna", "phospho", "kinopt", "tfopt", "output_dir", "output_directory",
+    "kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "output_dir", "output_directory",
     "normalize_fc_steady", "use_initial_condition_from_data", "hyperparam_scan", "max_iter", "n_gen", "loss", "n_starts",
     "optimizer", "lbfgsb_maxiter", "lbfgsb_maxfun", "lbfgsb_ftol", "lbfgsb_pgtol", "lbfgsb_maxcor", "lbfgsb_maxls",
     "profile_likelihood", "profile_indices", "profile_grid_size", "posterior_sampling", "posterior_num_warmup",
@@ -265,9 +267,7 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories", "enable_pinn",
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
     "initial_condition_policy", "steady_state_tol", "observable_scaling",
-    "tf_orphan_policy", "tf_data_drive_measurement", "weight_smoothing_kin", "weight_smoothing_tf",
-    "data_drive_fallback",
-})
+}) | frozenset(__import__("networkmodel.options", fromlist=["OPTIONS"]).BY_KEY)
 
 
 def _warn_misplaced_networkmodel_keys(cfg: dict) -> None:
@@ -316,9 +316,12 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     ms_data = cfg.get("ms", "data/input1.csv")
     rna_data = cfg.get("rna", "data/input3.csv")
 
-    phospho_data = cfg.get("phospho", None)
-    if not phospho_data:
-        phospho_data = cfg.get("ms", "data/input1.csv")
+    if "phospho" in cfg:
+        import warnings
+
+        # A1 (final phase): the separate phospho input was never read (phospho rows come from the MS file, `ms`).
+        warnings.warn("[networkmodel] phospho is not an input any more and is ignored: phosphosite rows are read from "
+                      "the MS file (ms); remove the key.", FutureWarning, stacklevel=2)
 
     kinopt_res = cfg.get("kinopt", "data/kinopt_results.xlsx")
     tfopt_res = cfg.get("tfopt", "data/tfopt_results.xlsx")
@@ -385,9 +388,10 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
 
     # Inference / post-optimization analyses
     n_starts = int(cfg.get("n_starts", 5))
-    optimizer = str(cfg.get("optimizer", "lbfgsb")).strip().lower()
-    if optimizer not in ("projected_gradient", "lbfgsb"):
-        raise ValueError(f"[networkmodel] optimizer must be 'projected_gradient' or 'lbfgsb', got {optimizer!r}.")
+    optimizer = str(cfg.get("optimizer", "lbfgsb")).strip().lower().replace("scipy_slsqp", "scipy-slsqp")
+    if optimizer not in ("projected_gradient", "lbfgsb", "scipy-slsqp"):
+        raise ValueError("[networkmodel] optimizer must be 'projected_gradient', 'lbfgsb' or 'scipy-slsqp', got "
+                         f"{optimizer!r}.")
     lbfgsb = {}
     for _k, _cast in (("maxiter", int), ("maxfun", int), ("ftol", float), ("pgtol", float), ("maxcor", int),
                       ("maxls", int)):
@@ -450,22 +454,18 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     if observable_scaling not in ("fold_change", "analytic_scale", "analytic_scale_offset"):
         raise ValueError("[networkmodel] observable_scaling must be 'fold_change', 'analytic_scale' or "
                          f"'analytic_scale_offset', got {observable_scaling!r}.")
-    tf_orphan_policy = str(cfg.get("tf_orphan_policy", "proxy"))
-    if tf_orphan_policy not in ("proxy", "state", "data_drive", "drop"):
-        raise ValueError("[networkmodel] tf_orphan_policy must be 'proxy', 'state', 'data_drive' or 'drop', got "
-                         f"{tf_orphan_policy!r}.")
-    tf_data_drive_measurement = str(cfg.get("tf_data_drive_measurement", "mrna"))
-    if tf_data_drive_measurement not in ("mrna", "protein", "phospho"):
-        raise ValueError("[networkmodel] tf_data_drive_measurement must be 'mrna', 'protein' or 'phospho', got "
-                         f"{tf_data_drive_measurement!r}.")
-    data_drive_fallback = str(cfg.get("data_drive_fallback", "state"))
-    if data_drive_fallback not in ("state", "drop"):
-        raise ValueError(f"[networkmodel] data_drive_fallback must be 'state' or 'drop', got {data_drive_fallback!r}.")
-    weight_smoothing_kin = float(cfg.get("weight_smoothing_kin", 0.0))
-    weight_smoothing_tf = float(cfg.get("weight_smoothing_tf", 0.0))
-    for _name, _value in (("weight_smoothing_kin", weight_smoothing_kin), ("weight_smoothing_tf", weight_smoothing_tf)):
-        if not 0.0 <= _value <= 1.0:
-            raise ValueError(f"[networkmodel] {_name} must be in [0, 1], got {_value!r}.")
+    from networkmodel.options import OptionError, check_combinations, parse_config
+
+    try:
+        options = parse_config(cfg)
+        check_combinations(options, scaling_method=scaling_method, initial_condition_policy=initial_condition_policy)
+    except OptionError as exc:
+        raise ValueError(str(exc)) from exc
+    tf_orphan_policy = options["tf_orphan_policy"]
+    tf_data_drive_measurement = options["tf_data_drive_measurement"]
+    data_drive_fallback = options["data_drive_fallback"]
+    weight_smoothing_kin = options["weight_smoothing_kin"]
+    weight_smoothing_tf = options["weight_smoothing_tf"]
     steady_state_tol = float(cfg.get("steady_state_tol", 1e-8))
     if not steady_state_tol > 0.0:
         raise ValueError(f"[networkmodel] steady_state_tol must be > 0, got {steady_state_tol!r}.")
@@ -523,7 +523,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
 
         ms_data=ms_data,
         rna_data=rna_data,
-        phospho_data=phospho_data,
 
         kinopt_results=kinopt_res,
         tfopt_results=tfopt_res,
@@ -595,6 +594,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         data_drive_fallback=data_drive_fallback,
         weight_smoothing_kin=weight_smoothing_kin,
         weight_smoothing_tf=weight_smoothing_tf,
+        options=options,
 
         weighting_method_protein=weighting_method_protein,
         weighting_method_rna=weighting_method_rna,

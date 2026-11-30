@@ -796,86 +796,32 @@ def metadata(plan: ExportPlan, fitting: dict, result_dir: Path, verification: di
 
 
 def rebuild_system_without_posterior_payload():
-    """Rebuild the original topology from the selected PhosKinTime TOML inputs.
+    """Rebuild the original topology from the selected PhosKinTime TOML inputs, through the one path the fit uses
+    (networkmodel.PosteriorObjective.build_run_system, with the configured options).
 
     Only topology, kinase inputs and the initial states are reconstructed. Fitted
     physical parameters are loaded separately from fitted_params_picked.json.
     Later strict checks must pass against the fitted result exports.
     """
     from networkmodel import config as cfg
-    from networkmodel.io import load_data
-    from networkmodel.PosteriorObjective import _prepare_tf_model
-    from networkmodel.BuildMatrix import build_W_parallel, build_tf_matrix
-    from networkmodel.network import KinaseInput, System
-    from networkmodel.utils import normalize_fc_to_t0
+    from networkmodel.PosteriorObjective import build_run_system
 
-    if cfg.TF_ORPHAN_POLICY != "proxy" or cfg.WEIGHT_SMOOTHING_KIN or cfg.WEIGHT_SMOOTHING_TF:
-        raise RuntimeError("This export rebuilds the topology with tf_orphan_policy 'proxy' and no weight smoothing "
-                           "only (KNOWN_ISSUES N31, N32).")
-
-    inputs = SimpleNamespace(
-        kinase_net=cfg.KINASE_NET_FILE,
-        tf_net=cfg.TF_NET_FILE,
-        ms=cfg.MS_DATA_FILE,
-        rna=cfg.RNA_DATA_FILE,
-        phospho=cfg.PHOSPHO_DATA_FILE,
-        kinopt=cfg.KINOPT_RESULTS_FILE,
-        tfopt=cfg.TFOPT_RESULTS_FILE,
-    )
-    (df_kin, df_tf, df_prot, df_pho, df_rna,
-     kin_beta_map, tf_beta_map) = load_data(inputs)
-
-    if cfg.NORMALIZE_FC_STEADY:
-        df_prot = normalize_fc_to_t0(df_prot)
-        df_pho = normalize_fc_to_t0(df_pho)
-    df_prot_raw = df_prot.copy()
-
-    # Match PosteriorObjective's input normalization and filtering exactly.
-    for df in (df_kin, df_pho):
-        df["protein"] = df["protein"].astype(str).str.strip()
-    df_kin["psite"] = df_kin["psite"].astype(str).str.strip()
-    df_pho["psite"] = df_pho["psite"].astype(str).str.strip()
-    pairs = set(zip(df_kin["protein"], df_kin["psite"]))
-    mask = [(str(p), str(site)) in pairs
-            for p, site in zip(df_pho["protein"], df_pho["psite"])]
-    df_pho = df_pho.loc[mask].copy()
-
-    df_tf_model, idx = _prepare_tf_model(
-        df_tf=df_tf, df_kin=df_kin, df_prot=df_prot, df_rna=df_rna,
-        df_pho=df_pho, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map,
-    )
-    df_prot = df_prot[df_prot["protein"].isin(idx.proteins)].copy()
-    df_rna = df_rna[df_rna["protein"].isin(idx.proteins)].copy()
-    df_pho = df_pho[df_pho["protein"].isin(idx.proteins)].copy()
-
-    df_prot_kin = df_prot_raw[df_prot_raw["protein"].isin(idx.kinases)].copy()
-    kin_in = KinaseInput(idx.kinases, df_prot_kin)
-    W_global = build_W_parallel(df_kin, idx, n_cores=1)
-    tf_mat = build_tf_matrix(
-        df_tf_model, idx,
-        tf_beta_map=tf_beta_map, kin_beta_map=kin_beta_map,
-    )
-    tf_deg = np.asarray(np.abs(tf_mat).sum(axis=1)).ravel().astype(float)
-    tf_deg[tf_deg < 1e-12] = 1.0
-    defaults = {
-        "c_k": np.array([max(0.01, float(kin_beta_map.get(k, 1.0)))
-                         for k in idx.kinases]),
-        "A_i": np.ones(idx.N),
-        "B_i": np.full(idx.N, 0.05),
-        "C_i": np.full(idx.N, 0.5),
-        "D_i": np.full(idx.N, 0.05),
-        "Dp_i": np.full(idx.total_sites, 0.1),
-        "E_i": np.ones(idx.N),
-        "tf_scale": 1.0,
-    }
-    sys_obj = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
-    if cfg.USE_INITIAL_CONDITION_FROM_DATA:
-        sys_obj.attach_initial_condition_data(
-            df_prot=df_prot, df_rna=df_rna, df_pho=df_pho,
-        )
-        sys_obj.set_initial_conditions()
-    return sys_obj
-
+    opts = dict(cfg.OPTIONS)
+    if opts.get("tf_orphan_policy", "proxy") == "data_drive" or opts.get("weight_smoothing_estimate"):
+        raise RuntimeError("This export cannot encode a data-driven TF drive or an estimated smoothing λ (KNOWN_ISSUES "
+                           "N31, N32).")
+    args = SimpleNamespace(kinase_net=cfg.KINASE_NET_FILE, tf_net=cfg.TF_NET_FILE, ms=cfg.MS_DATA_FILE,
+                           rna=cfg.RNA_DATA_FILE, kinopt=cfg.KINOPT_RESULTS_FILE, tfopt=cfg.TFOPT_RESULTS_FILE,
+                           cores=1, normalize_fc_steady=bool(cfg.NORMALIZE_FC_STEADY),
+                           use_initial_condition_from_data=bool(cfg.USE_INITIAL_CONDITION_FROM_DATA))
+    settings = {"scaling_method": cfg.SCALING_METHOD,
+                "time_points": {"protein": list(map(float, cfg.TIME_POINTS_PROTEIN)),
+                                "rna": list(map(float, cfg.TIME_POINTS_RNA)),
+                                "phospho": list(map(float, cfg.TIME_POINTS_PHOSPHO))},
+                "parameterisation": cfg.PARAMETERISATION, "model_code": int(cfg.MODEL),
+                "initial_condition_policy": cfg.INITIAL_CONDITION_POLICY, "steady_state_tol": cfg.STEADY_STATE_TOL,
+                "options": opts}
+    return build_run_system(args, {}, settings).sys
 
 
 class SavedKinaseInput:

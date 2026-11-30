@@ -47,6 +47,11 @@ Notes:
 - Extra sheets and extra columns are allowed. KinOpt and TFOpt usually also write sheets
   such as `Observed` and `Residuals`; the contract ignores them.
 - Column names are case-sensitive. Note `Psite` (KinOpt) versus `PSite` (TFOpt).
+- TFOpt 0.2.0 adds a `Source` column to `Beta Values` (`protein`, `mrna` or `site`: the series a β row weighs). It is
+  optional. The TF-level β is still the row with an empty `PSite`; networkmodel counts the `Source` of those rows in
+  `metadata.json` `inputs_report.tfopt.tf_level_beta_source`.
+- KinOpt 0.11.0 and TFOpt 0.2.0 also write `KKT`, `KKT Multipliers` and `Prediction Check` sheets; they are not part of
+  the contract. The summary sheet (`Summary` in KinOpt, `Optimization Results` in TFOpt) is read for provenance only.
 - **protwise is a second stage after KinOpt/TFOpt, by design.** It fits the `Estimated` sheets: the phosphosite and
   mRNA curves that KinOpt and TFOpt fitted. It does not fit the observed series in input1/input3. protwise results
   therefore depend on KinOpt/TFOpt and are not an independent analysis of the data.
@@ -73,9 +78,25 @@ has no tagged release yet, `git_commit` is the most useful entry.
 
 For every workbook it reads, PhosKinTime records in the run's `metadata.json`, under
 `external_results`: the tool, the role of the file, the path as given and the resolved
-path, the file's SHA-256, the sheets read, and the `Metadata` contents (if any). When
-networkmodel runs without a KinOpt/TFOpt file, it records the file as absent with
-`priors: none`.
+path, the file's SHA-256, the sheets read, the `Metadata` contents (if any) and the workbook's own summary sheet
+(`summary_sheet`: method, objective, R², …). With `kinopt_alpha_source` other than `workbook` it also records the
+KinOpt run folder, the sha256 of its per-start files and the starts used (`per_start`). When networkmodel runs without
+a KinOpt/TFOpt file, it records the file as absent with `priors: none`. With `tf_sign_source = "network"` the
+CollecTRI file is recorded the same way (tool `CollecTRI`, path, sha256).
+
+### Per-start results (KinOpt run folder)
+
+KinOpt's α are not uniquely determined (vertex solutions, KNOWN_ISSUES N32): different starts reach different α with
+similar objectives. `kinopt_alpha_source` uses the per-start results of the KinOpt run folder instead of the
+workbook's selected start: `General/multistart_params.npz` (`params`: one row per start, the `Alpha Values` rows then
+the `Beta Values` rows, in workbook order; `start_id`) and `General/multistart_summary.csv` (`start_id`, `fun`,
+`accepted`, `rank`). The folder must belong to the workbook: its rank-1 start must equal the workbook's α and β to
+1e-12, else the run stops.
+
+- `ensemble_mean`: the mean α and β over the accepted starts with an objective within `kinopt_ensemble_tol` (relative,
+  default 0.01) of the best accepted start. Sums to 1 per site and per kinase are preserved.
+- `ensemble_member`: one start (`kinopt_ensemble_member`). `scripts/analysis/kinopt_ensemble.py` fits every member
+  and summarises how the fitted parameters and labels vary across them.
 
 ## Where the paths are configured
 
@@ -143,12 +164,16 @@ PhosKinTime currently uses the weights as they are:
   under the proxy's name for orphan TFs (KNOWN_ISSUES N31).
 - **Zero edges are deleted in effect, silently.** An edge with weight 0 stays in the network, in W and in the TF
   matrix, but contributes nothing, and no warning is given.
-- **Missing edges get full weight.** An edge that is in the network but missing from the workbook gets weight 1.0.
+- **Missing edges get full weight by default.** An edge that is in the network but missing from the workbook gets
+  weight 1.0 (KNOWN_ISSUES N35). `missing_alpha_policy = "row_mean"` gives it the mean α of its row's covered edges,
+  `"drop"` removes it; the counts are in `metadata.json` `inputs_report`.
 - **Kinases and sites can be left with nothing.** A kinase whose edges are all about 0 gets a c_k with no data
   influence; it is fixed and labelled (KNOWN_ISSUES N24). A site whose edges are all about 0 has no kinase inflow; it
   is listed in `metadata.json` under `zero_influence.sites_without_kinase_inflow`.
 - **Negative weights are not rejected.** α is read as is, and a TF weight α·β is negative wherever β < 0. Some TFOpt
-  β values are negative.
+  β values are negative. β is a share inside TFOpt's TF activity, not the mode of regulation; `tf_sign_source =
+  "network"` takes the sign of each edge from CollecTRI (`is_stimulation` / `is_inhibition`) and the weight becomes
+  sign·α·|β| (`"none"`: α·|β|, every edge activating). Default `"beta"` (the reading above) until the v0.7.0 freeze.
 
 Example, B4–B7 (ABL2 subnetwork):
 
@@ -174,8 +199,12 @@ w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
   gets uniform weights when λ_tf > 0 (a warning each).
 - In W, a site whose weights are all zero also gets uniform weights when λ_kin > 0, with a warning (for example
   MAPK3_T_202 on the ABL2 subnetwork).
-- A row with a negative weight is left unsmoothed, with a warning. Signed smoothing is planned with the likelihood
-  phase (LK-1).
+- A row with a negative weight is left unsmoothed, with a warning (`weight_smoothing_signed = "exclude"`, default).
+  With `"magnitude"` it is smoothed on |w|: the target of an edge is sign(w)·Σ|w|/n (a zero-weight edge takes its
+  network sign, else +); Σ|w| of the row is preserved.
+- `weight_smoothing_estimate = true` fits λ_kin and λ_tf as two parameters (one per matrix): the model uses
+  W(λ) = (1 − λ)·W + λ·W₁ with W₁ the smoothing targets, at every evaluation; the configured λ (at least 1e-3) is the
+  start, and every row is blended, including all-zero rows (the fixed-λ rule sets those to uniform at any λ > 0).
 - When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
   nothing.
 - Every run logs the number of zero-weight edges before and after, and records λ and these counts

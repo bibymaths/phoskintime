@@ -172,7 +172,6 @@ def test_write_posterior_payload_writes_arrays_names_and_run_config(tmp_path):
         tf_net="tf.tsv",
         ms="ms.tsv",
         rna="rna.tsv",
-        phospho="phospho.tsv",
         kinopt="kinopt.csv",
         tfopt="tfopt.csv",
         cores=3,
@@ -206,7 +205,7 @@ def test_posterior_payload_includes_preprocessed_network_path(tmp_path):
     pruned.write_text("protein,psite,kinase,alpha\nB,S1,A,1.0\n", encoding="utf-8")
     args = SimpleNamespace(
         kinase_net="original.csv", tf_net="tf.csv", ms="ms.csv", rna="rna.csv",
-        phospho="phospho.csv", kinopt="", tfopt="", cores=1, max_iter=1, seed=1,
+        kinopt="", tfopt="", cores=1, max_iter=1, seed=1,
         normalize_fc_steady=False, use_initial_condition_from_data=False,
         preprocessed_kinase_net=str(pruned),
     )
@@ -222,63 +221,25 @@ def test_posterior_payload_includes_preprocessed_network_path(tmp_path):
     assert data["preprocessed_kinase_net"] == str(pruned)
 
 
-def test_posterior_worker_loads_preprocessed_network_instead_of_original(tmp_path, monkeypatch):
-    original = pd.DataFrame({
-        "protein": ["B", "C"],
-        "psite": ["S1", "S2"],
-        "kinase": ["A", "X"],
-        "alpha": [1.0, 1.0],
-    })
+def test_rebuild_uses_preprocessed_network_instead_of_original(tmp_path):
+    original = pd.DataFrame({"protein": ["B", "C"], "psite": ["S1", "S2"], "kinase": ["A", "X"], "alpha": [1.0, 1.0]})
     pruned = pd.DataFrame({"protein": ["B"], "psite": ["S1"], "kinase": ["A"], "alpha": [1.0]})
     pruned_path = tmp_path / "pruned_network_for_workers.csv"
     pruned.to_csv(pruned_path, index=False)
 
-    def fake_load_data(args):
-        return original.copy(), pd.DataFrame(columns=["tf", "target", "alpha"]), pd.DataFrame(), pd.DataFrame(
-            columns=["protein", "psite"]), pd.DataFrame(), {}, {}
+    loaded = po.kinase_network_for_rebuild(original.copy(), {"preprocessed_kinase_net": str(pruned_path)})
 
-    monkeypatch.setattr(po, "load_data", fake_load_data)
-    args = SimpleNamespace(kinase_net="original.csv")
-    loaded = po._load_data_for_posterior_context(args, {"preprocessed_kinase_net": str(pruned_path)})
-
-    assert loaded[0].reset_index(drop=True).equals(pruned)
+    assert loaded.reset_index(drop=True).equals(pruned)
 
 
-def test_posterior_worker_uses_original_network_without_preprocessed_path(monkeypatch):
+def test_rebuild_uses_original_network_without_preprocessed_path():
     original = pd.DataFrame({"protein": ["B"], "psite": ["S1"], "kinase": ["A"], "alpha": [1.0]})
-
-    def fake_load_data(args):
-        return original.copy(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), {}, {}
-
-    monkeypatch.setattr(po, "load_data", fake_load_data)
-    loaded = po._load_data_for_posterior_context(SimpleNamespace(kinase_net="original.csv"), {})
-
-    assert loaded[0].equals(original)
+    assert po.kinase_network_for_rebuild(original.copy(), {}).equals(original)
 
 
-def test_posterior_worker_pruned_network_shape_matches_main_pruned_network(tmp_path, monkeypatch):
-    original = pd.DataFrame({
-        "protein": ["B", "C"],
-        "psite": ["S1", "S2"],
-        "kinase": ["A", "X"],
-        "alpha": [1.0, 1.0],
-    })
-    main_pruned = original.iloc[[0]].copy().reset_index(drop=True)
-    pruned_path = tmp_path / "pruned_network_for_workers.csv"
-    main_pruned.to_csv(pruned_path, index=False)
-
-    def fake_load_data(args):
-        return original.copy(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(
-            columns=["protein", "psite"]), pd.DataFrame(), {}, {}
-
-    monkeypatch.setattr(po, "load_data", fake_load_data)
-    worker_df_kin = po._load_data_for_posterior_context(
-        SimpleNamespace(kinase_net="original.csv"),
-        {"preprocessed_kinase_net": str(pruned_path)},
-    )[0]
-
-    assert worker_df_kin.shape == main_pruned.shape
-    assert worker_df_kin.reset_index(drop=True).equals(main_pruned)
+def test_rebuild_missing_preprocessed_network_is_an_error(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        po.kinase_network_for_rebuild(pd.DataFrame(), {"preprocessed_kinase_net": str(tmp_path / "nope.csv")})
 
 
 def test_param_names_pad_truncate_and_generate_defaults():

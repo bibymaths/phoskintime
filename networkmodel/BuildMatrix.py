@@ -90,37 +90,35 @@ def build_W_parallel(interactions: pd.DataFrame, idx, n_cores=4) -> sparse.csr_m
     return sparse.vstack(W_list).tocsr()
 
 
+def tf_edge_weights(tf_net, tf_beta_map=None):
+    """Weight of every TF edge (row order of ``tf_net``): the one rule build_tf_matrix and the weight smoothing share.
+
+    Without a ``sign`` column (tf_sign_source "beta", the legacy reading): α·β(TF), signed by the TF-level β
+    (.mx/reports/ALPHA_BETA_review.md: β is a share inside TFOpt's TF activity, so its sign as a mode of regulation is
+    an assumption). With a ``sign`` column (tf_sign_source "network" / "none"): sign·α·|β(TF)|, the sign of the edge
+    (CollecTRI's mode of regulation, or +1). β of the TF named on the edge (under tf_orphan_policy "proxy" that is the
+    proxy's name; N31); 1.0 for a TF without a TF-level β."""
+    import numpy as np
+
+    tf_beta_map = tf_beta_map or {}
+    if tf_net is None or len(tf_net) == 0:
+        return np.zeros(0)
+    alpha = (tf_net["alpha"].to_numpy(float) if "alpha" in tf_net.columns else np.ones(len(tf_net)))
+    beta = np.array([float(tf_beta_map.get(t, 1.0)) for t in tf_net["tf"]], dtype=float)
+    if "sign" in tf_net.columns:
+        return tf_net["sign"].to_numpy(float) * alpha * np.abs(beta)
+    return alpha * beta
+
+
 def build_tf_matrix(tf_net, idx, tf_beta_map=None, kin_beta_map=None):
-    """Build the transcription-factor regulatory matrix
-    
-    Args:
-        tf_net: Input value used by this routine.
-        idx: Input value used by this routine.
-        tf_beta_map: Input value used by this routine.
-        kin_beta_map: Input value used by this routine.
-    
-    Returns:
-        Computed result from this routine.
-    """
-    if tf_beta_map is None: tf_beta_map = {}
-    if kin_beta_map is None: kin_beta_map = {}
-
+    """The TF regulatory matrix (targets × TFs, both indexed by idx.p2i): weight per edge from tf_edge_weights; edges
+    whose TF or target is not in the index are skipped. ``kin_beta_map`` is accepted for older callers and unused."""
     rows, cols, data = [], [], []
-
-    for _, r in tf_net.iterrows():
-        tf = r["tf"]
-        target = r["target"]
-
-        if tf in idx.p2i and target in idx.p2i:
-            rows.append(idx.p2i[target])
-            cols.append(idx.p2i[tf])
-
-            # Get the base edge strength (Alpha)
-            alpha = float(r.get("alpha", 1.0))
-
-            # β of the TF named on the edge (under tf_orphan_policy "proxy" that is the proxy's name; N31).
-            beta = float(tf_beta_map.get(tf, 1.0))
-            weight = alpha * beta  # signed: a negative β acts as repression in the RHS
-            data.append(weight)
-
+    if tf_net is not None and len(tf_net):
+        weights = tf_edge_weights(tf_net, tf_beta_map)
+        for (tf, target), weight in zip(zip(tf_net["tf"], tf_net["target"]), weights):
+            if tf in idx.p2i and target in idx.p2i:
+                rows.append(idx.p2i[target])
+                cols.append(idx.p2i[tf])
+                data.append(float(weight))  # signed: a negative weight acts as repression in the RHS
     return sparse.csr_matrix((data, (rows, cols)), shape=(idx.N, idx.N))

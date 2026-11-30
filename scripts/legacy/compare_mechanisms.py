@@ -286,7 +286,7 @@ def load_system(model: int):
 
     class Args:
         kinase_net, tf_net = config.KINASE_NET_FILE, config.TF_NET_FILE
-        ms, rna, phospho = config.MS_DATA_FILE, config.RNA_DATA_FILE, config.PHOSPHO_DATA_FILE
+        ms, rna, phospho = config.MS_DATA_FILE, config.RNA_DATA_FILE, config.MS_DATA_FILE  # phospho rows: the MS file
         kinopt, tfopt = None, None
         normalize_fc_steady = False
 

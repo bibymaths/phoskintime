@@ -372,6 +372,34 @@ def pseudo_observation_weight(noise_var, n_obs, lambdas=None) -> float:
     return float(sum(terms) / len(terms))
 
 
+def with_ck_centre(spec: dict, centre: str) -> dict:
+    """The priors spec with the c_k centre rule of [networkmodel] ck_prior_centre (DECISIONS_S6B 1; N38).
+
+    "kinopt_beta": the spec as written. "design": every c_k entry (the group and per-kinase overrides) whose centre is
+    the resolver "kinopt_beta" gets "design_geomean" (the geometric middle of the c_k design box) instead; numeric
+    centres and other resolvers are kept. The runner records the rule in metadata ("priors" ck_prior_centre)."""
+    import copy
+
+    if centre == "kinopt_beta":
+        return spec
+    if centre != "design":
+        raise PriorSpecError(f"ck_prior_centre must be 'kinopt_beta' or 'design', got {centre!r}")
+    out = copy.deepcopy(spec)
+
+    def _fix(entry):
+        if isinstance(entry, dict) and entry.get("center") == "kinopt_beta":
+            entry["center"] = "design_geomean"
+            entry.pop("center_floor", None)
+            entry.pop("center_fallback", None)
+            entry["source"] = f"{entry.get('source', '')}; centre: design geometric middle (ck_prior_centre = design)"
+
+    _fix((out.get("group") or {}).get("c_k"))
+    for key, entry in (out.get("entity") or {}).items():
+        if str(key).startswith("c_k:"):
+            _fix(entry)
+    return out
+
+
 def _resolve_center(name, grp, ent, entry, lo, hi, kinopt_beta, fam):
     """(centre, note). kinopt_beta: β when β > 0 (or floored by center_floor, the legacy rule); when β ≤ 0 (without a
     floor) or missing, center_fallback: a number, or "design_geomean" (note FALLBACK_NOTE, owner DECISIONS_M2 1)."""

@@ -291,22 +291,10 @@ docs_url = "https://bibymaths.github.io/phoskintime/"
 # ------------------------------------------------------------
 # Paths are relative to the project root.
 #
-# Modality convention used by networkmodel.io.load_data():
-#
-#   - Rows with empty Psite      -> protein-level MS observations
-#   - Rows with non-empty Psite  -> phosphosite-level MS observations
-#   - Empty string ""            -> modality intentionally absent
-#
-# Therefore:
-#   - A mixed MS file can contain both protein rows and phospho rows.
-#   - A protein-only file should contain only rows where Psite is empty.
-#   - A phospho-only file should contain only rows where Psite is non-empty.
-#   - RNA can be left as "" if transcriptomics data are not available.
-#
-# Current implementation note:
-#   In the current load_data() shown earlier, `phospho` is not read separately.
-#   Phospho data are extracted from `ms` by checking non-empty Psite values.
-#   Keep `phospho = ""` unless you add explicit separate phospho-file loading.
+# The inputs are read by networkmodel.io.load_data() (one loader per input; documented there and on the docs page
+# "Inputs"). Rows of the MS file with an empty Psite are protein observations, rows with a Psite phosphosite
+# observations; RNA may be "" when transcriptomics are not available. Counts of what was read, dropped or defaulted
+# are written to metadata.json "inputs_report".
 # ------------------------------------------------------------
 
 # Kinase-substrate network.
@@ -360,22 +348,6 @@ ms = "data/input1.csv"
 # Requires the missing-RNA guard in load_data(); otherwise pandas will try to read "" as a filename.
 rna = "data/input3.csv"
 
-# Separate phospho input table.
-#
-# Current behavior:
-#   This option is currently unused by the shown load_data().
-#   Phospho observations are taken from `ms` using non-empty Psite rows.
-#
-# Recommended current setting:
-#   phospho = ""
-#
-# Future behavior, only if separate loading is implemented:
-#   phospho = "data/input1_phospho_only.csv"
-#   ms      = "data/input1_protein_only.csv"
-#
-# Do not set this expecting it to work unless load_data() explicitly reads args.phospho.
-phospho = "data/input1.csv"
-
 # ------------------------------------------------------------
 # PRIOR OPTIMIZATION RESULTS
 # ------------------------------------------------------------
@@ -394,6 +366,35 @@ phospho = "data/input1.csv"
 # In that case, the model should fall back to default weights, usually 1.0.
 kinopt = "data/kinopt_results.xlsx"
 tfopt  = "data/tfopt_results.xlsx"
+
+# Edges of the networks that the KinOpt/TFOpt "Alpha Values" sheet does not list (KNOWN_ISSUES N35):
+#   "one" (default until the v0.7.0 freeze decision): alpha = 1.0, above any estimated weight;
+#   "row_mean": the mean alpha of the row's covered edges (a site's kinase edges, a target's TF edges);
+#   "drop": the edge is removed.
+missing_alpha_policy = "one"
+
+# KinOpt alpha/beta: "workbook" (default: the selected start) | "ensemble_mean" (mean over the accepted KinOpt starts
+# with an objective within kinopt_ensemble_tol of the best) | "ensemble_member" (start kinopt_ensemble_member; the
+# script scripts/analysis/kinopt_ensemble.py fits every member). KinOpt's alpha are not uniquely determined
+# (KNOWN_ISSUES N32); the per-start results are read from the KinOpt run folder (General/multistart_params.npz).
+kinopt_alpha_source = "workbook"
+kinopt_run_dir = ""
+kinopt_ensemble_tol = 0.01
+kinopt_ensemble_member = -1
+
+# Sign of a TF edge (KNOWN_ISSUES N31; DECISIONS_S6B 2):
+#   "beta" (default): the sign of TFOpt's TF-level beta (weight alpha * beta);
+#   "network": CollecTRI's mode of regulation (is_stimulation / is_inhibition) from the file `collectri`
+#              (weight sign * alpha * |beta|; sha256 recorded);
+#   "none": every edge activating (alpha * |beta|).
+# tf_sign_policy_missing: an edge without a CollecTRI sign is "activating" (default) | "drop" | "error".
+tf_sign_source = "beta"
+tf_sign_policy_missing = "activating"
+collectri = "processing/raw/CollecTRI.csv"
+
+# Centre of the c_k prior and c_k's starting value: "kinopt_beta" (default: KinOpt's kinase-level beta) | "design" (the
+# geometric middle of the c_k design box). KinOpt's beta is a share inside its activity mixture, not a scale (N38).
+ck_prior_centre = "kinopt_beta"
 
 
 # ------------------------------------------------------------

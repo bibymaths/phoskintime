@@ -23,7 +23,9 @@ Contract (sheet -> required columns), derived from what PhosKinTime actually rea
         protwise/runner/main.py: mRNA time courses (config [ode.inputs] rna_excel); columns
         checked by protwise itself, as above.
 
-Each consumer validates only the sheets it reads. Extra sheets and extra columns are allowed.
+Each consumer validates only the sheets it reads. Extra sheets and extra columns are allowed. TFOpt 0.2.0's optional
+"Beta Values" column ``Source`` (protein | mrna | site) is counted, not required. The summary sheet ("Summary" in
+KinOpt, "Optimization Results" in TFOpt) is read for provenance only (networkmodel.io).
 
 Optional sheet "Metadata" (any capitalisation): two columns, key and value, e.g. rows
 ``tool``, ``version``, ``git_commit``. If present, its contents are returned and recorded

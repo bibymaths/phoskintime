@@ -19,7 +19,9 @@ An "orphan" TF is a TF of the TF network that is not a protein with phosphosites
 Weight smoothing (weight_smoothing_kin, weight_smoothing_tf; λ in [0, 1], default 0): per row (a phosphosite in W, a
 target gene in the TF matrix), over all edges of the row including zero-weight ones,
 w' = (1 − λ) w + λ · (row sum / number of edges). With λ > 0 a row whose weights are all zero gets uniform weights 1/n,
-and a row with a negative weight is left unsmoothed (DECISIONS_S6 3d; signed smoothing: LK-1); one warning per row.
+and a row with a negative weight is left unsmoothed (DECISIONS_S6 3d) unless weight_smoothing_signed = "magnitude"
+(LK-1: |w| smoothed, each edge keeps its sign); one warning per row. weight_smoothing_estimate fits λ_kin and λ_tf
+(the model blends W(λ) = (1 − λ)·W0 + λ·W1 at every evaluation; smooth_networks returns the targets W1).
 Every dropped orphan or edge is a warning."""
 
 from __future__ import annotations
@@ -117,7 +119,7 @@ def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str =
                 s = series[tf]
                 values[tf] = np.maximum(np.interp(grid, s.index.to_numpy(float), s.to_numpy(float)), 1e-6)
 
-    keep = [c for c in model.columns if c in ("tf", "target", "alpha")]
+    keep = [c for c in model.columns if c in ("tf", "target", "alpha", "sign")]  # sign: tf_sign_source network/none
     model = model[keep].drop_duplicates()
     info = {"policy": policy, "orphans": orphans, "proxy_map": proxy_map, "dropped_edges": dropped, "driven": driven,
             "drive_grid": grid, "drive_values": values, "fallback": fell_back}
@@ -126,73 +128,143 @@ def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str =
     return model, info
 
 
-def smooth_rows(weights, rows, lam: float, *, zero_rows: str, what: str, log=None):
-    """(smoothed copy, stats) of edge weights grouped by ``rows``. zero_rows "keep": a row of zeros stays zero;
-    "uniform": it gets equal weights 1/n. A row with a negative weight is left unchanged (DECISIONS_S6 3d; signed
-    smoothing is an LK-1 item)."""
+SIGNED_MODES = ("exclude", "magnitude")
+
+
+def row_targets(weights, rows, *, signed: str = "exclude", edge_signs=None):
+    """Smoothing target u per edge and the row classes (N32; signed smoothing: LK-1).
+
+    Per row (all edges of a site in W, of a target in the TF matrix, zero-weight edges included):
+    - all weights zero: u = 1/n (uniform; with edge signs, sign_e/n);
+    - a negative weight and ``signed`` "exclude" (legacy): u = w (the row is not smoothed);
+    - a negative weight and ``signed`` "magnitude": u_e = s_e·Σ|w|/n, s_e = sign(w_e), or for a zero weight the edge's
+      own sign (``edge_signs``, e.g. CollecTRI) else +1; Σ|w| is preserved when no sign flips;
+    - otherwise: u = row mean (row sum preserved).
+    Returns (u, classes) with classes[row] in {"all_zero", "negative_excluded", "negative_signed", "regular"}."""
+    if signed not in SIGNED_MODES:
+        raise ValueError(f"weight_smoothing_signed must be one of {SIGNED_MODES}, got {signed!r}")
+    w = np.asarray(weights, dtype=np.float64)
+    rows = np.asarray(rows)
+    es = np.ones(w.size) if edge_signs is None else np.where(np.asarray(edge_signs, float) < 0.0, -1.0, 1.0)
+    u = w.copy()
+    classes = {}
+    for r in np.unique(rows):
+        k = np.flatnonzero(rows == r)
+        row = w[k]
+        if bool(np.all(np.abs(row) <= ZERO)):
+            classes[r] = "all_zero"
+            u[k] = es[k] / k.size
+        elif bool(np.any(row < 0.0)):
+            if signed == "exclude":
+                classes[r] = "negative_excluded"
+            else:
+                classes[r] = "negative_signed"
+                s = np.where(np.abs(row) > ZERO, np.sign(row), es[k])
+                u[k] = s * (np.abs(row).sum() / k.size)
+        else:
+            classes[r] = "regular"
+            u[k] = row.sum() / k.size
+    return u, classes
+
+
+def smooth_rows(weights, rows, lam: float, *, zero_rows: str, what: str, log=None, signed: str = "exclude",
+                edge_signs=None):
+    """(smoothed copy, stats) of edge weights grouped by ``rows``: w' = (1 − λ) w + λ u with u from row_targets.
+    zero_rows "keep": a row of zeros stays zero; "uniform": it gets u (1/n) when λ > 0 (not blended: the legacy rule).
+    A row with a negative weight is left unchanged under ``signed`` "exclude" (DECISIONS_S6 3d) and smoothed on |w|
+    under "magnitude"."""
     log = log or logger
     if not 0.0 <= float(lam) <= 1.0:
         raise ValueError(f"weight smoothing λ must be in [0, 1], got {lam!r}")
     w = np.array(weights, dtype=np.float64, copy=True)
     rows = np.asarray(rows)
-    stats = {"edges": int(w.size), "zero_before": int(np.sum(np.abs(w) <= ZERO)), "rows_all_zero": 0,
-             "rows_negative": 0}
-    for r in np.unique(rows):
-        k = np.flatnonzero(rows == r)
-        row = w[k]
-        all_zero = bool(np.all(np.abs(row) <= ZERO))
-        stats["rows_all_zero"] += all_zero
-        negative = bool(np.any(row < 0.0))
-        stats["rows_negative"] += negative
-        if float(lam) == 0.0:
-            continue
-        if negative:
-            log.warning("[Weights] %s row %s has a negative weight: left unsmoothed", what, r)
-        elif all_zero:
-            if zero_rows == "uniform":
-                log.warning("[Weights] %s row %s has all weights zero: uniform weights", what, r)
-                w[k] = 1.0 / k.size
-        else:
-            w[k] = (1.0 - lam) * row + lam * (row.sum() / k.size)
+    u, classes = row_targets(w, rows, signed=signed, edge_signs=edge_signs)
+    stats = {"edges": int(w.size), "zero_before": int(np.sum(np.abs(w) <= ZERO)),
+             "rows_all_zero": sum(c == "all_zero" for c in classes.values()),
+             "rows_negative": sum(c.startswith("negative") for c in classes.values()),
+             "rows_negative_smoothed": sum(c == "negative_signed" for c in classes.values()), "signed": signed}
+    if float(lam) != 0.0:
+        for r, cls in classes.items():
+            k = np.flatnonzero(rows == r)
+            row = w[k]
+            if cls == "negative_excluded":
+                log.warning("[Weights] %s row %s has a negative weight: left unsmoothed", what, r)
+            elif cls == "all_zero":
+                if zero_rows == "uniform":
+                    log.warning("[Weights] %s row %s has all weights zero: uniform weights", what, r)
+                    w[k] = u[k]
+            elif cls == "negative_signed":
+                log.warning("[Weights] %s row %s has a negative weight: smoothed on |w|, signs kept", what, r)
+                w[k] = (1.0 - lam) * row + lam * u[k]
+            else:
+                w[k] = (1.0 - lam) * row + lam * (row.sum() / k.size)
     stats["zero_after"] = int(np.sum(np.abs(w) <= ZERO))
     log.info("[Weights] %s: %d edges, %d with zero weight before smoothing, %d after (λ = %g)", what, stats["edges"],
              stats["zero_before"], stats["zero_after"], lam)
     return w, stats
 
 
-def smooth_networks(df_kin, df_tf_model, tf_beta_map, *, lambda_kin: float = 0.0, lambda_tf: float = 0.0, log=None):
+def _tf_weights_and_scale(df_tf_model, tf_beta_map):
+    """(edge weights, the factor f with weight = α·f) of the TF edges (BuildMatrix.tf_edge_weights)."""
+    from networkmodel.BuildMatrix import tf_edge_weights
+
+    beta = np.array([float((tf_beta_map or {}).get(t, 1.0)) for t in df_tf_model["tf"]])
+    factor = df_tf_model["sign"].to_numpy(float) * np.abs(beta) if "sign" in df_tf_model.columns else beta
+    return tf_edge_weights(df_tf_model, tf_beta_map), factor
+
+
+def smooth_networks(df_kin, df_tf_model, tf_beta_map, *, lambda_kin: float = 0.0, lambda_tf: float = 0.0, log=None,
+                    signed: str = "exclude", estimate: bool = False):
     """(kinase edges, TF edges, record) with the weights of the model's matrices smoothed.
 
-    Kinase edges: α per (protein, psite) row. TF edges: α·β per target (β of the TF name the matrix uses), written back
-    as α = smoothed weight / β, so build_tf_matrix gives the smoothed weight. With λ = 0 the frames are returned
-    unchanged (only the zero-weight edges are counted)."""
+    Kinase edges: α per (protein, psite) row. TF edges: their weight (BuildMatrix.tf_edge_weights) per target, written
+    back as α = smoothed weight / factor, so build_tf_matrix gives the smoothed weight. With λ = 0 the frames are
+    returned unchanged (only the zero-weight edges are counted).
+
+    ``estimate`` (weight_smoothing_estimate; λ fitted): the frames are returned UNSMOOTHED and the record carries the
+    targets ("targets": kinase-edge α at λ = 1 and TF-edge α at λ = 1, row order of the frames), from which the model
+    blends W(λ) = (1 − λ)·W0 + λ·W1 at every evaluation (all-zero rows blended too, unlike the fixed-λ rule)."""
     log = log or logger
     kin = df_kin
     alpha = df_kin["alpha"].to_numpy(float) if "alpha" in df_kin.columns else np.ones(len(df_kin))
     rows = (df_kin["protein"].astype(str) + "|" + df_kin["psite"].astype(str)).to_numpy()
     # DECISIONS_S6 3d: an all-zero site row gets uniform weights when λ_kin > 0, as an all-zero TF row does.
-    new, kin_stats = smooth_rows(alpha, rows, lambda_kin, zero_rows="uniform", what="kinase-site", log=log)
-    if lambda_kin > 0.0:
+    new, kin_stats = smooth_rows(alpha, rows, 0.0 if estimate else lambda_kin, zero_rows="uniform",
+                                 what="kinase-site", log=log, signed=signed)
+    if lambda_kin > 0.0 and not estimate:
         kin = df_kin.assign(alpha=new)
+    targets = {}
+    if estimate:
+        targets["kin_alpha"] = row_targets(alpha, rows, signed=signed)[0]
     tf, tf_stats = df_tf_model, {}
     if df_tf_model is not None and not df_tf_model.empty:
         a = df_tf_model["alpha"].to_numpy(float) if "alpha" in df_tf_model.columns else np.ones(len(df_tf_model))
-        beta = np.array([float((tf_beta_map or {}).get(t, 1.0)) for t in df_tf_model["tf"]])
-        weight = a * beta
-        new, tf_stats = smooth_rows(weight, df_tf_model["target"].astype(str).to_numpy(), lambda_tf,
-                                    zero_rows="uniform", what="TF-target", log=log)
-        if lambda_tf > 0.0:
+        weight, factor = _tf_weights_and_scale(df_tf_model, tf_beta_map)
+        edge_signs = df_tf_model["sign"].to_numpy(float) if "sign" in df_tf_model.columns else None
+        trows = df_tf_model["target"].astype(str).to_numpy()
+        new, tf_stats = smooth_rows(weight, trows, 0.0 if estimate else lambda_tf, zero_rows="uniform",
+                                    what="TF-target", log=log, signed=signed, edge_signs=edge_signs)
+        if lambda_tf > 0.0 and not estimate:
             changed = new != weight
-            if np.any(changed & (beta == 0.0)):
+            if np.any(changed & (factor == 0.0)):
                 raise ValueError("weight_smoothing_tf: a TF with β = 0 cannot carry a smoothed weight")
-            tf = df_tf_model.assign(alpha=np.where(changed, new / np.where(beta == 0.0, 1.0, beta), a))
-    return kin, tf, {"lambda_kin": float(lambda_kin), "lambda_tf": float(lambda_tf), "kin": kin_stats, "tf": tf_stats}
+            tf = df_tf_model.assign(alpha=np.where(changed, new / np.where(factor == 0.0, 1.0, factor), a))
+        if estimate:
+            u = row_targets(weight, trows, signed=signed, edge_signs=edge_signs)[0]
+            if np.any((u != weight) & (factor == 0.0)):
+                raise ValueError("weight_smoothing_estimate: a TF with β = 0 cannot carry a smoothed weight")
+            targets["tf_alpha"] = np.where(u != weight, u / np.where(factor == 0.0, 1.0, factor), a)
+    rec = {"lambda_kin": float(lambda_kin), "lambda_tf": float(lambda_tf), "kin": kin_stats, "tf": tf_stats,
+           "signed": signed, "estimate": bool(estimate)}
+    if estimate:
+        rec["targets"] = targets
+    return kin, tf, rec
 
 
 def prepare_regulators(df_kin, df_tf, df_prot, df_pho, df_rna, *, kin_beta_map=None, tf_beta_map=None,
                        policy: str = "proxy", measurement: str = "mrna", fallback: str = "state",
-                       lambda_kin: float = 0.0,
-                       lambda_tf: float = 0.0, drive_pho=None, log=None):
+                       lambda_kin: float = 0.0, lambda_tf: float = 0.0, drive_pho=None, log=None,
+                       signed: str = "exclude", estimate: bool = False):
     """The model's regulators for a run: (kinase edges, TF edges, Index, info). Used by the runner and the rebuild.
 
     info adds "smoothing" (smooth_networks record) to apply_orphan_policy's info. Observations of data-driven TFs are
@@ -211,7 +283,8 @@ def prepare_regulators(df_kin, df_tf, df_prot, df_pho, df_rna, *, kin_beta_map=N
                                                 measurement=measurement, fallback=fallback, drive_pho=drive_pho,
                                                 log=log)
     df_kin, df_tf_model, info["smoothing"] = smooth_networks(df_kin, df_tf_model, tf_beta_map, lambda_kin=lambda_kin,
-                                                             lambda_tf=lambda_tf, log=log)
+                                                             lambda_tf=lambda_tf, log=log, signed=signed,
+                                                             estimate=estimate)
     idx = Index(df_kin, tf_interactions=df_tf_model, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
     return df_kin, df_tf_model, idx, info
 
@@ -245,4 +318,4 @@ def run_record(info) -> dict:
     return {"policy": info["policy"], "orphan_tfs": info["orphans"], "proxy_map": info["proxy_map"],
             "dropped_edges": [list(e) for e in info["dropped_edges"]], "data_driven": info["driven"],
             "data_drive_fallback": info.get("fallback", {}),
-            "weight_smoothing": info["smoothing"]}
+            "weight_smoothing": {k: v for k, v in info["smoothing"].items() if k != "targets"}}

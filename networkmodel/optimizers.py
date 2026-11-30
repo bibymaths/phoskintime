@@ -166,6 +166,17 @@ def lbfgsb_criteria(**overrides) -> dict:
     return crit
 
 
+def criteria_record(optimizer: str, *, maxiter: int = 0, options: dict | None = None) -> dict:
+    """The stopping criteria of ``optimizer`` as recorded in metadata.json effective_settings ("optimizer_criteria")."""
+    name = str(optimizer).strip().lower()
+    if name == "projected_gradient":
+        return {"optimizer": "projected_gradient", "maxiter": int(maxiter), "tol": 1e-6,
+                "tol_meaning": "jaxopt ProjectedGradient error (norm of the projected-gradient step) <= tol"}
+    if name == "lbfgsb":
+        return {"optimizer": "lbfgsb", **lbfgsb_criteria()}
+    raise ValueError(f"optimizer must be one of {OPTIMIZERS}, got {optimizer!r}.")
+
+
 def _run_projected_gradient(objective, theta0, lower, upper, fixed_mask, fixed_values, maxiter, tol, logger_obj):
     from networkmodel.backend import optimize_scalar_objective
 

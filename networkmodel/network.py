@@ -148,14 +148,12 @@ class Index:
 class KinaseInput:
     """Interpolate kinase fold-change inputs over time"""
 
-    def __init__(self, kinases, df_fc):
-        """Initialize KinaseInput
-        
-        Args:
-            kinases: Input value used by this routine.
-            df_fc: Input value used by this routine.
+    def __init__(self, kinases, df_fc, grid=None):
+        """Kinase drive knots: one row per kinase, the kinase's protein fold change at each time of ``grid`` (the
+        protein time grid of the run; default the configured one), 1.0 where the kinase has no value (logged by the
+        caller), values clamped at 1e-6.
         """
-        self.grid = TIME_POINTS_PROTEIN
+        self.grid = TIME_POINTS_PROTEIN if grid is None else np.asarray(grid, dtype=float)
         self.Kmat = np.ones((len(kinases), len(self.grid)), float)
         if not df_fc.empty:
             for i, k in enumerate(kinases):
