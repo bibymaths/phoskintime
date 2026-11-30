@@ -807,10 +807,9 @@ def log_fc_gaussian_nll(preds: Mapping, rows: Mapping, *, noise_sigma: str = "pr
             var = jnp.maximum(rss / n, SIGMA_FLOOR ** 2)
             nll = 0.5 * n * jnp.log(var) + 0.5 * n * (1.0 + log2pi) - 0.5 * r["sum_log_w"]
             sigma = jnp.sqrt(var)
-        else:
-            sigma = float((noise_delta or {})[m])
-            nll = n * np.log(sigma) + rss / (2.0 * sigma * sigma) + 0.5 * n * log2pi - 0.5 * r["sum_log_w"]
-            sigma = jnp.asarray(sigma, dtype=jnp.float64)
+        else:  # σ_m given (a number, or a traced value when LK-2 samples it)
+            sigma = jnp.asarray((noise_delta or {})[m], dtype=jnp.float64)
+            nll = n * jnp.log(sigma) + rss / (2.0 * sigma * sigma) + 0.5 * n * log2pi - 0.5 * r["sum_log_w"]
         total = total + nll
         breakdown[m] = nll
         breakdown[f"sigma_{m}"] = sigma
