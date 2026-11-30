@@ -77,3 +77,26 @@ def test_e_i_of_a_protein_without_sites_is_masked():
     assert names == ["c_k[P1]", "c_k[K2]", "E_i[P2]"]
     assert mask.tolist() == [False, False, True, False, True, True]
     assert xl2[2] == xu2[2] == theta0[2]
+
+
+def test_kinase_with_edges_of_near_zero_weight_is_marked_as_set_by_the_kinopt_weight():
+    """DECISIONS_S6 3e: a c_k without data influence because its KinOpt weights are ~0 (vertex solutions, N32) is
+    reported as such; one without any edge in the network is not."""
+    from networkmodel.utils import zero_influence_parameters
+
+    idx, W, tf = _net()
+    z = zero_influence_parameters(idx, W, tf, edge_kinases={"K0", "K2"})
+    assert z["c_k"] == ["P1", "K2"] and z["c_k_weight_set"] == ["K2"]
+    assert zero_influence_parameters(idx, W, tf)["c_k_weight_set"] == []
+
+
+def test_parameter_status_label_names_the_kinopt_weight():
+    from networkmodel.utils import WEIGHT_SET_NOTE, ZERO_INFLUENCE_LABEL, parameter_status
+    from tests.test_parameter_status import _case
+
+    d, names, slices, th, xl, xu = _case()
+    st = parameter_status(names, th, xl, xu, slices, d, fixed_names=["c_k[K3]"],
+                          fixed_notes={"c_k[K3]": WEIGHT_SET_NOTE}).set_index("parameter")
+    assert WEIGHT_SET_NOTE == "set by the KinOpt weight (N32)"
+    assert st.loc["c_k[K3]", "label"] == f"{ZERO_INFLUENCE_LABEL}; {WEIGHT_SET_NOTE}"
+    assert st.loc["c_k[K3]", "status"] == "fixed_no_data_influence"

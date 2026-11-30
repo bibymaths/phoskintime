@@ -1,0 +1,32 @@
+# Separate environment for the PEtab / pyPESTO / AMICI cross-check (owner approval: DECISIONS_M2, "Dependencies").
+# Its own lock (validation/petab/pixi.lock); the repository's main pixi.toml / pixi.lock are not touched.
+# AMICI, pyPESTO and PEtab come from PyPI (AMICI builds its C++ extension at install time: compilers, SWIG and
+# CBLAS come from conda-forge). Use: pixi run --manifest-path validation/petab/pixi.toml smoke
+[workspace]
+name = "phoskintime-petab-validation"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.12.*"
+pip = "*"
+numpy = "*"
+scipy = "*"
+pandas = "*"
+c-compiler = "*"
+cxx-compiler = "*"
+swig = "*"
+libcblas = "*"
+openblas = "*"
+hdf5 = "*"
+cmake = "*"
+
+[pypi-dependencies]
+# Pinned after the smoke test of 2026-11-28 (smoke_test_result.json); exact versions also in pixi.lock.
+amici = "==1.2.0"
+pypesto = "==0.8.0"
+petab = "==0.10.0"
+fides = "==0.8.2"
+
+[tasks]
+smoke = "python smoke_test.py"

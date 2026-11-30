@@ -113,7 +113,7 @@ class GlobalODEScalarObjective:
 
     def __init__(self, sys, slices, loss_data, defaults, lambdas, time_grid, xl, xu, fail_value=1e12,
                  data_mode: DataMode | None = None, pinn_config=None, pinn_spec=None, solver_config=None,
-                 optimizer: str = "projected_gradient", **_):
+                 optimizer: str = "projected_gradient", prior=None, **_):
         """Initialize GlobalODEScalarObjective
         
         Args:
@@ -138,6 +138,7 @@ class GlobalODEScalarObjective:
         self.slices = slices
         self.loss_data = loss_data
         self.defaults = defaults
+        self.prior = prior  # networkmodel.priors.Prior (PRIOR-A) or None (data-only)
         self.lambdas = lambdas or {}
         self.time_grid = np.asarray(time_grid, dtype=np.float64)
         self.xl = np.asarray(xl, dtype=np.float64)
@@ -147,7 +148,8 @@ class GlobalODEScalarObjective:
         if slices:
             if "alpha" in slices or "beta" in slices:
                 raise ValueError("alpha/beta are network construction weights and must not be optimized in theta.")
-            mechanistic_size = self.xl.size
+            # PRIOR-B: fitted prior hyperparameters (c_k partial pooling) sit on the tail of θ, outside the slices.
+            mechanistic_size = self.xl.size - (int(getattr(prior, "n_hyper", 0)) if prior is not None else 0)
             if pinn_config is not None and getattr(pinn_config, "enabled", False):
                 if pinn_spec is None:
                     raise ValueError("pinn_spec is required when PINN mode is enabled.")
@@ -173,7 +175,8 @@ class GlobalODEScalarObjective:
             "rna": self.lambdas.get("rna", 1.0),
             "phospho": self.lambdas.get("phospho", 1.0),
         }
-        y0 = sys.y0() if hasattr(sys, "y0") else None
+        # The data-built state: the initial state under "data", Newton's guess under "steady_state_all" (T1.2).
+        y0 = sys.data_y0() if hasattr(sys, "data_y0") else (sys.y0() if hasattr(sys, "y0") else None)
         self._y0 = y0
         self.solver_config = solver_config
         self._objective = make_simple_objective(
@@ -183,6 +186,7 @@ class GlobalODEScalarObjective:
             weights=objective_weights,
             defaults=self.defaults,
             prior_weight=float(self.lambdas.get("prior", 0.0)),
+            prior=self.prior,
             networkmodel_layout=True,
             y0=y0,
             sys=sys,
@@ -191,6 +195,10 @@ class GlobalODEScalarObjective:
             pinn_spec=pinn_spec,
             solver_config=solver_config,
         )
+        self._second_order_kwargs = dict(
+            loss_data=loss_data, mode=self.data_mode, time_grid=self.time_grid, weights=objective_weights,
+            defaults=self.defaults, prior_weight=float(self.lambdas.get("prior", 0.0)), prior=self.prior,
+            networkmodel_layout=True, y0=y0, sys=sys, slices=slices, solver_config=solver_config)
         self._objective_raw = make_simple_objective(
             loss_data,
             self.data_mode,
@@ -198,6 +206,7 @@ class GlobalODEScalarObjective:
             weights=objective_weights,
             defaults=self.defaults,
             prior_weight=float(self.lambdas.get("prior", 0.0)),
+            prior=self.prior,
             networkmodel_layout=True,
             return_breakdown=True,
             y0=y0,
@@ -226,10 +235,26 @@ class GlobalODEScalarObjective:
             return {"available": False, "reason": "no networkmodel system/initial state"}
         cfg = self.solver_config if self.solver_config is not None else networkmodel_solver_config()
         rhs = make_networkmodel_rhs(self.sys, self.slices)
-        _, stats = solve_diffrax(self._y0, self.time_grid, params=jnp.asarray(x, dtype=jnp.float64), rhs=rhs,
+        start = self._y0
+        if getattr(self.sys, "ic_policy", "data") == "steady_state_all":  # T1.2: the solve the objective does
+            from networkmodel.backend import network_steady_state
+
+            rest = network_steady_state(rhs, jnp.asarray(x, dtype=jnp.float64), self._y0, t0=self.time_grid[0],
+                                        tol=self.sys.steady_state_tol)
+            if not bool(jnp.all(jnp.isfinite(rest))):
+                return {"available": False, "reason": "no accepted steady state at these parameters"}
+            start = rest
+        _, stats = solve_diffrax(start, self.time_grid, params=jnp.asarray(x, dtype=jnp.float64), rhs=rhs,
                                  config=cfg, return_stats=True)
         stats["available"] = True
         return stats
+
+    def second_order_objective(self):
+        """The same penalised objective, differentiable twice in forward mode (jacfwd of jacfwd): for the exact Hessian
+        of the empirical-Bayes Laplace step."""
+        kwargs = dict(self._second_order_kwargs)
+        return make_simple_objective(kwargs.pop("loss_data"), kwargs.pop("mode"), kwargs.pop("time_grid"),
+                                     adjoint="forward", **kwargs)
 
     def objective(self, x):
         """Evaluate the scalar objective

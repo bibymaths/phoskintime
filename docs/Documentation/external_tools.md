@@ -47,6 +47,13 @@ Notes:
 - Extra sheets and extra columns are allowed. KinOpt and TFOpt usually also write sheets
   such as `Observed` and `Residuals`; the contract ignores them.
 - Column names are case-sensitive. Note `Psite` (KinOpt) versus `PSite` (TFOpt).
+- **protwise is a second stage after KinOpt/TFOpt, by design.** It fits the `Estimated` sheets: the phosphosite and
+  mRNA curves that KinOpt and TFOpt fitted. It does not fit the observed series in input1/input3. protwise results
+  therefore depend on KinOpt/TFOpt and are not an independent analysis of the data.
+- In the KinOpt workbook, α is the contribution of a kinase to a protein's phosphosite (it sums to 1 per site). β is
+  the contribution of the kinase's own protein level and phosphosites to the kinase itself (it sums to 1 per kinase
+  and is signed). TFOpt is analogous: α is a TF's contribution to a target mRNA, and β is the contribution of the TF's
+  own level and phosphosites to the TF. networkmodel reads α and only the kinase- or TF-level β (the empty-Psite rows).
 
 ### Optional `Metadata` sheet
 
@@ -121,3 +128,55 @@ Both messages point back to this page.
 
 The two scripts read the sheets directly with pandas; they do not go through the contract
 check.
+
+## Known limitations
+
+### How networkmodel uses the weights: vertex solutions silently delete edges (KNOWN_ISSUES N32)
+
+KinOpt and TFOpt fit their edge weights under hard simplex constraints. Their solutions sit on vertices of the
+simplex: a few edges take all the weight and the rest are exactly 0, or about 1e-17. When several regulators fit
+about equally well, which one wins is close to arbitrary.
+
+PhosKinTime currently uses the weights as they are:
+
+- **Weights used.** The kinase→site weight in W is KinOpt α. The TF→target weight is TFOpt α × β, with β looked up
+  under the proxy's name for orphan TFs (KNOWN_ISSUES N31).
+- **Zero edges are deleted in effect, silently.** An edge with weight 0 stays in the network, in W and in the TF
+  matrix, but contributes nothing, and no warning is given.
+- **Missing edges get full weight.** An edge that is in the network but missing from the workbook gets weight 1.0.
+- **Kinases and sites can be left with nothing.** A kinase whose edges are all about 0 gets a c_k with no data
+  influence; it is fixed and labelled (KNOWN_ISSUES N24). A site whose edges are all about 0 has no kinase inflow; it
+  is listed in `metadata.json` under `zero_influence.sites_without_kinase_inflow`.
+- **Negative weights are not rejected.** α is read as is, and a TF weight α·β is negative wherever β < 0. Some TFOpt
+  β values are negative.
+
+Example, B4–B7 (ABL2 subnetwork):
+
+| site | kinase | KinOpt α | other edges of the site |
+|---|---|---|---|
+| ABL2_S_620 | CDK1 | 2.7e-17 | CDK2 0.330, CDK5 0.670 |
+| ABL2_S_936 | CDK1 | 1.0e-16 | MAPK3 0.955, MAPK8 0.045 |
+| MAPK3_T_202 | MAPK3 | 0 | none in the subnetwork |
+
+CDK1 has no effective edge, so `c_k[CDK1]` is fixed. MAPK3_T_202 has no kinase inflow at all: in the full KinOpt
+result its weight lies on DAPK3 and the MAP2Ks, which are not in the subnetwork. On the TF side, TP53 → ABL2 has
+α = 3.5e-17. Details and counts: KNOWN_ISSUES N32.
+
+### Weight smoothing (`weight_smoothing_kin`, `weight_smoothing_tf`)
+
+Two options, each between 0 and 1, default 0 (unchanged): λ_kin for the kinase→site matrix W and λ_tf for the TF matrix. Per
+row (a site in W, a target gene in the TF matrix), over all edges of the row including zero-weight ones:
+
+w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
+
+- The row sum is preserved, so c_k, tf_scale and the bounds keep their meaning.
+- In the TF matrix, smoothing applies to α × β before the row normalisation. A target whose TF weights are all zero
+  gets uniform weights when λ_tf > 0 (a warning each).
+- In W, a site whose weights are all zero also gets uniform weights when λ_kin > 0, with a warning (for example
+  MAPK3_T_202 on the ABL2 subnetwork).
+- A row with a negative weight is left unsmoothed, with a warning. Signed smoothing is planned with the likelihood
+  phase (LK-1).
+- When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
+  nothing.
+- Every run logs the number of zero-weight edges before and after, and records λ and these counts
+  (`metadata.json` `regulators.weight_smoothing`).

@@ -441,9 +441,11 @@ def calculate_bio_bounds(idx, df_prot, df_rna, tf_mat, kin_in, *, time_points=No
 # N24 (P3 decision 4): an edge weight counts as absent if |W| <= ZERO_INFLUENCE_THRESHOLD * max(1, max |W|).
 ZERO_INFLUENCE_THRESHOLD = 1e-12
 ZERO_INFLUENCE_LABEL = "not identifiable: no data influence"
+# DECISIONS_S6 3e: appended when the missing influence comes from near-zero KinOpt weights (vertex solutions, N32)
+WEIGHT_SET_NOTE = "set by the KinOpt weight (N32)"
 
 
-def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_THRESHOLD):
+def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_THRESHOLD, edge_kinases=None):
     """Detect parameters without data influence at network construction (N24, P3 decision 4).
 
     c_k[k] enters the model only through S = W @ (c_k * K) and, when kinase k drives a model protein (driver map:
@@ -452,8 +454,12 @@ def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_TH
     A site whose edges are all absent has no kinase inflow (KinOpt alpha = 0); it is reported, not masked: its Dp_i
     still sets the decay of the site's initial value.
 
+    ``edge_kinases``: the kinases with at least one edge in the model's kinase network; a zero-influence c_k among
+    them has edges whose KinOpt weights are all ~0, so its label says so (c_k_weight_set; DECISIONS_S6 3e, N32).
+
     Returns:
-        dict: threshold, c_k (kinase names, in idx.kinases order), sites_without_kinase_inflow (protein_site names).
+        dict: threshold, c_k (kinase names, in idx.kinases order), c_k_weight_set, E_i, sites_without_kinase_inflow
+        (protein_site names).
     """
     W = W_global.toarray() if hasattr(W_global, "toarray") else np.asarray(W_global, dtype=float)
     W = np.abs(np.asarray(W, dtype=float))
@@ -466,9 +472,6 @@ def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_TH
     for k_name in idx.kinases:
         if k_name in idx.p2i:
             drivers[idx.p2i[k_name]] = idx.k2i[k_name]
-    for orphan, proxy in getattr(idx, "proxy_map", {}).items():
-        if orphan in idx.p2i and proxy in idx.k2i:
-            drivers[idx.p2i[orphan]] = idx.k2i[proxy]
     for p_i, k_i in drivers.items():
         if p_i < tf_out.size and tf_out[p_i]:
             drives_tf[k_i] = True
@@ -480,7 +483,9 @@ def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_TH
     # E_i of a protein without phosphosites: E_i acts only on site states (every model), so its data gradient is 0.
     n_sites = getattr(idx, "n_sites", None)
     e_i = [] if n_sites is None else [p for p, ns in zip(idx.proteins, n_sites) if int(ns) == 0]
-    return {"threshold": float(threshold), "c_k": ck, "E_i": e_i, "sites_without_kinase_inflow": no_inflow}
+    weight_set = [k for k in ck if edge_kinases is not None and k in set(edge_kinases)]
+    return {"threshold": float(threshold), "c_k": ck, "c_k_weight_set": weight_set, "E_i": e_i,
+            "sites_without_kinase_inflow": no_inflow}
 
 
 def apply_zero_influence_mask(zero_influence, idx, slices, theta0, xl, xu):
@@ -492,6 +497,16 @@ def apply_zero_influence_mask(zero_influence, idx, slices, theta0, xl, xu):
     xl, xu = np.array(xl, dtype=float, copy=True), np.array(xu, dtype=float, copy=True)
     mask = np.zeros(np.asarray(theta0).shape[0], dtype=bool)
     names = []
+    for p_name in zero_influence.get("data_driven", []):  # N31: a data-driven TF's own states influence nothing
+        i = list(idx.proteins).index(p_name)
+        for group in ("A_i", "B_i", "C_i", "D_i", "E_i"):
+            if group in slices:
+                j = slices[group].start + i
+                if not mask[j]:
+                    mask[j] = True
+                    names.append(f"{group}[{p_name}]")
+    zero_influence = {**zero_influence,
+                      "E_i": [p for p in zero_influence.get("E_i", []) if p not in zero_influence.get("data_driven", [])]}
     sl = slices["c_k"]
     for k_name in zero_influence["c_k"]:
         j = sl.start + idx.k2i[k_name]
@@ -549,19 +564,26 @@ def n_eff_from_loss_data(loss_data, mode, weights=None):
     fold change is exactly 1 (the model observable is 1 there by construction, so the residual is identically 0).
     ``weights``: the objective's modality weights (lambda_protein / lambda_rna / lambda_phospho); a modality with
     weight 0 does not enter the objective, so its residuals are not counted (C1 review MJ-1)."""
+    return int(sum(n_eff_per_modality(loss_data, mode, weights).values()))
+
+
+def n_eff_per_modality(loss_data, mode, weights=None):
+    """n_eff per modality ("protein", "mrna", "phospho"); 0 for an inactive modality or one with weight 0
+    (same rule as n_eff_from_loss_data, which is their sum)."""
     weights = weights or {}
-    n = 0
-    for flag, key, base, wkey in (("fit_protein", "prot", "prot_base_idx", "protein"),
-                                  ("fit_mrna", "rna", "rna_base_idx", "rna"),
-                                  ("fit_phospho", "pho", "pho_base_idx", "phospho")):
+    out = {}
+    for flag, key, base, wkey, name in (("fit_protein", "prot", "prot_base_idx", "protein", "protein"),
+                                        ("fit_mrna", "rna", "rna_base_idx", "rna", "mrna"),
+                                        ("fit_phospho", "pho", "pho_base_idx", "phospho", "phospho")):
         if not getattr(mode, flag, False) or float(weights.get(wkey, 1.0)) == 0.0:
+            out[name] = 0
             continue
         t = np.asarray(loss_data[f"t_{key}"])
         obs = np.asarray(loss_data[f"obs_{key}"], dtype=float)
         w = np.asarray(loss_data.get(f"w_{key}", np.ones_like(obs)), dtype=float)
         zero = (t == int(loss_data.get(base, 0))) & (obs == 1.0)
-        n += int(np.sum((w > 0) & ~zero))
-    return n
+        out[name] = int(np.sum((w > 0) & ~zero))
+    return out
 
 
 def profile_grid_physical(v, lo, hi, n_per_side, decade_points=3):
@@ -712,7 +734,7 @@ PRIOR_SET_NOTE = "fitted value set by the prior"
 
 
 def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fixed_names=(),
-                     rel=BOUND_PROXIMITY_REL, identifiability=None, profile_info=None):
+                     rel=BOUND_PROXIMITY_REL, identifiability=None, profile_info=None, fit_gap=None, fixed_notes=None):
     """Status of every fitted parameter (N22, P3 decision 5).
 
     status: "interior"; "below_resolvable_rate" / "above_resolvable_rate" (within rel of a sampling-design bound:
@@ -724,10 +746,14 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
     ``identifiability`` column holds the profile result (or "not assessed") for every parameter.
 
     DECISIONS_C1_FINAL item 3: ``profile_info`` (name -> value_data_only, lower, upper: the data-only optimum and the
-    profile interval, physical) adds value_fit (= value), value_data_only, profile_lower, profile_upper and
-    fit_inside_interval: both limits finite -> lower <= fit <= upper; one limit open (NaN, e.g. the data-only
-    optimum at a bound) -> the fit is judged against the limit on its own side of value_data_only; None if that
-    limit is NaN too. A fitted value outside its interval gets
+    profile interval, physical) adds value_fit (= value), value_data_only, profile_lower and profile_upper
+    (information only).
+    fit_inside_interval (DECISIONS_S3 item 1, KNOWN_ISSUES N30), exact and without the profiles: ``fit_gap`` =
+    {data_fit, f_ref, threshold} (data-only objective at theta-hat_fit, the data-only reference, the profile
+    threshold) gives fit_inside_interval = (data_fit - f_ref) <= threshold for every parameter that is not fixed.
+    Since a profile is a minimum over the other parameters, True proves each fitted value lies inside its exact
+    likelihood-ratio interval; False means the prior holds the fit beyond the data-supported region. None without
+    ``fit_gap`` (or with a non-finite entry) and for fixed parameters. A fit not inside gets
     "; fitted value set by the prior" in status and label and is not a point estimate. An "estimate (two-sided)
     (approximate: near-converged)" label counts as a point estimate.
 
@@ -736,15 +762,22 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
         value_data_only, profile_lower, profile_upper, fit_inside_interval.
     """
     th = np.asarray(theta_raw, dtype=float)
-    lo = np.logaddexp(0.0, np.asarray(xl, dtype=float))  # softplus, as the model uses it
-    hi = np.logaddexp(0.0, np.asarray(xu, dtype=float))
-    val = np.logaddexp(0.0, th)
+    from networkmodel import parameterisation as _P
+
+    lo = _P.to_physical_np(xl, "logaddexp")  # as the model uses it (softplus, or exp under "log")
+    hi = _P.to_physical_np(xu, "logaddexp")
+    val = _P.to_physical_np(th, "logaddexp")
     group_of = {}
     for g, sl in slices.items():
         for j in range(sl.start, sl.stop):
             group_of[j] = g
     design = design_info["groups"] if design_info else {}
     fixed = set(fixed_names)
+    run_inside = None  # DECISIONS_S3 item 1: one exact verdict for the whole fit
+    if fit_gap is not None:
+        _g = [float(fit_gap.get(k, float("nan"))) for k in ("data_fit", "f_ref", "threshold")]
+        if all(np.isfinite(_g)):
+            run_inside = bool(_g[0] - _g[1] <= _g[2])
     rows = []
     for j, name in enumerate(parameter_names):
         g = group_of.get(j, "")
@@ -753,6 +786,8 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
         status, label = "interior", ident
         if name in fixed:
             status, label = "fixed_no_data_influence", ZERO_INFLUENCE_LABEL
+            if (fixed_notes or {}).get(name):  # DECISIONS_S6 3e: why there is no influence
+                label = f"{label}; {fixed_notes[name]}"
         else:
             near_lo = abs(v - a) <= rel * max(abs(a), 1e-300)
             near_hi = b > a and abs(b - v) <= rel * abs(b)
@@ -777,14 +812,7 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
         pi = (profile_info or {}).get(name, {})
         v_do = float(pi.get("value_data_only", float("nan")))
         p_lo, p_hi = float(pi.get("lower", float("nan"))), float(pi.get("upper", float("nan")))
-        if np.isfinite(p_lo) and np.isfinite(p_hi):
-            inside = bool(p_lo <= v <= p_hi)
-        elif np.isfinite(v_do) and v >= v_do and np.isfinite(p_hi):  # one side open (e.g. optimum at a bound):
-            inside = bool(v <= p_hi)                                  # judge the fit on its own side
-        elif np.isfinite(v_do) and v < v_do and np.isfinite(p_lo):
-            inside = bool(v >= p_lo)
-        else:
-            inside = None
+        inside = None if name in fixed else run_inside
         is_est = status == "interior" and str(ident).startswith(IDENTIFIABILITY_LABELS[0])
         if inside is False and name not in fixed:
             status, label, is_est = f"{status}; {PRIOR_SET_NOTE}", f"{label}; {PRIOR_SET_NOTE}", False

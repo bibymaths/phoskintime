@@ -1,0 +1,248 @@
+"""How TFs are turned into model regulators (KNOWN_ISSUES N31, N32): the one implementation the runner and the
+profile/posterior rebuild share.
+
+An "orphan" TF is a TF of the TF network that is not a protein with phosphosites in the kinase network.
+[networkmodel] tf_orphan_policy:
+
+- "proxy" (default; the former behaviour, a known defect, N31): the orphan is renamed to one of its own targets (a
+  kinase first, else a protein with sites; highest TF β + kinase β, ties by name); edges whose TF is still not a
+  protein with sites are dropped.
+- "state": the orphan keeps its name and is its own mRNA + protein state; its activity is its simulated protein.
+- "data_drive": the orphan's activity is a monotone-cubic drive through its own measured data
+  (tf_data_drive_measurement: "mrna" (default) | "protein" | "phospho"). Assumptions (DECISIONS_S6 3b): mRNA is the
+  default source (TFOpt builds a TF's activity from its mRNA; .mx/reports/ALPHA_BETA_review.md); "phospho" is the mean
+  over the TF's measured sites (choosing a site per TF: "Later"). An orphan without that measurement falls back
+  (data_drive_fallback): "state" (default; it becomes its own state, as under "state") or "drop" (it loses its edges);
+  one warning per fallback. A driven TF's data leave the loss and its own rates are fixed (no circular use of data).
+- "drop": orphan edges are removed; the targets lose that regulation.
+
+Weight smoothing (weight_smoothing_kin, weight_smoothing_tf; λ in [0, 1], default 0): per row (a phosphosite in W, a
+target gene in the TF matrix), over all edges of the row including zero-weight ones,
+w' = (1 − λ) w + λ · (row sum / number of edges). With λ > 0 a row whose weights are all zero gets uniform weights 1/n,
+and a row with a negative weight is left unsmoothed (DECISIONS_S6 3d; signed smoothing: LK-1); one warning per row.
+Every dropped orphan or edge is a warning."""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+POLICIES = ("proxy", "state", "data_drive", "drop")
+FALLBACKS = ("state", "drop")
+MEASUREMENTS = ("mrna", "protein", "phospho")
+ZERO = 1e-12  # |weight| at or below this counts as no edge (the zero-influence threshold)
+
+
+def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str = "proxy", kin_beta_map=None,
+                        tf_beta_map=None, measurement: str = "mrna", fallback: str = "state", drive_pho=None,
+                        log=None):
+    """(TF edges of the model: columns tf, target[, alpha]; info). info: policy, orphans, proxy_map,
+    dropped_edges [(tf, target, reason)], driven {tf: {"measurement", "psites"}}, drive_grid, drive_values {tf: array},
+    fallback {tf: "state" | "drop"} (data_drive: orphans without the chosen data).
+
+    ``drive_pho``: the phospho data before the kinase-net site filter, the only place an orphan's own sites are
+    (default: df_pho). It is used for driving only."""
+    log = log or logger
+    if policy not in POLICIES:
+        raise ValueError(f"tf_orphan_policy must be one of {POLICIES}, got {policy!r}")
+    if measurement not in MEASUREMENTS:
+        raise ValueError(f"tf_data_drive_measurement must be one of {MEASUREMENTS}, got {measurement!r}")
+    if fallback not in FALLBACKS:
+        raise ValueError(f"data_drive_fallback must be one of {FALLBACKS}, got {fallback!r}")
+    missing = {"tf", "target"} - set(df_tf.columns)
+    if missing:
+        raise ValueError(f"TF net missing columns: {missing}. Found columns: {list(df_tf.columns)}")
+    proteins_with_sites = set(df_kin["protein"].unique())
+    kinases = set(df_kin["kinase"].unique())
+    universe = proteins_with_sites | kinases
+    for frame in (df_prot, df_rna, df_pho):
+        universe |= set(frame["protein"].unique())
+
+    dropped = []
+
+    def _drop(rows, reason):
+        for tf, target in zip(rows["tf"], rows["target"]):
+            dropped.append((str(tf), str(target), reason))
+            log.warning("[TF] edge %s -> %s dropped: %s", tf, target, reason)
+
+    _drop(df_tf[~df_tf["target"].isin(universe)], "target not in the model")
+    model = df_tf[df_tf["target"].isin(universe)].copy()
+    orphans = sorted(set(model["tf"].unique()) - proteins_with_sites)
+    proxy_map, driven, grid, values, fell_back = {}, {}, np.zeros(0), {}, {}
+
+    if policy == "proxy":
+        def _score(orphan, candidate):
+            return (float(tf_beta_map[orphan]) if tf_beta_map and orphan in tf_beta_map else 0.0) + (
+                float(kin_beta_map[candidate]) if kin_beta_map and candidate in kin_beta_map else 0.0)
+
+        for orphan in orphans:
+            targets = model.loc[model["tf"] == orphan, "target"].astype(str)
+            candidates = [t for t in targets if t in kinases] or [t for t in targets if t in proteins_with_sites]
+            if candidates:
+                proxy_map[orphan] = sorted(candidates, key=lambda c: (-_score(orphan, c), c))[0]
+                log.warning("[TF] orphan TF %s is replaced by its target %s (tf_orphan_policy proxy; N31)", orphan,
+                            proxy_map[orphan])
+        if proxy_map:
+            model["tf"] = model["tf"].replace(proxy_map)
+        _drop(model[~model["tf"].isin(proteins_with_sites)], "orphan TF without a usable proxy target")
+        model = model[model["tf"].isin(proteins_with_sites)].copy()
+    elif policy == "drop":
+        _drop(model[model["tf"].isin(orphans)], "orphan TF (tf_orphan_policy drop)")
+        model = model[~model["tf"].isin(orphans)].copy()
+    elif policy == "data_drive":
+        source = {"mrna": df_rna, "protein": df_prot,
+                  "phospho": df_pho if drive_pho is None else drive_pho}[measurement]
+        series = {}
+        for tf in orphans:
+            sub = source[source["protein"] == tf].dropna(subset=["time", "fc"])
+            if sub.empty:
+                fell_back[tf] = fallback
+                log.warning("[TF] orphan TF %s has no %s data to drive it: fallback %s (data_drive_fallback)", tf,
+                            measurement, "its own state" if fallback == "state" else "its edges are dropped")
+                continue
+            series[tf] = sub.groupby("time")["fc"].mean().sort_index()
+            driven[tf] = {"measurement": measurement,
+                          "psites": sorted(sub["psite"].astype(str).unique()) if measurement == "phospho" else []}
+        without = [tf for tf in orphans if tf not in series and fell_back.get(tf) == "drop"]
+        _drop(model[model["tf"].isin(without)], f"orphan TF without {measurement} data (tf_orphan_policy data_drive, "
+                                                "data_drive_fallback drop)")
+        model = model[~model["tf"].isin(without)].copy()
+        driven = {tf: v for tf, v in driven.items() if tf in set(model["tf"])}
+        if driven:
+            grid = np.unique(np.concatenate([series[tf].index.to_numpy(float) for tf in driven]))
+            for tf in driven:
+                s = series[tf]
+                values[tf] = np.maximum(np.interp(grid, s.index.to_numpy(float), s.to_numpy(float)), 1e-6)
+
+    keep = [c for c in model.columns if c in ("tf", "target", "alpha")]
+    model = model[keep].drop_duplicates()
+    info = {"policy": policy, "orphans": orphans, "proxy_map": proxy_map, "dropped_edges": dropped, "driven": driven,
+            "drive_grid": grid, "drive_values": values, "fallback": fell_back}
+    log.info("[TF] tf_orphan_policy %s: %d edges in, %d in the model; %d orphan TFs %s; %d edges dropped", policy,
+             len(df_tf), len(model), len(orphans), orphans, len(dropped))
+    return model, info
+
+
+def smooth_rows(weights, rows, lam: float, *, zero_rows: str, what: str, log=None):
+    """(smoothed copy, stats) of edge weights grouped by ``rows``. zero_rows "keep": a row of zeros stays zero;
+    "uniform": it gets equal weights 1/n. A row with a negative weight is left unchanged (DECISIONS_S6 3d; signed
+    smoothing is an LK-1 item)."""
+    log = log or logger
+    if not 0.0 <= float(lam) <= 1.0:
+        raise ValueError(f"weight smoothing λ must be in [0, 1], got {lam!r}")
+    w = np.array(weights, dtype=np.float64, copy=True)
+    rows = np.asarray(rows)
+    stats = {"edges": int(w.size), "zero_before": int(np.sum(np.abs(w) <= ZERO)), "rows_all_zero": 0,
+             "rows_negative": 0}
+    for r in np.unique(rows):
+        k = np.flatnonzero(rows == r)
+        row = w[k]
+        all_zero = bool(np.all(np.abs(row) <= ZERO))
+        stats["rows_all_zero"] += all_zero
+        negative = bool(np.any(row < 0.0))
+        stats["rows_negative"] += negative
+        if float(lam) == 0.0:
+            continue
+        if negative:
+            log.warning("[Weights] %s row %s has a negative weight: left unsmoothed", what, r)
+        elif all_zero:
+            if zero_rows == "uniform":
+                log.warning("[Weights] %s row %s has all weights zero: uniform weights", what, r)
+                w[k] = 1.0 / k.size
+        else:
+            w[k] = (1.0 - lam) * row + lam * (row.sum() / k.size)
+    stats["zero_after"] = int(np.sum(np.abs(w) <= ZERO))
+    log.info("[Weights] %s: %d edges, %d with zero weight before smoothing, %d after (λ = %g)", what, stats["edges"],
+             stats["zero_before"], stats["zero_after"], lam)
+    return w, stats
+
+
+def smooth_networks(df_kin, df_tf_model, tf_beta_map, *, lambda_kin: float = 0.0, lambda_tf: float = 0.0, log=None):
+    """(kinase edges, TF edges, record) with the weights of the model's matrices smoothed.
+
+    Kinase edges: α per (protein, psite) row. TF edges: α·β per target (β of the TF name the matrix uses), written back
+    as α = smoothed weight / β, so build_tf_matrix gives the smoothed weight. With λ = 0 the frames are returned
+    unchanged (only the zero-weight edges are counted)."""
+    log = log or logger
+    kin = df_kin
+    alpha = df_kin["alpha"].to_numpy(float) if "alpha" in df_kin.columns else np.ones(len(df_kin))
+    rows = (df_kin["protein"].astype(str) + "|" + df_kin["psite"].astype(str)).to_numpy()
+    # DECISIONS_S6 3d: an all-zero site row gets uniform weights when λ_kin > 0, as an all-zero TF row does.
+    new, kin_stats = smooth_rows(alpha, rows, lambda_kin, zero_rows="uniform", what="kinase-site", log=log)
+    if lambda_kin > 0.0:
+        kin = df_kin.assign(alpha=new)
+    tf, tf_stats = df_tf_model, {}
+    if df_tf_model is not None and not df_tf_model.empty:
+        a = df_tf_model["alpha"].to_numpy(float) if "alpha" in df_tf_model.columns else np.ones(len(df_tf_model))
+        beta = np.array([float((tf_beta_map or {}).get(t, 1.0)) for t in df_tf_model["tf"]])
+        weight = a * beta
+        new, tf_stats = smooth_rows(weight, df_tf_model["target"].astype(str).to_numpy(), lambda_tf,
+                                    zero_rows="uniform", what="TF-target", log=log)
+        if lambda_tf > 0.0:
+            changed = new != weight
+            if np.any(changed & (beta == 0.0)):
+                raise ValueError("weight_smoothing_tf: a TF with β = 0 cannot carry a smoothed weight")
+            tf = df_tf_model.assign(alpha=np.where(changed, new / np.where(beta == 0.0, 1.0, beta), a))
+    return kin, tf, {"lambda_kin": float(lambda_kin), "lambda_tf": float(lambda_tf), "kin": kin_stats, "tf": tf_stats}
+
+
+def prepare_regulators(df_kin, df_tf, df_prot, df_pho, df_rna, *, kin_beta_map=None, tf_beta_map=None,
+                       policy: str = "proxy", measurement: str = "mrna", fallback: str = "state",
+                       lambda_kin: float = 0.0,
+                       lambda_tf: float = 0.0, drive_pho=None, log=None):
+    """The model's regulators for a run: (kinase edges, TF edges, Index, info). Used by the runner and the rebuild.
+
+    info adds "smoothing" (smooth_networks record) to apply_orphan_policy's info. Observations of data-driven TFs are
+    NOT removed here: see ``drop_driven_observations``."""
+    from networkmodel.network import Index
+
+    log = log or logger
+    if df_tf is None or df_tf.empty:
+        df_tf_model = df_tf
+        info = {"policy": policy, "orphans": [], "proxy_map": {}, "dropped_edges": [], "driven": {},
+                "drive_grid": np.zeros(0), "drive_values": {}, "fallback": {}}
+        log.info("[TF] TF net empty; building Index without TF edges.")
+    else:
+        df_tf_model, info = apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, policy=policy,
+                                                kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map,
+                                                measurement=measurement, fallback=fallback, drive_pho=drive_pho,
+                                                log=log)
+    df_kin, df_tf_model, info["smoothing"] = smooth_networks(df_kin, df_tf_model, tf_beta_map, lambda_kin=lambda_kin,
+                                                             lambda_tf=lambda_tf, log=log)
+    idx = Index(df_kin, tf_interactions=df_tf_model, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
+    return df_kin, df_tf_model, idx, info
+
+
+def drop_driven_observations(info, *frames, log=None):
+    """The frames without the rows of data-driven TFs: their data are the model's input, not observations, and their
+    own states influence nothing."""
+    log = log or logger
+    driven = set(info.get("driven", {}))
+    if not driven:
+        return frames
+    out = tuple(f[~f["protein"].isin(driven)].copy() for f in frames)
+    log.warning("[TF] observations of data-driven TFs %s are inputs: %d rows removed from the loss", sorted(driven),
+                sum(len(a) - len(b) for a, b in zip(frames, out)))
+    return out
+
+
+def attach_tf_drive(sys, idx, info) -> None:
+    """Set sys.tf_drive (driven proteins' activity = PCHIP drive through their data) when the policy asks for it."""
+    from types import SimpleNamespace
+
+    names = sorted(info.get("driven", {}))
+    if names:
+        sys.tf_drive = SimpleNamespace(protein_index=np.array([idx.p2i[n] for n in names], dtype=np.int64),
+                                       names=names, grid=np.asarray(info["drive_grid"], float),
+                                       values=np.stack([info["drive_values"][n] for n in names]))
+
+
+def run_record(info) -> dict:
+    """JSON record of how the run's regulators were built (metadata "regulators")."""
+    return {"policy": info["policy"], "orphan_tfs": info["orphans"], "proxy_map": info["proxy_map"],
+            "dropped_edges": [list(e) for e in info["dropped_edges"]], "data_driven": info["driven"],
+            "data_drive_fallback": info.get("fallback", {}),
+            "weight_smoothing": info["smoothing"]}

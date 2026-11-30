@@ -14,8 +14,6 @@ Author: Abhinav Mishra
 
 import argparse
 import os
-import json
-import re
 import numpy as np
 import pandas as pd
 import multiprocessing as mp
@@ -25,11 +23,7 @@ from SALib.analyze import sobol
 from SALib.sample import saltelli
 import plotly.express as px
 
-from networkmodel.config import RNA_DATA_FILE, KINASE_NET_FILE, TF_NET_FILE, MS_DATA_FILE, TIME_POINTS_PROTEIN
-from networkmodel.network import Index, KinaseInput, System
-from networkmodel.BuildMatrix import build_W_parallel, build_tf_matrix
 from networkmodel.simulate import simulate_and_measure
-from networkmodel.utils import normcols, find_col
 
 from config.config import setup_logger
 
@@ -37,71 +31,16 @@ logger = setup_logger()
 
 
 # --- 1. DATA LOADING HELPER ---
-def setup_gsa_system(results_dir, rna_file, kin_net, tf_net, ms_data):
-    """
-    Reconstructs the System object using the saved parameters and original input files.
-    """
-    params_path = Path(results_dir) / "fitted_params_picked.json"
-    if not params_path.exists():
-        raise FileNotFoundError(f"Could not find fitted parameters at: {params_path}")
+def setup_gsa_system(results_dir):
+    """The fitted System of the run in ``results_dir``: its own network (inputs, KinOpt/TFOpt weights, data scaling,
+    tf_orphan_policy, weight smoothing) built by the same code as the fit's rebuild, with its fitted parameters
+    (networkmodel.PosteriorObjective.load_run_system; DECISIONS_S6 3c). Returns (System, Index, the model's TF edges)."""
+    from networkmodel.PosteriorObjective import load_run_system
 
-    # 1. Load optimized parameters
-    with open(params_path, "r") as f:
-        best_params_dict = json.load(f)
-
-    # 2. Replicate Kinase Net Loading (Expansion + Normalization)
-    df_k_raw = normcols(pd.read_csv(kin_net))
-    pcol = find_col(df_k_raw, ["geneid", "protein", "gene"])
-    scol = find_col(df_k_raw, ["psite", "site"])
-    kcol = find_col(df_k_raw, ["kinase", "k"])
-
-    rows = []
-    for _, r in df_k_raw.iterrows():
-        ks = str(r[kcol]).strip('{}').split(',')
-        for k in ks:
-            k = k.strip()
-            if k:
-                rows.append((str(r[pcol]).strip().upper(),
-                             str(r[scol]).strip(),
-                             k.strip().upper()))
-    df_kin_clean = pd.DataFrame(rows, columns=["protein", "psite", "kinase"]).drop_duplicates()
-
-    # 3. Replicate TF Net Loading (Normalization)
-    df_t_raw = normcols(pd.read_csv(tf_net))
-    tf_scol = find_col(df_t_raw, ["source", "tf"])
-    tf_tcol = find_col(df_t_raw, ["target", "gene"])
-    df_tf_clean = pd.DataFrame({
-        "tf": df_t_raw[tf_scol].astype(str).str.strip().str.upper(),
-        "target": df_t_raw[tf_tcol].astype(str).str.strip().str.upper()
-    }).drop_duplicates()
-
-    # 4. Replicate MS Data Loading (Normalization for KinaseInput)
-    df_ms_raw = normcols(pd.read_csv(ms_data))
-    gcol = find_col(df_ms_raw, ["geneid", "protein"])
-    scol_ms = find_col(df_ms_raw, ["psite", "site"])
-
-    # Identify time columns x1, x2...
-    xcols = sorted([c for c in df_ms_raw.columns if re.fullmatch(r"x\d+", str(c))], key=lambda x: int(x[1:]))
-    tidy = df_ms_raw[[gcol, scol_ms] + xcols].melt(id_vars=[gcol, scol_ms], var_name="xcol", value_name="fc")
-    tidy["protein"] = tidy[gcol].astype(str).str.strip().str.upper()
-    x_idx = tidy["xcol"].str.replace("x", "", regex=False).astype(int) - 1
-    tidy["time"] = np.array(TIME_POINTS_PROTEIN)[x_idx.to_numpy()]
-
-    # KinaseInput needs the protein-level tidy data
-    df_ms_clean = tidy[tidy[scol_ms].isna() | (tidy[scol_ms] == "")].copy()
-
-    # 5. Initialize Model Objects
-    idx = Index(df_kin_clean, tf_interactions=df_tf_clean)
-    W_global = build_W_parallel(df_kin_clean, idx, n_cores=-1)
-    tf_mat = build_tf_matrix(df_tf_clean, idx)
-    kin_in = KinaseInput(idx.kinases, df_ms_clean)
-
-    tf_deg = np.asarray(np.abs(tf_mat).sum(axis=1)).ravel().astype(np.float64)
-    tf_deg[tf_deg < 1e-12] = 1.0
-
-    sys = System(idx, W_global, tf_mat, kin_in, best_params_dict, tf_deg)
-
-    return sys, idx, df_tf_clean
+    net = load_run_system(results_dir)
+    logger.info(f"[Setup] Network of the run: tf_orphan_policy {net.tf_info['policy']}, "
+                f"{len(net.df_tf_model) if net.df_tf_model is not None else 0} TF edges, {len(net.idx.proteins)} proteins")
+    return net.sys, net.idx, net.df_tf_model
 
 
 # --- 2. WORKER & ANALYSIS ---
@@ -238,13 +177,7 @@ def main():
     # 2. Reconstruct System
     logger.info("Reconstructing system from parameters...")
     try:
-        sys_obj, idx, df_tf_clean = setup_gsa_system(
-            results_dir=results_dir,
-            rna_file=RNA_DATA_FILE,
-            kin_net=KINASE_NET_FILE,
-            tf_net=TF_NET_FILE,
-            ms_data=MS_DATA_FILE
-        )
+        sys_obj, idx, df_tf_clean = setup_gsa_system(results_dir)
     except Exception as e:
         logger.error(f"Failed to setup system: {e}")
         return

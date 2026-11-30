@@ -4,6 +4,79 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.7.0a1] - 2026-11-30
+
+Pre-release. A software release of the work since v0.6.0: the optimiser and identifiability work (branch opt/2026-12)
+and phase MX (branch mx/2026-12). **No scientific claims are made from this pre-release.** The shipped KinOpt workbook
+was produced with a KinOpt defect that builds kinase activities from other proteins' series (KNOWN_ISSUES N38), so
+every KinOpt-based weight and c_k prior centre is provisional, and protwise results on that workbook are invalid. The
+identifiability labels are provisional (N30). v0.7.0 is reserved for the contract freeze, whose scientific report
+uses corrected inputs.
+
+### Phase MX M3 (branch mx/2026-12) — changed results
+
+- Review fixes for the new options: `tf_data_drive_measurement = "phospho"` now sees the orphan TF's own sites; SBML export refuses runs with another orphan policy, weight smoothing or pre-equilibration; empirical-Bayes members in an indefinite Hessian direction are left out of μ as well as τ; `scripts/analysis/temporal_sensitivity.py` keeps its orphan-TF redirection.
+- **Default prior: log-normal (PRIOR-B, owner DECISIONS_M2 1).** `priors_lognormal.toml` is the new default
+  (`[networkmodel] prior_file`): ln θ ~ N(ln design middle, ((ln max − ln min)/4)²) for rates and scales; c_k on the
+  KinOpt β when 0 < β inside the design box, else the design middle (recorded); tf_scale flat; strength one
+  pseudo-observation per parameter (κ₁ = mean_m λ_m · noise_var_m / N_m over modalities with N_m > 0 and λ_m > 0;
+  `noise_var = "design_delta"`: δ² = 0.01 per modality; options `"pilot"`, σ̂² = RSS/n_eff of one prior-off fit, and a
+  per-modality table; rule and values recorded in metadata.json and priors_resolved.csv), summed. Every networkmodel fit with the default
+  config changes (B4–B7); B1–B3 (protwise, notebook 04) are unchanged. `priors_legacy.toml` reproduces the v0.6.0 prior.
+- **Pooling** (`[group.<name>] pooling`, any group but `tf_scale`, optional `group_by` subgroups): `"none"` (default),
+  `"fixed_tau"` (μ fitted, τ fixed, default 1.0) or `"empirical_bayes"` (μ, τ from a Laplace-approximate marginal
+  likelihood in an outer loop around the fit; stops when μ and τ settle in two consecutive iterations, at most 50,
+  and flags non-convergence). Intended for large networks. Options only; the default is unchanged.
+  Estimating τ jointly with the kinases under MAP was removed (it collapses τ; KNOWN_ISSUES N27/N29).
+- **Restart from stall (N26 2b).** An L-BFGS-B run that stops `near_converged` is restarted once with a fresh
+  L-BFGS-B from its end point (fits, multistart starts, data-only reference, profile refits); `restarts` and
+  `status_before_restart` are recorded. Results change where a stop was near_converged.
+- New option, default unchanged: `[networkmodel] parameterisation = "softplus" | "log"` (`--parameterisation`):
+  optimizer coordinate of the positive parameters (T1.1). The softplus default is bit-identical to before; the
+  coordinate is recorded per run and readers of a finished run use the run's own value.
+- KNOWN_ISSUES N26 corrected: the objective's noise at tol 1e-8 is ≈ 3e-9 (not 1e-5); comparison thresholds adopted.
+- New, separate validation environment `validation/petab` (PEtab / pyPESTO / AMICI, own lock; main lock unchanged).
+
+### Phase MX (branch mx/2026-12), no result changes
+- Changed output (S6): `scripts/analysis/mechanistic_insights.py` takes transcriptional strength from the model's TF
+  terms, not from E_i (a dephosphorylation rate; N8). The `3_Saturation` sheet now has `Transcription_Gain`
+  (max_t synth_i(t)/A_i) instead of `TF_Efficacy_Alpha`, and `4_Feedback_Gain` has `TF_Weight` (the row-normalised TF
+  matrix weight) instead of `Efficacy_Alpha`. `scripts/analysis/temporal_sensitivity.py` uses the fitted network and
+  parameters of the run via `networkmodel.PosteriorObjective.load_run_system`, the code the rebuild uses (N31, 3c).
+  Its output changes for every run.
+- S6 (options only; defaults unchanged): `observable_scaling` scales are bounded below by 1e-6, with signed offsets
+  (`analytic_scale_offset` gave negative scales without the bound; DECISIONS_S6 3a). New `data_drive_fallback` =
+  `"state"` (default) | `"drop"` for TFs without the chosen data under `tf_orphan_policy = "data_drive"`. Runs that
+  predate the key are rebuilt with `"drop"`, their behaviour then. Under weight smoothing (λ > 0), all-zero
+  kinase-site rows also get uniform weights (3d). A c_k without data influence because its KinOpt weights are ~0 is
+  labelled "not identifiable: no data influence; set by the KinOpt weight (N32)" (3e): this changes the label text
+  of c_k[CDK1] in B4–B7 `parameter_status.csv` and adds `zero_influence.set_by_kinopt_weight` to `metadata.json`.
+
+- networkmodel options `tf_orphan_policy` = `"proxy"` (default) | `"state"` | `"data_drive"` | `"drop"` (N31) and
+  `weight_smoothing_kin` / `weight_smoothing_tf` (λ in [0, 1], default 0; N32). One shared implementation for the
+  runner and the rebuild; the unused proxy code in the model index, driver map and TF matrix is removed. Defaults
+  unchanged; every replaced orphan and dropped edge is now logged as a warning.
+- networkmodel option `[networkmodel] observable_scaling = "analytic_scale" | "analytic_scale_offset"` (closed-form
+  scale, and offset, per series at every evaluation). Default `"fold_change"`, unchanged.
+- networkmodel option `[networkmodel] initial_condition_policy = "steady_state_all"` (pre-equilibration of all states
+  under the pre-stimulus drive, implicit gradients; `steady_state_tol`). Default `"data"`, unchanged. `optimistix` is
+  now a direct dependency (same version as before, `pixi.lock` unchanged).
+- networkmodel: a restarted profile run resumes. The reference and every finished parameter are checkpointed in
+  `<output_dir>/profile_checkpoints/` (written atomically); rerunning the same command into the same output folder
+  repeats the fit and takes finished profiles from there. A checkpoint is used only if the fit, inputs, settings,
+  configuration, library source, package versions and grid size are unchanged; parameters with failed grid points
+  are computed again. Profile results are unchanged; worker summaries are now ordered by parameter index.
+- networkmodel: the right-hand side's intermediates (K_raw, Kt, S, driver activity, TF input, effective synthesis)
+  come from one function, `rhs_aux`, which `rhs` calls. Fitted outputs bit-identical (B2, B4–B7).
+- New, off by default: time-resolved export (`--export-time-resolved`, `pixi run time-resolved --run-dir <run>`):
+  every model quantity at the knot times and on a continuous grid, computed by the right-hand side's own functions
+  from one solve (nothing re-interpolated), written to `time_resolved/`. Existing outputs unchanged;
+  `S_rates_picked.csv` is knot times only.
+- Declarative objective prior (PRIOR-A): `[networkmodel] prior_file` (new key; default `priors_legacy.toml`, which
+  reproduces the previous prior exactly) and `--prior-file`; `networkmodel/priors.py` validates the file, resolves it
+  per parameter and is the objective's only prior interface. Every run writes `priors_resolved.csv` (+ sha256 in
+  `metadata.json`). Fitted outputs bit-identical (B1–B7). Posterior rebuilds read the run's own resolved priors.
+
 ### C1 final decisions (owner, branch opt/2026-12)
 
 - protwise multistart demo: start rule changed; fitted protwise results unchanged (notebook 03 uses the shared
@@ -96,6 +169,8 @@ No fitted result changes with the default settings (B2 and B4–B6 outputs are b
 - Multistart and profile tables report the optimizer actually used and its own convergence status (multistart rows
   said "converged" unconditionally before), and gain `stop_reason` (multistart also `kkt_residual`, `active_set_size`).
 - The log no longer says `n_gen` is "accepted but ignored": it is the optimizer iteration limit.
+
+## [0.6.0] - 2026-11-27
 
 ### Round 2 (2026-11-26, owner decisions)
 

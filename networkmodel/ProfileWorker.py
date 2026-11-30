@@ -60,19 +60,23 @@ def _cleanup_after_grid_step(*objs) -> None:
 
 
 def _softplus(x):
-    x = np.asarray(x, dtype=np.float64)
-    return np.log1p(np.exp(-np.abs(x))) + np.maximum(x, 0.0)
+    """Physical value of a raw coordinate (softplus, or exp under parameterisation "log", T1.1)."""
+    from networkmodel import parameterisation as P
+
+    return P.to_physical_np(x)
 
 
 def _softplus_inv(y):
-    """Raw coordinate of a physical value (inverse of softplus), stable for small and large y."""
-    y = np.asarray(y, dtype=np.float64)
-    return y + np.log(-np.expm1(-y))
+    """Raw coordinate of a physical value (stable inverse softplus, or ln under parameterisation "log", T1.1)."""
+    from networkmodel import parameterisation as P
+
+    return P.to_raw_np(y)
 
 
 PROFILE_COLUMNS = ("parameter_name", "parameter_index", "grid_index", "side", "grid_value", "grid_value_physical",
                    "objective_value", "iterations", "success", "optimizer_status", "convergence_status", "stop_reason",
-                   "failure_reason", "optimized_free_parameters", "data_mode", "active_loss_terms")
+                   "restarts", "status_before_restart", "failure_reason", "optimized_free_parameters", "data_mode",
+                   "active_loss_terms")
 
 
 def empty_profile_frame(param_name: str, idx: int) -> pd.DataFrame:
@@ -100,6 +104,7 @@ def reference_refit(objective, theta_hat, lower, upper, *, fixed_mask, maxiter, 
     return {"theta_ref": np.asarray(res.theta, dtype=np.float64), "f_ref": float(res.final_objective),
             "f_at_theta_hat": float(objective_at(objective, theta_hat)), "converged": bool(res.converged),
             "status": res.status, "stop_reason": res.stop_reason, "kkt_residual": float(res.kkt_residual),
+            "restarts": int(getattr(res, "restarts", 0)), "status_before_restart": str(getattr(res, "status_before_restart", "")),
             "optimizer": res.label}
 
 
@@ -319,6 +324,8 @@ def run_one_parameter_profile(
                         "optimizer_status": res.label,
                         "convergence_status": res.status,
                         "stop_reason": res.stop_reason,
+                        "restarts": int(getattr(res, "restarts", 0)),
+                        "status_before_restart": str(getattr(res, "status_before_restart", "")),
                         "failure_reason": "",
                         "optimized_free_parameters": json.dumps(np.asarray(params, dtype=float).tolist()),
                         "data_mode": ctx.mode.data_mode,

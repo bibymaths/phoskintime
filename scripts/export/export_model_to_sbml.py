@@ -809,6 +809,10 @@ def rebuild_system_without_posterior_payload():
     from networkmodel.network import KinaseInput, System
     from networkmodel.utils import normalize_fc_to_t0
 
+    if cfg.TF_ORPHAN_POLICY != "proxy" or cfg.WEIGHT_SMOOTHING_KIN or cfg.WEIGHT_SMOOTHING_TF:
+        raise RuntimeError("This export rebuilds the topology with tf_orphan_policy 'proxy' and no weight smoothing "
+                           "only (KNOWN_ISSUES N31, N32).")
+
     inputs = SimpleNamespace(
         kinase_net=cfg.KINASE_NET_FILE,
         tf_net=cfg.TF_NET_FILE,
@@ -1090,6 +1094,18 @@ def rebuild_system_from_saved_exports(results: Path):
     system.custom_y0 = np.asarray(y0, dtype=float)
     return system
 
+def check_run_exportable(results: Path) -> None:
+    """Refuse runs whose recorded settings the saved-export rebuild does not reproduce (N31, N32, T1.2)."""
+    meta = Path(results) / "metadata.json"
+    settings = json.loads(meta.read_text()).get("effective_settings", {}) if meta.is_file() else {}
+    supported = {"tf_orphan_policy": "proxy", "weight_smoothing_kin": 0.0, "weight_smoothing_tf": 0.0,
+                 "initial_condition_policy": "data"}
+    for key, value in supported.items():
+        if settings.get(key, value) != value:
+            raise RuntimeError(f"SBML export supports only {key} = {value!r}; this run used {key} = "
+                               f"{settings[key]!r} (KNOWN_ISSUES N31, N32).")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--results", required=True, type=Path)
@@ -1108,6 +1124,7 @@ def main(argv=None) -> int:
         ap.error(f"Refusing to overwrite {xml_path}; use --overwrite explicitly")
     if not args.conf.exists():
         ap.error(f"Missing config TOML: {args.conf}")
+    check_run_exportable(results)
     os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(args.conf.resolve())
     # Only import after setting the config variable; networkmodel.config is import-time configured.
     from networkmodel.config import MODEL

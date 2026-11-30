@@ -134,23 +134,36 @@ def configure_jax_parallelism(max_workers: int | None = None, logger_obj=None) -
     return strategy
 
 
-def generate_multistart_initials(theta0, lower, upper, n_starts: int, seed: int, fixed_mask=None, fixed_values=None) -> \
-        list[np.ndarray]:
+def generate_multistart_initials(theta0, lower, upper, n_starts: int, seed: int, fixed_mask=None, fixed_values=None,
+                                 n_tail: int = 0) -> list[np.ndarray]:
     """Start 0: theta0 projected on the box; starts 1..n-1: log-uniform in physical space (softplus of the raw
-    coordinate) within [softplus(lower), softplus(upper)], mapped back with the inverse softplus (DECISIONS_C1 3)."""
+    coordinate) within [softplus(lower), softplus(upper)], mapped back with the inverse softplus (DECISIONS_C1 3).
+
+    ``n_tail``: prior hyperparameters on the tail of θ (c_k partial pooling). The model block is drawn from the seed's
+    stream exactly as without a tail; the tail from its own stream (seed, 1), so pooling arms share the model starts."""
     rng = np.random.default_rng(int(seed))
+    n_tail = int(n_tail)
+    if n_tail:
+        n_model = np.asarray(theta0).size - n_tail
+        rng_tail = np.random.default_rng([int(seed), 1])
     theta0 = np.asarray(theta0, dtype=np.float64)
     lower = np.asarray(lower, dtype=np.float64)
     upper = np.asarray(upper, dtype=np.float64)
     starts = [np.asarray(project_bounds(theta0, lower, upper, fixed_mask, fixed_values), dtype=np.float64)]
     # DECISIONS_C1 item 3: log-uniform in physical space (softplus of the raw coordinate) within the bounds; the
     # former uniform-in-raw draws put almost all starts in the top decade of a wide rate box.
-    lo_p = _np_softplus(np.minimum(lower, upper))
-    hi_p = _np_softplus(np.maximum(lower, upper))
+    from networkmodel import parameterisation as _P
+
+    lo_p = _P.to_physical_np(np.minimum(lower, upper))  # softplus (default) or exp (T1.1 "log")
+    hi_p = _P.to_physical_np(np.maximum(lower, upper))
     log_lo, log_hi = np.log(lo_p), np.log(hi_p)
     for _ in range(1, int(n_starts)):
-        phys = np.exp(rng.uniform(log_lo, log_hi))
-        candidate = np.clip(_np_softplus_inv(phys), lower, upper)
+        if n_tail:
+            phys = np.exp(np.concatenate([rng.uniform(log_lo[:n_model], log_hi[:n_model]),
+                                          rng_tail.uniform(log_lo[n_model:], log_hi[n_model:])]))
+        else:
+            phys = np.exp(rng.uniform(log_lo, log_hi))
+        candidate = np.clip(_P.to_raw_np(phys), lower, upper)
         starts.append(np.asarray(project_bounds(candidate, lower, upper, fixed_mask, fixed_values), dtype=np.float64))
     return starts
 
@@ -217,6 +230,8 @@ def _run_one_start(ctx: InferenceContext, start_id: int, seed: int, theta_start:
             "optimizer_status": res.label,
             "stop_reason": res.stop_reason,
             "kkt_residual": float(res.kkt_residual),
+            "restarts": int(getattr(res, "restarts", 0)),  # N26 2b: fresh restart from a near_converged stop
+            "status_before_restart": str(getattr(res, "status_before_restart", "")),
             "active_set_size": len(res.active_lower) + len(res.active_upper),
             "runtime_seconds": elapsed,
             "data_mode": ctx.mode.data_mode,
@@ -250,8 +265,9 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
     out.mkdir(parents=True, exist_ok=True)
     plot_dir.mkdir(parents=True, exist_ok=True)
     strategy = configure_jax_parallelism(max_workers=max_workers, logger_obj=logger)
+    n_tail = sum(1 for _n in (getattr(ctx, "parameter_names", None) or []) if "_hyper[" in str(_n))  # PRIOR-B pooling
     starts = generate_multistart_initials(ctx.theta0, ctx.lower, ctx.upper, n_starts, seed, ctx.fixed_mask,
-                                          ctx.fixed_values)
+                                          ctx.fixed_values, n_tail=n_tail)
     rows: list[dict] = []
     params_by_start: list[np.ndarray] = []
     if strategy["effective_workers"] > 1:
@@ -367,6 +383,8 @@ def run_profile_likelihood_standalone_processes(
         worker_dir.mkdir(parents=True, exist_ok=True)
 
         worker_log = worker_dir / "worker_stdout_stderr.log"
+        if param_idx >= 0:  # a worker that dies early must not leave an earlier run's status behind
+            (worker_dir / "profile_status.json").unlink(missing_ok=True)
 
         cmd = [
             sys.executable,
@@ -407,7 +425,19 @@ def run_profile_likelihood_standalone_processes(
     # DECISIONS_C1 item 1: the data-only reference is computed before the parameter workers.
     ref_path = out / "profile_reference.json"
 
+    # DECISIONS_S4 item 2: finished workers are checkpointed; a restarted run does not launch them again.
+    from networkmodel import profile_checkpoint as checkpoint
+
+    run_hash = checkpoint.run_fingerprint(run_config_path, output_dir)
+
     def _reference(starts_file: Path | None = None) -> dict:
+        key = checkpoint.worker_key(run_hash, "reference",
+                                    b"" if starts_file is None else Path(starts_file).read_bytes())
+        saved = checkpoint.load(output_dir, key)
+        if saved is not None:
+            logger.info("[Profile] Reference taken from checkpoint %s.", key)
+            ref_path.write_text(saved["reference_json"], encoding="utf-8")
+            return json.loads(saved["reference_json"])
         _, ref_proc, ref_fh, ref_log = _start_worker(-1, starts_file)
         ref_rc = ref_proc.wait(timeout=timeout_seconds or None) if hasattr(ref_proc, "wait") else None
         while ref_rc is None:
@@ -417,8 +447,30 @@ def run_profile_likelihood_standalone_processes(
         ref_fh.close()
         if int(ref_rc) != 0 or not ref_path.exists():
             raise RuntimeError(f"Profile reference worker failed (return code {ref_rc}); see {ref_log}.")
-        with open(ref_path) as f:
-            return json.load(f)
+        text = ref_path.read_text(encoding="utf-8")
+        ref = json.loads(text)
+        if _unchanged() and not any(s.get("status") == "failed" for s in ref.get("starts", [])):
+            checkpoint.save(output_dir, key, {"reference_json": text})
+        return ref
+
+    def _unchanged() -> bool:
+        """Inputs and source as at the start: otherwise a result is not stored under that fingerprint."""
+        return checkpoint.run_fingerprint(run_config_path, output_dir) == run_hash
+
+    def _parameter_key(param_idx: int, reference: dict) -> str:
+        centre = json.dumps({k: reference.get(k) for k in ("f_ref", "theta_ref", "theta_hat")}, sort_keys=True)
+        return checkpoint.worker_key(run_hash, f"param_{param_idx:04d}", str(int(grid_size)).encode(),
+                                     centre.encode())
+
+    def _restore(param_idx: int, saved: dict) -> dict:
+        """Write the checkpointed worker files back and return the worker's status record."""
+        worker_dir = worker_root / f"param_{param_idx:04d}"
+        worker_dir.mkdir(parents=True, exist_ok=True)
+        status = saved["status"]
+        Path(status["result_csv"]).write_text(saved["result_csv_text"], encoding="utf-8")
+        (worker_dir / "profile_status.json").write_text(json.dumps(
+            {k: v for k, v in status.items() if k not in ("return_code", "worker_log")}, indent=2), encoding="utf-8")
+        return status
 
     def _profiles(reference: dict):
         pending = list(indices)
@@ -427,7 +479,13 @@ def run_profile_likelihood_standalone_processes(
         # Keep only max_workers active at once.
         while pending or running:
             while pending and len(running) < n_workers:
-                running.append(_start_worker(pending.pop(0)))
+                idx = pending.pop(0)
+                saved = checkpoint.load(output_dir, _parameter_key(idx, reference))
+                if saved is None:
+                    running.append(_start_worker(idx))
+                else:
+                    logger.info("[Profile] Parameter %d taken from checkpoint.", idx)
+                    statuses.append(_restore(idx, saved))
 
             still_running = []
 
@@ -457,12 +515,22 @@ def run_profile_likelihood_standalone_processes(
                 status["return_code"] = int(return_code)
                 status["worker_log"] = str(worker_log)
                 statuses.append(status)
+                csv = status.get("result_csv", "")
+                if return_code == 0 and status.get("success") and csv and Path(csv).exists() and _unchanged():
+                    points = pd.read_csv(csv)
+                    # failed grid points (e.g. out of memory) are not kept: a restart computes the parameter again
+                    if "success" not in points or points["success"].astype(bool).all():
+                        checkpoint.save(output_dir, _parameter_key(param_idx, reference),
+                                        {"status": status,
+                                         "result_csv_text": Path(csv).read_text(encoding="utf-8")})
 
             running = still_running
 
             if running:
                 time.sleep(2.0)
 
+        order = {idx: i for i, idx in enumerate(indices)}  # independent of which worker finished first
+        statuses.sort(key=lambda s: order.get(int(s.get("parameter_index", -1)), len(order)))
         status_df = pd.DataFrame(statuses)
         status_df.to_csv(out / "profile_worker_status.csv", index=False)
 
@@ -687,7 +755,9 @@ def _plot_profile(df: pd.DataFrame, path: Path) -> None:
         ax.set_xscale("log")
         ax.set_xlabel("profiled parameter (physical, log scale)")
         if "theta_ref_raw" in d:
-            ax.axvline(float(_np_softplus(d["theta_ref_raw"].iloc[0])), color="grey", linestyle=":",
+            from networkmodel import parameterisation as _P
+
+            ax.axvline(float(_P.to_physical_np(d["theta_ref_raw"].iloc[0])), color="grey", linestyle=":",
                        label="data-only reference")
         ax.set_ylabel("data-only objective (weighted MSE)")
         ax.set_title("approximate; no proper likelihood yet (N6)", fontsize=7)
@@ -764,7 +834,9 @@ def _raw_theta_samples_to_physical_df(
 
     for i, name in enumerate(names):
         if _is_softplus_raw_parameter(name):
-            out[name] = _np_softplus(theta_raw_samples[:, i])
+            from networkmodel import parameterisation as _P
+
+            out[name] = _P.to_physical_np(theta_raw_samples[:, i])
         else:
             out[name] = theta_raw_samples[:, i]
 

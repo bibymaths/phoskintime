@@ -118,19 +118,9 @@ def build_tf_matrix(tf_net, idx, tf_beta_map=None, kin_beta_map=None):
             # Get the base edge strength (Alpha)
             alpha = float(r.get("alpha", 1.0))
 
-            # --- Proxy-Aware Beta Selection ---
-            # Check if this TF name is a redirected Orphan in the index
-            if hasattr(idx, 'proxy_map') and tf in idx.proxy_map:
-                proxy_kinase = idx.proxy_map[tf]
-                # Use the Kinase multiplier (c_k) as the activity weight
-                beta = float(kin_beta_map.get(proxy_kinase, 1.0))
-            else:
-                # Use standard TF intrinsic beta
-                beta = float(tf_beta_map.get(tf, 1.0))
-
-            # Apply absolute weight to ensure positive synthesis contributions
-            # (Repression is handled by the sign of tf_scale in the RHS)
-            weight = alpha * beta  # abs(beta)
+            # β of the TF named on the edge (under tf_orphan_policy "proxy" that is the proxy's name; N31).
+            beta = float(tf_beta_map.get(tf, 1.0))
+            weight = alpha * beta  # signed: a negative β acts as repression in the RHS
             data.append(weight)
 
     return sparse.csr_matrix((data, (rows, cols)), shape=(idx.N, idx.N))

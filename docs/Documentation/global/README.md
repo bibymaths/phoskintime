@@ -10,7 +10,7 @@ Key design goals:
 - High-throughput simulation through JAX numeric arrays, Diffrax integration, and sparse topologies.
 - Stable, bounded regulation dynamics (saturating transcription/translation modifiers).
 - Optimization-ready API (parameter packing/unpacking, single scalar JAXopt loss aggregation).
-- Explicit handling of missing network coverage (proxy logic for orphan TFs).
+- Orphan TFs (TFs without phosphosites in the kinase network) are replaced by a proxy, one of their own targets; this is a known defect (KNOWN_ISSUES N31; see "Orphan TFs" below).
 
 ---
 
@@ -312,16 +312,132 @@ $$
 
 ## Biological Interpretations
 
-### Proxy Logic for Orphan TFs
+### Orphan TFs: current behaviour (proxy) — a known defect, KNOWN_ISSUES N31
 
-A common issue is missing phosphoproteomics coverage for TFs in the GRN. If a TF \(t\) is absent from observed/proxied inputs, leaving it constant can break feedback loops and reduce realism.
+An *orphan TF* is a transcription factor in the TF network (`tf_net`) that is not a protein with phosphosites in the
+kinase network (`kinase_net`). With the default policy an orphan TF has no state of its own. Before the model index
+is built, the runner (`networkmodel/tf_orphans.py`) does three things:
 
-We therefore use a **proxy strategy**: if an orphan TF \(t\) is known (via the GRN or curated links) to regulate a kinase \(k\), we approximate TF activity as proportional to the kinase proxy:
-$$
-P_t(t) \propto \tilde{u}_k(t)
-$$
+1. It keeps the TF edges whose target is anywhere in the model or the data.
+2. It replaces each orphan TF by one of its **own targets**, the "proxy". It prefers a target that is a kinase and
+   otherwise takes a target protein with sites. Among several candidates it picks the largest TFOpt β(TF) +
+   KinOpt β(candidate), with ties broken by name.
+3. It renames the TF in every edge to the proxy. Edges whose TF is still not a protein with sites are dropped; the
+   log shows only edge counts, no warning.
 
-In practice, this “rewiring” injects dynamics into otherwise disconnected TF nodes while preserving the sign/structure of feedback loops.
+The TF matrix gets weight α·β per edge. α is the TFOpt edge weight. β is looked up under the proxy's name, so the
+TF's own TFOpt β is never used. Duplicate edges are summed, and each target's TF input is divided by its row sum
+Σ\|α·β\|. When the proxy is a kinase, its activity is c_k·K(t): its observed protein trajectory scaled by c_k.
+
+Consequences:
+
+- **Causality is reversed.** An orphan TF's activity is taken from a gene it regulates.
+- **A loop appears that is not in the input network.** A TF that regulates a kinase turns into that kinase regulating
+  its own transcription, a positive self-feedback.
+- **c_k does double duty.** The proxy kinase's c_k enters transcription as well as phosphorylation.
+- **TFOpt α and β have no effect** when each target ends with a single TF column. The row normalisation cancels α,
+  and β is the proxy's (1.0 by default).
+
+**Worked example, B4** (ABL2 subnetwork, `results_node_subnetworks/ABL2/`). The proteins with sites are ABL2 and
+MAPK3, so all three TFs are orphans.
+
+Before: the input TF network, with TFOpt α.
+
+| TF | target | α |
+|---|---|---|
+| NKX3-1 | ABL2 | 0.7351 |
+| NR1H3 | ABL2 | 0.2649 |
+| TP53 | ABL2 | 3.5e-17 |
+| TP53 | MAPK3 | 0.1515 |
+
+All three TFs are proxied to ABL2. TP53's two candidates, ABL2 and MAPK3, are both kinases, and ABL2 scores higher.
+
+After: the model's TF matrix (`network_tf_mat.csv` of the run).
+
+| TF (proxy) | target | weight | TF input after row normalisation |
+|---|---|---|---|
+| ABL2 | ABL2 | 1.0 (= 0.7351 + 0.2649 + 3.5e-17) | `c_k[ABL2]·K_ABL2(t)` |
+| ABL2 | MAPK3 | 0.1515 | `c_k[ABL2]·K_ABL2(t)` |
+
+ABL2's transcription is driven by ABL2's own kinase activity, and MAPK3's by ABL2's. Every B4–B7 fit so far contains
+this loop.
+
+### `tf_orphan_policy`
+
+`[networkmodel] tf_orphan_policy` (`--tf-orphan-policy`) selects how orphan TFs become regulators. The runner and the
+profile rebuild share one implementation (`networkmodel/tf_orphans.py`).
+
+- `"proxy"` (default until the v0.7.0 contract-freeze decision): the behaviour described above, kept so earlier results
+  can be reproduced exactly.
+- `"state"`: the orphan TF keeps its name and is its own mRNA and protein state; its activity is its simulated protein,
+  fitted to its own data where there are any.
+- `"data_drive"`: the TF's activity is a monotone-cubic (PCHIP) drive through its own measured data, held and
+  extrapolated like the kinase drive. `tf_data_drive_measurement` = `"mrna"` (default), `"protein"` or `"phospho"`
+  (mean over sites) selects the data. Both are assumptions: TFOpt builds a TF's activity from its mRNA, and choosing
+  one site per TF is planned for later. An orphan without that measurement falls back according to
+  `data_drive_fallback`: `"state"` (default; it becomes its own state, as under `"state"`) or `"drop"` (it loses its
+  edges), with a warning for each. The driven TF's data are the model's input, so they are removed from the loss and its
+  own rate parameters are fixed (no circular use of the data). The time-resolved export and
+  the SBML export do not support this mode yet.
+- `"drop"`: orphan-TF edges are removed; their targets lose that regulation.
+
+In the non-proxy modes β is the TF's own. Every replaced orphan and every dropped edge is a warning, and the run
+records the policy, the proxies, the dropped edges and the driven TFs (`metadata.json` `regulators`). The ABL2
+subnetwork inputs contain only mRNA data for its three orphan TFs.
+
+---
+
+## Known limitations
+
+### KinOpt/TFOpt weights: vertex solutions silently delete edges (KNOWN_ISSUES N32)
+
+KinOpt and TFOpt fit their edge weights under hard simplex constraints. Their solutions sit on vertices of the
+simplex: a few edges take all the weight and the rest are exactly 0, or about 1e-17. When several regulators fit
+about equally well, which one wins is close to arbitrary.
+
+PhosKinTime currently uses the weights as they are:
+
+- **Weights used.** The kinase→site weight in W is KinOpt α. The TF→target weight is TFOpt α × β, with β looked up
+  under the proxy's name for orphan TFs (KNOWN_ISSUES N31).
+- **Zero edges are deleted in effect, silently.** An edge with weight 0 stays in the network, in W and in the TF
+  matrix, but contributes nothing, and no warning is given.
+- **Missing edges get full weight.** An edge that is in the network but missing from the workbook gets weight 1.0.
+- **Kinases and sites can be left with nothing.** A kinase whose edges are all about 0 gets a c_k with no data
+  influence; it is fixed and labelled (KNOWN_ISSUES N24). A site whose edges are all about 0 has no kinase inflow; it
+  is listed in `metadata.json` under `zero_influence.sites_without_kinase_inflow`.
+- **Negative weights are not rejected.** α is read as is, and a TF weight α·β is negative wherever β < 0. Some TFOpt
+  β values are negative.
+
+Example, B4–B7 (ABL2 subnetwork):
+
+| site | kinase | KinOpt α | other edges of the site |
+|---|---|---|---|
+| ABL2_S_620 | CDK1 | 2.7e-17 | CDK2 0.330, CDK5 0.670 |
+| ABL2_S_936 | CDK1 | 1.0e-16 | MAPK3 0.955, MAPK8 0.045 |
+| MAPK3_T_202 | MAPK3 | 0 | none in the subnetwork |
+
+CDK1 has no effective edge, so `c_k[CDK1]` is fixed. MAPK3_T_202 has no kinase inflow at all: in the full KinOpt
+result its weight lies on DAPK3 and the MAP2Ks, which are not in the subnetwork. On the TF side, TP53 → ABL2 has
+α = 3.5e-17. Details and counts: KNOWN_ISSUES N32.
+
+### Weight smoothing (`weight_smoothing_kin`, `weight_smoothing_tf`)
+
+Two options, each between 0 and 1, default 0 (unchanged): λ_kin for the kinase→site matrix W and λ_tf for the TF matrix. Per
+row (a site in W, a target gene in the TF matrix), over all edges of the row including zero-weight ones:
+
+w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
+
+- The row sum is preserved, so c_k, tf_scale and the bounds keep their meaning.
+- In the TF matrix, smoothing applies to α × β before the row normalisation. A target whose TF weights are all zero
+  gets uniform weights when λ_tf > 0 (a warning each).
+- In W, a site whose weights are all zero also gets uniform weights when λ_kin > 0, with a warning (for example
+  MAPK3_T_202 on the ABL2 subnetwork).
+- A row with a negative weight is left unsmoothed, with a warning. Signed smoothing is planned with the likelihood
+  phase (LK-1).
+- When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
+  nothing.
+- Every run logs the number of zero-weight edges before and after, and records λ and these counts
+  (`metadata.json` `regulators.weight_smoothing`).
 
 ---
 
@@ -349,7 +465,7 @@ Phosphorylation dynamics:
 
 ### Reported parameter values
 
-Parameter values of the network model are reported as estimates only when profile likelihoods show that the data bound them on both sides (label "estimate (two-sided)"). Profiles are data-only: the prior is off for the reference optimum (a refit from the fitted values) and for every profile refit; the grid is log-spaced in physical units around the data-only optimum out to both bounds; only converged refits count, and a side with fewer than two of them is "not assessed"; a side is bounded when the data-only objective rises by at least χ²(1, 0.95)·f_ref/n_eff (n_eff = number of residuals). This threshold is approximate; there is no proper likelihood yet (KNOWN_ISSUES N6). Usable profile refits are converged (KKT ≤ 1e-6) or near-converged (≤ 1e-5, the objective noise level); labels resting on near-converged points end in "(approximate: near-converged)". The data-only reference is the best usable refit from the fitted values and the best kept multistart solutions. parameter_status.csv also gives value_fit (the fitted value), value_data_only (the data-only optimum), the profile interval (profile_lower, profile_upper: where the data-only objective crosses the threshold; a flat side extends to its bound) and fit_inside_interval; a fitted value outside its interval is marked "fitted value set by the prior" and is not a point estimate. If a profile point beats the data-only reference by more than 1e-5, the reference is refitted from that point and all profiles are recomputed (at most three rounds); parameters still beaten afterwards are "not assessed (reference unstable)". Every fitted value is listed in `parameter_status.csv` (and in metadata.json `parameter_status`) with its label: "upper limit only", "lower limit only" or "not identifiable (flat)" from a profile; "not assessed" when no profile was run; "below / above resolvable rate" when it sits at a bound set by the sampling design; "not identifiable: no data influence" when the network gives it no effect on the data. Values with any of these labels are model settings that reproduce the fit, not measurements. On the ABL2 subnetwork, 1 to 2 of 15 to 16 interior parameters per model are two-sided estimates (KNOWN_ISSUES N27 in the repository).
+Parameter values of the network model are reported as estimates only when profile likelihoods show that the data bound them on both sides (label "estimate (two-sided)"). Profiles are data-only: the prior is off for the reference optimum (a refit from the fitted values) and for every profile refit; the grid is log-spaced in physical units around the data-only optimum out to both bounds; only converged refits count, and a side with fewer than two of them is "not assessed"; a side is bounded when the data-only objective rises by at least χ²(1, 0.95)·f_ref/n_eff (n_eff = number of residuals). This threshold is approximate; there is no proper likelihood yet (KNOWN_ISSUES N6). Usable profile refits are converged (KKT ≤ 1e-6) or near-converged (≤ 1e-5, the objective noise level); labels resting on near-converged points end in "(approximate: near-converged)". The data-only reference is the best usable refit from the fitted values and the best kept multistart solutions. parameter_status.csv also gives value_fit (the fitted value), value_data_only (the data-only optimum), the profile interval (profile_lower, profile_upper: where the data-only objective crosses the threshold; a flat side extends to its bound) and fit_inside_interval. fit_inside_interval is decided exactly, without the profiles: it is true for every free parameter when the data-only objective at the fit is within the threshold of the data-only reference (data(θ̂_fit) − f_ref ≤ threshold; a profile is a minimum over the other parameters, so each fitted value then lies inside its exact likelihood-ratio interval), and false for every free parameter otherwise; false marks the value "fitted value set by the prior", not a point estimate. Computed profile intervals can be too narrow (profile refits may miss the valley the fit found; KNOWN_ISSUES N30), so the labels are provisional. If a profile point beats the data-only reference by more than 1e-5, the reference is refitted from that point and all profiles are recomputed (at most three rounds); parameters still beaten afterwards are "not assessed (reference unstable)". Every fitted value is listed in `parameter_status.csv` (and in metadata.json `parameter_status`) with its label: "upper limit only", "lower limit only" or "not identifiable (flat)" from a profile; "not assessed" when no profile was run; "below / above resolvable rate" when it sits at a bound set by the sampling design; "not identifiable: no data influence" when the network gives it no effect on the data. Values with any of these labels are model settings that reproduce the fit, not measurements. On the ABL2 subnetwork, 1 to 2 of 15 to 16 interior parameters per model are two-sided estimates (KNOWN_ISSUES N27 in the repository).
 
 ## Module Architecture
 
@@ -357,7 +473,7 @@ The package is structured to separate data management, topology construction, ph
 
 | Module | Description |
 | --- | --- |
-| `network.py` | Topology engine. Defines the `Index` class mapping biological entities to state-vector indices. Implements proxy rewiring and builds sparse interaction structures. |
+| `network.py` | Topology engine. Defines the `Index` class mapping biological entities to state-vector indices and builds sparse interaction structures. Its own orphan-TF proxy code never runs; the live proxy step is in the runner (KNOWN_ISSUES N31). |
 | `models.py` | Physics kernels for distributive, sequential, combinatorial, and saturating kinetics. |
 | `jax_backend.py` | Diffrax integration, JAX observables, weighted multimodal losses, and `jaxopt.ProjectedGradient` helpers. |
 | `simulate.py` | Simulation orchestration. Runs the Diffrax solve and produces measured/observable outputs aligned to experimental time points. |
@@ -405,6 +521,178 @@ Stability:
 Reproducibility:
 - Keep `config.toml` and interaction maps under version control.
 - Persist fitted parameter sets and seeds for optimization runs; log solver tolerances and objective weights.
+## Initial state (`initial_condition_policy`)
+
+`[networkmodel] initial_condition_policy` (`--initial-condition-policy`) selects how a solve starts:
+
+- `"data"` (default): the state built from the data (`use_initial_condition_from_data`): mRNA at its first observed
+  value, protein and phosphosites from the t = 0 data. It does not depend on the parameters and is generally not a
+  rest point of the model.
+- `"steady_state_all"`: pre-equilibration. Every state starts at the steady state of the current parameters under the
+  pre-stimulus kinase drive (its first knot, held): f(t₀, y*, θ) = 0, solved by Newton's method from the data-built
+  state, with gradients by the implicit function theorem. A rest point is accepted only if max |f| ≤
+  `steady_state_tol` (default 1e-8), no state is below −`steady_state_tol` and all eigenvalues of ∂f/∂y have negative
+  real part; otherwise the evaluation is non-finite. The measured t = 0 values then become model predictions. A site
+  without kinase inflow rests at 0, so its predicted fold change stays 1. The run records the policy, the rest point
+  (`initial_conditions_steady_state.csv`) and |f| at both states (`metadata.json` `pre_equilibration`); rebuilds use
+  the run's own policy. protwise is not affected.
+
+## Observable scaling (`observable_scaling`)
+
+`[networkmodel] observable_scaling` (`--observable-scaling`) selects how a model observable h(t) (total protein, mRNA,
+phosphosite occupancy) is compared with a data series y:
+
+- `"fold_change"` (default): prediction h(t) / h(base), base t = 0 (protein, phosphosite) or the first mRNA time.
+- `"analytic_scale"`: prediction s·h(t) with s = Σ w y h / Σ w h², the exact minimiser of the series' weighted squared
+  residual, recomputed in closed form at every evaluation (hierarchical optimisation, Loos et al. 2018).
+- `"analytic_scale_offset"`: prediction s·h(t) + b with s = cov_w(h, y) / var_w(h) and b = ȳ − s·h̄.
+
+s and b are not fitted parameters and have no prior. Scales are bounded below by s_min = 1e-6, and offsets are signed.
+The residual is convex in s once b is profiled out, so the bounded solution is s = max(s_free, s_min) with
+b = ȳ − s·h̄. A series at s_min is predicted by its offset alone; such series are logged as warnings and recorded
+(`observable_scales.csv`, `metadata.json` `observable_scaling`: `n_scale_at_lower_bound`, `series_at_lower_bound`).
+A degenerate series (h ≡ 0, or constant h with an offset) gets s = s_min, which leaves its prediction unchanged. The data are still scaled by `scaling_method`, which also sets the kinase drive and some
+bounds. The number of effective observations used for profile thresholds is not changed by the offsets. Rebuilds use
+the run's own setting; the stand-alone analysis scripts predict fold changes only.
+
+## Priors file (objective prior)
+
+The fit's prior term is declared in a priors file, `[networkmodel] prior_file` in `config.toml` (or `--prior-file`;
+relative paths are resolved against the config file's folder). The objective adds the prior only through
+`networkmodel.priors.Prior`; model and objective code hold no centres or widths.
+
+- **`priors_lognormal.toml` (default since Phase MX, PRIOR-B).** Rates and scales: ln θ ~ N(ln c, s²) with c the
+  geometric middle of the parameter's design box and s = (ln max − ln min)/4 (the design bounds at ±2 sd). c_k:
+  centred on the KinOpt β when β > 0; when β ≤ 0 or missing, on the design middle (recorded with the source
+  "KinOpt β ≤ 0: not usable as centre"; the kinases are listed in `metadata.json` `priors.fallback_centres`).
+  tf_scale: flat. Strength: one pseudo-observation per parameter, summed: κ₁ = mean over modalities with
+  N_m > 0 and λ_m > 0 of λ_m · noise_var_m / N_m, with N_m the run's number of observations per modality, λ_m the
+  modality weight and noise_var_m the per-modality residual-variance scale. `noise_var` in the file selects it:
+  `"design_delta"` (default) δ² with δ = 0.1, the design-bound relative noise, for every modality; `"pilot"`
+  σ̂²_m = RSS_m / n_eff,m of one prior-off fit run before the multistart (warm-started from the first start); or a
+  table `{protein = …, mrna = …, phospho = …}`. The rule, the values and κ₁ are recorded in `metadata.json`
+  (`priors.calibration`, `priors.pseudo_observation_weight`) and in `priors_resolved.csv`.
+- **Optimizer coordinate** (`[networkmodel] parameterisation`, `--parameterisation`): `"softplus"` (default,
+  θ = softplus⁻¹(k), as in v0.6.0) or `"log"` (θ = ln k). Bounds, starts and priors map to the chosen coordinate;
+  the value is recorded in `metadata.json` `effective_settings`, and rebuilds and dashboard bundles of a finished
+  run use the run's own coordinate.
+- Pooling is meant for **large networks**, where a group has many members. In a pool of two or three members τ is
+  not informed by the data and means little (observed on the ABL2 subnetwork, two-member D_i and B_i pools). Keep the
+  default `"none"` on such networks.
+- **Pooling** (`[group.<name>] pooling`, any group except `tf_scale`, which is a single parameter; family
+  `lognormal`): three modes. With `group_by = "<file.csv>"` (columns `entity`, `subgroup`, relative to the priors
+  file) each subgroup is pooled on its own; entities not listed form the subgroup `default`. Fixed parameters (no data
+  influence) are never pooled. The default is `"none"`.
+    - `"none"`: independent log-normal priors.
+    - `"fixed_tau"`: ln θ ~ N(μ, τ²) with exp(μ) fitted as one hyperparameter on the tail of θ (hyperprior
+      N(mean ln design middle, `mu_width`², default the members' mean sd_log)) and τ fixed by the file (`tau`,
+      default 1.0 on the ln scale). It appears as `c_k_hyper[mu]` (`<group>_hyper[<subgroup>][mu]`).
+    - `"empirical_bayes"`: μ and τ from a Laplace-approximate marginal likelihood, in an outer loop of at most 20
+      iterations around the usual fit. Run 0 fits with the independent prior (`"none"`); each iteration then fits with
+      (μ, τ) fixed, warm-started from the previous optimum, computes the posterior variances V_k of ln θ from the
+      exact Hessian of the penalised objective at the optimum (Hessian-vector products and conjugate gradients above
+      500 free parameters), and updates μ = mean(ln θ̂_k) and τ by a MAP step in ln τ on
+      S = Σ((ln θ̂_k − μ)² + V_k) with ln τ ~ N(0, 1). Members at a bound, or in a direction where the Hessian is not
+      positive definite, are left out of the τ update and flagged. It stops when μ and τ change by less than 1e-3
+      (relative; μ absolute while |μ| < 1) in two consecutive iterations; the objective change is recorded, not used.
+      τ at the floor 0.05 is an error, not a result; no convergence in 50 iterations is recorded as
+      `empirical_bayes_not_converged` with the last iterate and flagged in the log, `metadata.json` (`flags`,
+      `converged`) and `priors_resolved.csv`. Needs strength
+      `"pseudo_observation"`. Recorded in `metadata.json` `pooling` (per iteration: μ, τ, objective terms, V_k
+      summary; final μ, τ and each member's shift in ln θ against `"none"`) and as `<group>_pool[...]` rows in
+      `priors_resolved.csv`. The variances assume one residual scale for all modalities, so they are approximate when
+      λ_m · noise_var_m / N_m differs between modalities.
+- Why τ is not simply fitted: estimating τ jointly with the group members under point estimation (MAP) was removed.
+  The objective then drives τ to its lower bound and pools every member to one value (observed on B5; KNOWN_ISSUES
+  N27/N29). Empirical Bayes is the point-estimate approximation of the hierarchical model; full posterior sampling of
+  that model belongs to the NUTS phase.
+- **`priors_legacy.toml`** reproduces the v0.6.0 prior exactly: `lambda_prior · mean over all parameters of
+  (θ − default)²` on the linear scale.
+
+Three roles are kept apart: the objective prior (this file), the initialisation (log-uniform multistart starts inside
+the bounds, recorded in the file's `[initialization]` section) and the bounds (unchanged; the prior is validated
+against them).
+
+```toml
+[global]
+mode = "penalty"            # "penalty" | "likelihood" | "none" (none = the data-only objective)
+strength = "regularization_lambda"   # a number, or the config's lambda_prior
+aggregation = "mean"        # penalty mode: "mean" or "sum" over the fitted parameters
+source = "..."              # required
+
+[group.B_i]                 # groups: c_k, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale
+family = "lognormal"        # normal | lognormal | halfnormal | flat | hierarchical_lognormal
+center = "design_geomean"   # a number | design_geomean | kinopt_beta (c_k; center_floor, center_fallback)
+width = "design_range/4"    # sd on the family's scale (sd_log for lognormal)
+source = "..."              # required: where the value comes from
+
+[entity."B_i:ABL2"]         # optional override for one parameter
+```
+
+Validation at load: every fitted parameter covered, unknown keys refused, centre inside the bounds, at least 95 % of
+the prior mass inside the bounds (or `waiver = "<reason>"`), widths > 0. Parameters fixed for lack of data influence
+are kept in the term but not validated. Penalty mode: `strength · Σ r²` (or the mean), r the standardized residual
+(`(ln θ − ln c)/w` for lognormal). Likelihood mode: the families' normalized negative log densities with widths
+`w/√strength` (strength = pseudo-observations).
+
+Provenance: every run writes `priors_resolved.csv` (one row per parameter: family, centre, width, scale, source,
+bounds, mass inside the bounds) and its sha256 to `metadata.json` (`priors`). Rebuilds with the prior read the run's
+own `priors_resolved.csv`, never the current files; data-only profiles use no prior. `Prior.to_petab()` and
+`Prior.to_numpyro()` translate a resolved prior to PEtab parameter-table prior columns and NumPyro distributions.
+
+## Time-resolved export
+
+`time_resolved/` holds every model quantity of a finished run over time, at the knot times and on a continuous
+grid. It is off by default: pass `--export-time-resolved` (optionally `--export-fluxes`) to the networkmodel
+runner, or rebuild it later from a finished run folder without refitting:
+
+```bash
+pixi run time-resolved --run-dir <run folder> [--t-end 1440] [--export-fluxes]
+# = python -m networkmodel.time_resolved --run-dir <run folder> ...
+```
+
+**Principle.** Every exported quantity is computed by the same functions the right-hand side evaluates, at the
+requested times. Nothing is re-interpolated:
+
+- constants: their fitted value (broadcast to every time point for convenience);
+- `K_raw`, `Kt = c_k·K_raw` and `S = W·Kt`: from the kinase-drive evaluation (PCHIP + `drive_extrapolation`),
+  exact at any time;
+- state-dependent quantities (driver activity, TF input, effective synthesis, all states, dy/dt, fluxes): from
+  one ODE solve at those times with the run's own solver configuration, then the right-hand side's formulas
+  (`networkmodel.backend` `rhs_aux` and `rhs`).
+
+S or any state-dependent quantity is never PCHIP- or linearly interpolated from values at the knots or the
+observation times: PCHIP is nonlinear, so PCHIP(Σ W·c_k·K) ≠ Σ W·c_k·PCHIP(K).
+
+**Two time sets, one evaluation.** `knots/` holds the kinase knot times plus every modality's observation times
+(column `time_label`: `knot`, `obs_protein`, `obs_phospho`, `obs_rna`, joined with `;`). `continuous/` holds 600
+linear and 400 log-spaced points (from the first positive knot) plus all knot-set times, from t0 to `--t-end`
+(default: the last knot). Both are slices of a single solve over their union, so values at shared times are
+identical. The states agree with the fit's own solve to solver accuracy (within 2e-7 absolute at the observation
+times; one combined solve, so not bit for bit). Times after the last knot are marked `extrapolated = True`; the policy is recorded in
+`time_resolved/metadata.json`.
+
+**Rebuild check.** The model is rebuilt from the run's own files (network exports, `fitted_params_picked.json`,
+`metadata.json` effective settings, `diagnostics/dense_trajectories.csv`). The export refuses to run unless the
+rebuilt model reproduces the run's saved dense trajectories (`rebuild_check` in `time_resolved/metadata.json`).
+
+| File | Content |
+|---|---|
+| `constants.csv` | parameter, group, entity, value, raw value (softplus⁻¹), bounds, status labels |
+| `{knots,continuous}/kinase_drive.csv` | `K_raw:<kinase>`, `Kt:<kinase>` |
+| `{knots,continuous}/S_sites.csv` | S per site (`<protein>_<site>`) |
+| `{knots,continuous}/driver_activity.csv` | P per protein (the kinase drive for kinase proteins, else the total phosphorylatable protein) |
+| `{knots,continuous}/tf_input.csv` | TF input per protein |
+| `{knots,continuous}/effective_synthesis.csv` | effective mRNA synthesis A_eff,i(t) |
+| `{knots,continuous}/states.csv`, `dydt.csv` | all states (named as in `diagnostics/dense_trajectories.csv`) and dy/dt |
+| `{knots,continuous}/fluxes.csv` | with `--export-fluxes`: every transition (time, flux, protein, site, from_state, to_state, value); combinatorial model only for proteins with ≤ 64 states |
+| `long.parquet` (or `long.csv`) | time, time_set, quantity, entity, value, extrapolated |
+| `time_resolved.npz` | the arrays and entity name lists |
+| `metadata.json` | both grids, solver tolerances, drive extrapolation and τ, model, commits, input hashes, parameter source, rebuild check |
+
+`S_rates_picked.csv` and `diagnostics/dense_*.csv` are unchanged. `S_rates_picked.csv` holds the knot times
+only; use `time_resolved/` for S at other times.
+
 ## Scalar Inference Extensions
 
 After deterministic fitting, the PhosKinTime global workflow can run optional scalar-objective inference utilities from `networkmodel.inference` without changing the public config schema:

@@ -96,4 +96,11 @@ def load_dashboard_bundle(output_dir: str | Path) -> dict:
     """
     p = Path(output_dir) / "artifacts" / "dashboard_bundle.pkl"
     with p.open("rb") as f:
-        return pickle.load(f)
+        bundle = pickle.load(f)
+    # T1.1 review M1: the bundle's raw θ (pareto_X, xl, xu) are in the run's own coordinate.
+    from networkmodel import parameterisation as _P
+
+    args = bundle.get("args") if isinstance(bundle, dict) else None
+    mode = (args.get("parameterisation") if isinstance(args, dict) else getattr(args, "parameterisation", None))
+    _P.set_mode(str(mode or "softplus"))
+    return bundle

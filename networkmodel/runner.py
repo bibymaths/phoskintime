@@ -133,6 +133,16 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "max_iter": config.maximum_iterations,
         "seed": config.seed,
         "lambda_prior": config.regularization_lambda,
+        "parameterisation": getattr(config, "parameterisation", "softplus"),
+        "initial_condition_policy": getattr(config, "initial_condition_policy", "data"),
+        "steady_state_tol": getattr(config, "steady_state_tol", 1e-8),
+        "observable_scaling": getattr(config, "observable_scaling", "fold_change"),
+        "tf_orphan_policy": getattr(config, "tf_orphan_policy", "proxy"),
+        "tf_data_drive_measurement": getattr(config, "tf_data_drive_measurement", "mrna"),
+        "data_drive_fallback": getattr(config, "data_drive_fallback", "state"),
+        "weight_smoothing_kin": getattr(config, "weight_smoothing_kin", 0.0),
+        "weight_smoothing_tf": getattr(config, "weight_smoothing_tf", 0.0),
+        "prior_file": getattr(config, "prior_file", ""),
         "lambda_protein": config.regularization_protein,
         "lambda_rna": config.regularization_rna,
         "lambda_phospho": config.regularization_phospho,
@@ -211,6 +221,38 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         help="Iteration limit of the ProjectedGradient optimizer (--n-gen: former name).")
     parser.add_argument("--seed", type=int, default=config_defaults["seed"])
     parser.add_argument("--lambda-prior", type=float, default=config_defaults["lambda_prior"])
+    parser.add_argument("--parameterisation", choices=["softplus", "log"],
+                        default=config_defaults.get("parameterisation", "softplus"),
+                        help="Optimizer coordinate of the positive parameters: softplus (default) or log (T1.1).")
+    parser.add_argument("--initial-condition-policy", choices=["data", "steady_state_all"],
+                        default=config_defaults.get("initial_condition_policy", "data"),
+                        help="Initial state: data-built (default) or the steady state of all states under the "
+                             "pre-stimulus drive (T1.2).")
+    parser.add_argument("--steady-state-tol", type=float,
+                        default=config_defaults.get("steady_state_tol", 1e-8),
+                        help="Accepted max |dy/dt| of the steady state (steady_state_all).")
+    parser.add_argument("--observable-scaling", choices=["fold_change", "analytic_scale", "analytic_scale_offset"],
+                        default=config_defaults.get("observable_scaling", "fold_change"),
+                        help="Model observable: fold change against the baseline time (default), or an analytic scale "
+                             "(and offset) per series, computed in closed form at every evaluation (T1.3).")
+    parser.add_argument("--tf-orphan-policy", choices=["proxy", "state", "data_drive", "drop"],
+                        default=config_defaults.get("tf_orphan_policy", "proxy"),
+                        help="TFs that are not proteins with phosphosites (KNOWN_ISSUES N31).")
+    parser.add_argument("--tf-data-drive-measurement", choices=["mrna", "protein", "phospho"],
+                        default=config_defaults.get("tf_data_drive_measurement", "mrna"),
+                        help="The TF's own data that drive it under --tf-orphan-policy data_drive.")
+    parser.add_argument("--data-drive-fallback", choices=["state", "drop"],
+                        default=config_defaults.get("data_drive_fallback", "state"),
+                        help="data_drive: a TF without the chosen data becomes its own state, or loses its edges.")
+    parser.add_argument("--weight-smoothing-kin", type=float,
+                        default=config_defaults.get("weight_smoothing_kin", 0.0),
+                        help="λ in [0, 1]: smoothing of the kinase-site weights over each site's edges (N32).")
+    parser.add_argument("--weight-smoothing-tf", type=float,
+                        default=config_defaults.get("weight_smoothing_tf", 0.0),
+                        help="λ in [0, 1]: smoothing of the TF weights over each target's edges (N32).")
+    parser.add_argument("--prior-file", default=config_defaults.get("prior_file", ""),
+                        help="Priors file (PRIOR-A, networkmodel/priors.py); relative paths are resolved against the "
+                             "config file's folder. Default: priors_lognormal.toml (PRIOR-B; priors_legacy.toml = v0.6.0).")
     parser.add_argument("--lambda-protein", type=float, default=config_defaults["lambda_protein"])
     parser.add_argument("--lambda-rna", type=float, default=config_defaults["lambda_rna"])
     parser.add_argument("--lambda-phospho", type=float, default=config_defaults["lambda_phospho"])
@@ -284,6 +326,11 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--pinn-t-scale", type=float, default=config_defaults["pinn_t_scale"])
     parser.add_argument("--pinn-y-scale", type=float, default=config_defaults["pinn_y_scale"])
     parser.add_argument("--pinn-seed", type=int, default=config_defaults["pinn_seed"])
+    parser.add_argument("--export-time-resolved", action="store_true", default=False,
+                        help="Also write <output-dir>/time_resolved/: every model quantity at the knot times and on a "
+                             "continuous grid (networkmodel.time_resolved; off by default).")
+    parser.add_argument("--export-fluxes", action="store_true", default=False,
+                        help="With --export-time-resolved: also write the per-transition fluxes.")
     return parser
 
 
@@ -423,6 +470,18 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
                         "export (networkmodel.kinase_drive); first value held before the first knot; no jump_ts",
         "drive_extrapolation": str(_nmc.DRIVE_EXTRAPOLATION),
         "drive_baseline_tau": float(_nmc.DRIVE_BASELINE_TAU),
+        "parameterisation": str(getattr(args, "parameterisation", "softplus")),
+        # recorded only when not the default (a missing key means "data"; T1.2)
+        **({} if getattr(args, "initial_condition_policy", "data") == "data" else
+           {"initial_condition_policy": str(args.initial_condition_policy),
+            "steady_state_tol": float(args.steady_state_tol)}),
+        **({} if getattr(args, "observable_scaling", "fold_change") == "fold_change" else
+           {"observable_scaling": str(args.observable_scaling)}),
+        "tf_orphan_policy": str(getattr(args, "tf_orphan_policy", "proxy")),
+        "tf_data_drive_measurement": str(getattr(args, "tf_data_drive_measurement", "mrna")),
+        "data_drive_fallback": str(getattr(args, "data_drive_fallback", "state")),
+        "weight_smoothing_kin": float(getattr(args, "weight_smoothing_kin", 0.0)),
+        "weight_smoothing_tf": float(getattr(args, "weight_smoothing_tf", 0.0)),
         "seeds": {"seed": int(args.seed), "pinn_seed": int(getattr(args, "pinn_seed", args.seed))},
         "optimizer": str(getattr(args, "optimizer", "projected_gradient")),
         "optimizer_criteria": (
@@ -445,6 +504,103 @@ def check_posterior_disabled(args: argparse.Namespace) -> None:
     """N6 (option C): refuse posterior sampling before any work is done."""
     if bool(getattr(args, "posterior_sampling", False)):
         raise ValueError(POSTERIOR_DISABLED_MESSAGE)
+
+
+def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_mask, mode, parameter_names):
+    """Run the empirical-Bayes outer loop (networkmodel.empirical_bayes) with the run's usual fit as the inner step;
+    records metadata "pooling" and returns (prior at the final mu, tau; warm start of the final fit)."""
+    import jax.numpy as jnp
+    from common.results import update_metadata
+    from networkmodel import parameterisation as P
+    from networkmodel.empirical_bayes import EmpiricalBayesError, fit_pools
+
+    kappa = (prior.calibration or {}).get("kappa_1")
+    if prior.mode != "penalty" or prior.aggregation != "sum" or kappa is None:
+        raise ValueError("pooling = 'empirical_bayes' needs mode 'penalty', aggregation 'sum' and strength "
+                         "'pseudo_observation' in the priors file (the Laplace step needs likelihood units)")
+
+    def _fit(problem, theta_start, label):
+        if args.n_starts <= 1:
+            best_x, _, best_f = problem.solve(theta_start, maxiter=args.max_iter)
+            return np.asarray(best_x, float), float(best_f)
+        out = os.path.join(args.output_dir, "empirical_bayes", label)
+        ctx = InferenceContext(objective_fun=problem.objective, theta0=theta_start, lower=xl, upper=xu, mode=mode,
+                               output_dir=out, parameter_names=parameter_names, maxiter=args.max_iter, tol=1e-6,
+                               optimizer=args.optimizer)
+        ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores)
+        best = ms["best"].drop(columns=["start_id", "seed", "success", "selected_best"], errors="ignore").iloc[0]
+        f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
+        return np.asarray(best.values, float)[: len(theta_start)], f
+
+    try:
+        result = fit_pools(prior, make_problem, _fit, theta0=theta0, lower=xl, upper=xu, fixed=fixed_mask,
+                           kappa=float(kappa), ln_theta=lambda raw: jnp.log(P.to_physical_jax(raw)), logger=logger,
+                           on_iteration=lambda rec: update_metadata(args.output_dir, {"pooling": rec}))
+    except EmpiricalBayesError as exc:  # recorded, then the run fails
+        if exc.record is not None:
+            update_metadata(args.output_dir, {"pooling": exc.record})
+        raise
+    record = result["record"]
+    update_metadata(args.output_dir, {"pooling": record})
+    for flag in record["flags"]:
+        logger.warning("[EmpiricalBayes] %s", flag)
+    log = logger.info if record["converged"] else logger.warning
+    log("[EmpiricalBayes] %s after %d iterations: %s", record["status"], record["iterations"],
+        "; ".join(f"{g}: mu {v['mu']:.4f}, tau {v['tau']:.4f}" for g, v in record["pools"].items()))
+    return result["prior"], result["theta"]
+
+
+def _record_pre_equilibration(output_dir, sys, idx):
+    """T1.2: write the fitted steady state and how far it and the data-built state are from rest (metadata
+    "pre_equilibration"; initial_conditions_steady_state.csv). ``sys`` holds the picked parameters."""
+    from common.initial_conditions import steady_state_report
+    from common.results import update_metadata
+    from networkmodel.backend import make_networkmodel_rhs
+
+    rest, data = sys.y0(), sys.data_y0()
+    rhs = make_networkmodel_rhs(sys)
+    args = (sys.c_k, sys.A_i, sys.B_i, sys.C_i, sys.D_i, sys.Dp_i, sys.E_i,
+            np.asarray([sys.tf_scale], dtype=np.float64))
+    t0 = float(sys.kin.grid[0])
+    f = lambda y, p: rhs(t0, y, p)  # noqa: E731
+    at_rest, at_data = steady_state_report(f, rest, args), steady_state_report(f, data, args)
+    update_metadata(output_dir, {"pre_equilibration": {
+        "policy": "steady_state_all", "tolerance": float(sys.steady_state_tol), "drive_time": t0,
+        "at_steady_state": at_rest, "at_data_state": at_data}})
+    rows = []
+    for i, protein in enumerate(idx.proteins):
+        start = int(idx.offset_y[i])
+        stop = int(idx.offset_y[i + 1]) if i + 1 < len(idx.proteins) else rest.size
+        for k in range(start, stop):
+            rows.append({"protein": protein, "state_index": k, "block_position": k - start,
+                         "data_y0": float(data[k]), "steady_state_y0": float(rest[k])})
+    pd.DataFrame(rows).to_csv(os.path.join(output_dir, "initial_conditions_steady_state.csv"), index=False)
+    logger.info("[Model] Pre-equilibration at the fitted parameters: max |dy/dt| %.3g (data-built state: %.3g), "
+                "largest real eigenvalue %.3g.", at_rest["max_abs_rate"], at_data["max_abs_rate"],
+                at_rest["max_real_eigenvalue"])
+
+
+def _record_observable_scales(output_dir, sys, idx):
+    """T1.3: the fitted scales and offsets (observable_scales.csv, metadata "observable_scaling")."""
+    from common.results import update_metadata
+    from networkmodel.simulate import observable_scales
+
+    scales = observable_scales(sys, idx)
+    rows = [{"modality": k[0], "protein": k[1], "psite": k[2] if len(k) > 2 else "", "scale": s, "offset": b}
+            for k, (s, b) in scales.items()]
+    pd.DataFrame(rows).to_csv(os.path.join(output_dir, "observable_scales.csv"), index=False)
+    from networkmodel.observable_scaling import S_MIN
+
+    s_all = [s for s, _ in scales.values()]
+    at_bound = [list(k) for k, (s, _) in scales.items() if s <= S_MIN * (1.0 + 1e-12)]
+    update_metadata(output_dir, {"observable_scaling": {
+        "mode": sys.observable_data[0]["observable_scaling"], "n_series": len(s_all),
+        "scale_min": min(s_all), "scale_max": max(s_all), "n_scale_not_positive": sum(s <= 0.0 for s in s_all),
+        "scale_lower_bound": S_MIN, "n_scale_at_lower_bound": len(at_bound), "series_at_lower_bound": at_bound}})
+    logger.info("[Observables] %d series; scales %.4g to %.4g; %d at the lower bound %g (predicted by the offset "
+                "alone).", len(s_all), min(s_all), max(s_all), len(at_bound), S_MIN)
+    for k in at_bound:
+        logger.warning("[Observables] series %s: scale at the lower bound %g (DECISIONS_S6 3a).", k, S_MIN)
 
 
 def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
@@ -545,6 +701,9 @@ def main():
         ValueError: When inputs are inconsistent or unsupported.
     """
     args, config_defaults = parse_runtime_args()
+    from networkmodel import parameterisation as _param_mode
+
+    _param_mode.set_mode(str(getattr(args, "parameterisation", "softplus")))  # T1.1, before any raw-coordinate use
     check_posterior_disabled(args)
     args = initialize_run_contract(args)
     _import_runtime_dependencies()
@@ -618,6 +777,7 @@ def main():
 
     kin_site_pairs = set(zip(df_kin["protein"].values, df_kin["psite"].values))
 
+    df_pho_unfiltered = df_pho.copy()  # orphan TFs' own sites, for tf_data_drive_measurement = "phospho" (N31)
     n_before = len(df_pho)
     pairs = list(zip(df_pho["protein"].values, df_pho["psite"].values))
     keep = np.fromiter(((p, s) in kin_site_pairs for (p, s) in pairs), dtype=bool, count=len(pairs))
@@ -671,103 +831,19 @@ def main():
     # logger.info(f"[Data] Observed proteins (union prot/rna/phospho): {len(observed_proteins)}")
 
     # -------------------------------------------------------------------------
-    # Sophisticated TF handling:
-    # - Keep TF edges even if TF is not present in kinase network
-    # - Proxy orphan TFs so build_tf_matrix can still be used:
-    #     Priority 1: proxy to a target that is a kinase (df_kin["kinase"])  [feedback-like]
-    #     Priority 2: proxy to a target that is a signaling protein with sites (df_kin["protein"])
-    # - Rewrite TF edges to use proxy TF names (so TF columns exist in idx universe)
-    # - Drop only edges that still cannot be represented after proxying
+    # TF regulators (KNOWN_ISSUES N31) and weight smoothing (N32): networkmodel.tf_orphans, shared with the rebuild.
     # -------------------------------------------------------------------------
+    from common.results import update_metadata as _upd_reg
+    from networkmodel.tf_orphans import drop_driven_observations, prepare_regulators, run_record
 
-    if df_tf is None or df_tf.empty:
-        df_tf_model = df_tf  # empty is fine
-        idx = Index(df_kin, tf_interactions=df_tf_model, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
-        logger.info("[TF] TF net empty; building Index without TF edges.")
-    else:
-        required = {"tf", "target"}
-        missing = required - set(df_tf.columns)
-        if missing:
-            raise ValueError(f"TF net missing columns: {missing}. Found columns: {list(df_tf.columns)}")
-
-        # proteins_with_sites = set(df_kin["protein"].unique())  # signaling layer “state-capable” proteins
-        # kinase_set = set(df_kin["kinase"].unique())  # kinases (drivers / feedback proxies)
-
-        proteins_with_sites = set(df_kin["protein"].unique())  # state-capable signaling proteins
-        kinase_set = set(df_kin["kinase"].unique())
-
-        # Build a target universe that includes anything the model might plausibly score or represent
-        target_universe = (
-                set(df_kin["protein"].unique())
-                | set(df_kin["kinase"].unique())
-                | set(df_prot["protein"].unique())
-                | set(df_rna["protein"].unique())
-                | set(df_pho["protein"].unique())
-        )
-
-        # Start with TF edges whose TARGET is in target_universe (not just proteins_with_sites)
-        df_tf_model = df_tf[df_tf["target"].isin(target_universe)].copy()
-
-        # Identify orphan TFs relative to signaling proteins-with-sites
-        orphan_tfs = sorted(set(df_tf_model["tf"].unique()) - proteins_with_sites)
-
-        # Build proxy map without modifying Index:
-        # orphan TF -> proxy protein name (must be representable in idx universe)
-        TF_PROXY_MAP = {}
-
-        # Helper: score candidate proxies (optional; keeps deterministic but informed choice)
-        def _proxy_score(orphan: str, candidate: str) -> float:
-            score = 0.0
-            if tf_beta_map and orphan in tf_beta_map:
-                score += float(tf_beta_map[orphan])
-            if kin_beta_map and candidate in kin_beta_map:
-                score += float(kin_beta_map[candidate])
-            return score
-
-        for orphan in orphan_tfs:
-            targets = df_tf_model.loc[df_tf_model["tf"] == orphan, "target"].astype(str)
-
-            # Priority 1: targets that are kinases
-            cand1 = [t for t in targets if t in kinase_set]
-
-            # Priority 2: any signaling proteins-with-sites targets
-            cand2 = [t for t in targets if t in proteins_with_sites]
-
-            candidates = cand1 if cand1 else cand2
-            if candidates:
-                # Choose best candidate by score; deterministic tie-break by name
-                best = sorted(candidates, key=lambda c: (-_proxy_score(orphan, c), c))[0]
-                TF_PROXY_MAP[orphan] = best
-
-        # Rewrite TF names to proxies where available
-        if TF_PROXY_MAP:
-            df_tf_model["tf_original"] = df_tf_model["tf"]
-            df_tf_model["tf"] = df_tf_model["tf"].replace(TF_PROXY_MAP)
-
-        # After proxying, enforce representability:
-        # TF source must now be a signaling protein-with-sites (so idx/protein universe can include it)
-        n_before_src = len(df_tf_model)
-        df_tf_model = df_tf_model[df_tf_model["tf"].isin(proteins_with_sites)].copy()
-        n_after_src = len(df_tf_model)
-
-        # Optional: keep only columns used by build_tf_matrix
-        keep_cols = [c for c in df_tf_model.columns if c in ("tf", "target", "alpha")]
-        df_tf_model = df_tf_model[keep_cols].drop_duplicates()
-
-        # Build Index with proxied TF net (Index proxy_map may still be used internally; we did not modify it)
-        idx = Index(df_kin, tf_interactions=df_tf_model, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
-
-        # Logging
-        logger.info(f"[TF] TF edges in (raw): {len(df_tf)}")
-        logger.info(
-            f"[TF] TF edges after target-in-sites filter: {len(df_tf[df_tf['target'].isin(proteins_with_sites)])}")
-        logger.info(f"[TF] Orphan TFs detected (vs proteins_with_sites): {len(orphan_tfs)}")
-        logger.info(f"[TF] Orphan TFs proxied (external map): {len(TF_PROXY_MAP)}")
-        if TF_PROXY_MAP:
-            sample = list(TF_PROXY_MAP.items())[:25]
-            logger.info(f"[TF] Proxy examples (orphan->proxy): {sample}" + (" ..." if len(TF_PROXY_MAP) > 25 else ""))
-        logger.info(f"[TF] TF edges after proxy + TF-source representability: {n_before_src} → {n_after_src}")
-        logger.info(f"[TF] TF edges final (deduped): {len(df_tf_model)}")
+    df_kin, df_tf_model, idx, tf_info = prepare_regulators(
+        df_kin, df_tf, df_prot, df_pho, df_rna, drive_pho=df_pho_unfiltered, kin_beta_map=kin_beta_map,
+        tf_beta_map=tf_beta_map,
+        policy=args.tf_orphan_policy, measurement=args.tf_data_drive_measurement,
+        fallback=getattr(args, "data_drive_fallback", "state"),
+        lambda_kin=args.weight_smoothing_kin, lambda_tf=args.weight_smoothing_tf, log=logger)
+    _upd_reg(args.output_dir, {"regulators": run_record(tf_info)})
+    df_prot, df_rna, df_pho = drop_driven_observations(tf_info, df_prot, df_rna, df_pho, log=logger)
 
     # -------------------------------------------------------------------------
     # Restrict observations to proteins present in the model index
@@ -1000,6 +1076,9 @@ def main():
     # Create System object
     # This object encapsulates the model system and provides methods for data IO, ODE integration, solver setup, and optimization
     sys = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
+    from networkmodel.tf_orphans import attach_tf_drive
+
+    attach_tf_drive(sys, idx, tf_info)
 
     if args.use_initial_condition_from_data:
         sys.attach_initial_condition_data(
@@ -1010,6 +1089,12 @@ def main():
         sys.set_initial_conditions()
         _dump_y0(sys, args.output_dir)
         logger.info("[Model] Initial conditions set from data.")
+    # T1.2: set after the data-built state is written; under "steady_state_all" that state is only Newton's guess.
+    sys.ic_policy = str(getattr(args, "initial_condition_policy", "data"))
+    sys.steady_state_tol = float(getattr(args, "steady_state_tol", 1e-8))
+    if sys.ic_policy != "data":
+        logger.info("[Model] initial_condition_policy %s: the fit starts every solve at the steady state of its "
+                    "parameters (tolerance %g).", sys.ic_policy, sys.steady_state_tol)
 
     # 5) Precompute loss data on solver time grid
     solver_times = np.unique(np.concatenate([args.time_points_protein, args.time_points_rna, args.time_points_phospho]))
@@ -1020,6 +1105,11 @@ def main():
     loss_data["prot_base_idx"] = baseline_index(solver_times, "protein")
     loss_data["rna_base_idx"] = baseline_index(solver_times, "rna")
     loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho")
+    if str(getattr(args, "observable_scaling", "fold_change")) != "fold_change":  # T1.3
+        loss_data["observable_scaling"] = str(args.observable_scaling)
+        sys.observable_data = (loss_data, solver_times)  # the exports compute the same scales
+        logger.info("[Observables] %s: scales are computed in closed form at every evaluation.",
+                    args.observable_scaling)
     logger.info(
         "[GlobalObjective] Loss data mapped with %s state layout; phospho rows=%d; lambda_phospho=%g",
         loss_data.get("state_layout", "standard"),
@@ -1042,13 +1132,19 @@ def main():
     theta0, slices, xl, xu = init_raw_params(defaults, custom_bounds=custom_bounds)
 
     # N24 (P3 decision 4): parameters without data influence are fixed at their start value and reported.
-    from networkmodel.utils import ZERO_INFLUENCE_LABEL, apply_zero_influence_mask, zero_influence_parameters
+    from networkmodel.utils import (WEIGHT_SET_NOTE, ZERO_INFLUENCE_LABEL, apply_zero_influence_mask,
+                                    zero_influence_parameters)
 
-    _zi = zero_influence_parameters(idx, W_global, tf_mat)
+    _zi = zero_influence_parameters(idx, W_global, tf_mat, edge_kinases=set(df_kin["kinase"]))
+    if tf_info["driven"]:
+        _zi["data_driven"] = sorted(tf_info["driven"])
+    _xl_design, _xu_design = np.array(xl, dtype=float, copy=True), np.array(xu, dtype=float, copy=True)
     xl, xu, zero_influence_mask, _zi_names = apply_zero_influence_mask(_zi, idx, slices, theta0, xl, xu)
     for _n in _zi_names:
         _why = (f"all edge weights <= {_zi['threshold']:g}" if _n.startswith("c_k[")
                 else "protein without phosphosites; E_i acts only on site states")
+        if _n.startswith("c_k[") and _n[4:-1] in _zi["c_k_weight_set"]:
+            _why += f"; {WEIGHT_SET_NOTE}"
         logger.warning("[Identifiability] %s: %s (%s; fixed at its start value).", _n, ZERO_INFLUENCE_LABEL, _why)
     for _s in _zi["sites_without_kinase_inflow"]:
         logger.warning("[Identifiability] site %s has no kinase inflow (all edge weights <= %g); its Dp_i only sets "
@@ -1059,6 +1155,7 @@ def main():
         "threshold": _zi["threshold"], "rule": "c_k: |W| <= threshold * max(1, max|W|) counts as no edge and no TF output "
                                           "via the driver map; E_i: protein without phosphosites",
         "label": ZERO_INFLUENCE_LABEL, "fixed_parameters": _zi_names,
+        "set_by_kinopt_weight": [f"c_k[{k}]" for k in _zi["c_k_weight_set"]], "set_by_kinopt_weight_note": WEIGHT_SET_NOTE,
         "sites_without_kinase_inflow": _zi["sites_without_kinase_inflow"]}})
 
     pinn_config = None
@@ -1186,20 +1283,95 @@ def main():
     warn_deprecated_backend_options(vars(args), logger_obj=logger)
     args.solver = "jaxopt"
     mode = detect_data_mode(loss_data=loss_data, logger_obj=logger)
-    problem = GlobalODEScalarObjective(
-        sys=sys,
-        slices=slices,
-        loss_data=loss_data,
-        defaults=defaults,
-        lambdas=lambdas,
-        time_grid=solver_times,
-        xl=xl,
-        xu=xu,
-        data_mode=mode,
-        pinn_config=pinn_config,
-        pinn_spec=pinn_spec,
-        optimizer=args.optimizer,
-    )
+    # PRIOR-A: the objective prior from the priors file, resolved per parameter against the design bounds.
+    from networkmodel.priors import load_spec as _load_prior_spec, resolve as _resolve_prior, resolve_prior_path
+    from networkmodel.priors import noise_var_from_pilot as _noise_var_from_pilot
+    from networkmodel.priors import pseudo_observation_weight as _pseudo_obs_weight
+    from networkmodel.priors import resolve_noise_var as _resolve_noise_var
+
+    _prior_path = resolve_prior_path(getattr(args, "prior_file", ""), getattr(args, "resolved_config_path", None))
+    from networkmodel import parameterisation as _param
+
+    _sp_np = lambda _x: _param.to_physical_np(_x, "logaddexp")  # noqa: E731  raw -> physical (T1.1-aware)
+    _prior_spec = _load_prior_spec(_prior_path)
+    # PRIOR-B: one pseudo-observation weighs what one data point weighs (kappa_1 = mean_m noise_var_m / N_m).
+    _n_obs = {"protein": int(np.sum(loss_data.get("w_prot", []))) if mode.fit_protein else 0,
+              "mrna": int(np.sum(loss_data.get("w_rna", []))) if mode.fit_mrna else 0,
+              "phospho": int(np.sum(loss_data.get("w_pho", []))) if mode.fit_phospho else 0}
+    _lam = {"protein": float(lambdas["protein"]), "mrna": float(lambdas["rna"]), "phospho": float(lambdas["phospho"])}
+    _pow, _calib = None, {}
+    if (_prior_spec.get("global") or {}).get("strength") == "pseudo_observation":
+        # DECISIONS_S2 item 2: noise_var rule (design_delta default | pilot | table); kappa_1 includes lambda_m.
+        _nv = _resolve_noise_var(_prior_spec)
+        _nv_values, _pilot = _nv["values"], None
+        if _nv["rule"] == "pilot":
+            # One prior-off fit, warm-started from the first multistart start (theta0 projected on the box).
+            from networkmodel.optimizers import minimize_bounded as _mb
+            from networkmodel.utils import n_eff_per_modality as _n_eff_m
+
+            _pp = GlobalODEScalarObjective(prior=None, sys=sys, slices=slices, loss_data=loss_data, defaults=defaults,
+                                           lambdas=lambdas, time_grid=solver_times, xl=xl, xu=xu, data_mode=mode,
+                                           pinn_config=pinn_config, pinn_spec=pinn_spec, optimizer=args.optimizer)
+            _pres = _mb(_pp.objective, theta0, xl, xu, optimizer="lbfgsb")
+            _, _pbrk = _pp._objective_raw(np.asarray(_pres.theta, dtype=float))
+            _loss = {m: float(_pbrk[m]) for m in ("protein", "mrna", "phospho") if m in _pbrk}
+            _wsum = {"protein": float(np.sum(loss_data.get("w_prot", []))),
+                     "mrna": float(np.sum(loss_data.get("w_rna", []))),
+                     "phospho": float(np.sum(loss_data.get("w_pho", [])))}
+            _neff = _n_eff_m(loss_data, mode, {"protein": _lam["protein"], "rna": _lam["mrna"],
+                                               "phospho": _lam["phospho"]})
+            _nv_values = _noise_var_from_pilot(_loss, _wsum, _neff)
+            if not _nv_values or not all(v > 0.0 for v in _nv_values.values()):  # review N2
+                raise RuntimeError(f"noise_var = 'pilot': non-positive or empty sigma²-hat {_nv_values}; use "
+                                   "'design_delta' or a table")
+            if _pres.status != "converged":
+                logger.warning("[Prior] pilot prior-off fit ended %s (KKT %.3g): sigma²-hat from a stalled fit",
+                               _pres.status, _pres.kkt_residual)
+            _pilot = {"status": _pres.status, "kkt_residual": float(_pres.kkt_residual),
+                      "objective": float(_pres.final_objective), "loss_terms": _loss, "n_eff": _neff}
+            logger.info("[Prior] pilot prior-off fit: %s, objective %.8g; noise_var %s", _pres.status,
+                        _pres.final_objective, _nv_values)
+        _pow = _pseudo_obs_weight(_nv_values, _n_obs, _lam)
+        _calib = {"noise_var_rule": _nv["rule"], "noise_var": _nv_values, "delta": _nv["delta"],
+                  "n_obs": _n_obs, "lambdas": _lam, "kappa_1": _pow, "pilot": _pilot}
+    nm_prior = _resolve_prior(_prior_spec, parameter_names, _sp_np(_xl_design), _sp_np(_xu_design),
+                              fixed=zero_influence_mask, kinopt_beta=kin_beta_map,
+                              regularization_lambda=float(lambdas["prior"]), pseudo_observation_weight=_pow,
+                              spec_path=_prior_path, calibration=_calib)
+    if nm_prior.n_hyper:
+        # c_k pooling fixed_tau: the fitted hyperparameter exp(mu) goes on the tail of θ, softplus coordinate.
+        _isp = _param.to_raw_np
+        _hl, _hu = nm_prior.hyper_bounds()
+        theta0 = np.concatenate([np.asarray(theta0, float), _isp(nm_prior.hyper_init())])
+        xl = np.concatenate([np.asarray(xl, float), _isp(_hl)])
+        xu = np.concatenate([np.asarray(xu, float), _isp(_hu)])
+        zero_influence_mask = np.concatenate([np.asarray(zero_influence_mask, bool), np.zeros(nm_prior.n_hyper, bool)])
+        parameter_names = list(parameter_names) + [h["parameter"] for h in nm_prior.hyper_rows]
+    _prior_sha = nm_prior.to_csv(os.path.join(args.output_dir, "priors_resolved.csv"))
+    _upd_meta(args.output_dir, {"priors": {**nm_prior.metadata(_prior_sha), "n_obs": _n_obs,
+                                           "pseudo_observation_weight": _pow}})
+    logger.info("[Prior] %s: mode %s, strength %g, aggregation %s, %d parameters + %d hyperparameters "
+                "(priors_resolved.csv); design-middle c_k centres: %s", _prior_path, nm_prior.mode,
+                nm_prior.strength, nm_prior.aggregation, nm_prior.n, nm_prior.n_hyper,
+                ", ".join(nm_prior.fallback_entities()) or "none")
+    def _make_problem(_prior):
+        return GlobalODEScalarObjective(
+            prior=_prior,
+            sys=sys,
+            slices=slices,
+            loss_data=loss_data,
+            defaults=defaults,
+            lambdas=lambdas,
+            time_grid=solver_times,
+            xl=xl,
+            xu=xu,
+            data_mode=mode,
+            pinn_config=pinn_config,
+            pinn_spec=pinn_spec,
+            optimizer=args.optimizer,
+        )
+
+    problem = _make_problem(nm_prior)
 
     def _is_pinn_runtime() -> bool:
         return (
@@ -1275,9 +1447,19 @@ def main():
 
     configure_jax_parallelism(max_workers=args.cores, logger_obj=logger)
 
+    theta_start = theta0  # first start of the fit
+    _pooled_start = bool(nm_prior.pools("empirical_bayes"))
+    if nm_prior.pools("empirical_bayes"):  # POOLING_GENERAL: mu, tau from the outer loop, then the usual fit
+        nm_prior, theta_start = _empirical_bayes_pooling(args, nm_prior, _make_problem, theta0, xl, xu,
+                                                         zero_influence_mask, mode, parameter_names)
+        problem = _make_problem(nm_prior)
+        _prior_sha = nm_prior.to_csv(os.path.join(args.output_dir, "priors_resolved.csv"))
+        _upd_meta(args.output_dir, {"priors": {**nm_prior.metadata(_prior_sha), "n_obs": _n_obs,
+                                               "pseudo_observation_weight": _pow}})
+
     ctx = InferenceContext(
         objective_fun=problem.objective,
-        theta0=theta0,
+        theta0=theta_start,
         lower=xl,
         upper=xu,
         mode=mode,
@@ -1295,11 +1477,12 @@ def main():
             from common.results import update_metadata as _upd_ms
 
             _ms_cols = ["start_id", "convergence_status", "final_objective", "kkt_residual",
-                        "number_of_iterations", "stop_reason", "selected_best"]
+                        "number_of_iterations", "stop_reason", "selected_best", "restarts", "status_before_restart"]
             _ms_rows = ms["summary"].reindex(columns=_ms_cols).to_dict(orient="records")
             _upd_ms(args.output_dir, {"multistart": {
                 "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
-                "start_rule": "start 0 = default parameters; start i >= 1 = the i-th log-uniform draw in physical space "
+                "start_rule": ("start 0 = the last empirical-Bayes optimum (metadata pooling); " if _pooled_start
+                               else "start 0 = default parameters; ") + "start i >= 1 = the i-th log-uniform draw in physical space "
                               "(softplus of the raw box; DECISIONS_C1 item 3) from "
                               "numpy.random.default_rng(seed) (one stream; the per-start 'seed' column of "
                               "multistart_summary.csv is a label, not the stream seed)",
@@ -1332,9 +1515,9 @@ def main():
                 logger.warning("Could not repopulate loss breakdown after multistart: %s", e)
         except RuntimeError:
             logger.warning("Multistart failed; falling back to single-start solve.")
-            best_x, opt_state, best_f = problem.solve(theta0, maxiter=args.max_iter)
+            best_x, opt_state, best_f = problem.solve(theta_start, maxiter=args.max_iter)
     else:
-        best_x, opt_state, best_f = problem.solve(theta0, maxiter=args.max_iter)
+        best_x, opt_state, best_f = problem.solve(theta_start, maxiter=args.max_iter)
 
     # O01: the optimizer used, its stopping criteria and why it stopped (single-start fit).
     from common.results import update_metadata as _update_metadata
@@ -1575,6 +1758,11 @@ def main():
     logger.info("=" * 60)
 
     theta_best = X[I].astype(float)
+    if nm_prior.n_hyper:
+        _upd_meta(args.output_dir, {"priors_fitted_hyperparameters": {
+            h["parameter"]: float(_param.to_physical_np(theta_best[len(theta_best) - nm_prior.n_hyper + j],
+                                                        "logaddexp"))
+            for j, h in enumerate(nm_prior.hyper_rows)}})
     params = unpack_params(theta_best[: max(sl.stop for sl in slices.values())], slices)
 
     is_pinn_runtime = (
@@ -1639,6 +1827,11 @@ def main():
 
     if not _is_pinn_runtime() or str(pinn_config.mode).lower() == "hybrid":
         sys.update(**params)
+
+    if getattr(sys, "ic_policy", "data") == "steady_state_all":
+        _record_pre_equilibration(args.output_dir, sys, idx)
+    if getattr(sys, "observable_data", None) is not None:
+        _record_observable_scales(args.output_dir, sys, idx)
 
     if args.sensitivity:
         run_sensitivity_analysis(
@@ -1709,14 +1902,16 @@ def main():
     # Pre-merge item 5: identifiability from profile likelihoods when they were run, else "not assessed".
     from networkmodel.utils import PROFILE_RULE, identifiability_from_profile
 
-    _ident, _ident_meta, _profile_info = {}, {"profiles_run": False}, {}
+    _ident, _ident_meta, _profile_info, _fit_gap = {}, {"profiles_run": False}, {}, None
     if profile_summary is not None and len(profile_summary) and profile_reference is not None:
         # DECISIONS_C1 items 1-2: data-only profiles, labels against the data-only reference.
         _f_ref, _thr = float(profile_reference["f_ref"]), float(profile_reference["threshold"])
         _details, _better = {}, []
         _ref_status = str(profile_reference.get("status", ""))
         _th_ref = np.asarray(profile_reference.get("theta_ref", theta_best), dtype=float)
-        _sp = lambda _x: np.logaddexp(0.0, np.asarray(_x, dtype=float))  # noqa: E731  (physical = softplus)
+        from networkmodel import parameterisation as _param2
+
+        _sp = lambda _x: _param2.to_physical_np(_x, "logaddexp")  # noqa: E731  raw -> physical (T1.1-aware)
         # DECISIONS_C1_FINAL item 3: data-only value of every parameter; interval for the profiled ones.
         if profile_reference.get("usable", profile_reference.get("converged", False)):
             _profile_info = {_n: {"value_data_only": float(_sp(_th_ref[_k]))} for _k, _n in enumerate(parameter_names)}
@@ -1754,6 +1949,8 @@ def main():
                            "(rebuild); every label set to 'not assessed'", _data_fit, _data_rebuild)
             _ident = {k: "not assessed" for k in _ident}
             _profile_info = {}
+        elif profile_reference.get("usable", profile_reference.get("converged", False)):
+            _fit_gap = {"data_fit": _data_fit, "f_ref": _f_ref, "threshold": _thr}  # DECISIONS_S3 item 1
         _ident_meta = {"profiles_run": True, "threshold": _thr, "f_ref": _f_ref,
                        "reference_refinement": profile_refinement,
                        "rebuild_check": {"data_terms_fit": _data_fit, "data_terms_rebuild": _data_rebuild,
@@ -1771,12 +1968,16 @@ def main():
     elif profile_summary is not None and len(profile_summary):
         _ident_meta = {"profiles_run": True, "error": "no data-only reference; every label 'not assessed'"}
     param_status = parameter_status(parameter_names, theta_best, xl, xu, slices, _design_info,
-                                    fixed_names=_zi_names, identifiability=_ident, profile_info=_profile_info)
+                                    fixed_names=_zi_names, identifiability=_ident, profile_info=_profile_info,
+                                    fit_gap=_fit_gap,
+                                    fixed_notes={f"c_k[{k}]": WEIGHT_SET_NOTE for k in _zi["c_k_weight_set"]})
     if _ident_meta.get("profiles_run"):
         _fi = param_status[param_status["fit_inside_interval"].notna()]
         _ident_meta["fit_inside_interval"] = {
-            "rule": "value_fit inside [profile_lower, profile_upper]; outside -> status/label '; fitted value set by "
-                    "the prior', not a point estimate (DECISIONS_C1_FINAL item 3)",
+            "rule": "exact: (data-only objective at theta-hat_fit - f_ref) <= threshold, one verdict for every "
+                    "free parameter (a profile is a minimum over the other parameters); false -> status/label "
+                    "'; fitted value set by the prior', not a point estimate (DECISIONS_S3 item 1; KNOWN_ISSUES N30)",
+            "data_fit_minus_f_ref": (None if _fit_gap is None else _fit_gap["data_fit"] - _fit_gap["f_ref"]),
             "n_evaluated": int(len(_fi)), "n_false": int((_fi["fit_inside_interval"] == False).sum()),  # noqa: E712
             "false": [r.parameter for r in _fi.itertuples() if r.fit_inside_interval is False]}
     for _r in param_status.itertuples():
@@ -1966,6 +2167,15 @@ def main():
         picked_index=int(I),
     )
     logger.info(f"[Dashboard] Saved dashboard bundle: {bundle_path}")
+
+    if getattr(args, "export_fluxes", False) and not getattr(args, "export_time_resolved", False):
+        logger.warning("[Output] --export-fluxes has no effect without --export-time-resolved.")
+    if getattr(args, "export_time_resolved", False):
+        # TIME_RESOLVED_EXPORT: the same code path as the standalone entry point (rebuild from this run's files).
+        from networkmodel.time_resolved import export_time_resolved
+
+        _tr = export_time_resolved(args.output_dir, export_fluxes=bool(getattr(args, "export_fluxes", False)))
+        logger.info(f"[Output] Saved time-resolved export: {_tr}")
 
     # Finalize logging
     populate_standard_subdirs(args.output_dir)

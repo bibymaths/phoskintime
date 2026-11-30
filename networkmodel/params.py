@@ -5,6 +5,20 @@ import numpy as np
 from networkmodel.utils import inv_softplus, softplus
 
 
+def _to_raw(y):
+    """Physical -> raw: ln (parameterisation "log", T1.1) or the previous numba inverse softplus (default)."""
+    from networkmodel import parameterisation as P
+
+    return np.log(np.asarray(y, dtype=float)) if P.is_log() else inv_softplus(y)
+
+
+def _to_phys(x):
+    """Raw -> physical: exp (parameterisation "log", T1.1) or the previous numba softplus (default)."""
+    from networkmodel import parameterisation as P
+
+    return np.exp(np.asarray(x, dtype=float)) if P.is_log() else softplus(x)
+
+
 def init_raw_params(defaults, custom_bounds=None):
     """Initialize raw optimizer parameters, slices, bounds, and defaults
     
@@ -30,7 +44,7 @@ def init_raw_params(defaults, custom_bounds=None):
     # These are vectors of length N (number of proteins)
     for k in ["A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i"]:
         # Transform Physical -> Raw
-        raw = inv_softplus(np.atleast_1d(np.asarray(defaults[k], dtype=float)))
+        raw = _to_raw(np.atleast_1d(np.asarray(defaults[k], dtype=float)))
         vecs.append(raw)
 
         # Record the slice for this parameter group
@@ -46,8 +60,8 @@ def init_raw_params(defaults, custom_bounds=None):
 
         # Convert physical bounds to raw (softplus-inverse) space
         # We assume bounds are uniform for all elements in the vector 'k'
-        raw_min = inv_softplus(np.array([phys_min]))[0]
-        raw_max = inv_softplus(np.array([phys_max]))[0]
+        raw_min = _to_raw(np.array([phys_min]))[0]
+        raw_max = _to_raw(np.array([phys_max]))[0]
 
         # Extend bounds list for every element in this parameter vector
         bounds.extend([(raw_min, raw_max)] * length)
@@ -76,12 +90,12 @@ def unpack_params(theta, slices):
         Computed result from this routine.
     """
     return {
-        "c_k": softplus(theta[slices["c_k"]]),
-        "A_i": softplus(theta[slices["A_i"]]),
-        "B_i": softplus(theta[slices["B_i"]]),
-        "C_i": softplus(theta[slices["C_i"]]),
-        "D_i": softplus(theta[slices["D_i"]]),
-        "Dp_i": softplus(theta[slices["Dp_i"]]),
-        "E_i": softplus(theta[slices["E_i"]]),
-        "tf_scale": softplus(theta[slices["tf_scale"]])[0]
+        "c_k": _to_phys(theta[slices["c_k"]]),
+        "A_i": _to_phys(theta[slices["A_i"]]),
+        "B_i": _to_phys(theta[slices["B_i"]]),
+        "C_i": _to_phys(theta[slices["C_i"]]),
+        "D_i": _to_phys(theta[slices["D_i"]]),
+        "Dp_i": _to_phys(theta[slices["Dp_i"]]),
+        "E_i": _to_phys(theta[slices["E_i"]]),
+        "tf_scale": _to_phys(theta[slices["tf_scale"]])[0]
     }

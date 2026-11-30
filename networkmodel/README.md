@@ -9,7 +9,7 @@ Key design goals:
 - High-throughput simulation (Numba JIT RHS kernels; sparse topologies).
 - Stable, bounded regulation dynamics (saturating transcription/translation modifiers).
 - Optimization-ready API (parameter packing/unpacking, single scalar JAXopt loss aggregation).
-- Explicit handling of missing network coverage (proxy logic for orphan TFs).
+- Orphan TFs (TFs without phosphosites in the kinase network) are replaced by a proxy, one of their own targets; this is a known defect (KNOWN_ISSUES N31; see "Orphan TFs" below).
 
 ---
 
@@ -336,19 +336,132 @@ $$
 
 ## Biological Interpretations
 
-### Proxy Logic for Orphan TFs
+### Orphan TFs: current behaviour (proxy) — a known defect, KNOWN_ISSUES N31
 
-A common issue is missing phosphoproteomics coverage for TFs in the GRN. If a TF \(t\) is absent from observed/proxied
-inputs, leaving it constant can break feedback loops and reduce realism.
+An *orphan TF* is a transcription factor in the TF network (`tf_net`) that is not a protein with phosphosites in the
+kinase network (`kinase_net`). With the default policy an orphan TF has no state of its own. Before the model index
+is built, the runner (`networkmodel/tf_orphans.py`) does three things:
 
-We therefore use a **proxy strategy**: if an orphan TF \(t\) is known (via the GRN or curated links) to regulate a
-kinase \(k\), we approximate TF activity as proportional to the kinase proxy:
-$$
-P_t(t) \propto \tilde{u}_k(t)
-$$
+1. It keeps the TF edges whose target is anywhere in the model or the data.
+2. It replaces each orphan TF by one of its **own targets**, the "proxy". It prefers a target that is a kinase and
+   otherwise takes a target protein with sites. Among several candidates it picks the largest TFOpt β(TF) +
+   KinOpt β(candidate), with ties broken by name.
+3. It renames the TF in every edge to the proxy. Edges whose TF is still not a protein with sites are dropped; the
+   log shows only edge counts, no warning.
 
-In practice, this “rewiring” injects dynamics into otherwise disconnected TF nodes while preserving the sign/structure
-of feedback loops.
+The TF matrix gets weight α·β per edge. α is the TFOpt edge weight. β is looked up under the proxy's name, so the
+TF's own TFOpt β is never used. Duplicate edges are summed, and each target's TF input is divided by its row sum
+Σ\|α·β\|. When the proxy is a kinase, its activity is c_k·K(t): its observed protein trajectory scaled by c_k.
+
+Consequences:
+
+- **Causality is reversed.** An orphan TF's activity is taken from a gene it regulates.
+- **A loop appears that is not in the input network.** A TF that regulates a kinase turns into that kinase regulating
+  its own transcription, a positive self-feedback.
+- **c_k does double duty.** The proxy kinase's c_k enters transcription as well as phosphorylation.
+- **TFOpt α and β have no effect** when each target ends with a single TF column. The row normalisation cancels α,
+  and β is the proxy's (1.0 by default).
+
+**Worked example, B4** (ABL2 subnetwork, `results_node_subnetworks/ABL2/`). The proteins with sites are ABL2 and
+MAPK3, so all three TFs are orphans.
+
+Before: the input TF network, with TFOpt α.
+
+| TF | target | α |
+|---|---|---|
+| NKX3-1 | ABL2 | 0.7351 |
+| NR1H3 | ABL2 | 0.2649 |
+| TP53 | ABL2 | 3.5e-17 |
+| TP53 | MAPK3 | 0.1515 |
+
+All three TFs are proxied to ABL2. TP53's two candidates, ABL2 and MAPK3, are both kinases, and ABL2 scores higher.
+
+After: the model's TF matrix (`network_tf_mat.csv` of the run).
+
+| TF (proxy) | target | weight | TF input after row normalisation |
+|---|---|---|---|
+| ABL2 | ABL2 | 1.0 (= 0.7351 + 0.2649 + 3.5e-17) | `c_k[ABL2]·K_ABL2(t)` |
+| ABL2 | MAPK3 | 0.1515 | `c_k[ABL2]·K_ABL2(t)` |
+
+ABL2's transcription is driven by ABL2's own kinase activity, and MAPK3's by ABL2's. Every B4–B7 fit so far contains
+this loop.
+
+### `tf_orphan_policy`
+
+`[networkmodel] tf_orphan_policy` (`--tf-orphan-policy`) selects how orphan TFs become regulators. The runner and the
+profile rebuild share one implementation (`networkmodel/tf_orphans.py`).
+
+- `"proxy"` (default until the v0.7.0 contract-freeze decision): the behaviour described above, kept so earlier results
+  can be reproduced exactly.
+- `"state"`: the orphan TF keeps its name and is its own mRNA and protein state; its activity is its simulated protein,
+  fitted to its own data where there are any.
+- `"data_drive"`: the TF's activity is a monotone-cubic (PCHIP) drive through its own measured data, held and
+  extrapolated like the kinase drive. `tf_data_drive_measurement` = `"mrna"` (default), `"protein"` or `"phospho"`
+  (mean over sites) selects the data. Both are assumptions: TFOpt builds a TF's activity from its mRNA, and choosing
+  one site per TF is planned for later. An orphan without that measurement falls back according to
+  `data_drive_fallback`: `"state"` (default; it becomes its own state, as under `"state"`) or `"drop"` (it loses its
+  edges), with a warning for each. The driven TF's data are the model's input, so they are removed from the loss and its
+  own rate parameters are fixed (no circular use of the data). The time-resolved export and
+  the SBML export do not support this mode yet.
+- `"drop"`: orphan-TF edges are removed; their targets lose that regulation.
+
+In the non-proxy modes β is the TF's own. Every replaced orphan and every dropped edge is a warning, and the run
+records the policy, the proxies, the dropped edges and the driven TFs (`metadata.json` `regulators`). The ABL2
+subnetwork inputs contain only mRNA data for its three orphan TFs.
+
+---
+
+## Known limitations
+
+### KinOpt/TFOpt weights: vertex solutions silently delete edges (KNOWN_ISSUES N32)
+
+KinOpt and TFOpt fit their edge weights under hard simplex constraints. Their solutions sit on vertices of the
+simplex: a few edges take all the weight and the rest are exactly 0, or about 1e-17. When several regulators fit
+about equally well, which one wins is close to arbitrary.
+
+PhosKinTime currently uses the weights as they are:
+
+- **Weights used.** The kinase→site weight in W is KinOpt α. The TF→target weight is TFOpt α × β, with β looked up
+  under the proxy's name for orphan TFs (KNOWN_ISSUES N31).
+- **Zero edges are deleted in effect, silently.** An edge with weight 0 stays in the network, in W and in the TF
+  matrix, but contributes nothing, and no warning is given.
+- **Missing edges get full weight.** An edge that is in the network but missing from the workbook gets weight 1.0.
+- **Kinases and sites can be left with nothing.** A kinase whose edges are all about 0 gets a c_k with no data
+  influence; it is fixed and labelled (KNOWN_ISSUES N24). A site whose edges are all about 0 has no kinase inflow; it
+  is listed in `metadata.json` under `zero_influence.sites_without_kinase_inflow`.
+- **Negative weights are not rejected.** α is read as is, and a TF weight α·β is negative wherever β < 0. Some TFOpt
+  β values are negative.
+
+Example, B4–B7 (ABL2 subnetwork):
+
+| site | kinase | KinOpt α | other edges of the site |
+|---|---|---|---|
+| ABL2_S_620 | CDK1 | 2.7e-17 | CDK2 0.330, CDK5 0.670 |
+| ABL2_S_936 | CDK1 | 1.0e-16 | MAPK3 0.955, MAPK8 0.045 |
+| MAPK3_T_202 | MAPK3 | 0 | none in the subnetwork |
+
+CDK1 has no effective edge, so `c_k[CDK1]` is fixed. MAPK3_T_202 has no kinase inflow at all: in the full KinOpt
+result its weight lies on DAPK3 and the MAP2Ks, which are not in the subnetwork. On the TF side, TP53 → ABL2 has
+α = 3.5e-17. Details and counts: KNOWN_ISSUES N32.
+
+### Weight smoothing (`weight_smoothing_kin`, `weight_smoothing_tf`)
+
+Two options, each between 0 and 1, default 0 (unchanged): λ_kin for the kinase→site matrix W and λ_tf for the TF matrix. Per
+row (a site in W, a target gene in the TF matrix), over all edges of the row including zero-weight ones:
+
+w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
+
+- The row sum is preserved, so c_k, tf_scale and the bounds keep their meaning.
+- In the TF matrix, smoothing applies to α × β before the row normalisation. A target whose TF weights are all zero
+  gets uniform weights when λ_tf > 0 (a warning each).
+- In W, a site whose weights are all zero also gets uniform weights when λ_kin > 0, with a warning (for example
+  MAPK3_T_202 on the ABL2 subnetwork).
+- A row with a negative weight is left unsmoothed, with a warning. Signed smoothing is planned with the likelihood
+  phase (LK-1).
+- When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
+  nothing.
+- Every run logs the number of zero-weight edges before and after, and records λ and these counts
+  (`metadata.json` `regulators.weight_smoothing`).
 
 ---
 
@@ -384,7 +497,7 @@ and optimization.
 
 | Module           | Description                                                                                                                                                                    |
 |------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `network.py`     | Topology engine. Defines the `Index` class mapping biological entities to state-vector indices. Implements proxy rewiring and builds sparse interaction structures.            |
+| `network.py` | Topology engine. Defines the `Index` class mapping biological entities to state-vector indices and builds sparse interaction structures. Its own orphan-TF proxy code never runs; the live proxy step is in the runner (KNOWN_ISSUES N31). |
 | `models.py`      | Physics kernels. Numba JIT-compiled RHS functions for distributive, sequential, combinatorial, and saturating kinetics.                                                        |
 | `simulate.py`    | Simulation orchestration. Runs the ODE solve and produces measured/observable outputs aligned to experimental time points.                                                     |
 | `OptimizationProblem.py` | Scalar JAXopt objective wrapper. `GlobalODEScalarObjective` handles mode-aware loss aggregation and bounded optimization; `GlobalODE_MOO` is a deprecated compatibility alias. |

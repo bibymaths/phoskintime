@@ -8,6 +8,10 @@ This script analyzes the optimized model to extract 4 biological insights:
 3. Transcriptional Saturation (Digital switching behavior).
 4. Feedback Gain (Revolving door loops).
 
+Insights 3 and 4 take the transcriptional strength from the model's TF terms (KNOWN_ISSUES N8; DECISIONS_S6 3f): the
+gain of TF-driven synthesis over basal synthesis A_i, and the row-normalised TF matrix weight. E_i is the protein-level
+dephosphorylation rate in the right-hand side, not a transcriptional efficacy, and is no longer used here.
+
 Usage: python scripts/analysis/mechanistic_insights.py --kinase-net input2.csv --tf-net input4.csv --ms input1.csv --rna input3.csv --phospho input5.csv --kinopt fitted_params_picked.json --tfopt fitted_params_picked.json --output-dir output
 
 License: BSD-3-Clause
@@ -39,6 +43,26 @@ logger = setup_logger()
 
 
 # --- 1. THE DISCOVERY ENGINE ---
+
+def _transcription_gain(ode_sys, idx, time_grid):
+    """Per protein: max over ``time_grid`` of synth_i(t) / A_i along the simulated trajectory (the right-hand side's
+    effective synthesis over its basal rate; KNOWN_ISSUES N8)."""
+    from networkmodel.backend import make_networkmodel_rhs
+    from networkmodel.simulate import simulate_diffrax
+
+    Y = simulate_diffrax(ode_sys, time_grid)
+    rhs = make_networkmodel_rhs(ode_sys)
+    params = (ode_sys.c_k, ode_sys.A_i, ode_sys.B_i, ode_sys.C_i, ode_sys.D_i, ode_sys.Dp_i, ode_sys.E_i,
+              np.asarray([ode_sys.tf_scale], dtype=np.float64))
+    synth = np.stack([np.asarray(rhs.rhs_aux(float(t), Y[k], params)["synth"]) for k, t in enumerate(time_grid)])
+    return synth.max(axis=0) / np.maximum(np.asarray(ode_sys.A_i, dtype=float), 1e-300)
+
+
+def _tf_weight(ode_sys, target_i, tf_i):
+    """TF matrix weight of tf -> target divided by the target's TF row sum (tf_deg), as the right-hand side uses it."""
+    w = float(ode_sys.tf_mat[target_i, tf_i])
+    return w / max(float(ode_sys.tf_deg[target_i]), 1e-12)
+
 
 def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, results_dir: str):
     """
@@ -121,18 +145,19 @@ def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, 
     # ---------------------------------------------------------
     # INSIGHT 3: Transcriptional Saturation (Digital Switches)
     # ---------------------------------------------------------
-    # Identifies genes where Transcription Factor efficacy (Alpha) is high,
-    # but output is capped, indicating a switch-like or saturated response.
+    # Identifies genes whose TF-driven synthesis gain is high but whose mRNA output is capped, indicating a switch-like
+    # or saturated response. Transcription gain = max over the grid of synth_i(t) / A_i: the effective synthesis rate
+    # of the right-hand side (TF input through tf_scale) over the basal rate A_i (1 = no TF effect; N8).
+    gain = _transcription_gain(ode_sys, idx, time_grid)
     sat_data = []
     for i, prot in enumerate(idx.proteins):
-        alpha = ode_sys.E_i[i]  # Transcriptional Efficacy / Initial Condition Multiplier
         max_rna = dfr[dfr['protein'] == prot]['pred_fc'].max()
 
         # Saturation Index
-        sat_index = alpha / (max_rna + 1e-9)
+        sat_index = gain[i] / (max_rna + 1e-9)
         sat_data.append({
             'Protein': prot,
-            'TF_Efficacy_Alpha': alpha,
+            'Transcription_Gain': gain[i],
             'Max_mRNA_FC': max_rna,
             'Saturation_Index': sat_index
         })
@@ -151,10 +176,10 @@ def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, 
 
         # Check if the Target Gene is actually a Kinase in our model
         if target in idx.kinases:
-            # Alpha: Strength of TF -> Kinase transcription
-            # Note: Need target index in protein list
-            if target in idx.p2i:
-                alpha = ode_sys.E_i[idx.p2i[target]]
+            # Alpha: strength of TF -> kinase transcription = the TF matrix weight of the edge, normalised by the
+            # target's TF row sum, as the right-hand side uses it (N8)
+            if target in idx.p2i and tf in idx.p2i:
+                alpha = _tf_weight(ode_sys, idx.p2i[target], idx.p2i[tf])
             else:
                 continue
 
@@ -175,14 +200,14 @@ def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, 
                         'TF': tf,
                         'Kinase': target,
                         'Loop_Gain': alpha * beta,
-                        'Efficacy_Alpha': alpha,
+                        'TF_Weight': alpha,
                         'Signaling_Beta': beta
                     })
 
     if loop_data:
         df_loops = pd.DataFrame(loop_data).sort_values('Loop_Gain', ascending=False)
     else:
-        df_loops = pd.DataFrame(columns=['TF', 'Kinase', 'Loop_Gain', 'Efficacy_Alpha', 'Signaling_Beta'])
+        df_loops = pd.DataFrame(columns=['TF', 'Kinase', 'Loop_Gain', 'TF_Weight', 'Signaling_Beta'])
         logger.info("ℹ️ No feedback loops (TF -> Kinase -> TF) detected in the current network.")
 
     # --- SAVE REPORT ---

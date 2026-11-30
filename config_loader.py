@@ -113,6 +113,7 @@ class PhosKinConfig:
 
     regularization_rna: float
     regularization_lambda: float
+    prior_file: str
     regularization_phospho: float
     regularization_protein: float
 
@@ -150,6 +151,15 @@ class PhosKinConfig:
     fc_baseline_near_zero: float = 1e-12
     drive_extrapolation: str = "hold"
     drive_baseline_tau: float = 60.0
+    parameterisation: str = "softplus"  # T1.1: optimizer coordinate "softplus" | "log"
+    initial_condition_policy: str = "data"  # T1.2: "data" | "steady_state_all"
+    steady_state_tol: float = 1e-8  # max |dy/dt| accepted for "steady_state_all"
+    observable_scaling: str = "fold_change"  # T1.3: "fold_change" | "analytic_scale" | "analytic_scale_offset"
+    tf_orphan_policy: str = "proxy"  # N31: "proxy" | "state" | "data_drive" | "drop"
+    tf_data_drive_measurement: str = "mrna"  # N31 data_drive: "mrna" | "protein" | "phospho"
+    data_drive_fallback: str = "state"  # DECISIONS_S6 3b: TFs without the chosen data: "state" | "drop"
+    weight_smoothing_kin: float = 0.0  # N32: λ of the kinase-site weights
+    weight_smoothing_tf: float = 0.0  # N32: λ of the TF-target weights
     weighting_method_protein: str = "uniform"
     weighting_method_rna: str = "uniform"
     weighting_method_phospho: str = "uniform"
@@ -253,7 +263,10 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "posterior_num_samples", "scaling_method", "weighting_method_protein", "weighting_method_rna",
     "weighting_method_phospho", "sensitivity_analysis", "sensitivity_levels", "sensitivity_metric",
     "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories", "enable_pinn",
-    "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho",
+    "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
+    "initial_condition_policy", "steady_state_tol", "observable_scaling",
+    "tf_orphan_policy", "tf_data_drive_measurement", "weight_smoothing_kin", "weight_smoothing_tf",
+    "data_drive_fallback",
 })
 
 
@@ -395,6 +408,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     # Support both the new flat keys and any legacy nested dicts if they exist.
     reg_cfg = cfg.get("regularization", {}) or {}
     reg_lambda = float(cfg.get("lambda_prior", reg_cfg.get("lambda", 0.01)))
+    prior_file = str(cfg.get("prior_file", "") or "")
     reg_protein = float(cfg.get("lambda_protein", reg_cfg.get("protein", 1.0)))
     reg_rna = float(cfg.get("lambda_rna", reg_cfg.get("rna", 1.0)))
     reg_phospho = float(cfg.get("lambda_phospho", reg_cfg.get("phospho", 1.0)))
@@ -425,6 +439,36 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     fc_baseline_near_zero = float(cfg.get("fc_baseline_near_zero", 1e-12))
     drive_extrapolation = str(cfg.get("drive_extrapolation", "hold"))
     drive_baseline_tau = float(cfg.get("drive_baseline_tau", 60.0))
+    parameterisation = str(cfg.get("parameterisation", "softplus"))
+    if parameterisation not in ("softplus", "log"):
+        raise ValueError(f"[networkmodel] parameterisation must be 'softplus' or 'log', got {parameterisation!r}.")
+    initial_condition_policy = str(cfg.get("initial_condition_policy", "data"))
+    if initial_condition_policy not in ("data", "steady_state_all"):
+        raise ValueError("[networkmodel] initial_condition_policy must be 'data' or 'steady_state_all', got "
+                         f"{initial_condition_policy!r}.")
+    observable_scaling = str(cfg.get("observable_scaling", "fold_change"))
+    if observable_scaling not in ("fold_change", "analytic_scale", "analytic_scale_offset"):
+        raise ValueError("[networkmodel] observable_scaling must be 'fold_change', 'analytic_scale' or "
+                         f"'analytic_scale_offset', got {observable_scaling!r}.")
+    tf_orphan_policy = str(cfg.get("tf_orphan_policy", "proxy"))
+    if tf_orphan_policy not in ("proxy", "state", "data_drive", "drop"):
+        raise ValueError("[networkmodel] tf_orphan_policy must be 'proxy', 'state', 'data_drive' or 'drop', got "
+                         f"{tf_orphan_policy!r}.")
+    tf_data_drive_measurement = str(cfg.get("tf_data_drive_measurement", "mrna"))
+    if tf_data_drive_measurement not in ("mrna", "protein", "phospho"):
+        raise ValueError("[networkmodel] tf_data_drive_measurement must be 'mrna', 'protein' or 'phospho', got "
+                         f"{tf_data_drive_measurement!r}.")
+    data_drive_fallback = str(cfg.get("data_drive_fallback", "state"))
+    if data_drive_fallback not in ("state", "drop"):
+        raise ValueError(f"[networkmodel] data_drive_fallback must be 'state' or 'drop', got {data_drive_fallback!r}.")
+    weight_smoothing_kin = float(cfg.get("weight_smoothing_kin", 0.0))
+    weight_smoothing_tf = float(cfg.get("weight_smoothing_tf", 0.0))
+    for _name, _value in (("weight_smoothing_kin", weight_smoothing_kin), ("weight_smoothing_tf", weight_smoothing_tf)):
+        if not 0.0 <= _value <= 1.0:
+            raise ValueError(f"[networkmodel] {_name} must be in [0, 1], got {_value!r}.")
+    steady_state_tol = float(cfg.get("steady_state_tol", 1e-8))
+    if not steady_state_tol > 0.0:
+        raise ValueError(f"[networkmodel] steady_state_tol must be > 0, got {steady_state_tol!r}.")
     if drive_extrapolation not in ("hold", "baseline"):
         raise ValueError(f"[networkmodel] drive_extrapolation must be 'hold' or 'baseline', got {drive_extrapolation!r}.")
     if drive_extrapolation == "baseline" and not drive_baseline_tau > 0.0:
@@ -507,6 +551,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
 
         regularization_rna=reg_rna,
         regularization_lambda=reg_lambda,
+        prior_file=prior_file,
         regularization_phospho=reg_phospho,
         regularization_protein=reg_protein,
 
@@ -541,6 +586,15 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         fc_baseline_near_zero=fc_baseline_near_zero,
         drive_extrapolation=drive_extrapolation,
         drive_baseline_tau=drive_baseline_tau,
+        parameterisation=parameterisation,
+        initial_condition_policy=initial_condition_policy,
+        steady_state_tol=steady_state_tol,
+        observable_scaling=observable_scaling,
+        tf_orphan_policy=tf_orphan_policy,
+        tf_data_drive_measurement=tf_data_drive_measurement,
+        data_drive_fallback=data_drive_fallback,
+        weight_smoothing_kin=weight_smoothing_kin,
+        weight_smoothing_tf=weight_smoothing_tf,
 
         weighting_method_protein=weighting_method_protein,
         weighting_method_rna=weighting_method_rna,

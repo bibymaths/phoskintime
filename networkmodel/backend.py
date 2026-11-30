@@ -184,7 +184,12 @@ def _default_rhs(t, y, args):
 
 
 def _unpack_theta_jax(theta, slices):
-    """Handle internal unpack theta jax"""
+    """Raw θ -> physical parameter dict (softplus, or exp under parameterisation "log", T1.1)"""
+    from networkmodel import parameterisation as P
+
+    if P.is_log():
+        return {k: (jnp.squeeze(jnp.exp(theta[slices[k]])) if k == "tf_scale" else jnp.exp(theta[slices[k]]))
+                for k in ("A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i")}
     return {
         "A_i": jax.nn.softplus(theta[slices["A_i"]]),
         "B_i": jax.nn.softplus(theta[slices["B_i"]]),
@@ -223,12 +228,15 @@ def _defaults_vector_jax(defaults, slices):
     return jnp.asarray(defaults, dtype=jnp.float64)
 
 
-def make_networkmodel_rhs(sys, slices=None):
+def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
     """Build a JAX right-hand side for the current System topology
     
     Args:
         sys: Input value used by this routine.
         slices: Input value used by this routine.
+        model_id: model code (0/1/2/4); default the configured MODEL. A rebuild passes the run's own model.
+        drive: a networkmodel.kinase_drive.KinaseDrive; default one built from sys.kin with the configured
+            drive_extrapolation. A rebuild passes the run's own drive (TIME_RESOLVED_EXPORT).
     
     Returns:
         Computed result from this routine.
@@ -249,12 +257,8 @@ def make_networkmodel_rhs(sys, slices=None):
     for k_name in idx.kinases:
         if k_name in idx.p2i:
             driver_map_np[idx.p2i[k_name]] = idx.k2i[k_name]
-    if hasattr(idx, "proxy_map"):
-        for orphan, proxy in idx.proxy_map.items():
-            if orphan in idx.p2i and proxy in idx.k2i:
-                driver_map_np[idx.p2i[orphan]] = idx.k2i[proxy]
     driver_map = jnp.asarray(driver_map_np, dtype=jnp.int32)
-    model_id = int(MODEL)
+    model_id = int(MODEL) if model_id is None else int(model_id)
     N = int(idx.N)
     max_sites = int(np.max(idx.n_sites)) if idx.N else 0
     max_states = int(np.max(getattr(idx, "n_states", np.ones(idx.N, dtype=np.int32)))) if idx.N else 1
@@ -292,10 +296,20 @@ def make_networkmodel_rhs(sys, slices=None):
     # KinaseDrive coefficients and formula are used by the exports (networkmodel.kinase_drive).
     from networkmodel.kinase_drive import KinaseDrive
 
-    _drive = KinaseDrive(np.asarray(sys.kin.grid, dtype=np.float64), np.asarray(sys.kin.Kmat, dtype=np.float64))
+    _drive = drive if drive is not None else KinaseDrive(np.asarray(sys.kin.grid, dtype=np.float64),
+                                                         np.asarray(sys.kin.Kmat, dtype=np.float64))
     kin_slopes = jnp.asarray(_drive.slopes, dtype=jnp.float64)
 
-    def rhs(t, y, args):
+    # N31 tf_orphan_policy "data_drive": the activity of these proteins is a PCHIP drive through their own data.
+    tf_drive = getattr(sys, "tf_drive", None)
+    if tf_drive is not None:
+        _tf = KinaseDrive(np.asarray(tf_drive.grid, dtype=np.float64), np.asarray(tf_drive.values, dtype=np.float64))
+        tf_index = jnp.asarray(tf_drive.protein_index, dtype=jnp.int32)
+        tf_grid = jnp.asarray(tf_drive.grid, dtype=jnp.float64)
+        tf_values = jnp.asarray(tf_drive.values, dtype=jnp.float64)
+        tf_slopes = jnp.asarray(_tf.slopes, dtype=jnp.float64)
+
+    def _aux(t, y, args):
         par = _params(args)
 
         K_raw = _drive.evaluate(t, xp=jnp, grid=kin_grid, Kmat=kin_Kmat, slopes=kin_slopes)
@@ -318,7 +332,23 @@ def make_networkmodel_rhs(sys, slices=None):
                 total_p = y[off + 1] + jnp.sum(vals)
             p_vals.append(jnp.where(drv >= 0, Kt[jnp.maximum(drv, 0)], total_p))
         P_vec = jnp.stack(p_vals) if p_vals else jnp.asarray([], dtype=jnp.float64)
+        if tf_drive is not None:
+            P_vec = P_vec.at[tf_index].set(_tf.evaluate(t, xp=jnp, grid=tf_grid, Kmat=tf_values, slopes=tf_slopes))
         TF_inputs = (TF @ P_vec) / jnp.maximum(tf_deg, 1e-12)
+        synth_vals = [_synth(par["A_i"][i], par["tf_scale"], TF_inputs[i]) for i in range(N)]
+        synth = jnp.stack(synth_vals) if synth_vals else jnp.asarray([], dtype=jnp.float64)
+        return par, {"K_raw": K_raw, "Kt": Kt, "S_all": S_all, "P_vec": P_vec, "TF_inputs": TF_inputs,
+                     "synth": synth}
+
+    def rhs_aux(t, y, args):
+        """RHS intermediates at (t, y) (TIME_RESOLVED_EXPORT §1), the one implementation rhs() uses: K_raw (per
+        kinase), Kt = c_k·K_raw, S_all = W @ Kt (per site), P_vec (driver activity per protein), TF_inputs and
+        synth (effective synthesis A_eff,i(t)) per protein."""
+        return _aux(t, y, args)[1]
+
+    def rhs(t, y, args):
+        par, aux = _aux(t, y, args)
+        S_all, synth_all = aux["S_all"], aux["synth"]
 
         dy = jnp.zeros_like(y)
         for i in range(N):
@@ -326,7 +356,7 @@ def make_networkmodel_rhs(sys, slices=None):
             s_off = site_offsets[i]
             ns = n_sites[i]
             R = y[off]
-            synth = _synth(par["A_i"][i], par["tf_scale"], TF_inputs[i])
+            synth = synth_all[i]
             dy = dy.at[off].set(synth - par["B_i"][i] * R)
             if model_id == 2:
                 # Vectorized combinatorial MODEL == 2 RHS.
@@ -430,6 +460,7 @@ def make_networkmodel_rhs(sys, slices=None):
                 dy = dy.at[off + 1].set(trans - par["D_i"][i] * P - jnp.sum(fwd) + jnp.sum(back))
         return dy
 
+    rhs.rhs_aux = rhs_aux
     return rhs
 
 
@@ -443,8 +474,11 @@ def networkmodel_solver_config() -> DiffraxSolverConfig:
 
 
 def solve_diffrax(y0, t_eval, params=None, rhs=None, config: DiffraxSolverConfig | None = None,
-                  return_stats: bool = False):
+                  return_stats: bool = False, adjoint: str | None = None):
     """Solve an ODE trajectory with Diffrax
+
+    ``adjoint="forward"`` (diffrax ForwardMode) is for second derivatives (the empirical-Bayes Laplace step): same
+    solve, forward-mode differentiation only. Default: diffrax's own (reverse mode).
 
     ``return_stats=True`` (DECISIONS_C1 item 6) also returns the solver statistics: num_steps, num_accepted_steps,
     num_rejected_steps, max_steps, max_steps_fraction, solver, rtol, atol (eager calls only; the trajectory is the
@@ -491,6 +525,9 @@ def solve_diffrax(y0, t_eval, params=None, rhs=None, config: DiffraxSolverConfig
         args = jnp.asarray(params, dtype=jnp.float64)
 
     term = diffrax.ODETerm(rhs or _default_rhs)
+    if adjoint not in (None, "forward"):
+        raise ValueError(f"adjoint must be None or 'forward', got {adjoint!r}")
+    extra = {} if adjoint is None else {"adjoint": diffrax.ForwardMode()}
     try:
         sol = diffrax.diffeqsolve(
             term,
@@ -503,6 +540,7 @@ def solve_diffrax(y0, t_eval, params=None, rhs=None, config: DiffraxSolverConfig
             saveat=diffrax.SaveAt(ts=ts),
             stepsize_controller=diffrax.PIDController(rtol=cfg.rtol, atol=cfg.atol),
             max_steps=cfg.max_steps,
+            **extra,
         )
     except Exception as exc:
         raise RuntimeError(f"Diffrax solver failed with {cfg.solver_name}: {exc}") from exc
@@ -542,15 +580,18 @@ def _safe_fold_change(values, base_values):
 
 
 def _global_networkmodel_observable(Y, offsets, counts, n_sites, protein_idx, time_idx, *, layer, site_idx=None,
-                                    base_idx=0, layout="standard", max_count=1):
-    """Handle internal global networkmodel observable"""
+                                    base_idx=0, layout="standard", max_count=1,
+                                   normalise=True):
+    """One observable of the network layout: its fold change against the baseline time, or (``normalise=False``, T1.3
+    analytic scaling) the unnormalised value h."""
+    fold = _safe_fold_change if normalise else (lambda value, _base: value)
     off = offsets[protein_idx]
     count = counts[protein_idx]
     t = time_idx
     b = jnp.asarray(base_idx, dtype=jnp.int32)
 
     if layer == "mrna":
-        return _safe_fold_change(Y[t, off], Y[b, off])
+        return fold(Y[t, off], Y[b, off])
 
     if layout == "combinatorial":
         ar = jnp.arange(max_count, dtype=jnp.int32)
@@ -559,13 +600,13 @@ def _global_networkmodel_observable(Y, offsets, counts, n_sites, protein_idx, ti
         states_t = jnp.where(valid_state, Y[t, state_positions], 0.0)
         states_b = jnp.where(valid_state, Y[b, state_positions], 0.0)
         if layer == "protein":
-            return _safe_fold_change(jnp.sum(states_t), jnp.sum(states_b))
+            return fold(jnp.sum(states_t), jnp.sum(states_b))
         site = jnp.asarray(0 if site_idx is None else site_idx, dtype=jnp.int32)
         valid_site = site < n_sites[protein_idx]
         bit_mask = jnp.where(valid_state, ((ar >> site) & 1).astype(jnp.float64), 0.0)
         pho_t = jnp.sum(states_t * bit_mask)
         pho_b = jnp.sum(states_b * bit_mask)
-        return jnp.where(valid_site, _safe_fold_change(pho_t, pho_b), 0.0)
+        return jnp.where(valid_site, fold(pho_t, pho_b), 0.0)
 
     # Standard/sequential global layout: mRNA at offset, unphosphorylated protein
     # at offset+1, and phospho state s at offset+2+s.
@@ -575,7 +616,7 @@ def _global_networkmodel_observable(Y, offsets, counts, n_sites, protein_idx, ti
         positions = jnp.minimum(off + 1 + ar, Y.shape[1] - 1)
         total_t = jnp.sum(jnp.where(valid_state, Y[t, positions], 0.0))
         total_b = jnp.sum(jnp.where(valid_state, Y[b, positions], 0.0))
-        return _safe_fold_change(total_t, total_b)
+        return fold(total_t, total_b)
 
     site = jnp.asarray(0 if site_idx is None else site_idx, dtype=jnp.int32)
     if layout == "sequential":
@@ -586,10 +627,10 @@ def _global_networkmodel_observable(Y, offsets, counts, n_sites, protein_idx, ti
         positions = jnp.minimum(off + 2 + ar, Y.shape[1] - 1)
         pred = jnp.sum(jnp.where(valid, Y[t, positions], 0.0))
         base = jnp.sum(jnp.where(valid, Y[b, positions], 0.0))
-        return _safe_fold_change(pred, base)
+        return fold(pred, base)
     pred = Y[t, off + 2 + site]
     base = Y[b, off + 2 + site]
-    return _safe_fold_change(pred, base)
+    return fold(pred, base)
 
 
 def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weights: Mapping[str, float] | None = None,
@@ -615,6 +656,17 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
     n_sites = jnp.asarray(loss_data.get("n_sites", counts), dtype=jnp.int32)
     max_count = int(np.max(np.asarray(loss_data["prot_map"], dtype=np.int32)[:, 1])) if len(
         loss_data["prot_map"]) else 1
+    # T1.3: "fold_change" (default) or an analytic scale (and offset) per observable series.
+    scaling = str(loss_data.get("observable_scaling", "fold_change"))
+    if scaling != "fold_change" and not networkmodel_layout:
+        raise ValueError("observable_scaling other than 'fold_change' needs the networkmodel layout")
+
+    def _scaled(modality, h, obs, w):
+        from networkmodel.observable_scaling import series_ids, series_scales
+
+        ids, keys = series_ids(loss_data, modality)
+        s_j, b_j = series_scales(h, obs, w, ids, len(keys), scaling, xp=jnp)
+        return s_j[ids] * h + b_j[ids]
 
     if mode.fit_protein:
         p = jnp.asarray(loss_data["p_prot"], dtype=jnp.int32)
@@ -625,8 +677,10 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
             base_idx = int(loss_data.get("prot_base_idx", 0))
             pred = jax.vmap(lambda pi, ti: _global_networkmodel_observable(
                 Y, offsets, counts, n_sites, pi, ti, layer="protein", base_idx=base_idx, layout=layout,
-                max_count=max_count
+                max_count=max_count, normalise=scaling == "fold_change"
             ))(p, t)
+            if scaling != "fold_change":
+                pred = _scaled("protein", pred, obs, w)
         else:
             pred = Y[t, offsets[p] + 1]
         loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
@@ -641,8 +695,10 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
             base_idx = int(loss_data.get("rna_base_idx", 0))
             pred = jax.vmap(lambda pi, ti: _global_networkmodel_observable(
                 Y, offsets, counts, n_sites, pi, ti, layer="mrna", base_idx=base_idx, layout=layout,
-                max_count=max_count
+                max_count=max_count, normalise=scaling == "fold_change"
             ))(p, t)
+            if scaling != "fold_change":
+                pred = _scaled("rna", pred, obs, w)
         else:
             pred = Y[t, offsets[p]]
         loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
@@ -658,8 +714,10 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
             base_idx = int(loss_data.get("pho_base_idx", 0))
             pred = jax.vmap(lambda pi, si, ti: _global_networkmodel_observable(
                 Y, offsets, counts, n_sites, pi, ti, layer="phospho", site_idx=si, base_idx=base_idx, layout=layout,
-                max_count=max_count
+                max_count=max_count, normalise=scaling == "fold_change"
             ))(p, s, t)
+            if scaling != "fold_change":
+                pred = _scaled("phospho", pred, obs, w)
         else:
             pred = Y[t, offsets[p] + 2 + s]
         loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
@@ -929,10 +987,39 @@ def optimize_scalar_objective_tracked(objective_fun, theta0, lower, upper, *, ma
     return np.asarray(best_params), info
 
 
+def prior_term_from_theta(prior, theta, slices, rates=None):
+    """The PRIOR-A/B prior term at raw θ: model parameters through the slices (softplus); fitted prior
+    hyperparameters (c_k pooling fixed_tau: exp(mu)) on the tail of θ after the model block (softplus)."""
+    theta = jnp.asarray(theta, dtype=jnp.float64)
+    if rates is None:
+        rates = _flatten_params_for_slices_jax(_unpack_theta_jax(theta, slices), slices)
+    if not prior.n_hyper:
+        return prior.term(rates)
+    n_model = max(int(sl.stop) for sl in slices.values())
+    from networkmodel import parameterisation as P
+
+    return prior.term(rates, P.to_physical_jax(theta[n_model:n_model + prior.n_hyper]))
+
+
+def network_steady_state(rhs, params, guess, *, t0, tol: float | None = None):
+    """Rest point of the network RHS with the drive held at its value at ``t0`` (the pre-stimulus drive), as a function
+    of ``params`` (theta or a parameter dict/tuple), with implicit gradients (T1.2). NaN if not accepted."""
+    from common.initial_conditions import STEADY_STATE_TOL, nonlinear_steady_state
+
+    t0 = jnp.asarray(t0, dtype=jnp.float64)
+    return nonlinear_steady_state(lambda y, p: rhs(t0, y, p), guess, params,
+                                  tol=STEADY_STATE_TOL if tol is None else float(tol))
+
+
 def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequence[float], weights=None, defaults=None,
                           prior_weight=0.0, *, networkmodel_layout: bool = False, return_breakdown: bool = False,
-                          y0=None, sys=None, slices=None, pinn_config=None, pinn_spec=None, solver_config=None):
+                          y0=None, sys=None, slices=None, pinn_config=None, pinn_spec=None, solver_config=None,
+                          prior=None, adjoint: str | None = None):
     """Create the scalar trajectory objective
+
+    The prior term comes only from ``prior`` (a networkmodel.priors.Prior, PRIOR-A); ``defaults`` and
+    ``prior_weight`` are passed through to the quarantined PINN objective only. ``prior=None``, or a Prior with
+    mode "none" (or strength 0), gives the data-only objective.
     
     Args:
         loss_data: Input value used by this routine.
@@ -992,29 +1079,45 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
         raise ValueError(
             f"Initial state dimension {y0.shape[0]} does not match prot_map-derived dimension {state_dim}.")
     model_rhs = make_networkmodel_rhs(sys, slices) if sys is not None and slices is not None else None
-    defaults_j = _defaults_vector_jax(defaults, slices)
+    prior_active = prior is not None and prior.active
     # N5: same config as export and diagnostics; a rebuild passes the run's own recorded config (N7 6a).
     solver_cfg = networkmodel_solver_config() if solver_config is None else solver_config
 
+    # T1.2: the policy is the System's ("data": y0 is the constant data-built state; "steady_state_all": the rest
+    # point under the pre-stimulus drive, a function of theta, with the data-built state as Newton's guess).
+    ic_policy = str(getattr(sys, "ic_policy", "data"))
+    ss_tol = getattr(sys, "steady_state_tol", None)
+    if ic_policy not in ("data", "steady_state_all"):
+        raise ValueError(f"initial_condition_policy must be 'data' or 'steady_state_all', got {ic_policy!r}")
+    if ic_policy == "steady_state_all" and model_rhs is None:
+        raise ValueError("initial_condition_policy 'steady_state_all' needs the network right-hand side")
+
     def objective(theta):
         theta = jnp.asarray(theta, dtype=jnp.float64)
+        ok = None
         if model_rhs is not None:
             physical_params = _unpack_theta_jax(theta, slices)
             rates = _flatten_params_for_slices_jax(physical_params, slices)
-            Y = solve_diffrax(y0, t, params=theta, rhs=model_rhs, config=solver_cfg)
+            start = y0
+            if ic_policy == "steady_state_all":
+                rest = network_steady_state(model_rhs, theta, y0, t0=t[0], tol=ss_tol)
+                ok = jnp.all(jnp.isfinite(rest))
+                start = jnp.where(ok, rest, y0)  # solvable start; the value is NaN below when there is no rest point
+            Y = solve_diffrax(start, t, params=theta, rhs=model_rhs, config=solver_cfg, adjoint=adjoint)
         else:
             rates = jax.nn.softplus(theta)
-            Y = solve_diffrax(y0, t, params=rates, config=solver_cfg)
+            Y = solve_diffrax(y0, t, params=rates, config=solver_cfg, adjoint=adjoint)
         if Y.shape[1] != state_dim:
             raise ValueError(f"Solved trajectory state width {Y.shape[1]} does not match expected {state_dim}.")
         total, breakdown = multimodal_loss_from_trajectory(
             Y, loss_data, mode, weights=weights, networkmodel_layout=networkmodel_layout
         )
-        if defaults_j is not None and prior_weight:
-            d = rates[: defaults_j.size] - defaults_j
-            prior = float(prior_weight) * jnp.mean(d * d)
-            total = total + prior
-            breakdown["prior"] = prior
+        if prior_active:
+            prior_term = prior_term_from_theta(prior, theta, slices, rates=rates)
+            total = total + prior_term
+            breakdown["prior"] = prior_term
+        if ok is not None:  # no accepted steady state: a non-finite value, handled by the optimizer's stop path
+            total = jnp.where(ok, total, jnp.nan)
         if return_breakdown:
             breakdown["scalar_total"] = jnp.asarray(total, dtype=jnp.float64)
             return jnp.asarray(total, dtype=jnp.float64), breakdown

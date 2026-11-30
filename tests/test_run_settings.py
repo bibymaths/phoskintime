@@ -41,5 +41,7 @@ def test_rebuild_refuses_a_different_model():
 
     import networkmodel.PosteriorObjective as po
 
-    src = inspect.getsource(po.build_networkmodel_posterior_context)
+    # The check lives in build_run_system (DECISIONS_S6 3c), which the rebuild calls.
+    assert "build_run_system(args, cfg, run_eff)" in inspect.getsource(po.build_networkmodel_posterior_context)
+    src = inspect.getsource(po.build_run_system)
     assert 'run_eff["model_code"]' in src and "raise ValueError" in src
