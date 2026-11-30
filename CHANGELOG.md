@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.7.0a1] - 2026-11-30
+
+Pre-release. A software release of the work since v0.6.0: the optimiser and identifiability work (branch opt/2026-12)
+and phase MX (branch mx/2026-12). **No scientific claims are made from this pre-release.** The shipped KinOpt workbook
+was produced with a KinOpt defect that builds kinase activities from other proteins' series (KNOWN_ISSUES N38), so
+every KinOpt-based weight and c_k prior centre is provisional, and protwise results on that workbook are invalid. The
+identifiability labels are provisional (N30). v0.7.0 is reserved for the contract freeze, whose scientific report
+uses corrected inputs.
+
 ### Phase MX M3 (branch mx/2026-12) — changed results
 
 - Review fixes for the new options: `tf_data_drive_measurement = "phospho"` now sees the orphan TF's own sites; SBML export refuses runs with another orphan policy, weight smoothing or pre-equilibration; empirical-Bayes members in an indefinite Hessian direction are left out of μ as well as τ; `scripts/analysis/temporal_sensitivity.py` keeps its orphan-TF redirection.
@@ -160,6 +169,8 @@ No fitted result changes with the default settings (B2 and B4–B6 outputs are b
 - Multistart and profile tables report the optimizer actually used and its own convergence status (multistart rows
   said "converged" unconditionally before), and gain `stop_reason` (multistart also `kkt_residual`, `active_set_size`).
 - The log no longer says `n_gen` is "accepted but ignored": it is the optimizer iteration limit.
+
+## [0.6.0] - 2026-11-27
 
 ### Round 2 (2026-11-26, owner decisions)
 
