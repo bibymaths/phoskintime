@@ -127,9 +127,10 @@ def main(argv=None) -> int:
 
             ids = list(par.index)
             pname = par["parameterName"].to_dict() if "parameterName" in par else {i: i for i in ids}
-            want = [pp.x_names.index(i) for i in ids if pname.get(i) in names and i in pp.x_names]
+            want = [pp.x_names.index(i) for i in ids if (pname.get(i) in names or i in names) and i in pp.x_names]
+            # pyPESTO >= 0.5 takes the indices themselves (a boolean mask is read as indices 0/1)
             prof = pypesto.profile.parameter_profile(problem=pp, result=res, optimizer=optimizer,
-                                                     profile_index=np.isin(np.arange(len(pp.x_names)), want))
+                                                     profile_index=[int(k) for k in want])
             labels = pd.read_csv(args.labels).set_index("parameter") if args.labels else None
             out["profiles"] = {}
             for k in want:
