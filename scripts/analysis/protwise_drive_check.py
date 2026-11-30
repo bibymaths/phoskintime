@@ -14,6 +14,12 @@ Pass: driven objective < 0.5 × constant objective AND every fitted phosphorylat
 a factor 2 of its true value. (A and B are not separately identifiable here, because R starts at its steady state A/B
 and stays there; they are reported, not checked.)
 
+Supplementary (reported, not part of the pass rule; owner, final phase addition 2): the singular values of the weighted
+residual Jacobian with respect to ln θ at the true parameters (exact JAX reverse mode through the solve), its null
+direction (the scaling symmetry A, B → cA, cB), the objective at the true parameters, and a converged refit of the
+same objective (SciPy L-BFGS-B, exact gradient, the same bounds, from the check's driven fit) with the recovery of the
+identifiable combinations (A/B, C·A/B) and of every other rate.
+
 Usage:
     pixi run python scripts/analysis/protwise_drive_check.py --out results_checks/protwise_drive --seed 0
 
@@ -59,6 +65,92 @@ def _shape(y, t):
     k = int(np.argmax(np.abs(dev)))
     return {"monotone": sign_changes == 0, "direction_changes": sign_changes, "peak_time": float(t[k]),
             "peak_deviation_from_t0": float(dev[k]), "end_minus_t0": float(dev[-1])}
+
+
+def _identifiability(normest_mod, names, true, fit_params, drive, ic_drive_args, R_obs, t, rna_t, grid, t_idx, rna_idx,
+                     reported_objective):
+    """Local identifiability of the driven fit's objective at the true parameters, and a converged refit."""
+    import jax
+    import jax.numpy as jnp
+    from scipy.optimize import minimize
+
+    from networkmodel.backend import DiffraxSolverConfig, solve_diffrax
+    from protwise.models.diffrax_solver import make_local_model_rhs
+    from protwise.steady.initdata import InitialCondition
+
+    n = len(SITES)
+    P_obs, X_obs = ic_drive_args
+    ic = InitialCondition(GENE, MODEL, n, P_obs, X_obs, policy="steady_state")  # as in the fit
+    rhs = make_local_model_rhs(MODEL, n, drive)
+    scale = {k: normest_mod._loss_scale(v) for k, v in (("mrna", R_obs), ("protein", P_obs), ("phospho", X_obs))}
+    P1, G = P_obs.ravel(), jnp.asarray(grid)
+
+    def resid(ln_theta):  # normest's data term as residuals: Σ_m mean(r_m²)/scale_m = Σ r²
+        th = jnp.exp(ln_theta)
+        sol = solve_diffrax(ic(th), G, params=th, rhs=rhs, config=DiffraxSolverConfig())
+        r, p, x = sol[rna_idx, 0], sol[t_idx, 1], sol[t_idx, 2:2 + n].T
+        return jnp.concatenate([(r - R_obs) / jnp.sqrt(R_obs.size * scale["mrna"]),
+                                (p - P1) / jnp.sqrt(P1.size * scale["protein"]),
+                                ((x - X_obs) / jnp.sqrt(X_obs.size * scale["phospho"])).ravel()])
+
+    reg = normest_mod.REGULARIZATION_WEIGHT if normest_mod.USE_REGULARIZATION else 0.0
+
+    def objective(ln_theta):
+        return jnp.sum(resid(ln_theta) ** 2) + reg * jnp.mean(jnp.exp(ln_theta) ** 2)
+
+    fit = np.asarray([fit_params[k] for k in names], dtype=np.float64)
+    J = np.asarray(jax.jacrev(resid)(jnp.log(jnp.asarray(true))), dtype=np.float64)
+    _, sv, vt = np.linalg.svd(J, full_matrices=False)
+    vg = jax.jit(jax.value_and_grad(objective))
+    lo, hi = BOUNDS["A"]
+    res = minimize(lambda x: tuple(np.asarray(v, dtype=np.float64) for v in vg(jnp.asarray(x))), np.log(fit), jac=True,
+                   method="L-BFGS-B", bounds=[(np.log(lo), np.log(hi))] * len(names),
+                   options={"maxiter": 5000, "ftol": 1e-15, "gtol": 1e-10})
+    refit = np.exp(res.x)
+
+    def combos(v):
+        return {"A/B": float(v[0] / v[1]), "C*A/B": float(v[2] * v[0] / v[1])}
+
+    def factors(v):
+        return {k: float(max(a / b, b / a)) for k, a, b in zip(names, v, true)}
+
+    return {
+        "objective_check_fit_reported": float(reported_objective),
+        "objective_check_fit_recomputed": float(objective(jnp.log(jnp.asarray(fit)))),
+        "objective_at_truth": float(objective(jnp.log(jnp.asarray(true)))),
+        "singular_values": [float(v) for v in sv],
+        "null_direction": {k: float(v) for k, v in zip(names, vt[-1]) if abs(v) > 0.05},
+        "weakest_identified_direction": {k: float(v) for k, v in zip(names, vt[-2]) if abs(v) > 0.05},
+        "refit": {"objective": float(res.fun), "iterations": int(res.nit), "message": str(res.message),
+                  "params": dict(zip(names, map(float, refit))), "factor_vs_true": factors(refit)},
+        "combinations": {"true": combos(true), "check_fit": combos(fit), "refit": combos(refit)},
+        "params": {"true": dict(zip(names, map(float, true))), "check_fit": dict(zip(names, map(float, fit))),
+                   "refit": dict(zip(names, map(float, refit)))},
+    }
+
+
+def _supplementary_lines(sup, names) -> list[str]:
+    sv = sup["singular_values"]
+    fmt = lambda d: ", ".join(f"{k} {v:+.2f}" for k, v in d.items())  # noqa: E731
+    lines = ["## Supplementary: identifiable combinations (reported, not part of the pass rule)", "",
+             f"Singular values of the weighted residual Jacobian (∂/∂ln θ at the true parameters): "
+             + ", ".join(f"{v:.3g}" for v in sv) + ".", "",
+             f"- exact null direction (σ = {sv[-1]:.2g}): {fmt(sup['null_direction'])} — the scaling symmetry A, B → cA, "
+             f"cB (R stays at A/B); only A/B is identifiable.",
+             f"- weakest identified direction (σ = {sv[-2]:.3g}, {sv[0] / sv[-2]:.0f}× below the largest): "
+             f"{fmt(sup['weakest_identified_direction'])}.",
+             f"- objective: check fit {sup['objective_check_fit_reported']:.6g} (recomputed "
+             f"{sup['objective_check_fit_recomputed']:.6g}), true parameters {sup['objective_at_truth']:.6g}, "
+             f"converged refit {sup['refit']['objective']:.6g} ({sup['refit']['iterations']} L-BFGS-B iterations: "
+             f"{sup['refit']['message']}).", "",
+             "| | " + " | ".join(names) + " | A/B | C·A/B |", "|---|" + "---|" * (len(names) + 2)]
+    for label, key in (("true", "true"), ("check fit", "check_fit"), ("converged refit", "refit")):
+        c, params = sup["combinations"][key], sup["params"][key]
+        lines.append(f"| {label} | " + " | ".join(f"{params[k]:.4g}" for k in names)
+                     + f" | {c['A/B']:.4g} | {c['C*A/B']:.4g} |")
+    f = sup["refit"]["factor_vs_true"]
+    lines += ["", "Converged refit, factor vs true: " + ", ".join(f"{k} {f[k]:.3g}" for k in names), ""]
+    return lines
 
 
 def main(argv=None) -> int:
@@ -127,6 +219,9 @@ def main(argv=None) -> int:
                     **{s: float(np.sum((x_fit[j] - X_obs[j]) ** 2)) for j, s in enumerate(SITES)}},
         }
 
+    supplementary = _identifiability(normest_mod, names, true, fits["driven"]["params"], drive, ic_drive_args=(
+        P_obs, X_obs), R_obs=R_obs.ravel(), t=t, rna_t=rna_t, grid=grid, t_idx=t_idx, rna_idx=rna_idx,
+        reported_objective=fits["driven"]["objective"])
     data_shape = {"protein": _shape(P_obs.ravel(), t), **{s: _shape(X_obs[j], t) for j, s in enumerate(SITES)}}
     ratio = fits["driven"]["objective"] / fits["constant"]["objective"] if fits["constant"]["objective"] > 0 \
         else float("inf")
@@ -147,6 +242,7 @@ def main(argv=None) -> int:
         "criteria": {"objective_ratio_max": OBJECTIVE_RATIO_MAX, "rate_factor_max": RATE_FACTOR_MAX,
                      "rates_checked": s_names},
         "pass_objective": pass_objective, "pass_rates": pass_rates, "passed": passed,
+        "supplementary_identifiability": supplementary,
     }
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -173,6 +269,7 @@ def main(argv=None) -> int:
               "Driven fit, S_j factor vs true: " + ", ".join(f"{k} {v:.3g}" for k, v in s_factors.items())
               + f" (pass if <= {RATE_FACTOR_MAX}): {'PASS' if pass_rates else 'FAIL'}", "",
               f"**{'PASS' if passed else 'FAIL'}**", ""]
+    lines += _supplementary_lines(supplementary, names)
     (out / "protwise_drive_check.md").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines))
     return 0 if passed else 1

@@ -104,6 +104,17 @@ $$
   `pixi run python scripts/analysis/protwise_drive_check.py --out <dir> --seed 0` fits synthetic transient data with
   both settings.
 
+**Scaling symmetry (what the data determine).** The mRNA equation $\dot R = A - B R$ has no input, so with the
+steady-state initial condition $R$ stays at $A/B$ for the whole time course: $(A, B) \to (cA, cB)$ leaves every
+prediction unchanged, and only the ratio $A/B$ (and $C\,A/B$, the protein synthesis flux) is identifiable, whatever
+the data. In the entry check (absolute levels, transient drive) everything else is determined locally: the weighted
+residual Jacobian at the true parameters has one exact null direction (A, B together, σ ≈ 7e-17) and the weakest
+other direction (C, D, D1, D2 together) about 350× below the strongest. A converged refit recovers A/B (2.009 vs 2),
+$C\,A/B$ (0.658 vs 0.6) and C, D, S_j, D_j within 1.01–1.12× of the true values, while A and B are each off by the
+same factor (1.96). Report $A/B$, not A and B separately. The check's own fit stops at protwise's 200 iterations
+(`not_converged`) with a higher objective than the true parameters (7.1e-4 vs 5.7e-4), which is why its
+absolute-rate criterion fails (KNOWN_ISSUES P10).
+
 ---
 
 ## Weights
