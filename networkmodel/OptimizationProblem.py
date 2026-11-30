@@ -249,13 +249,17 @@ class GlobalODEScalarObjective:
         stats["available"] = True
         return stats
 
-    def trajectory(self, x):
-        """(objective, Y): the objective and the solved trajectory on the objective's time grid at raw ``x``."""
+    def trajectory_fn(self):
+        """The objective variant that returns (objective, Y) (traceable; built once)."""
         if getattr(self, "_objective_traj", None) is None:
             kwargs = dict(self._second_order_kwargs)
             self._objective_traj = make_simple_objective(kwargs.pop("loss_data"), kwargs.pop("mode"),
                                                          kwargs.pop("time_grid"), return_trajectory=True, **kwargs)
-        total, Y = self._objective_traj(jnp.asarray(x, dtype=jnp.float64))
+        return self._objective_traj
+
+    def trajectory(self, x):
+        """(objective, Y): the objective and the solved trajectory on the objective's time grid at raw ``x``."""
+        total, Y = self.trajectory_fn()(jnp.asarray(x, dtype=jnp.float64))
         return float(total), np.asarray(Y, dtype=np.float64)
 
     def residual_table(self, x):

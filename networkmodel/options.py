@@ -124,6 +124,15 @@ OPTIONS: tuple[Option, ...] = (
          "there) | control (data are FC vs the unstimulated control as given; model divided by its pre-stimulus steady "
          "state; needs initial_condition_policy steady_state_all and scaling_method none).",
          choices=("baseline_time", "control")),
+    # --- Bayesian fitting (LK-2) --------------------------------------------------------------------------------
+    _opt("bayes_chains", "int", 4, "LK-2 NUTS: number of chains (one worker process each).", low=1),
+    _opt("bayes_pooling", "choice", "none",
+         "LK-2: hierarchical pooling (non-centred, half-normal τ): none | c_k | all (every group with >= 2 free "
+         "lognormal members).", choices=("none", "c_k", "all")),
+    _opt("bayes_tau_scale", "float", 1.0, "LK-2: scale of the half-normal prior on each pooled group's τ.", low=0.0),
+    _opt("bayes_sigma_prior_sd", "float", 1.0, "LK-2: sd of ln σ_m ~ N(ln δ_m, sd).", low=0.0),
+    _opt("bayes_target_accept", "float", 0.9, "LK-2 NUTS target acceptance probability.", low=0.5, high=0.999),
+    _opt("bayes_max_tree_depth", "int", 10, "LK-2 NUTS maximum tree depth.", low=1),
     # --- profiles (LK-1 profile fix) ------------------------------------------------------------------------------
     _opt("profile_method", "choice", "legacy",
          "Profile refits: legacy (walk out from the reference, warm start from the last usable point) | continuation "

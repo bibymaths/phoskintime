@@ -483,15 +483,17 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
 
 
 POSTERIOR_DISABLED_MESSAGE = (
-    "Posterior sampling is disabled: its likelihood is not a normalized likelihood (one shared sigma, no "
-    "N*log(sigma) term; see KNOWN_ISSUES.md N6), so the samples are not a posterior. A proper per-modality "
-    "Gaussian likelihood is planned as its own phase. Set posterior_sampling = false."
+    "Posterior sampling needs observation_model = 'log_fc_gaussian' (LK-2): the legacy data term (sum of modality "
+    "MSEs) is not a normalized likelihood (one shared sigma, no N*log(sigma) term; see KNOWN_ISSUES.md N6), so its "
+    "samples would not be a posterior. Set observation_model = 'log_fc_gaussian' with a priors file in mode "
+    "'likelihood' (priors_likelihood.toml), or posterior_sampling = false."
 )
 
 
 def check_posterior_disabled(args: argparse.Namespace) -> None:
-    """N6 (option C): refuse posterior sampling before any work is done."""
-    if bool(getattr(args, "posterior_sampling", False)):
+    """N6: refuse posterior sampling before any work is done unless the run uses the LK-1 likelihood (LK-2)."""
+    if bool(getattr(args, "posterior_sampling", False)) and \
+            str(getattr(args, "observation_model", "linear_fc_mse")) != "log_fc_gaussian":
         raise ValueError(POSTERIOR_DISABLED_MESSAGE)
 
 
@@ -1338,37 +1340,27 @@ def main():
         except Exception:
             logger.exception("[Profile] Profile likelihood failed.")
 
-    if args.posterior_sampling:
+    if args.posterior_sampling:  # LK-2 (checked at start: observation_model log_fc_gaussian)
         try:
-            logger.info(
-                "[Posterior] Requested standalone posterior sampling "
-                "with warmup=%s, samples=%s.",
-                args.posterior_num_warmup,
-                args.posterior_num_samples,
-            )
+            from networkmodel.bayes_run import run_posterior
+            from networkmodel.options import noise_delta as _noise_delta
 
-            run_config_path = write_posterior_payload(
-                ctx=ctx,
-                runner_args=args,
-                lambdas=lambdas,
-                output_dir=args.output_dir,
-            )
-
-            posterior_result = run_numpyro_posterior_standalone_processes(
-                run_config_path=run_config_path,
-                output_dir=args.output_dir,
-                num_warmup=args.posterior_num_warmup,
-                num_samples=args.posterior_num_samples,
-                seed=args.seed,
-                num_processes=4,
-            )
-
-            logger.info(
-                "[Posterior] Complete | samples=%d | output_dir=%s",
-                len(posterior_result["samples"]),
-                posterior_result["output_dir"],
-            )
-
+            logger.info("[Posterior] LK-2 NUTS: %d chains, warmup %d, samples %d, pooling %s.", args.bayes_chains,
+                        args.posterior_num_warmup, args.posterior_num_samples, args.bayes_pooling)
+            run_config_path = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas,
+                                                      output_dir=args.output_dir)
+            _brk = dict(problem.final_loss_breakdown)
+            posterior_result = run_posterior(
+                run_config_path, Path(args.output_dir) / "posterior", chains=int(args.bayes_chains),
+                warmup=int(args.posterior_num_warmup), samples=int(args.posterior_num_samples), seed=int(args.seed),
+                pooling=str(args.bayes_pooling), tau_scale=float(args.bayes_tau_scale),
+                sigma_prior_sd=float(args.bayes_sigma_prior_sd), noise_delta=_noise_delta(vars(args)),
+                target_accept=float(args.bayes_target_accept), max_tree_depth=int(args.bayes_max_tree_depth),
+                sigma_map={m: _brk[f"sigma_{m}"] for m in ("protein", "mrna", "phospho") if f"sigma_{m}" in _brk})
+            _update_metadata(args.output_dir, {"posterior": posterior_result["diagnostics"]})
+            logger.info("[Posterior] max R-hat %.4f, min ESS %.0f, divergences %s, clean %s",
+                        posterior_result["diagnostics"]["max_rhat"], posterior_result["diagnostics"]["min_ess"],
+                        posterior_result["diagnostics"]["divergences"], posterior_result["diagnostics"]["clean"])
         except Exception:
             logger.exception("[Posterior] Posterior sampling failed.")
 

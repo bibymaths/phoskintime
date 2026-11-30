@@ -797,11 +797,11 @@ n_eff_rule = "rows"
 # ------------------------------------------------------------
 # POSTERIOR SAMPLING
 # ------------------------------------------------------------
-# Enable posterior sampling after optimization.
-#
-# DISABLED (KNOWN_ISSUES N6): the sampler's likelihood is not a normalized
-# likelihood, so the draws are not a posterior. Setting this to true stops the
-# run with an explanation. A proper Gaussian likelihood is a separate, planned phase.
+# Enable posterior sampling after optimization (LK-2: NUTS with the LK-1 likelihood and the run's priors).
+# Allowed only with observation_model = "log_fc_gaussian" and a priors file in mode "likelihood"; under the legacy data
+# term the run stops at start (KNOWN_ISSUES N6). Chains run in worker processes from the fit's MAP.
+# bayes_pooling: "none" | "c_k" | "all" (full hierarchical pooling, non-centred, tau ~ HalfNormal(bayes_tau_scale)).
+# Outputs: posterior/ (samples, summary with R-hat, ESS, contraction and its identifiability band, diagnostics).
 posterior_sampling = false
 
 # Number of warmup/adaptation samples for posterior sampling.
@@ -809,6 +809,12 @@ posterior_num_warmup = 20
 
 # Number of retained posterior samples.
 posterior_num_samples = 30
+bayes_chains = 4
+bayes_pooling = "none"
+bayes_tau_scale = 1.0
+bayes_sigma_prior_sd = 1.0
+bayes_target_accept = 0.9
+bayes_max_tree_depth = 10
 
 
 # ------------------------------------------------------------
