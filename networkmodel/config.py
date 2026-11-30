@@ -140,6 +140,7 @@ OBSERVABLE_SCALING = str(getattr(cfg, "observable_scaling", "fold_change"))
 # TF regulators (N31) and weight smoothing (N32).
 TF_ORPHAN_POLICY = str(getattr(cfg, "tf_orphan_policy", "proxy"))
 TF_DATA_DRIVE_MEASUREMENT = str(getattr(cfg, "tf_data_drive_measurement", "mrna"))
+DATA_DRIVE_FALLBACK = str(getattr(cfg, "data_drive_fallback", "state"))  # DECISIONS_S6 3b
 WEIGHT_SMOOTHING_KIN = float(getattr(cfg, "weight_smoothing_kin", 0.0))
 WEIGHT_SMOOTHING_TF = float(getattr(cfg, "weight_smoothing_tf", 0.0))
 # WEIGHTING_METHOD_PROTEIN: str; default "uniform"; controls protein time-point weights.

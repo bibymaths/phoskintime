@@ -44,25 +44,50 @@ def test_closed_form_is_the_weighted_least_squares_solution(mode):
         assert b[j] == pytest.approx(0.0 if mode == "analytic_scale" else ref[1], rel=1e-10, abs=1e-12)
 
 
-def test_degenerate_series_get_zero_scale_and_finite_gradients():
+def test_degenerate_series_get_the_smallest_scale_and_finite_gradients():
     import jax
     import jax.numpy as jnp
 
-    from networkmodel.observable_scaling import series_scales
+    from networkmodel.observable_scaling import S_MIN, series_scales
 
     h = np.array([0.0, 0.0, 2.0, 2.0])
     y = np.array([1.0, 2.0, 1.0, 3.0])
     ids = np.array([0, 0, 1, 1])
     s, b = series_scales(h, y, np.ones(4), ids, 2, "analytic_scale", xp=np)
-    assert s[0] == 0.0 and s[1] == pytest.approx(1.0)
+    assert s[0] == S_MIN and s[1] == pytest.approx(1.0)  # h = 0: the prediction is 0 whatever s is
     s, b = series_scales(h, y, np.ones(4), ids, 2, "analytic_scale_offset", xp=np)  # constant h: offset only
-    assert s[1] == 0.0 and b[1] == pytest.approx(2.0)
+    assert s[1] == S_MIN and s[1] * 2.0 + b[1] == pytest.approx(2.0)  # the prediction is ȳ
     for mode in ("analytic_scale", "analytic_scale_offset"):
         def f(x, mode=mode):
             s, b = series_scales(x, jnp.asarray(y), jnp.ones(4), ids, 2, mode, xp=jnp)
             return jnp.sum((s[ids] * x + b[ids] - y) ** 2)
 
         assert np.all(np.isfinite(np.asarray(jax.grad(f)(jnp.asarray(h)))))
+
+
+@pytest.mark.parametrize("mode", ["analytic_scale", "analytic_scale_offset"])
+def test_scales_are_bounded_above_zero_and_offsets_stay_signed(mode):
+    """DECISIONS_S6 3a: s >= S_MIN > 0; the offset is the exact minimiser at that s (a projected inner solution)."""
+    from networkmodel.observable_scaling import S_MIN, series_scales
+
+    h = np.array([1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0])
+    y = np.array([4.0, 3.0, 2.0, 1.0, -3.0, -2.0, -1.0])  # series 0 falls while h rises; series 1 rises, below 0
+    ids = np.array([0, 0, 0, 0, 1, 1, 1])
+    s, b = series_scales(h, y, np.ones(7), ids, 2, mode, xp=np)
+    assert np.all(s >= S_MIN)
+    for j in range(2):
+        k = ids == j
+        grid = np.concatenate([[S_MIN], np.linspace(S_MIN, 5.0, 20001)])
+
+        def best_b(sj):
+            return np.mean(y[k] - sj * h[k]) if mode == "analytic_scale_offset" else 0.0
+
+        sse = [np.sum((y[k] - g * h[k] - best_b(g)) ** 2) for g in grid]
+        got = np.sum((y[k] - s[j] * h[k] - b[j]) ** 2)
+        assert got <= min(sse) + 1e-9
+        assert b[j] == pytest.approx(best_b(s[j]), abs=1e-12)
+    if mode == "analytic_scale_offset":
+        assert s[0] == S_MIN and b[0] < 4.0 and s[1] == pytest.approx(1.0) and b[1] == pytest.approx(-4.0)
 
 
 def _loss_setup(scaling):

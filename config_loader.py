@@ -157,6 +157,7 @@ class PhosKinConfig:
     observable_scaling: str = "fold_change"  # T1.3: "fold_change" | "analytic_scale" | "analytic_scale_offset"
     tf_orphan_policy: str = "proxy"  # N31: "proxy" | "state" | "data_drive" | "drop"
     tf_data_drive_measurement: str = "mrna"  # N31 data_drive: "mrna" | "protein" | "phospho"
+    data_drive_fallback: str = "state"  # DECISIONS_S6 3b: TFs without the chosen data: "state" | "drop"
     weight_smoothing_kin: float = 0.0  # N32: λ of the kinase-site weights
     weight_smoothing_tf: float = 0.0  # N32: λ of the TF-target weights
     weighting_method_protein: str = "uniform"
@@ -265,6 +266,7 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
     "initial_condition_policy", "steady_state_tol", "observable_scaling",
     "tf_orphan_policy", "tf_data_drive_measurement", "weight_smoothing_kin", "weight_smoothing_tf",
+    "data_drive_fallback",
 })
 
 
@@ -456,6 +458,9 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     if tf_data_drive_measurement not in ("mrna", "protein", "phospho"):
         raise ValueError("[networkmodel] tf_data_drive_measurement must be 'mrna', 'protein' or 'phospho', got "
                          f"{tf_data_drive_measurement!r}.")
+    data_drive_fallback = str(cfg.get("data_drive_fallback", "state"))
+    if data_drive_fallback not in ("state", "drop"):
+        raise ValueError(f"[networkmodel] data_drive_fallback must be 'state' or 'drop', got {data_drive_fallback!r}.")
     weight_smoothing_kin = float(cfg.get("weight_smoothing_kin", 0.0))
     weight_smoothing_tf = float(cfg.get("weight_smoothing_tf", 0.0))
     for _name, _value in (("weight_smoothing_kin", weight_smoothing_kin), ("weight_smoothing_tf", weight_smoothing_tf)):
@@ -587,6 +592,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         observable_scaling=observable_scaling,
         tf_orphan_policy=tf_orphan_policy,
         tf_data_drive_measurement=tf_data_drive_measurement,
+        data_drive_fallback=data_drive_fallback,
         weight_smoothing_kin=weight_smoothing_kin,
         weight_smoothing_tf=weight_smoothing_tf,
 

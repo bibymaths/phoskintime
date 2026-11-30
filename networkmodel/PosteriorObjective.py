@@ -180,6 +180,7 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
         df_kin, df_tf, df_prot, df_pho, df_rna, drive_pho=df_pho_unfiltered, kin_beta_map=kin_beta_map,
         tf_beta_map=tf_beta_map, policy=str(run_eff.get("tf_orphan_policy", "proxy")),
         measurement=str(run_eff.get("tf_data_drive_measurement", "mrna")),
+        fallback=str(run_eff.get("data_drive_fallback", "drop")),  # missing: runs before DECISIONS_S6 3b dropped
         lambda_kin=float(run_eff.get("weight_smoothing_kin", 0.0)),
         lambda_tf=float(run_eff.get("weight_smoothing_tf", 0.0)), log=logger)
     df_prot, df_rna, df_pho = drop_driven_observations(tf_info, df_prot, df_rna, df_pho, log=logger)

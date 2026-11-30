@@ -165,8 +165,10 @@ w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
 - The row sum is preserved, so c_k, tf_scale and the bounds keep their meaning.
 - In the TF matrix, smoothing applies to α × β before the row normalisation. A target whose TF weights are all zero
   gets uniform weights when λ_tf > 0 (a warning each).
-- In W, a site whose weights are all zero stays zero (for example MAPK3_T_202 on the ABL2 subnetwork).
-- A row with a negative weight is left unsmoothed (a warning): signed smoothing is not designed.
+- In W, a site whose weights are all zero also gets uniform weights when λ_kin > 0, with a warning (for example
+  MAPK3_T_202 on the ABL2 subnetwork).
+- A row with a negative weight is left unsmoothed, with a warning. Signed smoothing is planned with the likelihood
+  phase (LK-1).
 - When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
   nothing.
 - Every run logs the number of zero-weight edges before and after, and records λ and these counts

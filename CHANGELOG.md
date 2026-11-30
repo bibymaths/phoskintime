@@ -29,6 +29,13 @@ All notable changes to this project are documented here.
 - New, separate validation environment `validation/petab` (PEtab / pyPESTO / AMICI, own lock; main lock unchanged).
 
 ### Phase MX (branch mx/2026-12), no result changes
+- S6 (options only; defaults unchanged): `observable_scaling` scales are bounded below by 1e-6, with signed offsets
+  (`analytic_scale_offset` gave negative scales without the bound; DECISIONS_S6 3a). New `data_drive_fallback` =
+  `"state"` (default) | `"drop"` for TFs without the chosen data under `tf_orphan_policy = "data_drive"`. Runs that
+  predate the key are rebuilt with `"drop"`, their behaviour then. Under weight smoothing (λ > 0), all-zero
+  kinase-site rows also get uniform weights (3d). A c_k without data influence because its KinOpt weights are ~0 is
+  labelled "not identifiable: no data influence; set by the KinOpt weight (N32)" (3e): this changes the label text
+  of c_k[CDK1] in B4–B7 `parameter_status.csv` and adds `zero_influence.set_by_kinopt_weight` to `metadata.json`.
 
 - networkmodel options `tf_orphan_policy` = `"proxy"` (default) | `"state"` | `"data_drive"` | `"drop"` (N31) and
   `weight_smoothing_kin` / `weight_smoothing_tf` (λ in [0, 1], default 0; N32). One shared implementation for the

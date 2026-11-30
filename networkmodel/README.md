@@ -397,8 +397,11 @@ profile rebuild share one implementation (`networkmodel/tf_orphans.py`).
   fitted to its own data where there are any.
 - `"data_drive"`: the TF's activity is a monotone-cubic (PCHIP) drive through its own measured data, held and
   extrapolated like the kinase drive. `tf_data_drive_measurement` = `"mrna"` (default), `"protein"` or `"phospho"`
-  (mean over sites) selects the data; an orphan without that measurement loses its edges. The driven TF's data are the
-  model's input, so they are removed from the loss and its own rate parameters are fixed. The time-resolved export and
+  (mean over sites) selects the data. Both are assumptions: TFOpt builds a TF's activity from its mRNA, and choosing
+  one site per TF is planned for later. An orphan without that measurement falls back according to
+  `data_drive_fallback`: `"state"` (default; it becomes its own state, as under `"state"`) or `"drop"` (it loses its
+  edges), with a warning for each. The driven TF's data are the model's input, so they are removed from the loss and its
+  own rate parameters are fixed (no circular use of the data). The time-resolved export and
   the SBML export do not support this mode yet.
 - `"drop"`: orphan-TF edges are removed; their targets lose that regulation.
 
@@ -451,8 +454,10 @@ w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
 - The row sum is preserved, so c_k, tf_scale and the bounds keep their meaning.
 - In the TF matrix, smoothing applies to α × β before the row normalisation. A target whose TF weights are all zero
   gets uniform weights when λ_tf > 0 (a warning each).
-- In W, a site whose weights are all zero stays zero (for example MAPK3_T_202 on the ABL2 subnetwork).
-- A row with a negative weight is left unsmoothed (a warning): signed smoothing is not designed.
+- In W, a site whose weights are all zero also gets uniform weights when λ_kin > 0, with a warning (for example
+  MAPK3_T_202 on the ABL2 subnetwork).
+- A row with a negative weight is left unsmoothed, with a warning. Signed smoothing is planned with the likelihood
+  phase (LK-1).
 - When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
   nothing.
 - Every run logs the number of zero-weight edges before and after, and records λ and these counts

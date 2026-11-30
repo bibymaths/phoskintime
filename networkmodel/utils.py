@@ -441,9 +441,11 @@ def calculate_bio_bounds(idx, df_prot, df_rna, tf_mat, kin_in, *, time_points=No
 # N24 (P3 decision 4): an edge weight counts as absent if |W| <= ZERO_INFLUENCE_THRESHOLD * max(1, max |W|).
 ZERO_INFLUENCE_THRESHOLD = 1e-12
 ZERO_INFLUENCE_LABEL = "not identifiable: no data influence"
+# DECISIONS_S6 3e: appended when the missing influence comes from near-zero KinOpt weights (vertex solutions, N32)
+WEIGHT_SET_NOTE = "set by the KinOpt weight (N32)"
 
 
-def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_THRESHOLD):
+def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_THRESHOLD, edge_kinases=None):
     """Detect parameters without data influence at network construction (N24, P3 decision 4).
 
     c_k[k] enters the model only through S = W @ (c_k * K) and, when kinase k drives a model protein (driver map:
@@ -452,8 +454,12 @@ def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_TH
     A site whose edges are all absent has no kinase inflow (KinOpt alpha = 0); it is reported, not masked: its Dp_i
     still sets the decay of the site's initial value.
 
+    ``edge_kinases``: the kinases with at least one edge in the model's kinase network; a zero-influence c_k among
+    them has edges whose KinOpt weights are all ~0, so its label says so (c_k_weight_set; DECISIONS_S6 3e, N32).
+
     Returns:
-        dict: threshold, c_k (kinase names, in idx.kinases order), sites_without_kinase_inflow (protein_site names).
+        dict: threshold, c_k (kinase names, in idx.kinases order), c_k_weight_set, E_i, sites_without_kinase_inflow
+        (protein_site names).
     """
     W = W_global.toarray() if hasattr(W_global, "toarray") else np.asarray(W_global, dtype=float)
     W = np.abs(np.asarray(W, dtype=float))
@@ -477,7 +483,9 @@ def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_TH
     # E_i of a protein without phosphosites: E_i acts only on site states (every model), so its data gradient is 0.
     n_sites = getattr(idx, "n_sites", None)
     e_i = [] if n_sites is None else [p for p, ns in zip(idx.proteins, n_sites) if int(ns) == 0]
-    return {"threshold": float(threshold), "c_k": ck, "E_i": e_i, "sites_without_kinase_inflow": no_inflow}
+    weight_set = [k for k in ck if edge_kinases is not None and k in set(edge_kinases)]
+    return {"threshold": float(threshold), "c_k": ck, "c_k_weight_set": weight_set, "E_i": e_i,
+            "sites_without_kinase_inflow": no_inflow}
 
 
 def apply_zero_influence_mask(zero_influence, idx, slices, theta0, xl, xu):
@@ -726,7 +734,7 @@ PRIOR_SET_NOTE = "fitted value set by the prior"
 
 
 def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fixed_names=(),
-                     rel=BOUND_PROXIMITY_REL, identifiability=None, profile_info=None, fit_gap=None):
+                     rel=BOUND_PROXIMITY_REL, identifiability=None, profile_info=None, fit_gap=None, fixed_notes=None):
     """Status of every fitted parameter (N22, P3 decision 5).
 
     status: "interior"; "below_resolvable_rate" / "above_resolvable_rate" (within rel of a sampling-design bound:
@@ -778,6 +786,8 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
         status, label = "interior", ident
         if name in fixed:
             status, label = "fixed_no_data_influence", ZERO_INFLUENCE_LABEL
+            if (fixed_notes or {}).get(name):  # DECISIONS_S6 3e: why there is no influence
+                label = f"{label}; {fixed_notes[name]}"
         else:
             near_lo = abs(v - a) <= rel * max(abs(a), 1e-300)
             near_hi = b > a and abs(b - v) <= rel * abs(b)

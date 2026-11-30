@@ -64,14 +64,28 @@ def test_drop_removes_orphan_edges_with_one_warning_each(caplog):
 
 def test_data_drive_uses_the_tfs_own_measurement_and_drops_tfs_without_it(caplog):
     with caplog.at_level(logging.WARNING):
-        df, info = _apply("data_drive", measurement="mrna")
+        df, info = _apply("data_drive", measurement="mrna", fallback="drop")
     assert {t for t, _, _ in _edges(df)} == {"NKX3-1", "TP53"}
     assert sorted(info["driven"]) == ["NKX3-1", "TP53"] and info["driven"]["TP53"]["measurement"] == "mrna"
     np.testing.assert_allclose(info["drive_grid"], TIMES)
     np.testing.assert_allclose(info["drive_values"]["TP53"], [1.0, 1.1, 1.2])
     assert "NR1H3" in caplog.text
-    df, info = _apply("data_drive", measurement="protein")  # no TF protein data at all
+    df, info = _apply("data_drive", measurement="protein", fallback="drop")  # no TF protein data at all
     assert df.empty and info["driven"] == {}
+
+
+def test_data_drive_fallback_state_keeps_tfs_without_data_as_their_own_state(caplog):
+    """DECISIONS_S6 3b: data_drive_fallback = "state" (default) | "drop"; one warning per fallback."""
+    with caplog.at_level(logging.WARNING):
+        df, info = _apply("data_drive", measurement="mrna")
+    assert {t for t, _, _ in _edges(df)} == {"NKX3-1", "TP53", "NR1H3"}
+    assert sorted(info["driven"]) == ["NKX3-1", "TP53"] and info["fallback"] == {"NR1H3": "state"}
+    assert sum("NR1H3" in r.message and "fallback" in r.message for r in caplog.records) == 1
+    df, info = _apply("data_drive", measurement="protein")
+    assert info["driven"] == {} and info["fallback"] == {"NKX3-1": "state", "NR1H3": "state", "TP53": "state"}
+    assert {t for t, _, _ in _edges(df)} == {"NKX3-1", "TP53", "NR1H3"}
+    with pytest.raises(ValueError, match="data_drive_fallback"):
+        _apply("data_drive", fallback="guess")
 
 
 def test_unknown_policy_and_measurement_raise():
@@ -155,14 +169,20 @@ def test_all_zero_tf_rows_become_uniform_with_a_warning_when_smoothing_is_on(cap
         smooth_rows(WTS, ROWS, 1.5, zero_rows="keep", what="W")
 
 
-def test_smooth_networks_changes_only_the_weights():
+def test_smooth_networks_changes_only_the_weights(caplog):
+    """DECISIONS_S6 3d: an all-zero kinase-site row also gets uniform weights when λ_kin > 0 (one warning each)."""
     from networkmodel.tf_orphans import smooth_networks
 
-    kin, tf, record = smooth_networks(KIN, TF.iloc[:4].assign(tf="X"), {"X": 2.0}, lambda_kin=0.5, lambda_tf=0.0)
+    with caplog.at_level(logging.WARNING):
+        kin, tf, record = smooth_networks(KIN, TF.iloc[:4].assign(tf="X"), {"X": 2.0}, lambda_kin=0.5,
+                                          lambda_tf=0.0)
     assert list(kin.columns) == list(KIN.columns) and len(kin) == len(KIN)
     assert tf["alpha"].tolist() == TF.iloc[:4]["alpha"].tolist()
-    np.testing.assert_allclose(kin["alpha"], [1.0, 0.0, 0.0])  # single-edge rows: nothing to share
-    assert record["lambda_kin"] == 0.5 and record["kin"]["zero_before"] == 2
+    np.testing.assert_allclose(kin["alpha"], [1.0, 1.0, 1.0])  # single-edge rows; the two all-zero rows -> uniform
+    assert record["lambda_kin"] == 0.5 and record["kin"]["zero_before"] == 2 and record["kin"]["zero_after"] == 0
+    assert sum("all weights zero" in r.message for r in caplog.records) == 2
+    same, _, _ = smooth_networks(KIN, None, {}, lambda_kin=0.0)
+    assert same is KIN
 
 
 def test_config_keys():
@@ -171,5 +191,5 @@ def test_config_keys():
 
     cfg = load_config_toml("config.toml")
     assert (cfg.tf_orphan_policy, cfg.tf_data_drive_measurement, cfg.weight_smoothing_kin,
-            cfg.weight_smoothing_tf) == ("proxy", "mrna", 0.0, 0.0)
+            cfg.weight_smoothing_tf, cfg.data_drive_fallback) == ("proxy", "mrna", 0.0, 0.0, "state")
     assert nm_config.TF_ORPHAN_POLICY == "proxy"

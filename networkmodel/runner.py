@@ -139,6 +139,7 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "observable_scaling": getattr(config, "observable_scaling", "fold_change"),
         "tf_orphan_policy": getattr(config, "tf_orphan_policy", "proxy"),
         "tf_data_drive_measurement": getattr(config, "tf_data_drive_measurement", "mrna"),
+        "data_drive_fallback": getattr(config, "data_drive_fallback", "state"),
         "weight_smoothing_kin": getattr(config, "weight_smoothing_kin", 0.0),
         "weight_smoothing_tf": getattr(config, "weight_smoothing_tf", 0.0),
         "prior_file": getattr(config, "prior_file", ""),
@@ -240,6 +241,9 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--tf-data-drive-measurement", choices=["mrna", "protein", "phospho"],
                         default=config_defaults.get("tf_data_drive_measurement", "mrna"),
                         help="The TF's own data that drive it under --tf-orphan-policy data_drive.")
+    parser.add_argument("--data-drive-fallback", choices=["state", "drop"],
+                        default=config_defaults.get("data_drive_fallback", "state"),
+                        help="data_drive: a TF without the chosen data becomes its own state, or loses its edges.")
     parser.add_argument("--weight-smoothing-kin", type=float,
                         default=config_defaults.get("weight_smoothing_kin", 0.0),
                         help="λ in [0, 1]: smoothing of the kinase-site weights over each site's edges (N32).")
@@ -475,6 +479,7 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
            {"observable_scaling": str(args.observable_scaling)}),
         "tf_orphan_policy": str(getattr(args, "tf_orphan_policy", "proxy")),
         "tf_data_drive_measurement": str(getattr(args, "tf_data_drive_measurement", "mrna")),
+        "data_drive_fallback": str(getattr(args, "data_drive_fallback", "state")),
         "weight_smoothing_kin": float(getattr(args, "weight_smoothing_kin", 0.0)),
         "weight_smoothing_tf": float(getattr(args, "weight_smoothing_tf", 0.0)),
         "seeds": {"seed": int(args.seed), "pinn_seed": int(getattr(args, "pinn_seed", args.seed))},
@@ -584,12 +589,18 @@ def _record_observable_scales(output_dir, sys, idx):
     rows = [{"modality": k[0], "protein": k[1], "psite": k[2] if len(k) > 2 else "", "scale": s, "offset": b}
             for k, (s, b) in scales.items()]
     pd.DataFrame(rows).to_csv(os.path.join(output_dir, "observable_scales.csv"), index=False)
+    from networkmodel.observable_scaling import S_MIN
+
     s_all = [s for s, _ in scales.values()]
+    at_bound = [list(k) for k, (s, _) in scales.items() if s <= S_MIN * (1.0 + 1e-12)]
     update_metadata(output_dir, {"observable_scaling": {
         "mode": sys.observable_data[0]["observable_scaling"], "n_series": len(s_all),
-        "scale_min": min(s_all), "scale_max": max(s_all), "n_scale_not_positive": sum(s <= 0.0 for s in s_all)}})
-    logger.info("[Observables] %d series; scales %.4g to %.4g; %d not positive.", len(s_all), min(s_all), max(s_all),
-                sum(s <= 0.0 for s in s_all))
+        "scale_min": min(s_all), "scale_max": max(s_all), "n_scale_not_positive": sum(s <= 0.0 for s in s_all),
+        "scale_lower_bound": S_MIN, "n_scale_at_lower_bound": len(at_bound), "series_at_lower_bound": at_bound}})
+    logger.info("[Observables] %d series; scales %.4g to %.4g; %d at the lower bound %g (predicted by the offset "
+                "alone).", len(s_all), min(s_all), max(s_all), len(at_bound), S_MIN)
+    for k in at_bound:
+        logger.warning("[Observables] series %s: scale at the lower bound %g (DECISIONS_S6 3a).", k, S_MIN)
 
 
 def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
@@ -829,6 +840,7 @@ def main():
         df_kin, df_tf, df_prot, df_pho, df_rna, drive_pho=df_pho_unfiltered, kin_beta_map=kin_beta_map,
         tf_beta_map=tf_beta_map,
         policy=args.tf_orphan_policy, measurement=args.tf_data_drive_measurement,
+        fallback=getattr(args, "data_drive_fallback", "state"),
         lambda_kin=args.weight_smoothing_kin, lambda_tf=args.weight_smoothing_tf, log=logger)
     _upd_reg(args.output_dir, {"regulators": run_record(tf_info)})
     df_prot, df_rna, df_pho = drop_driven_observations(tf_info, df_prot, df_rna, df_pho, log=logger)
@@ -1120,9 +1132,10 @@ def main():
     theta0, slices, xl, xu = init_raw_params(defaults, custom_bounds=custom_bounds)
 
     # N24 (P3 decision 4): parameters without data influence are fixed at their start value and reported.
-    from networkmodel.utils import ZERO_INFLUENCE_LABEL, apply_zero_influence_mask, zero_influence_parameters
+    from networkmodel.utils import (WEIGHT_SET_NOTE, ZERO_INFLUENCE_LABEL, apply_zero_influence_mask,
+                                    zero_influence_parameters)
 
-    _zi = zero_influence_parameters(idx, W_global, tf_mat)
+    _zi = zero_influence_parameters(idx, W_global, tf_mat, edge_kinases=set(df_kin["kinase"]))
     if tf_info["driven"]:
         _zi["data_driven"] = sorted(tf_info["driven"])
     _xl_design, _xu_design = np.array(xl, dtype=float, copy=True), np.array(xu, dtype=float, copy=True)
@@ -1130,6 +1143,8 @@ def main():
     for _n in _zi_names:
         _why = (f"all edge weights <= {_zi['threshold']:g}" if _n.startswith("c_k[")
                 else "protein without phosphosites; E_i acts only on site states")
+        if _n.startswith("c_k[") and _n[4:-1] in _zi["c_k_weight_set"]:
+            _why += f"; {WEIGHT_SET_NOTE}"
         logger.warning("[Identifiability] %s: %s (%s; fixed at its start value).", _n, ZERO_INFLUENCE_LABEL, _why)
     for _s in _zi["sites_without_kinase_inflow"]:
         logger.warning("[Identifiability] site %s has no kinase inflow (all edge weights <= %g); its Dp_i only sets "
@@ -1140,6 +1155,7 @@ def main():
         "threshold": _zi["threshold"], "rule": "c_k: |W| <= threshold * max(1, max|W|) counts as no edge and no TF output "
                                           "via the driver map; E_i: protein without phosphosites",
         "label": ZERO_INFLUENCE_LABEL, "fixed_parameters": _zi_names,
+        "set_by_kinopt_weight": [f"c_k[{k}]" for k in _zi["c_k_weight_set"]], "set_by_kinopt_weight_note": WEIGHT_SET_NOTE,
         "sites_without_kinase_inflow": _zi["sites_without_kinase_inflow"]}})
 
     pinn_config = None
@@ -1953,7 +1969,8 @@ def main():
         _ident_meta = {"profiles_run": True, "error": "no data-only reference; every label 'not assessed'"}
     param_status = parameter_status(parameter_names, theta_best, xl, xu, slices, _design_info,
                                     fixed_names=_zi_names, identifiability=_ident, profile_info=_profile_info,
-                                    fit_gap=_fit_gap)
+                                    fit_gap=_fit_gap,
+                                    fixed_notes={f"c_k[{k}]": WEIGHT_SET_NOTE for k in _zi["c_k_weight_set"]})
     if _ident_meta.get("profiles_run"):
         _fi = param_status[param_status["fit_inside_interval"].notna()]
         _ident_meta["fit_inside_interval"] = {

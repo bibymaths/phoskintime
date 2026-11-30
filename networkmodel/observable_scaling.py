@@ -7,9 +7,11 @@ and the UNNORMALISED model observable h(theta):
 - "analytic_scale":        prediction s_j h with s_j = Σ w y h / Σ w h²;
 - "analytic_scale_offset": prediction s_j h + b_j with s_j = cov_w(h, y) / var_w(h), b_j = ȳ_w − s_j h̄_w.
 
-s and b are the exact inner minimisers of the weighted squared residual of their series, evaluated at every theta inside
-the objective (they are not fitted parameters and have no prior). A degenerate series (h ≡ 0, or constant h with an
-offset) gets s = 0 (offset: b = ȳ)."""
+s and b are the exact inner minimisers of the weighted squared residual of their series under s >= S_MIN > 0
+(DECISIONS_S6 3a: scales are positive, offsets signed), evaluated at every theta inside the objective (they are not
+fitted parameters and have no prior). The residual is convex in s once b is profiled out, so the bounded minimiser is
+s = max(s_free, S_MIN) and b = ȳ − s h̄ (exact at that s). A degenerate series (h ≡ 0, or constant h with an offset)
+gets s = S_MIN; its prediction is then 0 (h ≡ 0) or ȳ (offset), as before."""
 
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ import numpy as np
 
 MODES = ("fold_change", "analytic_scale", "analytic_scale_offset")
 TINY = 1e-30
+S_MIN = 1e-6  # smallest scale factor (DECISIONS_S6 3a); a series at S_MIN is predicted by its offset alone
 MODALITIES = {"protein": ("prot", ("p_prot",)), "rna": ("rna", ("p_rna",)), "phospho": ("pho", ("p_pho", "s_pho"))}
 
 
@@ -43,7 +46,7 @@ def series_scales(h, y, w, ids, n_series, mode, xp=np):
         return xp.where(ok, num / xp.where(ok, den, 1.0), 0.0)
 
     if mode == "analytic_scale":
-        s = safe(total(w * y * h), total(w * h * h))
+        s = xp.maximum(safe(total(w * y * h), total(w * h * h)), S_MIN)
         return s, s * 0.0
     sw = total(w)
     h_mean, y_mean = safe(total(w * h), sw), safe(total(w * y), sw)
@@ -51,6 +54,7 @@ def series_scales(h, y, w, ids, n_series, mode, xp=np):
     var = total(w * dh * dh)
     flat = var <= 1e-24 * total(w * h * h) + TINY  # constant h within rounding: no scale is identified
     s = xp.where(flat, 0.0, safe(total(w * dh * (y - onehot @ y_mean)), xp.where(flat, 1.0, var)))
+    s = xp.maximum(s, S_MIN)
     return s, y_mean - s * h_mean
 
 

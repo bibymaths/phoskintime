@@ -373,8 +373,11 @@ profile rebuild share one implementation (`networkmodel/tf_orphans.py`).
   fitted to its own data where there are any.
 - `"data_drive"`: the TF's activity is a monotone-cubic (PCHIP) drive through its own measured data, held and
   extrapolated like the kinase drive. `tf_data_drive_measurement` = `"mrna"` (default), `"protein"` or `"phospho"`
-  (mean over sites) selects the data; an orphan without that measurement loses its edges. The driven TF's data are the
-  model's input, so they are removed from the loss and its own rate parameters are fixed. The time-resolved export and
+  (mean over sites) selects the data. Both are assumptions: TFOpt builds a TF's activity from its mRNA, and choosing
+  one site per TF is planned for later. An orphan without that measurement falls back according to
+  `data_drive_fallback`: `"state"` (default; it becomes its own state, as under `"state"`) or `"drop"` (it loses its
+  edges), with a warning for each. The driven TF's data are the model's input, so they are removed from the loss and its
+  own rate parameters are fixed (no circular use of the data). The time-resolved export and
   the SBML export do not support this mode yet.
 - `"drop"`: orphan-TF edges are removed; their targets lose that regulation.
 
@@ -427,8 +430,10 @@ w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
 - The row sum is preserved, so c_k, tf_scale and the bounds keep their meaning.
 - In the TF matrix, smoothing applies to α × β before the row normalisation. A target whose TF weights are all zero
   gets uniform weights when λ_tf > 0 (a warning each).
-- In W, a site whose weights are all zero stays zero (for example MAPK3_T_202 on the ABL2 subnetwork).
-- A row with a negative weight is left unsmoothed (a warning): signed smoothing is not designed.
+- In W, a site whose weights are all zero also gets uniform weights when λ_kin > 0, with a warning (for example
+  MAPK3_T_202 on the ABL2 subnetwork).
+- A row with a negative weight is left unsmoothed, with a warning. Signed smoothing is planned with the likelihood
+  phase (LK-1).
 - When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
   nothing.
 - Every run logs the number of zero-weight edges before and after, and records λ and these counts
@@ -542,10 +547,11 @@ phosphosite occupancy) is compared with a data series y:
   residual, recomputed in closed form at every evaluation (hierarchical optimisation, Loos et al. 2018).
 - `"analytic_scale_offset"`: prediction s·h(t) + b with s = cov_w(h, y) / var_w(h) and b = ȳ − s·h̄.
 
-s and b are not fitted parameters and have no prior. A degenerate series (h ≡ 0, or constant h with an offset) gets
-s = 0. Nothing restricts s to be positive: with an offset, a negative s fits a series by inverting the model's trend;
-the number of non-positive scales is logged and recorded (`observable_scales.csv`, `metadata.json`
-`observable_scaling`). The data are still scaled by `scaling_method`, which also sets the kinase drive and some
+s and b are not fitted parameters and have no prior. Scales are bounded below by s_min = 1e-6, and offsets are signed.
+The residual is convex in s once b is profiled out, so the bounded solution is s = max(s_free, s_min) with
+b = ȳ − s·h̄. A series at s_min is predicted by its offset alone; such series are logged as warnings and recorded
+(`observable_scales.csv`, `metadata.json` `observable_scaling`: `n_scale_at_lower_bound`, `series_at_lower_bound`).
+A degenerate series (h ≡ 0, or constant h with an offset) gets s = s_min, which leaves its prediction unchanged. The data are still scaled by `scaling_method`, which also sets the kinase drive and some
 bounds. The number of effective observations used for profile thresholds is not changed by the offsets. Rebuilds use
 the run's own setting; the stand-alone analysis scripts predict fold changes only.
 
