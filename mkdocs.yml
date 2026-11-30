@@ -49,6 +49,7 @@ nav:
       - Architecture & Data Flow: Documentation/architecture.md
       - Configuration Reference: Documentation/configuration.md
       - External Tools (KinOpt, TFOpt): Documentation/external_tools.md
+      - Run bundle (schema 1.0): Documentation/bundle.md
       - Decision report N31 (orphan TFs): Documentation/decisions/N31_orphan_tf.md
       - Processing & Mapping: Documentation/processing/README.md
       - Configuration: Documentation/config/README.md

@@ -14,6 +14,8 @@ pip = "==26.1.2"
 # Core numerical/scientific stack
 numpy = "==2.4.5"
 pandas = "==3.0.3"
+# Parquet tables of the run bundle (common/bundle); was already installed as a dependency of another package.
+pyarrow = "==24.0.0"
 scipy = "==1.17.1"
 scikit-learn = "==1.8.0"
 numba = "==0.65.1"
@@ -141,6 +143,12 @@ prep = "python -m processing.cleanup"
 
 # Run global network model workflow.
 networkmodel = "python -m networkmodel.runner"
+
+# Run bundles (<run>.pkt / .pkt.zip) for phoskintime-vis: create / verify / inspect.
+bundle = "python -m config.cli bundle"
+
+# Publish the bundle contract (contracts/phoskintime/, common/bundle/schema/) and regenerate its docs table.
+build-contract = "python tools/build_contract.py"
 
 # Time-resolved export of a finished networkmodel run (no refit): --run-dir <dir> [--t-end] [--export-fluxes].
 time-resolved = "python -m networkmodel.time_resolved"

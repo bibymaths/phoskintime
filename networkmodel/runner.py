@@ -315,6 +315,9 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                              "continuous grid (networkmodel.time_resolved; off by default).")
     parser.add_argument("--export-fluxes", action="store_true", default=False,
                         help="With --export-time-resolved: also write the per-transition fluxes.")
+    parser.add_argument("--no-bundle", dest="bundle", action="store_false", default=True,
+                        help="Do not write the run bundle <run>/<run name>.pkt.zip at the end of the run "
+                             "(phoskintime-vis reads it; write it later with `phoskintime bundle create <run>`).")
     return parser
 
 
@@ -1917,6 +1920,18 @@ def main():
 
     # Finalize logging
     populate_standard_subdirs(args.output_dir)
+    if getattr(args, "bundle", True):
+        # The run bundle (contracts/phoskintime/1.0) for phoskintime-vis; a failure here never fails the run.
+        try:
+            from common.bundle import check_bundle, default_output, make_bundle
+
+            _bundle = make_bundle(args.output_dir, default_output(args.output_dir, zip=True), zip=True)
+            _check = check_bundle(_bundle)
+            logger.info(f"[Bundle] Saved run bundle: {_bundle} ({'ok' if _check.ok else 'INVALID'})")
+            for _e in _check.errors:
+                logger.warning(f"[Bundle] {_e}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[Bundle] Run bundle not written: {exc}")
     logger.info(f"[Complete] All results saved to: {args.output_dir}")
 
 
