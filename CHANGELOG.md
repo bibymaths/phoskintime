@@ -12,6 +12,9 @@ All notable changes to this project are documented here.
   (`networkmodel.api`: `validate_inputs`, `run`, `read_results`, `make_bundle`, `check_bundle`, `write_example`).
 - **Run bundles** for PhosKinTime-Vis (`common/bundle`, contract 1.0 in `contracts/phoskintime/1.0`); every run
   writes `<run>/<run name>.pkt.zip` (`--no-bundle`).
+- Run bundle tables `sensitivity` (the Morris indices, when the run computed them) and `steady_state` (per protein R,
+  P_unphos, P_phos, P_total at the end of the steady-state simulation); `steady_state_protein_summary.csv` gains a
+  `time` column (the final time; no value changes). phoskintime-vis's Sensitivity and Steady-state panels get data.
 - `phoskintime example`: a synthetic example project (`networkmodel/example.py`, also the end-to-end test inputs).
 - `optimization/frechet_selection.csv`: the Fréchet distance of every candidate solution and the selected one
   (formerly only inside the dashboard pickle); the selected distances are in the bundle's `metrics`.
@@ -19,6 +22,14 @@ All notable changes to this project are documented here.
   `zensical.toml` with the logo, a command-line page, an app page, a library page and the run-bundle page; README in
   the sibling layout. The release workflow gains a `pypi` job (trusted publishing from the GitHub environment `pypi`,
   gated by a smoke test of the installed wheel).
+
+- **Tutorials** 00–11 in the structure of the KinOpt and TFOpt series (`notebooks/NN_*.ipynb`, synthetic example,
+  each step cross-referenced to the matching KinOpt/TFOpt tutorial), executed and rendered into the documentation by
+  `tools/build_tutorials.py` (`docs-build`, `docs-tutorials`); the former educational notebook is tutorial 11.
+- A captioned video of the app on its documentation page (`tools/record_app_video.cjs`).
+- Docstrings (Google style) for every public module, class, function and method of the library, for the API
+  reference; about 20 docstrings that misdescribed the code were corrected (docstring-only changes, checked by
+  `tools/check_docstring_only.py`).
 
 ### Changed
 

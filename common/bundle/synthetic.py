@@ -3,6 +3,8 @@
 The numbers are invented (smooth deterministic curves, no data, no model fit); the folder has the file layout of a
 finished ``networkmodel.runner`` run so that `make_bundle` exercises every mapping. Bundles built from it carry the
 warning ``synthetic``.
+
+Entry points: ``write_synthetic_run`` and ``write_synthetic_fixtures``.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ RNA_TIMES = (4.0, 8.0, 16.0, 30.0, 60.0)
 
 
 def _curve(t, a, tau):
+    """Smooth invented fold-change curve ``1 + a·(t/tau)·exp(1 − t/tau)`` (1 at t = 0, peak 1 + a at t = tau)."""
     t = np.asarray(t, dtype=float)
     return 1.0 + a * (t / tau) * np.exp(1.0 - t / tau)
 
@@ -104,6 +107,14 @@ def write_synthetic_run(folder, git_commit: str | None = None) -> Path:
     pd.DataFrame([{"Target": "G002", "Source_TF": "G001", "Weight": 0.8}]).to_csv(run / "network_tf_mat.csv",
                                                                                   index=False)
 
+    pd.DataFrame({"Parameter": [n for n, _, _ in params[:4]], "mu": [0.1, -0.2, 0.05, 0.0],
+                  "mu_star": [0.3, 0.2, 0.1, 0.0], "sigma": [0.05, 0.04, 0.02, 0.0],
+                  "mu_star_conf": [0.01, 0.01, 0.01, 0.0]}).to_csv(run / "sensitivity_indices.csv", index=False)
+    (run / "steady_state_summary").mkdir(exist_ok=True)
+    pd.DataFrame([{"protein": g, "R_ss": 1.0 + i, "P_unphos_ss": 2.0, "P_phos_ss": 0.5, "P_total_ss": 2.5,
+                   "phos_fraction": 0.2, "n_sites": len(SITES[g]), "time": 20160.0}
+                  for i, g in enumerate(GENES)]).to_csv(run / "steady_state_summary/steady_state_protein_summary.csv",
+                                                       index=False)
     (run / "config_resolved.yaml").write_text("# synthetic run (bundle fixture)\nnetworkmodel:\n  model: distributive\n")
     (run / "command.txt").write_text("synthetic fixture: common.bundle.synthetic.write_synthetic_run\n")
     (run / "console.log").write_text("synthetic run: no model was fitted\n")
@@ -127,6 +138,11 @@ def write_synthetic_run(folder, git_commit: str | None = None) -> Path:
 
 def write_synthetic_fixtures(out_dir) -> list[Path]:
     """``<out>/network.pkt`` and ``<out>/network.pkt.zip`` from a synthetic run (phoskintime-vis upstream fixtures).
+
+    The synthetic run folder is written to a temporary directory and removed afterwards.
+
+    Args:
+        out_dir (str | Path): Output folder (created); the two bundles must not exist yet.
 
     Returns:
         list[Path]: the two bundles.

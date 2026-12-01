@@ -1,4 +1,10 @@
-"""Simulate a system to a long time horizon and write steady-state diagnostic plots; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config, networkmodel.simulate."""
+"""Simulate a fitted system to a long time horizon and write steady-state diagnostics.
+
+Entry points: `simulate_until_steady` (mechanistic or PINN simulation with the fit's solver tolerances,
+``STEADY_STATE_SOLVER_SETTINGS``, N5), `steady_state_tail_report` (per-protein check, N11) and
+`plot_steady_state_all` (plots and tables under ``steady_state_plots/`` and ``steady_state_summary/``). Depends on
+`networkmodel.config` and `networkmodel.simulate`.
+"""
 
 import os
 import numpy as np
@@ -19,12 +25,16 @@ STEADY_STATE_SOLVER_SETTINGS = {"solver_name": "Kvaerno4", "rtol": float(_RTOL),
                                 "max_steps": int(_MAXS)}
 
 def _pinn_mode(pinn_config) -> str:
+    """Return the PINN mode of ``pinn_config`` in lower case ("off" when there is no config)."""
     if pinn_config is None:
         return "off"
     return str(getattr(pinn_config, "mode", "off")).lower()
 
 
 def _use_pinn_simulator(theta=None, slices=None, pinn_config=None, pinn_spec=None) -> bool:
+    """Return True if the PINN simulator applies: mode "hybrid" or "neuralode", and theta, slices and a spec with neural
+    parameters are given.
+    """
     mode = _pinn_mode(pinn_config)
     return (
         mode in {"hybrid", "neuralode"}
@@ -36,6 +46,7 @@ def _use_pinn_simulator(theta=None, slices=None, pinn_config=None, pinn_spec=Non
 
 
 def _is_pure_neuralode(pinn_config) -> bool:
+    """Return True if the PINN mode is "neuralode" (neural RHS only)."""
     return _pinn_mode(pinn_config) == "neuralode"
 
 def simulate_until_steady(
@@ -51,9 +62,26 @@ def simulate_until_steady(
     """Simulate the system toward steady state.
 
     PINN behavior:
-      - off       -> mechanistic simulate_diffrax
-      - hybrid    -> simulate_pinn_diffrax with mechanistic + neural RHS
-      - neuralode -> simulate_pinn_diffrax with neural RHS only
+
+    - off       -> mechanistic simulate_diffrax
+    - hybrid    -> simulate_pinn_diffrax with mechanistic + neural RHS
+    - neuralode -> simulate_pinn_diffrax with neural RHS only
+
+    The PINN simulator is used only when theta, slices and a spec with neural parameters are given. The time grid is 0
+    followed by ``n_points - 1`` log-spaced points from 1e-3 to ``t_max``. The finite-difference rate of change over
+    the last step is logged.
+
+    Args:
+        sys (System): The model system.
+        t_max (float): End time.
+        n_points (int): Number of output times.
+        theta (array | None): Raw parameter vector (PINN modes).
+        slices (dict | None): Parameter slices (PINN modes).
+        pinn_config (object): PINN configuration (its ``mode``).
+        pinn_spec (object): PINN specification.
+
+    Returns:
+        tuple: (t_eval, Y) with Y of shape (n_points, n_states).
     """
     t_log = np.logspace(np.log10(1e-3), np.log10(t_max), n_points - 1)
     t_eval = np.concatenate(([0.0], t_log))
@@ -112,6 +140,15 @@ def steady_state_tail_report(Y, idx, window=10, tol=1e-4):
     ``Y`` has shape (n_times, n_states) as returned by :func:`simulate_until_steady`. For each protein the
     check uses that protein's own states (RNA and all protein states) over the last ``window`` time points:
     rel_tail_change = max over those states of (max - min) / (|final| + 1e-12); reached = rel < tol.
+
+    Args:
+        Y (array-like): Trajectory, shape (n_times, n_states).
+        idx (Index): Network index (``proteins``, ``offset_y``, ``n_states``, ``n_sites``).
+        window (int): Number of final time points.
+        tol (float): Threshold on rel_tail_change.
+
+    Returns:
+        list[dict]: Per protein: protein, reached, rel_tail_change, final_total_protein.
     """
     from networkmodel.config import MODEL
 
@@ -129,14 +166,20 @@ def steady_state_tail_report(Y, idx, window=10, tol=1e-4):
 
 
 def plot_steady_state_all(t, Y, sys, idx, output_dir, *, pinn_config=None):
-    """Write steady-state diagnostic plots and tables
-    
+    """Write steady-state diagnostic plots and tables.
+
+    Writes one dynamics plot per protein to ``<output_dir>/steady_state_plots/`` and, to
+    ``<output_dir>/steady_state_summary/``, the |dy/dt| at the final time (the JAX RHS of the fit; a finite difference
+    in pure NeuralODE mode), per-protein phospho fractions and, except in pure NeuralODE mode, kinase-drive, dominant
+    kinase and S_all summaries.
+
     Args:
-        t: Input value used by this routine.
-        Y: Input value used by this routine.
-        sys: Input value used by this routine.
-        idx: Input value used by this routine.
-        output_dir: Input value used by this routine.
+        t (array-like): Times.
+        Y (array-like): Trajectory, shape (n_times, n_states).
+        sys (System): The model system (``kin``, ``c_k``, ``W_global``).
+        idx (Index): Network index.
+        output_dir (str): Output folder.
+        pinn_config (object): PINN configuration (its ``mode``).
     """
     save_dir = os.path.join(output_dir, "steady_state_plots")
     os.makedirs(save_dir, exist_ok=True)
@@ -256,6 +299,7 @@ def plot_steady_state_all(t, Y, sys, idx, output_dir, *, pinn_config=None):
 
     df_ss = pd.DataFrame(rows, columns=["protein", "R_ss", "P_unphos_ss", "P_phos_ss", "P_total_ss", "phos_fraction",
                                         "n_sites"])
+    df_ss["time"] = float(np.asarray(t, dtype=float)[-1])  # the final time the values are taken at (run bundle)
     df_ss.to_csv(os.path.join(summary_dir, "steady_state_protein_summary.csv"), index=False)
 
     # plot top phospho-fractions

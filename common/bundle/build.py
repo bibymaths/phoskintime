@@ -4,6 +4,9 @@ A bundle is the external, versioned form of a run for phoskintime-vis and other 
 ``provenance/`` (the run's metadata, configuration, logs and, when small enough, copies of its inputs), ``tables/``
 (Parquet, typed by ``tables.json``) and ``arrays/`` (``.npy``). The run folder is read, never modified. Every table of
 the contract is present or listed in ``manifest.missing`` with the reason; ``null`` means missing, never 0.
+
+Main entry points: ``make_bundle`` (write a bundle), ``build_tables`` (the tables and arrays only),
+``default_output``, ``typed_table`` and ``split_parameter_name``.
 """
 from __future__ import annotations
 
@@ -38,7 +41,8 @@ PROVENANCE_FILES = ("metadata.json", "command.txt", "console.log", "config_resol
 NOT_PRODUCED = "not produced by the network model"
 #: Units of table columns (written to manifest.files[].columns[].unit; time is in minutes, values are fold changes).
 COLUMN_UNITS = {"trajectories": {"time": "min", "value_obs": "fold change", "value_pred": "fold change"},
-                "kinase_activity": {"time": "min"}}
+                "kinase_activity": {"time": "min"},
+                "steady_state": {"time": "min", "value": "model level (not a fold change)"}}
 
 
 class BundleError(RuntimeError):
@@ -47,7 +51,16 @@ class BundleError(RuntimeError):
 
 @dataclass
 class BuiltTables:
-    """Tables and arrays derived from a run folder, with what is missing or skipped and why."""
+    """Tables and arrays derived from a run folder, with what is missing or skipped and why.
+
+    Attributes:
+        tables (dict): Contract table name to DataFrame.
+        arrays (dict): Array name to ``(array, axes, unit)``.
+        matrix_labels (list): Labels of the matrix arrays.
+        missing (list): Entries for contract tables that could not be built, with the reason.
+        skipped (list): Entries for outputs deliberately left out, with the reason.
+        warnings (list): Warning entries (``code``, ``message``) for the manifest.
+    """
 
     tables: dict = field(default_factory=dict)
     arrays: dict = field(default_factory=dict)
@@ -77,7 +90,17 @@ _NAME = re.compile(r"^(?P<prefix>[A-Za-z_]+?)\[(?P<entity>[^\]]+)\]$")
 
 def split_parameter_name(name: str) -> dict:
     """protein / psite / kinase of a network-model parameter name (``A_i[ABL2]``, ``Dp_i[ABL2_S_620]``,
-    ``c_k[MAPK3]``, ``tf_scale``)."""
+    ``c_k[MAPK3]``, ``tf_scale``).
+
+    ``c_k`` names give the kinase; ``Dp_i`` names are split at the first ``_`` of the entity into protein and psite;
+    other bracketed names give the protein. Names without brackets give all None.
+
+    Args:
+        name (str): Parameter name.
+
+    Returns:
+        dict: ``protein``, ``psite`` and ``kinase`` (each a string or None).
+    """
     out = {"protein": None, "psite": None, "kinase": None}
     m = _NAME.match(str(name))
     if not m:
@@ -108,6 +131,7 @@ def _nullable_str(v):
 # ---------------------------------------------------------------------------------------------- tables
 
 def _trajectories(run: Path, out: BuiltTables):
+    """Build ``trajectories`` and ``state_index`` from model_trajectories.csv; unknown layer types are left out."""
     df = _read_csv(run / "model_trajectories.csv")
     if df is None:
         df = _read_csv(run / "tables" / "model_trajectories.csv")
@@ -133,6 +157,7 @@ def _trajectories(run: Path, out: BuiltTables):
 
 
 def _parameters(run: Path, out: BuiltTables):
+    """Build ``parameters`` (best fit from parameter_status.csv, plus multistart rows); returns names and groups."""
     st = _first(run, "parameter_status.csv", "tables/parameter_status.csv")
     if st is None:
         raise BundleError(f"{run}: parameter_status.csv not found")
@@ -166,6 +191,8 @@ def _parameters(run: Path, out: BuiltTables):
 
 
 def _metrics(run: Path, traj: pd.DataFrame, out: BuiltTables):
+    """Build ``metrics``: RMSE, MAE and n_obs overall, per layer and per protein, plus objective, Fréchet and profile
+    reference values when the run has them."""
     rows = []
     ok = traj.dropna(subset=["value_obs", "value_pred"])
     for (layer, protein), g in [((None, None), ok)] + [((lay, None), g) for lay, g in ok.groupby("layer")] + \
@@ -201,6 +228,7 @@ def _metrics(run: Path, traj: pd.DataFrame, out: BuiltTables):
 
 
 def _multistart(run: Path, out: BuiltTables):
+    """Build ``multistart`` from optimization/multistart_summary.csv, or record it as missing."""
     p = _first(run, "optimization/multistart_summary.csv")
     if p is None:
         out.missing.append({"artifact": "multistart", "reason": "the run has no optimization/multistart_summary.csv",
@@ -218,6 +246,7 @@ def _multistart(run: Path, out: BuiltTables):
 
 
 def _profiles(run: Path, out: BuiltTables):
+    """Build ``profile_likelihood`` (objective minus f_ref; NaN for unusable points), or record it as missing."""
     summary = _first(run, "profiles/profile_likelihood_summary.csv")
     ref = run / "profiles" / "profile_reference.json"
     if summary is None or not ref.is_file():
@@ -241,6 +270,7 @@ def _profiles(run: Path, out: BuiltTables):
 
 
 def _kinase_activity(run: Path, out: BuiltTables):
+    """Build ``kinase_activity`` (long form) from diagnostics/dense_kinase_drive.csv, or record it as missing."""
     p = _first(run, "diagnostics/dense_kinase_drive.csv")
     if p is None:
         out.missing.append({"artifact": "kinase_activity", "reason": "the run has no diagnostics/dense_kinase_drive.csv",
@@ -254,6 +284,7 @@ def _kinase_activity(run: Path, out: BuiltTables):
 
 
 def _matrices(run: Path, out: BuiltTables):
+    """Build the dense kinase-site and TF-target weight matrices (absent edges 0) and their labels, or skip them."""
     for name, fname, row, col in (("matrix_W_site_kinase", "network_W_global.csv", "Site", "Kinase"),
                                   ("matrix_tf_target_tf", "network_tf_mat.csv", "Target", "Source_TF")):
         p = _first(run, fname, f"tables/{fname}")
@@ -272,6 +303,7 @@ def _matrices(run: Path, out: BuiltTables):
 
 
 def _posterior(run: Path, best_names: list, out: BuiltTables):
+    """Build the ``posterior_draws`` array (chain, draw, parameter; NaN for fixed parameters), or record why not."""
     p = _first(run, "posterior/posterior_samples.csv")
     if p is None:
         out.missing.append({"artifact": "posterior_draws", "reason": "no posterior sampling in this run "
@@ -298,6 +330,42 @@ def _posterior(run: Path, best_names: list, out: BuiltTables):
     out.arrays["posterior_draws"] = (arr, ["chain", "draw", "parameter"], None)
 
 
+def _sensitivity(run: Path, metadata: dict, out: BuiltTables):
+    p = _first(run, "sensitivity_indices.csv", "sensitivity/sensitivity_indices.csv")
+    if p is None:
+        out.missing.append({"artifact": "sensitivity", "reason": "the sensitivity analysis was not run for this run "
+                            "(sensitivity = true / --sensitivity)", "workflow": WORKFLOW})
+        return
+    s = pd.read_csv(p)
+    metric = ((metadata.get("effective_settings") or {}).get("sensitivity_metric")) or "total_signal"
+    out.tables["sensitivity"] = pd.DataFrame({
+        "workflow": WORKFLOW, "protein": None, "output": str(metric), "parameter": s["Parameter"].astype(str),
+        "mu": pd.to_numeric(s.get("mu"), errors="coerce") if "mu" in s else np.nan,
+        "mu_star": pd.to_numeric(s["mu_star"], errors="coerce"), "sigma": pd.to_numeric(s["sigma"], errors="coerce"),
+        "mu_star_conf": pd.to_numeric(s.get("mu_star_conf"), errors="coerce") if "mu_star_conf" in s else np.nan})
+
+
+#: steady_state_protein_summary.csv column -> state name in the steady_state table
+STEADY_STATES = {"R_ss": "R", "P_unphos_ss": "P_unphos", "P_phos_ss": "P_phos", "P_total_ss": "P_total"}
+
+
+def _steady_state(run: Path, out: BuiltTables):
+    p = _first(run, "steady_state_summary/steady_state_protein_summary.csv")
+    if p is None:
+        out.missing.append({"artifact": "steady_state", "reason": "the run has no steady-state summary",
+                            "workflow": WORKFLOW})
+        return
+    s = pd.read_csv(p)
+    if "time" not in s:
+        out.missing.append({"artifact": "steady_state", "reason": "the run's steady-state summary has no time column "
+                            "(written by PhosKinTime v0.7.0 or later)", "workflow": WORKFLOW})
+        return
+    rows = [{"workflow": WORKFLOW, "protein": str(r["protein"]), "state": state, "time": float(r["time"]),
+             "value": float(r[col]) if pd.notna(r[col]) else None, "dydt_abs": None}
+            for _, r in s.iterrows() for col, state in STEADY_STATES.items() if col in s]
+    out.tables["steady_state"] = pd.DataFrame(rows)
+
+
 def build_tables(run_dir) -> BuiltTables:
     """Derive the contract's tables and arrays from a finished network-model run folder (read only).
 
@@ -317,18 +385,17 @@ def build_tables(run_dir) -> BuiltTables:
     _kinase_activity(run, out)
     _matrices(run, out)
     _posterior(run, best_names, out)
+    meta_path = run / "metadata.json"
+    _sensitivity(run, json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}, out)
+    _steady_state(run, out)
     if out.matrix_labels:
         out.tables["matrix_labels"] = pd.DataFrame(out.matrix_labels)
-    sens = _first(run, "sensitivity/sensitivity_indices.csv", "sensitivity_indices.csv")
     reasons = {
-        "sensitivity": ("the sensitivity analysis was not run for this run" if sens is None else
-                        "the network model's sensitivity output is not mapped to this table in bundle 1.0"),
         "embeddings": "the network model has no embeddings (PCA/t-SNE were protwise outputs, removed in v0.7.0)",
         "convergence": "the network model records no per-iteration objective history",
         "pareto": "single scalar objective: pareto_F.csv holds one value, not a front",
         "knockouts": NOT_PRODUCED, "perturbations": NOT_PRODUCED, "parameter_profiles": NOT_PRODUCED,
         "perturbation_samples": NOT_PRODUCED,
-        "steady_state": "the steady-state summary has no per-state time course; not mapped in bundle 1.0",
         "matrix_labels": "the run has no network matrices",
     }
     for name in load_contract()["tables"]:
@@ -380,6 +447,17 @@ def _column_values(series: pd.Series, dtype: str) -> list:
 def typed_table(df: pd.DataFrame, spec: dict, units: dict | None = None):
     """A pyarrow Table with the contract's dtypes and nullability (extra columns typed as string/int64/float64/bool).
 
+    Contract columns come first, in contract order, followed by the extra columns of ``df``.
+
+    Args:
+        df (pd.DataFrame): Table to convert.
+        spec (dict): Contract table spec (``columns`` with ``name``, ``dtype``, ``nullable``, ``unit``; optional
+            ``name`` for messages).
+        units (dict | None): Column units overriding the contract's (a unit ``"from manifest"`` is written as None).
+
+    Raises:
+        BundleError: If a contract column is not in ``df`` or a non-nullable column has missing values.
+
     Returns:
         (pyarrow.Table, list[dict]): the table and its manifest column entries.
     """
@@ -418,7 +496,18 @@ def _npy_bytes(arr: np.ndarray) -> bytes:
 # ------------------------------------------------------------------------------------- known issues
 
 def known_issues(root: Path) -> tuple[list, dict | None]:
-    """Open entries of KNOWN_ISSUES.md (State column starting with "Open") and the file's provenance."""
+    """Open entries of KNOWN_ISSUES.md (State column starting with "Open") and the file's provenance.
+
+    Table rows with at least six cells whose first cell is an issue id (e.g. ``N31``) are read; the last cell is the
+    state, the fifth the description.
+
+    Args:
+        root (Path): Folder holding KNOWN_ISSUES.md.
+
+    Returns:
+        tuple[list, dict | None]: The open entries (``id``, ``severity``, ``status``, ``title``, ``text``) and the
+        file's path, git commit and sha256; ``([], None)`` if the file is missing.
+    """
     path = root / "KNOWN_ISSUES.md"
     if not path.is_file():
         return [], None
@@ -464,7 +553,15 @@ def _writer_version() -> str:
 
 
 def default_output(run_dir, zip: bool = False) -> Path:
-    """``<run>/<run name>.pkt`` (``.pkt.zip`` with zip)."""
+    """``<run>/<run name>.pkt`` (``.pkt.zip`` with zip).
+
+    Args:
+        run_dir: Run folder (resolved).
+        zip (bool): Return the zip file name.
+
+    Returns:
+        Path: The default bundle path inside the run folder.
+    """
     run = Path(run_dir).resolve()
     return run / f"{run.name}.pkt{'.zip' if zip else ''}"
 
@@ -484,7 +581,8 @@ def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0
         Path: the bundle folder or zip.
 
     Raises:
-        BundleError: not a finished network-model run, no git commit recorded, or the output exists.
+        BundleError: not a finished network-model run, no git commit recorded, the output exists, or
+            config_resolved.yaml is missing.
     """
     from common.results import code_provenance
 

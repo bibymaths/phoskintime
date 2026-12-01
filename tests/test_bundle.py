@@ -170,3 +170,28 @@ def test_synthetic_fixtures_command(tmp_path):
         r = check_bundle(tmp_path / name)
         assert r.ok, r.errors
         assert any(w.get("code") == "synthetic" for w in r.manifest["warnings"])
+
+
+def test_sensitivity_and_steady_state_tables(run, tmp_path):
+    from common.bundle import build_tables
+
+    built = build_tables(run)
+    sens = built.tables["sensitivity"]
+    assert set(sens["output"]) == {"total_signal"} and sens["protein"].isna().all()
+    assert list(sens.columns[:4]) == ["workflow", "protein", "output", "parameter"]
+    ss = built.tables["steady_state"]
+    assert set(ss["state"]) == {"R", "P_unphos", "P_phos", "P_total"} and set(ss["time"]) == {20160.0}
+    assert ss["dydt_abs"].isna().all()
+
+
+def test_steady_state_without_time_is_declared_missing(run):
+    import pandas as pd
+
+    from common.bundle import build_tables
+
+    p = run / "steady_state_summary" / "steady_state_protein_summary.csv"
+    pd.read_csv(p).drop(columns=["time"]).to_csv(p, index=False)
+    (run / "sensitivity_indices.csv").unlink()
+    built = build_tables(run)
+    reasons = {m["artifact"]: m["reason"] for m in built.missing}
+    assert "time column" in reasons["steady_state"] and "not run" in reasons["sensitivity"]

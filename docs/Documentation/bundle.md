@@ -89,11 +89,13 @@ KinOpt and TFOpt. This page is the reference for developers of readers.
 | `kinase_activity` | `diagnostics/dense_kinase_drive.csv` | c_k·K(t), the PCHIP drive the RHS integrates (`representation = "rhs_pchip"`) |
 | `matrix_W_site_kinase`, `matrix_tf_target_tf` + `matrix_labels` | `network_W_global.csv`, `network_tf_mat.csv` | an absent edge has weight 0 in the model |
 | `posterior_draws` | `posterior/posterior_samples.csv` | chain × draw × parameter; parameters that were not sampled are NaN (warning) |
+| `sensitivity` | `sensitivity_indices.csv` (Morris, `[networkmodel] sensitivity = true`) | `output` = the run's `sensitivity_metric`; `protein` null (global indices) |
+| `steady_state` | `steady_state_summary/steady_state_protein_summary.csv` | per protein the states R, P_unphos, P_phos, P_total at the end of the long steady-state simulation (`time`, min); values are model levels, not fold changes; `dydt_abs` null |
 
 Declared missing in every network-model bundle: `embeddings` (protwise only, removed in v0.7.0), `convergence` (no
 per-iteration history is recorded), `pareto` (one scalar objective), `knockouts`, `perturbations`,
-`parameter_profiles`, `perturbation_samples` (not produced), `steady_state` and `sensitivity` (not mapped in 1.0; the
-network model's Morris output has another layout); `posterior_draws` when no posterior was sampled.
+`parameter_profiles`, `perturbation_samples` (not produced); `sensitivity` when the sensitivity analysis was not run;
+`steady_state` for runs before v0.7.0 (no time column); `posterior_draws` when no posterior was sampled.
 
 ## Tables
 
