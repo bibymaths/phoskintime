@@ -35,21 +35,17 @@ optimistix = "==0.1.0"
 numpyro = "==0.21.0"
 
 # Graph/network tooling
-pydot = "==4.0.1"
 networkx = "==3.6.1"
-imageio = "==2.37.0"
 
 # Bioinformatics / annotation utilities
 mygene = "==3.2.2"
 
 # CLI/config/runtime utilities
 tqdm = "==4.67.3"
-python-dotenv = "==1.2.2"
 typer = "==0.25.1"
 jinja2 = "==3.1.6"
 tomli = "==2.4.1"
 git-cliff = "==2.13.1"
-vulture = "==2.16"
 ipykernel = "==7.2.0"
 python-libsbml = "==5.21.1"
 tabulate = "==0.10.0"
@@ -74,7 +70,6 @@ pymdown-extensions = "==10.21.3"
 mkdocstrings = "==1.0.3"
 mkdocstrings-python = "==2.0.2"
 mkdocs-autorefs = "==1.4.4"
-mkdocs-jupyter = ">=0.24.6,<0.25"
 
 [feature.docs.pypi-dependencies]
 zensical = "==0.0.42"
@@ -82,19 +77,6 @@ zensical = "==0.0.42"
 # Execute the tutorial notebooks (notebooks/NN_*.ipynb) and render them into docs/tutorials/ (generated, not tracked).
 [feature.docs.tasks]
 docs-tutorials = "python tools/build_tutorials.py"
-
-[feature.viz.dependencies]
-optuna-dashboard = "==0.20.0"
-gravis = "==0.1.0"
-
-[feature.viz.target.linux-64.dependencies]
-pygraphviz = "==1.14"
-
-[feature.viz.target.osx-64.dependencies]
-pygraphviz = "==1.14"
-
-[feature.viz.target.osx-arm64.dependencies]
-pygraphviz = "==1.14"
 
 # Make the repository root importable in every environment and from any working
 # directory: library packages (networkmodel, config, ...) are imported by
@@ -170,8 +152,7 @@ tree-clean = "tree -a -I '.git|.pixi|.venv|venv|env|ENV|__pycache__|.pytest_cach
 default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
 docs = { features = ["docs"], solve-group = "default" }
-viz = { features = ["viz"], solve-group = "default" }
-full = { features = ["dev", "docs", "viz"], solve-group = "default" }
+full = { features = ["dev", "docs"], solve-group = "default" }
 
 
 # Dedicated Linux environment for dynestyx inference
