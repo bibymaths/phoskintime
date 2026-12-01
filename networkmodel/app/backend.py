@@ -518,7 +518,8 @@ class Session:
         report = validation_report(conf)
         report["errors"] = [self._hide(str(e)) for e in report.get("errors") or []]
         report["warnings"] = [self._hide(str(w)) for w in report.get("warnings") or []]
-        report["counts"] = {str(k): _jsonable(v) for k, v in (report.get("counts") or {}).items()}
+        counts = {str(k): _jsonable(v) for k, v in (report.get("counts") or {}).items()}
+        report["counts"] = json.loads(self._hide(json.dumps(counts)))  # input paths as <workspace>/...
         return report
 
     # ------------------------------------------------------------------------------------------- runs

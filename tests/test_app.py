@@ -227,8 +227,15 @@ def test_upload_over_http(server):
     assert code == 200 and json.loads(body)["inputs"]["tf_net"]["exists"]
     code, _ = _req(base + "/api/upload?project=own&role=tf_net&filename=net.exe", data=b"x", headers=h)
     assert code == 415
-    code, _ = _req(base + "/api/upload?project=own&role=tf_net&filename=big.csv", data=b"x" * (2 << 20), headers=h)
-    assert code == 413
+    # too large: refused from Content-Length, before the body is sent (the server then closes the connection)
+    import http.client
+    conn = http.client.HTTPConnection(base.removeprefix("http://"), timeout=30)
+    conn.putrequest("POST", "/api/upload?project=own&role=tf_net&filename=big.csv")
+    conn.putheader("X-PhosKinTime-Token", session.token)
+    conn.putheader("Content-Length", str(2 << 20))
+    conn.endheaders()
+    assert conn.getresponse().status == 413
+    conn.close()
 
 
 # ------------------------------------------------------------------------------------------- validation
@@ -238,7 +245,8 @@ def test_validation_of_the_example_project(example):
     report = example.validate("ex")
     assert report["ok"], report["errors"]
     assert report["counts"]
-    assert "<workspace>" not in json.dumps(report["errors"])
+    assert str(example.workspace) not in json.dumps(report)  # local paths shown as <workspace>
+    assert "<workspace>/ex/data/ms.csv" in json.dumps(report["counts"])
 
 
 def test_validation_reports_missing_inputs(session, monkeypatch):

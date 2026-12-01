@@ -12,6 +12,18 @@ python -m networkmodel.app --workspace DIR     # the same, without the command l
 It prints a link with a session token and opens it in your browser. It serves `127.0.0.1` only and reads and writes
 only inside the workspace. Closing it (Ctrl+C) stops a run it started.
 
+## Video tutorial
+
+A complete run on the synthetic example (`phoskintime example`), from creating the project to the bundle download
+(1 min 45 s, no sound; the captions are part of the recording; the few minutes of the run's waiting are cut). The
+example's values are invented curves, so the fit itself means nothing. Recorded with `tools/record_app_video.cjs`.
+
+<video controls preload="metadata" width="100%">
+  <source src="../assets/video/phoskintime-app.webm" type="video/webm">
+  <source src="../assets/video/phoskintime-app.mp4" type="video/mp4">
+  Your browser cannot play this video: <a href="../assets/video/phoskintime-app.mp4">download it (MP4)</a>.
+</video>
+
 ## What it does
 
 **Set up and validate.** A project is a folder `<workspace>/<project>/` with `config.toml`, `data/` and `runs/`.

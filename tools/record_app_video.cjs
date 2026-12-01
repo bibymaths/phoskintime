@@ -27,6 +27,14 @@ const W = 1280, H = 720;
   const context = await browser.newContext({ viewport: { width: W, height: H }, locale: 'en-US',
     recordVideo: { dir: videoDir, size: { width: W, height: H } } });
   const page = await context.newPage();
+  // Show the workspace as ~/phoskintime-app from the first frame on (the app writes the real path after loading).
+  await page.addInitScript(() => {
+    const fix = () => { const w = document.querySelector('#workspace');
+      if (w && w.textContent !== '~/phoskintime-app') w.textContent = '~/phoskintime-app'; };
+    document.addEventListener('DOMContentLoaded', () => {
+      fix(); new MutationObserver(fix).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+  });
   const t0 = Date.now();
   const marks = {};
   const mark = (name) => { marks[name] = (Date.now() - t0) / 1000; };
