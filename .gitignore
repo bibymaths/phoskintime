@@ -79,3 +79,6 @@ coverage.xml
 
 # Persistent JAX compilation cache (common/jax_cache.py; PHOSKINTIME_JAX_CACHE_DIR)
 /.jax_cache/
+
+# Derived from third-party databases (OmniPath) with their own licences: never committed
+networks/
