@@ -55,11 +55,37 @@
 
 ::: networkmodel.sensitivity
 ::: networkmodel.export
-::: networkmodel.dashboard_app
-::: networkmodel.dashboard_bundle
 ::: networkmodel.mode_outputs
 
 ### Utilities
 
 ::: networkmodel.utils
 ::: networkmodel.cache
+
+## Library, bundle, analyses and exports
+
+::: networkmodel.api
+::: networkmodel.example
+::: common.bundle.build
+::: common.bundle.contract
+::: common.bundle.synthetic
+::: networkmodel.analysis
+::: networkmodel.exchange
+::: networkmodel.exchange.sbml
+::: networkmodel.exchange.petab
+
+## Options, optimizers, profiles and the posterior (v0.7.0)
+
+::: networkmodel.options
+::: networkmodel.optimizers
+::: networkmodel.multistart_workers
+::: networkmodel.priors
+::: networkmodel.tf_orphans
+::: networkmodel.profile_walk
+::: networkmodel.bayes
+::: networkmodel.bayes_run
+::: networkmodel.sensitivity_matrix
+::: networkmodel.experiment_design
+::: networkmodel.time_resolved
+::: common.external_results
+::: common.results

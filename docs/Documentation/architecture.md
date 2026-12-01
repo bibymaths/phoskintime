@@ -39,11 +39,11 @@ flowchart TD
         J["networkmodel/backend.py\n• Diffrax Kvaerno ODE integration\n• jaxopt.ProjectedGradient\n• JAX float64 numeric path"]
         K["networkmodel/BayesianInference.py\n(+ ProfileWorker.py, PosteriorWorker.py)\n• ThreadPoolExecutor multistart\n• profiles and posterior helpers"]
         L["networkmodel/sensitivity.py\n• trajectory-based perturbation"]
-        N["networkmodel/export.py / analysis.py / dashboard_app.py\n• tables\n• plots\n• Streamlit visualization"]
+        N["networkmodel/export.py, common/bundle\n• tables and plots\n• run bundle (.pkt.zip) for phoskintime-vis"]
     end
 
-    subgraph scripts_box ["Post-Processing Scripts (scripts/analysis/)"]
-        M["analyze_tf_kin_counts\ncurve_similarity\nexport_subnetworks\nmechanistic_insights\ntemporal_sensitivity"]
+    subgraph scripts_box ["Post-run analyses (networkmodel/analysis, phoskintime analyze)"]
+        M["summary, profiles, design\ninsights, temporal\ncounts, similarity, subnetworks"]
     end
 
     A --> prep
@@ -72,8 +72,8 @@ flowchart TD
 | `common/` | Shared helpers: result-directory provenance (`results.py`), the KinOpt/TFOpt result-file contract (`external_results.py`), utilities (`utils/`) |
 | `config/` | CLI, constants, logging, shared configuration helpers |
 | `config_loader.py` | Root-level `config.toml` loader (LRU-cached) |
-| `dashboard/` | Unified Streamlit dashboard (`pixi run dashboard`) |
-| `scripts/` | Stand-alone post-processing and analysis utilities |
+| `networkmodel/analysis/`, `networkmodel/exchange/` | Post-run analyses (`phoskintime analyze`) and SBML/PEtab exports (`phoskintime export`) |
+| `networkmodel/app/` | The guided app (`phoskintime app`) |
 
 
 ---
@@ -86,7 +86,7 @@ flowchart TD
 | Fit TF → mRNA regulation | External TFOpt tool ([External tools](external_tools.md)) |
 | System-level network simulation | `networkmodel` (requires KinOpt/TFOpt result workbooks) |
 | Sensitivity of global coupled model parameters | `networkmodel/sensitivity.py` |
-| Interactive exploration of results | Unified dashboard (`pixi run dashboard`); legacy networkmodel dashboard (`pixi run network-dashboard`) |
+| Plots and interactive exploration of a run | [PhosKinTime-Vis](https://github.com/bibymaths/phoskintime-vis) (reads the run bundle) |
 
 ---
 
@@ -101,9 +101,8 @@ phoskintime/
 ├── networkmodel/       Global coupled ODE pipeline
 ├── networkpruning/     Network preprocessing and pruning
 ├── common/             Shared helpers (Fréchet distance, result provenance, external result-file contract)
-├── global_model/       Compatibility shim for old pickled dashboard bundles
-├── dashboard/          Unified Streamlit dashboard
-├── scripts/            Stand-alone analysis, export, figure and app scripts
+├── contracts/          Published run-bundle contract
+├── tools/              Developer tools (contract, brand, entry checks)
 ├── notebooks/          Tutorial notebooks
 ├── tests/              Test suite
 └── docs/               Documentation sources

@@ -38,7 +38,7 @@ sensitivity_metric        = "total_signal"
 Runs automatically after optimization if `sensitivity_analysis = true` in `config.toml`:
 
 ```bash
-pixi run networkmodel
+pixi run phoskintime run --conf config.toml
 ```
 
 Or triggered from `networkmodel/runner.py` directly.

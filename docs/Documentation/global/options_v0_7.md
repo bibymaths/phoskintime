@@ -78,16 +78,16 @@ bulk ESS, the contraction of ln θ_j (1 − Var_post/Var_prior) and its band (> 
 
 ## Analyses and validation
 
-- **Experiment design (T1.6):** `pixi run python scripts/analysis/experiment_design.py --runs <run> --out <dir>`: the
+- **Experiment design (T1.6):** `phoskintime analyze design --runs <run> --out <dir>`: the
   sensitivity matrix of the standardised observables (∂/∂ln θ through the ODE solve), its near-null combinations,
   predicted labels, and designs D1–D6 scored by rank, Δ log det F and the smallest eigenvalue on the flat subspace.
-- **Milestone profiles:** `scripts/analysis/milestone_profiles.py --runs <run> ... --out <dir>`: data-only profiles of
+- **Milestone profiles:** `phoskintime analyze profiles --runs <run> ... --out <dir>`: data-only profiles of
   every free parameter with the run's own profile settings; labels, intervals, fit-inside-interval verdict.
-- **Summary table:** `scripts/analysis/summary_table.py --runs B4=<run> ... --out <stem>`: one row per run (objective,
+- **Summary table:** `phoskintime analyze summary --runs B4=<run> ... --out <stem>`: one row per run (objective,
   convergence, accepted starts, KKT, wall time, labels).
-- **KinOpt ensemble:** `scripts/analysis/kinopt_ensemble.py`: one fit per accepted KinOpt start and the spread.
-- **Entry checks:** `scripts/analysis/lk1_entry_checks.py`, `scripts/analysis/lk2_sbc.py`.
-- **PEtab / AMICI (VAL):** `scripts/export/export_petab.py --run <run> --out <dir>` (every model family; the SBML is
+- **KinOpt ensemble:** `phoskintime analyze kinopt-ensemble`: one fit per accepted KinOpt start and the spread.
+- **Entry checks:** `tools/lk1_entry_checks.py`, `tools/lk2_sbc.py`.
+- **PEtab / AMICI (VAL):** `phoskintime export petab --run <run> --out <dir>` (every model family; the SBML is
   checked against the JAX right-hand side and every observable formula against PhosKinTime's own prediction), then
   `pixi run --manifest-path validation/petab/pixi.toml compare --problem <dir>/problem.yaml` (see
   `validation/petab/README.md`).

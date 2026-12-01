@@ -29,7 +29,7 @@ only what PhosKinTime actually reads.
 |---|---|---|---|
 | `Alpha Values` | `Gene`, `Psite`, `Kinase`, `Alpha` | `networkmodel/io.py` | Kinase→site edge weights (merged on Gene/Psite/Kinase). |
 | `Beta Values` | `Kinase`, `Psite`, `Beta` | `networkmodel/io.py` | Kinase priors. Rows with an empty `Psite` are the kinase-level values. |
-| `Estimated` | `Gene`, `Psite` (+ time columns `x1`..`x14`) | dashboard KinOpt panel, `scripts/analysis/curve_similarity.py` | Fitted phosphosite time courses (display and comparison only; not a model input). |
+| `Estimated` | `Gene`, `Psite` (+ time columns `x1`..`x14`) | `phoskintime analyze similarity` (`networkmodel/analysis/curve_similarity.py`) | Fitted phosphosite time courses, compared with `Observed` (not a model input). |
 
 ### TFOpt: `tfopt_results.xlsx`
 
@@ -37,7 +37,7 @@ only what PhosKinTime actually reads.
 |---|---|---|---|
 | `Alpha Values` | `mRNA`, `TF`, `Value` | `networkmodel/io.py` | TF→target edge weights (merged on mRNA/TF). |
 | `Beta Values` | `TF`, `PSite`, `Value` | `networkmodel/io.py` | TF priors. Rows with an empty `PSite` are the TF-level values. |
-| `Estimated` | `mRNA` (+ time columns `x1`..`x9`) | dashboard TFOpt panel, `scripts/analysis/curve_similarity.py` | Fitted mRNA time courses (display and comparison only). |
+| `Estimated` | `mRNA` (+ time columns `x1`..`x9`) | `phoskintime analyze similarity` | Fitted mRNA time courses, compared with `Observed` (not a model input). |
 
 Notes:
 
@@ -91,7 +91,7 @@ the `Beta Values` rows, in workbook order; `start_id`) and `General/multistart_s
 
 - `ensemble_mean`: the mean α and β over the accepted starts with an objective within `kinopt_ensemble_tol` (relative,
   default 0.01) of the best accepted start. Sums to 1 per site and per kinase are preserved.
-- `ensemble_member`: one start (`kinopt_ensemble_member`). `scripts/analysis/kinopt_ensemble.py` fits every member
+- `ensemble_member`: one start (`kinopt_ensemble_member`). `phoskintime analyze kinopt-ensemble` fits every member
   and summarises how the fitted parameters and labels vary across them.
 
 ## Where the paths are configured
@@ -123,21 +123,15 @@ Both messages point back to this page.
 
 ## Other places that read the workbooks
 
-- **Dashboard:** the KinOpt and TFOpt result-viewer panels
-  (`dashboard/workflow_panels/kinopt.py`, `dashboard/workflow_panels/tfopt.py`) show an
-  existing workbook. They do not run the tools. Contract problems are shown as warnings
-  instead of errors, and the file's SHA-256 and `Metadata` sheet are displayed.
-- **`common/utils/tables.py`:** takes a KinOpt workbook path and writes per-site
-  LaTeX/CSV tables from `Alpha Values` and `Beta Values`
-  (`pixi run python common/utils/tables.py <kinopt_results.xlsx>`).
-- **`scripts/analysis/analyze_tf_kin_counts.py`:** reads `Alpha Values` and
+- **`phoskintime analyze kinopt-tables <kinopt_results.xlsx> [--outdir DIR]`** (`common/utils/tables.py`): per-site
+  LaTeX/CSV tables from `Alpha Values` and `Beta Values`.
+- **`phoskintime analyze counts`** (`networkmodel/analysis/analyze_tf_kin_counts.py`): reads `Alpha Values` and
   `Beta Values` from both workbooks (`--kinopt-xlsx`, `--tfopt-xlsx`).
-- **`scripts/analysis/curve_similarity.py`:** reads `Observed` and `Estimated` from both
-  workbooks (`--kinopt-xlsx`, `--tfopt-xlsx`). `Observed` is not part of the contract,
-  so this script needs it in addition.
+- **`phoskintime analyze similarity`** (`networkmodel/analysis/curve_similarity.py`): reads `Observed` and
+  `Estimated` from both workbooks (`--kinopt-xlsx`, `--tfopt-xlsx`). `Observed` is not part of the contract, so this
+  analysis needs it in addition.
 
-The two scripts read the sheets directly with pandas; they do not go through the contract
-check.
+These analyses read the sheets directly with pandas; they do not go through the contract check.
 
 ## Known limitations
 

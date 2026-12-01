@@ -20,11 +20,11 @@ sha256s recorded; every label in a release report uses it).
 Entry checks of the phases implemented in v0.7.0 (run in the pre-release verification):
 - LK-1: on synthetic data with known σ, σ is recovered and profile intervals have ≈ 95 % coverage; the profile fix
   finds a valley the old walk misses; GP-smoothed data measure the coverage loss (N36)
-  (`scripts/analysis/lk1_entry_checks.py`).
+  (`tools/lk1_entry_checks.py`).
 - LK-2: simulation-based calibration and clean diagnostics (R-hat, ESS, divergences) on a small model; agreement with
-  LK-1 profiles (`scripts/analysis/lk2_sbc.py`).
+  LK-1 profiles (`tools/lk2_sbc.py`).
 - VAL: AMICI forward trajectories match PhosKinTime within solver tolerance before any fitting; then the same
-  optimum; then matching profiles (`scripts/export/export_petab.py`, `validation/petab/compare_amici.py`).
+  optimum; then matching profiles (`phoskintime export petab`, `validation/petab/compare_amici.py`).
 
 ## Future goals
 

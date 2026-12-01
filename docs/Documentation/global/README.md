@@ -574,8 +574,8 @@ relative paths are resolved against the config file's folder). The objective add
   (`priors.calibration`, `priors.pseudo_observation_weight`) and in `priors_resolved.csv`.
 - **Optimizer coordinate** (`[networkmodel] parameterisation`, `--parameterisation`): `"softplus"` (default,
   θ = softplus⁻¹(k), as in v0.6.0) or `"log"` (θ = ln k). Bounds, starts and priors map to the chosen coordinate;
-  the value is recorded in `metadata.json` `effective_settings`, and rebuilds and dashboard bundles of a finished
-  run use the run's own coordinate.
+  the value is recorded in `metadata.json` `effective_settings`, and rebuilds of a finished run use the run's
+  own coordinate.
 - Pooling is meant for **large networks**, where a group has many members. In a pool of two or three members τ is
   not informed by the data and means little (observed on the ABL2 subnetwork, two-member D_i and B_i pools). Keep the
   default `"none"` on such networks.

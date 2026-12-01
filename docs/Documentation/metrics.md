@@ -52,9 +52,10 @@ The final result is `cost[-1, -1]`.
 ### Where it is used
 
 - **`networkmodel/runner.py`**: After optimization, Fréchet scores are computed between observed
-  and predicted time-series trajectories for each gene. These scores are stored in the dashboard
-  bundle (`frechet_scores` field) and displayed in the Streamlit dashboard.
-- **`scripts/analysis/curve_similarity.py`**: Stand-alone script that computes per-row Fréchet distances
+  and predicted time-series trajectories of every candidate solution; the candidate with the smallest weighted
+  distance is selected. The scores are saved in `optimization/frechet_selection.csv` (per candidate and layer) and
+  the selected candidate's distances in the run bundle's `metrics` table.
+- **`phoskintime analyze similarity`** (`networkmodel/analysis/curve_similarity.py`): computes per-row Fréchet distances
   between observed and estimated columns in `tfopt_results.xlsx` / `kinopt_results.xlsx` (result
   workbooks of the external TFOpt/KinOpt tools; see [External tools](external_tools.md)).
 

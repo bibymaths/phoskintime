@@ -1,3 +1,9 @@
+# Release on a vX.Y.Z tag.
+#   release: tests, then a GitHub release with the source archive, pixi.toml/pixi.lock, README, LICENSE, CITATION.cff.
+#   pypi:    builds the sdist and wheel, checks them (twine check; the installed wheel must import and run its command
+#            line in a clean venv), then uploads them to PyPI as `phoskintime` by trusted publishing (OIDC) from the
+#            GitHub environment `pypi`; no token is stored in the repository. The PyPI project must list this
+#            repository, this workflow (publish.yml) and the environment `pypi` as a trusted publisher.
 name: Create GitHub Release
 
 on:
@@ -64,3 +70,42 @@ jobs:
             release_assets/* \
             --title "$GITHUB_REF_NAME" \
             "${notes_args[@]}"
+
+  pypi:
+    name: Publish to PyPI
+    needs: release
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/phoskintime
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Build tools on the runner only (not part of the project's pixi environments or pixi.lock).
+      - name: Build the sdist and wheel
+        run: |
+          python -m pip install --upgrade build twine
+          python -m build
+          python -m twine check dist/*
+
+      # Nothing reaches PyPI unless the installed wheel imports and runs its command line in a clean venv.
+      - name: Smoke-test the installed wheel
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install --quiet dist/*.whl
+          mkdir -p /tmp/smoke-project && cp config.toml priors_lognormal.toml /tmp/smoke-project/
+          cd /tmp/smoke-project
+          /tmp/smoke/bin/python -c "import networkmodel.api, common.bundle, config.cli; print('installed package imports ok')"
+          /tmp/smoke/bin/phoskintime --help
+
+      - name: Upload to PyPI (trusted publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1

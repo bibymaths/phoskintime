@@ -1,0 +1,118 @@
+# Documentation site (Zensical). Sources: docs/ ; build: pixi run -e docs docs-build ; output: site/
+# The API reference (docs/reference.md) is generated from the docstrings by mkdocstrings.
+
+[project]
+site_name = "PhosKinTime"
+site_url = "https://bibymaths.github.io/phoskintime/"
+site_description = "PhosKinTime: a coupled signalling and gene-regulation network model of phosphoproteomics, proteomics and transcriptomics time series, fitted with JAX/Diffrax."
+site_author = "Abhinav Mishra"
+repo_url = "https://github.com/bibymaths/phoskintime"
+repo_name = "bibymaths/phoskintime"
+docs_dir = "docs"
+site_dir = "site"
+use_directory_urls = false
+copyright = """
+Copyright &copy; 2025-2026 <a href="https://bibymaths.github.io">Abhinav Mishra</a>.
+<a href="license.html">BSD-3-Clause</a>.
+"""
+nav = [
+  { "Home" = "index.md" },
+  { "Command line" = "Documentation/cli.md" },
+  { "The PhosKinTime app" = "Documentation/app.md" },
+  { "Library" = "Documentation/library.md" },
+  { "Run bundle" = "Documentation/bundle.md" },
+  { "Tutorial: the network model" = "notebooks/04_networkmodel_educational_workflow.md" },
+  { "API Reference" = "reference.md" },
+  { "Changelog" = "repository/changelog.md" },
+  { "Roadmap" = "repository/roadmap.md" },
+  { "License" = "license.md" },
+  { "Documentation" = [
+    { "Architecture & Data Flow" = "Documentation/architecture.md" },
+    { "Configuration Reference" = "Documentation/configuration.md" },
+    { "External tools (KinOpt, TFOpt)" = "Documentation/external_tools.md" },
+    { "Global Network Model" = "Documentation/global/README.md" },
+    { "Network model options (v0.7.0)" = "Documentation/global/options_v0_7.md" },
+    { "Decision report N31 (orphan TFs)" = "Documentation/decisions/N31_orphan_tf.md" },
+    { "Processing & Mapping" = "Documentation/processing/README.md" },
+    { "Network Pruning" = "Documentation/pruning/README.md" },
+    { "Sensitivity Analysis" = "Documentation/sensitivity/README.md" },
+    { "Run folder layout" = "result_directory_contract.md" },
+    { "Metrics & Distance Measures" = "Documentation/metrics.md" },
+  ] },
+  { "Project" = [
+    { "Contributing" = "repository/contributing.md" },
+    { "Terms of use" = "repository/terms_of_use.md" },
+    { "Repository layout" = "repository/layout.md" },
+    { "Release notes v0.6.0" = "releases/v0.6.0.md" },
+  ] },
+]
+extra_css = [
+  "styles/overrides.css",
+  "https://cdn.jsdelivr.net/npm/katex@0.16.0/dist/katex.min.css",
+]
+extra_javascript = [
+  "https://cdn.jsdelivr.net/npm/katex@0.16.0/dist/katex.min.js",
+  "https://cdn.jsdelivr.net/npm/katex@0.16.0/dist/contrib/auto-render.min.js",
+  "js/katex-setup.js",
+  "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js",
+  "js/mermaid-setup.js",
+]
+watch = ["docs", "networkmodel", "common", "config", "processing", "networkpruning", "config_loader.py"]
+
+[project.theme]
+variant = "modern"
+language = "en"
+logo = "assets/brand/logo.svg"
+favicon = "assets/brand/favicon.svg"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+attr_list = {}
+def_list = {}
+tables = {}
+admonition = {}
+pymdownx.extra = {}
+pymdownx.highlight = {}
+pymdownx.arithmatex.inline_syntax = ["$", "$"]
+pymdownx.arithmatex.block_syntax = ["$$", "$$"]
+pymdownx.snippets.base_path = ["."]
+pymdownx.snippets.check_paths = true
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+
+[project.plugins.search]
+
+[project.plugins.autorefs]
+
+[project.plugins.mkdocstrings]
+default_handler = "python"
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["."]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+show_source = false
+show_root_heading = true
+show_signature_annotations = true
+members_order = "source"

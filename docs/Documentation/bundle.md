@@ -5,7 +5,7 @@ results as typed tables, the run's configuration and provenance, and (when small
 of [phoskintime-vis](https://github.com/bibymaths/phoskintime-vis) and follows the bundle conventions shared with
 KinOpt and TFOpt. This page is the reference for developers of readers.
 
-- **Written by every run:** `pixi run networkmodel` ends by writing `<run>/<run folder name>.pkt.zip`
+- **Written by every run:** `phoskintime run` ends by writing `<run>/<run folder name>.pkt.zip`
   (`--no-bundle` skips it). A failure to write the bundle is logged as a warning and never fails the run.
 - **From any finished run folder:** `pixi run phoskintime bundle create <run> [--zip] [--out PATH]
   [--max-input-mb 50]` (library: `common.bundle.make_bundle`). The run folder is read, never changed; an existing
@@ -29,9 +29,6 @@ KinOpt and TFOpt. This page is the reference for developers of readers.
 !!! warning "Inputs travel with the bundle"
     Inputs up to 50 MB are copied into `provenance/inputs/`; larger ones are recorded by sha256 only
     (`--max-input-mb`). Do not share a bundle made from data that must stay private.
-
-The internal pickle `artifacts/dashboard_bundle.pkl` (read only by the legacy Streamlit dashboard) is unrelated to
-the run bundle and unchanged.
 
 ## Layout
 

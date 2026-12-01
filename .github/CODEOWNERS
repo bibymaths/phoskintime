@@ -3,7 +3,7 @@
 
 # Documentation
 docs/ @bibymaths
-mkdocs.yml @bibymaths
+zensical.toml @bibymaths
 
 # GitHub Actions workflows and configuration
 .github/ @bibymaths

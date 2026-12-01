@@ -50,7 +50,6 @@ from networkmodel.backend import (
 from networkmodel.cache import prepare_fast_loss_data
 from networkmodel.BayesianInference import InferenceContext, run_multistart
 from networkmodel.mode_outputs import write_mode_metadata, write_scalar_result_tables, save_mode_plots
-from networkmodel.dashboard_bundle import save_dashboard_bundle, load_dashboard_bundle
 
 np.random.seed(RANDOM_SEED)
 print("Imported phoskintime.networkmodel from:", networkmodel_pkg.__file__)
@@ -774,12 +773,6 @@ axes[1].plot(range(1, len(summary_sorted)+1), summary_sorted["final_objective"],
 axes[2].bar(param_df["parameter"], param_df["estimate"]); axes[2].set_title("fitted rates"); axes[2].set_ylim(0, 1)
 fig.tight_layout(); fig.savefig(output_dir / "network_summary_plots.png", dpi=200); plt.show()
 
-save_dashboard_bundle(output_dir, args=SimpleNamespace(dummy_notebook=True),
-    res=SimpleNamespace(X=np.asarray([params]), F=np.asarray([[value]]), objective_value=value, params=params, state=None, data_mode=mode, loss_breakdown={}),
-    slices={}, xl=lower, xu=upper, defaults={}, lambdas={}, solver_times=time_grid,
-    df_prot=protein_df, df_rna=rna_df, df_pho=phospho_df)
-bundle = load_dashboard_bundle(output_dir)
-print("Dashboard bundle mode:", bundle["data_mode"])
 print("Saved files:", sorted(p.name for p in output_dir.iterdir()))
 
 ```
@@ -790,8 +783,7 @@ print("Saved files:", sorted(p.name for p in output_dir.iterdir()))
     
 
 
-    Dashboard bundle mode: mrna+protein+phospho
-    Saved files: ['.gitkeep', 'dashboard_bundle.pkl', 'mode_metadata.json', 'mrna_prediction.csv', 'mrna_prediction.png', 'network_summary_plots.png', 'optimization', 'phospho_prediction.csv', 'phospho_prediction.png', 'plots', 'protein_prediction.csv', 'protein_prediction.png', 'scalar_objective.csv']
+    Saved files: ['.gitkeep', 'mode_metadata.json', 'mrna_prediction.csv', 'mrna_prediction.png', 'network_summary_plots.png', 'optimization', 'phospho_prediction.csv', 'phospho_prediction.png', 'plots', 'protein_prediction.csv', 'protein_prediction.png', 'scalar_objective.csv']
 
 
 ## Interpretation and end-to-end summary
@@ -800,5 +792,5 @@ print("Saved files:", sorted(p.name for p in output_dir.iterdir()))
 - **Preprocessing:** tidy frames became JAX-ready loss arrays with explicit data-mode validation.
 - **Network handling:** adjacency was built for interpretation; alpha/beta projection utilities showed the constraints used by block-structured parameterizations.
 - **Solving:** Diffrax-based ODE solving and JAXopt local optimization estimated scalar parameters.
-- **Outputs:** ranked multistart solution ensemble, parameter CSVs, layer prediction CSVs, mode metadata, dashboard bundle, and plots.
+- **Outputs:** ranked multistart solution ensemble, parameter CSVs, layer prediction CSVs, mode metadata, and plots.
 - **Scope:** `networkmodel` fits coupled network-level dynamics across proteins and interaction topology.

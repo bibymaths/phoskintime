@@ -53,7 +53,8 @@ body:
         - external results (KinOpt/TFOpt workbooks)
         - networkmodel
         - networkpruning
-        - dashboard
+        - app (phoskintime app)
+        - run bundle
         - common
         - config / config_loader
         - processing
