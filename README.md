@@ -91,8 +91,8 @@ Parameter values of the network model are reported as estimates only when profil
 ```bash
 pixi run -e dev test            # unit tests (synthetic inputs, no data needed)
 pixi run check-import
-pixi run -e dev test-notebooks  # executes notebooks/04_networkmodel_educational_workflow.ipynb
-pixi run -e docs docs-build     # documentation (Zensical, zensical.toml)
+pixi run -e dev test-notebooks  # executes the tutorial notebooks (notebooks/NN_*.ipynb)
+pixi run -e docs docs-build     # documentation (Zensical, zensical.toml); executes the tutorials first
 pixi run build-contract         # publish the run-bundle contract and regenerate its docs table
 pixi run build-brand            # regenerate the logo and wordmarks
 ```

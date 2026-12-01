@@ -1,4 +1,5 @@
 # Documentation site (Zensical). Sources: docs/ ; build: pixi run -e docs docs-build ; output: site/
+# The tutorials (docs/tutorials/) are generated from notebooks/NN_*.ipynb by tools/build_tutorials.py.
 # The API reference (docs/reference.md) is generated from the docstrings by mkdocstrings.
 
 [project]
@@ -21,7 +22,21 @@ nav = [
   { "The PhosKinTime app" = "Documentation/app.md" },
   { "Library" = "Documentation/library.md" },
   { "Run bundle" = "Documentation/bundle.md" },
-  { "Tutorial: the network model" = "notebooks/04_networkmodel_educational_workflow.md" },
+  { "Tutorials" = [
+    { "Overview" = "tutorials/index.md" },
+    { "00. PhosKinTime tutorial overview" = "tutorials/00_overview.md" },
+    { "01. Toy dataset format" = "tutorials/01_toy_dataset_format.md" },
+    { "02. Load and validate data" = "tutorials/02_load_and_validate_data.md" },
+    { "03. From KinOpt and TFOpt weights to the network" = "tutorials/03_preprocessing_and_mapping.md" },
+    { "04. Parameter layout of the network model" = "tutorials/04_parameter_layout.md" },
+    { "05. Simulation, observables and the objective" = "tutorials/05_objective_and_prediction.md" },
+    { "06. An optimization run" = "tutorials/06_optimization_run.md" },
+    { "07. Fit metrics and diagnostics" = "tutorials/07_fit_metrics_and_diagnostics.md" },
+    { "08. KKT conditions and identifiability" = "tutorials/08_kkt_and_identifiability.md" },
+    { "09. End-to-end reproducible pipeline" = "tutorials/09_end_to_end_reproducible_pipeline.md" },
+    { "10. Library API and run bundle" = "tutorials/10_library_api_and_run_bundle.md" },
+    { "11. Network model building blocks" = "tutorials/11_networkmodel_building_blocks.md" },
+  ] },
   { "API Reference" = "reference.md" },
   { "Changelog" = "repository/changelog.md" },
   { "Roadmap" = "repository/roadmap.md" },

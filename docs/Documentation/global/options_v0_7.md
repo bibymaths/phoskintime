@@ -30,7 +30,7 @@ are unchanged (see the External tools page). New:
 | key | values | meaning |
 |---|---|---|
 | `weight_smoothing_signed` | `exclude` (default) \| `magnitude` | a row with a negative weight is left unsmoothed, or smoothed on \|w\| with each edge keeping its sign (target sign·Σ\|w\|/n) |
-| `weight_smoothing_estimate` | `false` (default) \| `true` | λ_kin and λ_tf become two fitted parameters (`lambda_kin`, `lambda_tf`; box [1e-6, 1], flat prior); the model uses W(λ) = (1 − λ)·W + λ·W₁ at every evaluation; they can be profiled |
+| `weight_smoothing_estimate` | `false` (default) \| `true` | λ_kin and λ_tf become two fitted parameters (`lambda_kin`, `lambda_tf`; box `[1e-6, 1]`, flat prior); the model uses W(λ) = (1 − λ)·W + λ·W₁ at every evaluation; they can be profiled |
 
 ## Optimizer (`networkmodel/optimizers.py`)
 

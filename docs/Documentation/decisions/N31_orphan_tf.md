@@ -24,7 +24,7 @@ provisional; it is to be confirmed on the KinOpt 0.11.0 / TFOpt 0.2.0 inputs (E3
 
 20-start chain (data terms on the shared set; full loss with the prior):
 
-| B | mode | shared data terms | protein | mRNA | phospho | full loss | starts at best | c_k[ABL2] |
+| B | mode | shared data terms | protein | mRNA | phospho | full loss | starts at best | `c_k[ABL2]` |
 |---|---|---|---|---|---|---|---|---|
 | B4 | proxy | 0.034393 | 0.009428 | 0.018232 | 0.006733 | 0.040919 | 20/20 | 0.1823 |
 | B4 | state | 0.032997 (−4.06 %) | 0.009427 | 0.016939 | 0.006631 | 0.048021 | 18/20 | 0.1245 |
@@ -43,7 +43,7 @@ Readings:
 - The proxy reproduces its NVD best on all four models with 15–20 of 20 starts.
 - Both model-faithful modes (state, data_drive) fit the shared observations better than the proxy on every model,
   mostly in mRNA (−7 to −19 %); drop is worse everywhere (+4 to +6 %): TF input matters for the mRNA fit.
-- c_k[ABL2] depends strongly on the mode (B4: 0.18 proxy, 0.12 state, 0.050 data_drive, 0.049 drop): the proxy's
+- `c_k[ABL2]` depends strongly on the mode (B4: 0.18 proxy, 0.12 state, 0.050 data_drive, 0.049 drop): the proxy's
   ABL2 → ABL2 self-feedback (N31) inflates it. Its identifiability under each mode is a milestone-profile question.
 - tf_scale sits at its upper bound (5) under proxy, state and data_drive.
 - In state and data_drive the TFOpt α enters (each edge keeps its own TF column); under the proxy α is cancelled by the
@@ -60,4 +60,4 @@ turns data into inputs. Not proposed: drop (worse everywhere).
 
 Confirmation required before the freeze (E3, on KinOpt 0.11.0 / TFOpt 0.2.0): proxy, state and data_drive on B4–B7 with
 20 starts each (more if 20 do not reach the best minimum twice on B5/B6), compared on the shared set, and their
-milestone profiles (c_k[ABL2] and tf_scale labels).
+milestone profiles (`c_k[ABL2]` and tf_scale labels).

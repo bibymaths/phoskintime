@@ -35,8 +35,8 @@ Every run ends by writing its [run bundle](Documentation/bundle.md) (`<run>/<run
 provenance and checksums in a published, versioned format. Plots and interactive views of a run are in
 [PhosKinTime-Vis](https://github.com/bibymaths/phoskintime-vis), which reads the bundle.
 
-The [tutorial notebook](notebooks/04_networkmodel_educational_workflow.md) walks through the network model's
-building blocks on tiny dummy data (`pixi run -e dev test-notebooks` runs it as a test). Known scientific limitations
+The [tutorials](tutorials/index.md) (00–11) go through the network model step by step on the synthetic example, in
+the structure of the KinOpt and TFOpt tutorial series, and say where each step takes its inputs from those tools. Known scientific limitations
 are listed in [KNOWN_ISSUES.md](https://github.com/bibymaths/phoskintime/blob/global/KNOWN_ISSUES.md).
 
 ## KinOpt and TFOpt (standalone tools)

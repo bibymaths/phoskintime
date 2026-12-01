@@ -79,10 +79,9 @@ mkdocs-jupyter = ">=0.24.6,<0.25"
 [feature.docs.pypi-dependencies]
 zensical = "==0.0.42"
 
-# Regenerate the notebook pages under docs/notebooks/ from notebooks/ without executing
-# them (stored outputs are exported as they are).
+# Execute the tutorial notebooks (notebooks/NN_*.ipynb) and render them into docs/tutorials/ (generated, not tracked).
 [feature.docs.tasks]
-docs-notebooks = "jupyter nbconvert --to markdown --output-dir docs/notebooks notebooks/*.ipynb"
+docs-tutorials = "python tools/build_tutorials.py"
 
 [feature.viz.dependencies]
 optuna-dashboard = "==0.20.0"
@@ -158,11 +157,11 @@ phoskintime = "python -m config.cli"
 # The guided app in the browser (set up, validate, run, results and bundle): pixi run app [--port 8765].
 app = "python -m config.cli app"
 
-# Serve documentation locally.
-docs-serve = "zensical serve"
+# Serve documentation locally (pixi run -e docs docs-serve): executes the tutorials first.
+docs-serve = "python tools/build_tutorials.py && zensical serve"
 
-# Build static documentation.
-docs-build = "zensical build"
+# Build static documentation (pixi run -e docs docs-build): executes the tutorials first.
+docs-build = "python tools/build_tutorials.py && zensical build"
 
 # Print a clean repository tree.
 tree-clean = "tree -a -I '.git|.pixi|.venv|venv|env|ENV|__pycache__|.pytest_cache|.mypy_cache|.ruff_cache|.tox|dist|build|*.egg-info|results_*|result_*|logs|.ipynb_checkpoints'"

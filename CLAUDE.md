@@ -20,7 +20,7 @@ Library packages live at the repository root (no `src/`).
 - `tools/` – developer tools (`build_contract.py`, `build_brand.py`, LK-1/LK-2 entry checks).
 - `docs/provenance/egfr_cbc2026/` – EGFR inference and CBC 2026 poster scripts, kept unchanged as provenance (not
   entry points).
-- `notebooks/` – educational notebook (04 networkmodel).
+- `notebooks/` – the tutorial notebooks `NN_*.ipynb` (00–11), rendered into the docs by `tools/build_tutorials.py`.
 - `tests/` – pytest suite.
 - `docs/` – documentation sources (zensical, configured by `zensical.toml`).
 - `__init__.py`, `__main__.py` at the root keep the legacy `python phoskintime <cmd>` entry working.
