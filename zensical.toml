@@ -58,7 +58,6 @@ nav = [
     { "Contributing" = "repository/contributing.md" },
     { "Terms of use" = "repository/terms_of_use.md" },
     { "Repository layout" = "repository/layout.md" },
-    { "Release notes v0.6.0" = "releases/v0.6.0.md" },
   ] },
 ]
 extra_css = [

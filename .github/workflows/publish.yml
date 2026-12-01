@@ -33,6 +33,10 @@ jobs:
       - name: Install Pixi dev environment
         run: pixi install -e dev --locked
 
+      # Versions, Zenodo metadata, changelog and release notes must agree before anything is built or published.
+      - name: Check the release
+        run: pixi run -e dev python tools/check_release.py "$GITHUB_REF_NAME"
+
       # A test failure fails the workflow: no release is created.
       - name: Run tests
         run: pixi run -e dev test
@@ -54,18 +58,14 @@ jobs:
           if [ -f README.md ]; then cp README.md release_assets/; fi
           if [ -f LICENSE ]; then cp LICENSE release_assets/; fi
           if [ -f CITATION.cff ]; then cp CITATION.cff release_assets/; fi
+          cp "release-notes/${GITHUB_REF_NAME}.md" release_assets/
 
       - name: Create GitHub release and upload assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Release notes from docs/releases/<tag>.md when that file exists; otherwise GitHub's generated notes.
-          notes_file="docs/releases/${GITHUB_REF_NAME}.md"
-          if [ -f "$notes_file" ]; then
-            notes_args=(--notes-file "$notes_file")
-          else
-            notes_args=(--generate-notes)
-          fi
+          # Release notes: release-notes/<tag>.md (check_release refuses a tag without it, or with a TODO).
+          notes_args=(--notes-file "release-notes/${GITHUB_REF_NAME}.md")
           gh release create "$GITHUB_REF_NAME" \
             release_assets/* \
             --title "$GITHUB_REF_NAME" \
