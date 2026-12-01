@@ -107,7 +107,8 @@ Cite PhosKinTime with the metadata in [CITATION.cff](CITATION.cff):
 
 ## License
 
-BSD-3-Clause, see [LICENSE](LICENSE). Research use and no warranty: [TERMS_OF_USE.md](TERMS_OF_USE.md). Reporting
+Code: BSD-3-Clause, see [LICENSE](LICENSE). Documentation: CC BY 4.0, see [LICENSE-docs.md](LICENSE-docs.md);
+third-party material: [THIRD_PARTY.md](THIRD_PARTY.md). Research use and no warranty: [TERMS_OF_USE.md](TERMS_OF_USE.md). Reporting
 vulnerabilities: [SECURITY.md](SECURITY.md).
 
 ---
