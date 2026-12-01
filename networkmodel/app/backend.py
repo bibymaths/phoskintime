@@ -39,6 +39,8 @@ import tomllib
 from datetime import datetime
 from pathlib import Path
 
+from config_loader import shipped_file
+
 ROOT = Path(__file__).resolve().parents[2]  # the repository root (on PYTHONPATH for every subprocess)
 
 #: Inputs of a project: config key -> accepted file type.
@@ -426,10 +428,10 @@ class Session:
         settings = {role: paths.get(role, "") for role in INPUT_ROLES}
         settings.update({"output_dir": folder / "results", "cores": int(min(4, os.cpu_count() or 1)),
                          "profile_likelihood": False, "prior_file": "priors_lognormal.toml"})
-        text = config_text((ROOT / "config.toml").read_text(encoding="utf-8"), settings)
+        text = config_text(shipped_file("config.toml").read_text(encoding="utf-8"), settings)
         tomllib.loads(text)
         (folder / "data").mkdir(parents=True)
-        shutil.copyfile(ROOT / "priors_lognormal.toml", folder / "priors_lognormal.toml")
+        shutil.copyfile(shipped_file("priors_lognormal.toml"), folder / "priors_lognormal.toml")
         (folder / "config.toml").write_text(text, encoding="utf-8")
         return self.project(project)
 

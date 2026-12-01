@@ -973,8 +973,11 @@ def _petab_id(name: str) -> str:
 
 
 def default_prior_file() -> Path:
-    """priors_lognormal.toml (the shipped default since PRIOR-B) next to the repository's config.toml."""
-    return Path(__file__).resolve().parents[1] / "priors_lognormal.toml"
+    """priors_lognormal.toml (the shipped default since PRIOR-B): next to the code in a clone, in share/phoskintime when
+    installed."""
+    from config_loader import shipped_file
+
+    return shipped_file("priors_lognormal.toml")
 
 
 def resolve_prior_path(value, config_path=None) -> Path:

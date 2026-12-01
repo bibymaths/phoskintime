@@ -21,9 +21,10 @@ except ModuleNotFoundError:  # pragma: no cover
 
 def _project_root() -> Path:
     """
-    Find repo root robustly by walking upwards until config.toml is found.
-    This avoids 'root = folder containing config_loader.py' which is wrong
-    when config/ is a subdir.
+    Find the project root: the folder with ``config.toml``.
+
+    Order: the folders above this file (a clone: the config.toml next to the code is the project's); else the working
+    directory and its parents (an installed wheel has no config.toml next to the code); else the working directory.
 
     Returns:
         The root directory of the project.
@@ -32,7 +33,39 @@ def _project_root() -> Path:
     for p in [start, *start.parents]:
         if (p / "config.toml").is_file():
             return p
-    return start
+    cwd = Path.cwd().resolve()
+    for p in [cwd, *cwd.parents]:
+        if (p / "config.toml").is_file():
+            return p
+    return cwd
+
+
+def _code_root() -> Path:
+    """The folder of this file: the repository root in a clone, site-packages in an installed wheel."""
+    return Path(__file__).resolve().parent
+
+
+def shipped_file(name: str) -> Path:
+    """A default file shipped with PhosKinTime: ``config.toml`` and the ``priors_*.toml`` files.
+
+    In a clone they sit next to the code; an installed wheel carries them in ``<prefix>/share/phoskintime/``
+    (``[tool.setuptools.data-files]`` in pyproject.toml).
+
+    Args:
+        name (str): The file name.
+
+    Returns:
+        Path: The file.
+
+    Raises:
+        FileNotFoundError: Neither place has it.
+    """
+    import sysconfig
+
+    for folder in (_code_root(), Path(sysconfig.get_path("data")) / "share" / "phoskintime"):
+        if (folder / name).is_file():
+            return folder / name
+    raise FileNotFoundError(f"{name} is neither next to the code nor in the installed share/phoskintime folder")
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -60,7 +93,7 @@ def load(mode: str, section: str) -> dict[str, Any]:
     """
     Load configuration for a specific mode and section.
 
-    Reads ``config.toml`` from the project root (``_project_root``), takes the table ``section``, merges
+    Reads ``config.toml`` from the project root (``_project_root``; none: empty tables), takes the table ``section``, merges
     ``<section>.modes.<mode>`` over it (recursively) and adds ``_paths`` (the ``[paths]`` table) and ``_root`` (the
     project root as a string). Results are cached per (mode, section).
 
@@ -72,8 +105,11 @@ def load(mode: str, section: str) -> dict[str, Any]:
         dict[str, Any]: The loaded configuration.
     """
     root = _project_root()
-    with (root / "config.toml").open("rb") as f:
-        raw = tomllib.load(f)
+    config = root / "config.toml"
+    raw = {}
+    if config.is_file():  # an installed package without a project (phoskintime example, --help) has none
+        with config.open("rb") as f:
+            raw = tomllib.load(f)
 
     base = raw.get(section, {}) or {}
     modes = (base.get("modes", {}) or {})

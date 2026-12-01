@@ -17,7 +17,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
+from config_loader import shipped_file
+
 PROTEIN_TIMES = [0.0, 0.5, 0.75, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
 RNA_TIMES = [4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
 
@@ -141,13 +142,13 @@ def write_example_project(folder, *, n_starts: int = 4, cores: int | None = None
     if folder.exists() and any(folder.iterdir()):
         raise FileExistsError(f"{folder} is not empty")
     paths = write_inputs(folder / "data")
-    shutil.copyfile(ROOT / "priors_lognormal.toml", folder / "priors_lognormal.toml")
+    shutil.copyfile(shipped_file("priors_lognormal.toml"), folder / "priors_lognormal.toml")
     settings = {"kinase_net": paths["kinase_net"], "tf_net": paths["tf_net"], "ms": paths["ms"], "rna": paths["rna"],
                 "kinopt": paths["kinopt"], "tfopt": paths["tfopt"], "output_dir": folder / "results",
                 "n_starts": int(n_starts), "cores": int(cores or min(4, os.cpu_count() or 1)),
                 "profile_likelihood": False, "prior_file": "priors_lognormal.toml"}
     conf = folder / "config.toml"
-    conf.write_text(config_text((ROOT / "config.toml").read_text(encoding="utf-8"), settings), encoding="utf-8")
+    conf.write_text(config_text(shipped_file("config.toml").read_text(encoding="utf-8"), settings), encoding="utf-8")
     (folder / "README.md").write_text(
         "# PhosKinTime example project (synthetic data)\n\n"
         "The inputs in `data/` are invented curves for trying PhosKinTime, not measurements.\n\n"

@@ -91,11 +91,12 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
         ValidationReport: ``ok`` is False if the options do not parse, a required input file is missing, a workbook
             breaks the contract, or the network cannot be built.
     """
+    config = Path(config).expanduser().resolve() if config else ROOT / "config.toml"
+    os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(config)  # read when networkmodel.config is first imported
     import networkmodel.io as nm_io
     from common.external_results import KINOPT, TFOPT, ExternalResultsError, ExternalResultsMissing, \
         read_external_results
 
-    config = Path(config).expanduser().resolve() if config else ROOT / "config.toml"
     errors, warnings = [], []
     with tempfile.TemporaryDirectory(prefix="phoskintime-validate-") as tmp:
         try:
