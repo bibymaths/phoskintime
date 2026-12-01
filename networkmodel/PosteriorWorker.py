@@ -26,7 +26,7 @@ os.environ.setdefault(
     "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1",
 )
 
-from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
+from networkmodel.PosteriorObjective import build_networkmodel_posterior_context, run_directories
 from networkmodel.BayesianInference import run_numpyro_posterior
 from config.logconf import setup_logger
 
@@ -60,7 +60,7 @@ def main() -> None:
     with open(args.run_config) as f:
         run_cfg = json.load(f)
 
-    base_output_dir = Path(run_cfg["output_dir"])
+    base_output_dir, _ = run_directories(args.run_config, run_cfg)
     chain_out = base_output_dir / "posterior_chains" / f"chain_{args.chain_id:03d}"
     chain_out.mkdir(parents=True, exist_ok=True)
 

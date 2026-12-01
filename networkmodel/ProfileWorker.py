@@ -35,7 +35,7 @@ os.environ.setdefault(
 import numpy as np
 import pandas as pd
 
-from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
+from networkmodel.PosteriorObjective import build_networkmodel_posterior_context, run_directories
 from networkmodel.BayesianInference import _param_names
 from networkmodel.optimizers import minimize_bounded
 from config.logconf import setup_logger
@@ -198,7 +198,7 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
     run_config_path = Path(run_config_path)
     with open(run_config_path) as f:
         run_cfg = json.load(f)
-    out_dir = Path(run_cfg["output_dir"])
+    out_dir, payload_dir = run_directories(run_config_path, run_cfg)
     work = out_dir / "profile_workers" / "reference"
     work.mkdir(parents=True, exist_ok=True)
     logger = setup_logger(log_dir=work)
@@ -206,7 +206,7 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
                                                prior_off=True)
     theta_hat = np.asarray(ctx.theta0, dtype=np.float64)
     starts = [("theta_hat", theta_hat)]
-    extra = Path(run_cfg["payload_dir"]) / REFERENCE_STARTS_FILE
+    extra = payload_dir / REFERENCE_STARTS_FILE
     if starts_file is not None:  # DECISIONS_C1_REFINE A: refinement round, only the given starts
         starts = [(f"refine_start{k + 1}", np.asarray(th, dtype=np.float64))
                   for k, th in enumerate(np.atleast_2d(np.load(starts_file)))]
@@ -318,7 +318,7 @@ def run_one_parameter_profile(
     with open(run_config_path) as f:
         run_cfg = json.load(f)
 
-    base_output_dir = Path(run_cfg["output_dir"])
+    base_output_dir, _ = run_directories(run_config_path, run_cfg)
     param_out = base_output_dir / "profile_workers" / f"param_{int(parameter_index):04d}"
     param_out.mkdir(parents=True, exist_ok=True)
 

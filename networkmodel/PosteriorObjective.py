@@ -376,8 +376,7 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     with open(run_config_path) as f:
         cfg = json.load(f)
 
-    base_output_dir = Path(cfg["output_dir"])
-    payload_dir = Path(cfg["payload_dir"])
+    base_output_dir, payload_dir = run_directories(run_config_path, cfg)
 
     theta0 = np.load(payload_dir / "posterior_theta0.npy")
     lower = np.load(payload_dir / "posterior_lower.npy")
@@ -511,6 +510,26 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
     )
 
     return ctx
+
+
+def run_directories(run_config_path: str | Path, cfg: dict) -> tuple[Path, Path]:
+    """The run's output folder and payload folder, taken from where the payload file is (V27).
+
+    The payload stores absolute ``output_dir`` and ``payload_dir``; they are wrong after the run folder is copied or
+    moved, and a worker would then read and write the original folder. A payload in ``<run>/posterior_payload/`` therefore
+    defines both folders by its own location; a payload anywhere else keeps its stored folders.
+
+    Args:
+        run_config_path (str | Path): The payload's ``posterior_run_config.json``.
+        cfg (dict): Its parsed content.
+
+    Returns:
+        tuple[Path, Path]: ``(output_dir, payload_dir)``.
+    """
+    payload_dir = Path(run_config_path).resolve().parent
+    if payload_dir.name == "posterior_payload":
+        return payload_dir.parent, payload_dir
+    return Path(cfg["output_dir"]), Path(cfg["payload_dir"])
 
 
 def write_posterior_payload(
