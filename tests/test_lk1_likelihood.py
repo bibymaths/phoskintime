@@ -115,6 +115,28 @@ def test_log_model_refuses_a_penalty_prior_and_evaluates():
     assert np.isfinite(float(total)) and "sigma_protein" in br and "mse_protein" in br
 
 
+def test_linear_model_refuses_a_likelihood_prior():
+    """V13: a likelihood-mode prior (nats) added to the linear MSE data term (objective units) is an error, not a warning;
+    the linear model still takes a penalty-mode prior and no prior."""
+    from networkmodel.backend import make_simple_objective
+    from networkmodel.priors import Prior
+
+    ld, mode, times = _loss_data()
+    sys = SimpleNamespace(observation_model="linear_fc_mse")
+    width = int(np.max(np.asarray(ld["prot_map"])[:, 0] + 2 + np.asarray(ld["prot_map"])[:, 1]))
+
+    def prior(mode_):
+        return Prior(rows=[{"parameter": "x", "group": "A_i", "entity": "", "family": "normal", "center": 1.0,
+                            "width": 1.0, "scale": "linear", "pooling": "none"}], mode=mode_, strength=1.0,
+                     aggregation="sum", source="t", initialization={})
+
+    with pytest.raises(ValueError, match="likelihood.*linear_fc_mse|linear_fc_mse.*likelihood"):
+        make_simple_objective(ld, mode, times, sys=sys, prior=prior("likelihood"), networkmodel_layout=False,
+                              y0=np.ones(width))
+    for ok in (prior("penalty"), None):
+        make_simple_objective(ld, mode, times, sys=sys, prior=ok, networkmodel_layout=False, y0=np.ones(width))
+
+
 def test_profile_thresholds():
     from networkmodel.utils import PROFILE_CHI2_95, profile_threshold
 

@@ -1289,11 +1289,9 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
             raise ValueError("observation_model 'log_fc_gaussian' (nats) cannot be combined with a priors file in mode "
                              "'penalty' (objective units): use mode 'likelihood' (priors_likelihood.toml) or 'none'.")
     elif prior_active and prior.mode == "likelihood":
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "[Objective] a priors file in mode 'likelihood' (nats) is added to the linear MSE data term (objective "
-            "units): the units do not match; use observation_model 'log_fc_gaussian' (LK-1).")
+        raise ValueError("observation_model 'linear_fc_mse' (objective units) cannot be combined with a priors file in "
+                         "mode 'likelihood' (nats): use observation_model 'log_fc_gaussian' with it, or a priors file in "
+                         "mode 'penalty' (priors_lognormal.toml) or 'none' with linear_fc_mse (V13).")
     # N5: same config as export and diagnostics; a rebuild passes the run's own recorded config (N7 6a).
     solver_cfg = networkmodel_solver_config() if solver_config is None else solver_config
 
