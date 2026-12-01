@@ -367,10 +367,15 @@ this loop.
 `[networkmodel] tf_orphan_policy` (`--tf-orphan-policy`) selects how orphan TFs become regulators. The runner and the
 profile rebuild share one implementation (`networkmodel/tf_orphans.py`).
 
-- `"proxy"` (default until the v0.7.0 contract-freeze decision): the behaviour described above, kept so earlier results
-  can be reproduced exactly.
+- `"proxy"` (the default of v0.7.0): the behaviour described above, kept so earlier results can be reproduced exactly.
+  **It introduces a self-feedback that is not in the network** (N31): an orphan TF is replaced by a proxy kinase of the
+  network; a TF that regulates a kinase thus becomes that kinase regulating its own transcription (in the worked example,
+  ABL2's transcription is driven by ABL2's own kinase activity).
 - `"state"`: the orphan TF keeps its name and is its own mRNA and protein state; its activity is its simulated protein,
-  fitted to its own data where there are any.
+  fitted to its own data where there are any. **This is the correct structure**, but it is not the default because the
+  protein states of orphan TFs have no data and move freely (KNOWN_ISSUES V29); they need constraints (for example a
+  prior tying the TF protein to its mRNA, or a steady-state relation). Making `state` the default is the goal of
+  [issue #86](https://github.com/bibymaths/phoskintime/issues/86).
 - `"data_drive"`: the TF's activity is a monotone-cubic (PCHIP) drive through its own measured data, held and
   extrapolated like the kinase drive. `tf_data_drive_measurement` = `"mrna"` (default), `"protein"` or `"phospho"`
   (mean over sites) selects the data. Both are assumptions: TFOpt builds a TF's activity from its mRNA, and choosing
