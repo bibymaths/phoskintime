@@ -10,7 +10,8 @@ of lognormal prior rows (priors_resolved.csv). From F: singular values of S, num
 near-null directions named by their loadings, predicted sd of ln θ_j (sqrt(diag F_post⁻¹)) and a predicted label
 "two-sided" when θ̂_j·exp(±1.96 sd_j) lies inside both bounds.
 
-Designs (extra rows evaluated with the same RHS and observables): see networkmodel.experiment_design.
+Designs (extra rows evaluated with the same RHS and observables): see networkmodel.experiment_design. Entry points:
+`observable_function`, `sensitivity_matrix` and `fisher_summary`.
 """
 from __future__ import annotations
 
@@ -18,9 +19,24 @@ import numpy as np
 
 
 def observable_function(problem, *, modalities=None):
-    """(f(φ_free) -> standardised observables, free indices, row table) for a GlobalODEScalarObjective ``problem``
-    (its sys, loss_data, data_mode, objective trajectory). φ = ln θ (physical) of the free parameters; the fixed ones
-    and the box come from the problem's bounds."""
+    """Build f(φ_free) -> standardised observables for a GlobalODEScalarObjective ``problem``.
+
+    Uses the problem's sys, loss_data, data_mode, lambdas and objective trajectory. φ = ln θ (physical) of the free
+    parameters (those with ``xu > xl``); the fixed ones come from the base raw vector passed to f. Each loss row's
+    observable h (ln h under the log_fc_gaussian observation model, floored at ``FC_FLOOR``) is multiplied by the
+    square root of the row weight and divided by the modality's σ.
+
+    Args:
+        problem (GlobalODEScalarObjective): The fit's objective (``trajectory_fn``, ``lambdas``, ``loss_data``,
+            ``data_mode``, ``sys``, ``xl``, ``xu``).
+        modalities (Iterable[str] | None): Keep only these modalities' rows (default: all).
+
+    Returns:
+        tuple: (f, free, rows, table, log_model): ``f(phi_free, base_raw, sigma)`` (sigma: modality -> scale) returns
+            the concatenated standardised observables; ``free`` (bool array) marks the free parameters; ``rows``
+            (dict) are the likelihood rows per modality; ``table`` (list of dicts) has modality, row, protein_index
+            and time_index per output row; ``log_model`` (bool) is True under log_fc_gaussian.
+    """
     import jax.numpy as jnp
 
     from networkmodel import parameterisation as P
@@ -60,8 +76,18 @@ def observable_function(problem, *, modalities=None):
 
 
 def sensitivity_matrix(problem, theta_raw, sigma: dict, *, modalities=None) -> dict:
-    """S at raw θ: {"S" [rows × free params], "y" (standardised observables), "free", "names" (if the problem has
-    parameter names), "table"}."""
+    """Compute S at raw θ with jax.jacrev through the ODE solve.
+
+    Args:
+        problem (GlobalODEScalarObjective): The fit's objective (see `observable_function`).
+        theta_raw (array-like): Raw parameter vector.
+        sigma (dict): Noise scale per modality.
+        modalities (Iterable[str] | None): Keep only these modalities' rows.
+
+    Returns:
+        dict: ``S`` (rows × free params), ``y`` (standardised observables), ``free`` (bool mask), ``table`` (row
+            table), ``log_model`` (bool) and ``phi`` (ln θ of the free parameters).
+    """
     import jax
     import jax.numpy as jnp
 
@@ -78,9 +104,28 @@ def sensitivity_matrix(problem, theta_raw, sigma: dict, *, modalities=None) -> d
 
 def fisher_summary(S, *, prior_precision=None, names=None, rank_tol=1e-6, flat_tol=None, theta=None, lower=None,
                    upper=None) -> dict:
-    """Spectral summary of S and F = SᵀS (+ prior precision): singular values, numerical rank, near-null directions
-    (right singular vectors with σ_k/σ_1 <= rank_tol, or the smallest ``flat_tol``-relative ones) with their largest
-    loadings, predicted sd of ln θ_j, and the predicted two-sided labels."""
+    """Summarise S and F = SᵀS (+ prior precision) spectrally.
+
+    Reports singular values, numerical rank, near-null directions (right singular vectors with σ_k/σ_1 <= ``flat_tol``
+    if given, else <= ``rank_tol``) with their up to four largest loadings (|v| > 0.1), predicted sd of ln θ_j from
+    the diagonal of F_post⁻¹ (inf if F_post is singular), and the predicted interval labels.
+
+    Args:
+        S (array-like): Sensitivity matrix, rows × parameters.
+        prior_precision (array-like | None): Diagonal prior precision added to F.
+        names (Iterable[str] | None): Parameter names (default ``p0``, ``p1``, ...).
+        rank_tol (float): Relative singular-value threshold for the numerical rank.
+        flat_tol (float | None): Relative threshold for near-null directions (default ``rank_tol``).
+        theta (array-like | None): Physical parameter values, for the labels.
+        lower (array-like | None): Physical lower bounds, for the labels.
+        upper (array-like | None): Physical upper bounds, for the labels.
+
+    Returns:
+        dict: ``singular_values``, ``relative``, ``rank``, ``n_params``, ``near_null``, ``sd_ln``, ``labels``
+            ("two-sided (predicted)", "upper limit only (predicted)", "lower limit only (predicted)", "not
+            identifiable (predicted)" or "not assessed"), ``log_det_F`` (of F_post; -inf if not positive),
+            ``min_eigenvalue`` and ``condition_number`` (of S).
+    """
     S = np.asarray(S, dtype=float)
     p = S.shape[1]
     names = list(names) if names is not None else [f"p{j}" for j in range(p)]

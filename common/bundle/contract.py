@@ -7,6 +7,8 @@ nullability, units). The check validates a bundle (folder or ``.zip``) in plain 
 against ``tables.json`` (required columns present with their dtypes; non-nullable columns without nulls; extra columns
 are allowed within a minor version), every contract table present or declared in ``missing``, the order hashes, and
 the copied inputs.
+
+Main entry points: ``load_contract``, ``check_bundle``, ``validate_manifest``, ``order_sha256`` and ``BundleSource``.
 """
 from __future__ import annotations
 
@@ -38,7 +40,14 @@ def load_contract() -> dict:
 
 
 def order_sha256(names) -> str:
-    """sha256 of names joined with newlines (parameter_order_sha256, state_order_sha256)."""
+    """sha256 of names joined with newlines (parameter_order_sha256, state_order_sha256).
+
+    Args:
+        names: Iterable of names (converted to strings).
+
+    Returns:
+        str: Hex digest.
+    """
     return hashlib.sha256("\n".join(str(n) for n in names).encode("utf-8")).hexdigest()
 
 
@@ -140,9 +149,24 @@ class BundleCheck:
 
 class BundleSource:
     """Read the files of a bundle folder or zip by their path relative to the bundle root (the shortest path that
-    holds ``manifest.json``, as phoskintime-vis resolves it)."""
+    holds ``manifest.json``, as phoskintime-vis resolves it).
+
+    Attributes:
+        path (Path): The bundle folder or zip.
+        zip (zipfile.ZipFile | None): Open zip file, or None for a folder.
+        prefix (str): Path of the bundle root inside the zip (empty for a folder).
+        names (list[str]): Sorted file paths relative to the bundle root.
+    """
 
     def __init__(self, path):
+        """Open a bundle folder or zip and list its files.
+
+        Args:
+            path (str | Path): Bundle folder or zip file.
+
+        Raises:
+            FileNotFoundError: If there is no ``manifest.json``.
+        """
         self.path = Path(path)
         self.zip = zipfile.ZipFile(self.path) if self.path.is_file() and zipfile.is_zipfile(self.path) else None
         if self.zip is not None:
@@ -159,12 +183,21 @@ class BundleSource:
             self.names = sorted(p.relative_to(self.path).as_posix() for p in self.path.rglob("*") if p.is_file())
 
     def read(self, name: str) -> bytes:
+        """Read a file of the bundle.
+
+        Args:
+            name (str): Path relative to the bundle root.
+
+        Returns:
+            bytes: The file content.
+        """
         if self.zip is not None:
             return self.zip.read(self.prefix + name)
         return (self.path / name).read_bytes()
 
 
 def _check_table(path, name, data: bytes, spec, errors):
+    """Check one Parquet table against its contract spec, appending messages to ``errors``; returns the table or None."""
     import pyarrow as pa
     import pyarrow.parquet as pq
     try:

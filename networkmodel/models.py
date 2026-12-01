@@ -1,4 +1,12 @@
-"""Define NumPy right-hand-side kernels for supported phosphorylation topologies; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on no other networkmodel modules."""
+"""Numba right-hand-side kernels of the phosphorylation topologies, and the combinatorial transition helpers.
+
+Kernels: `distributive_rhs` (MODEL 0), `sequential_rhs` (MODEL 1), `combinatorial_rhs` (MODEL 2) and
+`saturating_rhs` (MODEL 4), each writing dy for all proteins, with the TF-driven synthesis rate of
+`calculate_synthesis_rate`. The fit uses the JAX RHS (networkmodel.backend.make_networkmodel_rhs); these kernels
+remain as test oracles only (KNOWN_ISSUES N10). `build_random_transitions`, `iter_random_transitions_for_sites`
+and `count_random_transitions_for_sites` enumerate the combinatorial phosphorylation edges. No other networkmodel
+module is imported.
+"""
 
 import numpy as np
 from numba import njit
@@ -9,15 +17,18 @@ from numba import njit
 # -----------------------------------------------------------------------------
 @njit(fastmath=True, cache=True, nogil=True, inline='always')
 def calculate_synthesis_rate(Ai, tf_scale, u_raw):
-    """Calculate saturating transcriptional synthesis rate
-    
+    """Calculate the saturating transcriptional synthesis rate.
+
+    The TF input is squashed to u = u_raw / (1 + |u_raw|) in (-1, 1). Activation (u >= 0):
+    ``Ai * (1 + tf_scale * u / (1 + u + 1e-6))``; repression (u < 0): ``Ai / (1 + tf_scale * |u|)``.
+
     Args:
-        Ai: Input value used by this routine.
-        tf_scale: Input value used by this routine.
-        u_raw: Input value used by this routine.
-    
+        Ai (float): Basal synthesis rate.
+        tf_scale (float): TF scale.
+        u_raw (float): TF input.
+
     Returns:
-        Computed result from this routine.
+        float: The synthesis rate.
     """
     # 1. Squash input to (-1, 1) to prevent numerical instability
     # This acts as a soft-clipping mechanism.
@@ -43,23 +54,26 @@ def calculate_synthesis_rate(Ai, tf_scale, u_raw):
 @njit(fastmath=True, cache=True, nogil=True)
 def saturating_rhs(y, dy, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale, TF_inputs, S_all,
                    offset_y, offset_s, n_sites):
-    """Evaluate the saturating topology right-hand side
-    
+    """Evaluate the saturating (Michaelis-Menten) topology right-hand side (MODEL 4).
+
+    Per protein: mRNA ``synth - B R``; translation ``C R / (1 + R)``; phosphorylation of the unphosphorylated pool P at
+    site j ``S_j P / (1 + P)``; dephosphorylation ``E p_j``; each phospho state decays with ``Dp_j + D``.
+
     Args:
-        y: Input value used by this routine.
-        dy: Input value used by this routine.
-        A_i: Input value used by this routine.
-        B_i: Input value used by this routine.
-        C_i: Input value used by this routine.
-        D_i: Input value used by this routine.
-        Dp_i: Input value used by this routine.
-        E_i: Input value used by this routine.
-        tf_scale: Input value used by this routine.
-        TF_inputs: Input value used by this routine.
-        S_all: Input value used by this routine.
-        offset_y: Input value used by this routine.
-        offset_s: Input value used by this routine.
-        n_sites: Input value used by this routine.
+        y (np.ndarray): State vector.
+        dy (np.ndarray): Output derivative vector; the entries of every protein block are written.
+        A_i (np.ndarray): Per-protein basal mRNA synthesis rate.
+        B_i (np.ndarray): Per-protein mRNA decay rate.
+        C_i (np.ndarray): Per-protein translation rate.
+        D_i (np.ndarray): Per-protein protein decay rate.
+        Dp_i (np.ndarray): Per-site decay rate of the phosphorylated form.
+        E_i (np.ndarray): Per-protein dephosphorylation rate.
+        tf_scale (float): TF scale of `calculate_synthesis_rate`.
+        TF_inputs (np.ndarray): TF input per protein (before squashing).
+        S_all (np.ndarray): Phosphorylation rate per site.
+        offset_y (np.ndarray): Start of each protein's block in ``y``.
+        offset_s (np.ndarray): Start of each protein's sites in the site order.
+        n_sites (np.ndarray): Number of sites per protein.
     """
     N = A_i.shape[0]
     K_SAT = 1.0  # Saturation constant (normalized units)
@@ -125,23 +139,26 @@ def saturating_rhs(y, dy, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale, TF_inputs, S_
 @njit(fastmath=True, cache=True, nogil=True)
 def distributive_rhs(y, dy, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale, TF_inputs, S_all,
                      offset_y, offset_s, n_sites):
-    """Evaluate the distributive topology right-hand side
-    
+    """Evaluate the distributive topology right-hand side (MODEL 0).
+
+    Per protein: mRNA ``synth - B R``; unphosphorylated protein ``C R - (D + sum_j S_j) P + E sum_j p_j``; phospho
+    state j ``S_j P - (E + Dp_j + D) p_j``.
+
     Args:
-        y: Input value used by this routine.
-        dy: Input value used by this routine.
-        A_i: Input value used by this routine.
-        B_i: Input value used by this routine.
-        C_i: Input value used by this routine.
-        D_i: Input value used by this routine.
-        Dp_i: Input value used by this routine.
-        E_i: Input value used by this routine.
-        tf_scale: Input value used by this routine.
-        TF_inputs: Input value used by this routine.
-        S_all: Input value used by this routine.
-        offset_y: Input value used by this routine.
-        offset_s: Input value used by this routine.
-        n_sites: Input value used by this routine.
+        y (np.ndarray): State vector.
+        dy (np.ndarray): Output derivative vector; the entries of every protein block are written.
+        A_i (np.ndarray): Per-protein basal mRNA synthesis rate.
+        B_i (np.ndarray): Per-protein mRNA decay rate.
+        C_i (np.ndarray): Per-protein translation rate.
+        D_i (np.ndarray): Per-protein protein decay rate.
+        Dp_i (np.ndarray): Per-site decay rate of the phosphorylated form.
+        E_i (np.ndarray): Per-protein dephosphorylation rate.
+        tf_scale (float): TF scale of `calculate_synthesis_rate`.
+        TF_inputs (np.ndarray): TF input per protein (before squashing).
+        S_all (np.ndarray): Phosphorylation rate per site.
+        offset_y (np.ndarray): Start of each protein's block in ``y``.
+        offset_s (np.ndarray): Start of each protein's sites in the site order.
+        n_sites (np.ndarray): Number of sites per protein.
     """
     N = A_i.shape[0]
 
@@ -202,28 +219,28 @@ def distributive_rhs(y, dy, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale, TF_inputs, 
 @njit(fastmath=True, cache=True, nogil=True)
 def sequential_rhs(y, dy, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale, TF_inputs, S_all,
                    offset_y, offset_s, n_sites):
-    """Evaluate the sequential topology right-hand side
+    """Evaluate the sequential topology right-hand side (MODEL 1).
 
     Reaction order: sites are phosphorylated one after another in RESIDUE ORDER (the protein's sites sorted by
     residue number, networkmodel.network / BuildMatrix.site_key). State j holds the molecules with exactly the first
     j+1 sites phosphorylated, so the occupancy of site j is the sum of states j..n-1 (KNOWN_ISSUES N20). The order is
     a modelling assumption, not derived from data.
-    
+
     Args:
-        y: Input value used by this routine.
-        dy: Input value used by this routine.
-        A_i: Input value used by this routine.
-        B_i: Input value used by this routine.
-        C_i: Input value used by this routine.
-        D_i: Input value used by this routine.
-        Dp_i: Input value used by this routine.
-        E_i: Input value used by this routine.
-        tf_scale: Input value used by this routine.
-        TF_inputs: Input value used by this routine.
-        S_all: Input value used by this routine.
-        offset_y: Input value used by this routine.
-        offset_s: Input value used by this routine.
-        n_sites: Input value used by this routine.
+        y (np.ndarray): State vector.
+        dy (np.ndarray): Output derivative vector; the entries of every protein block are written.
+        A_i (np.ndarray): Per-protein basal mRNA synthesis rate.
+        B_i (np.ndarray): Per-protein mRNA decay rate.
+        C_i (np.ndarray): Per-protein translation rate.
+        D_i (np.ndarray): Per-protein protein decay rate.
+        Dp_i (np.ndarray): Per-site decay rate of the phosphorylated form.
+        E_i (np.ndarray): Per-protein dephosphorylation rate.
+        tf_scale (float): TF scale of `calculate_synthesis_rate`.
+        TF_inputs (np.ndarray): TF input per protein (before squashing).
+        S_all (np.ndarray): Phosphorylation rate per site.
+        offset_y (np.ndarray): Start of each protein's block in ``y``.
+        offset_s (np.ndarray): Start of each protein's sites in the site order.
+        n_sites (np.ndarray): Number of sites per protein.
     """
     N = A_i.shape[0]
 
@@ -309,7 +326,7 @@ def sequential_rhs(y, dy, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale, TF_inputs, S_
 
 @njit(cache=True, nogil=True)
 def _bit_index_from_lsb(lsb):
-    """Handle internal bit index from lsb"""
+    """Return the index j of a single set bit ``lsb = 1 << j``."""
     j = 0
     while lsb > 1:
         lsb >>= 1
@@ -325,24 +342,28 @@ def combinatorial_rhs(
         offset_y, offset_s,
         n_sites, n_states
 ):
-    """Evaluate the combinatorial topology right-hand side
-    
+    """Evaluate the combinatorial topology right-hand side (MODEL 2).
+
+    Each protein has 2^n_sites states (bitmask of phosphorylated sites). Translation enters state 0; every state
+    decays with ``D`` plus the ``Dp`` of its set sites (N9); each set bit is removed at rate ``E`` and each unset bit
+    j is added at rate ``S_rates[j]``. A protein without sites has only mRNA and protein.
+
     Args:
-        y: Input value used by this routine.
-        dy: Input value used by this routine.
-        A_i: Input value used by this routine.
-        B_i: Input value used by this routine.
-        C_i: Input value used by this routine.
-        D_i: Input value used by this routine.
-        Dp_i: Input value used by this routine.
-        E_i: Input value used by this routine.
-        tf_scale: Input value used by this routine.
-        TF_inputs: Input value used by this routine.
-        S_rates: Current per-site kinase signal vector.
-        offset_y: Input value used by this routine.
-        offset_s: Input value used by this routine.
-        n_sites: Input value used by this routine.
-        n_states: Input value used by this routine.
+        y (np.ndarray): State vector.
+        dy (np.ndarray): Output derivative vector; the entries of every protein block are written.
+        A_i (np.ndarray): Per-protein basal mRNA synthesis rate.
+        B_i (np.ndarray): Per-protein mRNA decay rate.
+        C_i (np.ndarray): Per-protein translation rate.
+        D_i (np.ndarray): Per-protein protein decay rate.
+        Dp_i (np.ndarray): Per-site decay rate of the phosphorylated form.
+        E_i (np.ndarray): Per-protein dephosphorylation rate.
+        tf_scale (float): TF scale of `calculate_synthesis_rate`.
+        TF_inputs (np.ndarray): TF input per protein (before squashing).
+        S_rates (np.ndarray): Current per-site kinase signal vector.
+        offset_y (np.ndarray): Start of each protein's block in ``y``.
+        offset_s (np.ndarray): Start of each protein's sites in the site order.
+        n_sites (np.ndarray): Number of sites per protein.
+        n_states (np.ndarray): Number of states per protein.
     """
     N = A_i.shape[0]
     for i in range(N):
@@ -435,6 +456,12 @@ def iter_random_transitions_for_sites(n_sites):
 
     The order is identical to the historical dense implementation: state mask
     first, then site index, yielding only unset-bit phosphorylation edges.
+
+    Args:
+        n_sites (int): Number of sites.
+
+    Yields:
+        tuple[int, int, int]: (from mask, to mask, site index).
     """
     ns = int(n_sites)
     if ns <= 0:
@@ -447,7 +474,14 @@ def iter_random_transitions_for_sites(n_sites):
 
 
 def count_random_transitions_for_sites(n_sites):
-    """Return the number of combinatorial forward transitions for n sites."""
+    """Return the number of combinatorial forward transitions for n sites (``n * 2^(n-1)``; 0 for no sites).
+
+    Args:
+        n_sites (int): Number of sites.
+
+    Returns:
+        int: The number of transitions.
+    """
     ns = int(n_sites)
     return 0 if ns <= 0 else ns * (1 << (ns - 1))
 
@@ -457,6 +491,15 @@ def build_random_transitions(idx, *, dense_threshold_sites=4):
 
     Large proteins are represented by metadata only; callers that need all
     transitions should use :func:`iter_random_transitions_for_sites` instead.
+
+    Args:
+        idx (Index): Network index (``N``, ``n_sites``).
+        dense_threshold_sites (int): Proteins with at most this many sites get dense arrays.
+
+    Returns:
+        tuple: (trans_from, trans_to, trans_site, trans_off, trans_n, dense_available): int32 arrays of the dense
+            transitions, the per-protein offset into them and transition count, and a bool mask of proteins with dense
+            arrays.
     """
     trans_from = []
     trans_to = []

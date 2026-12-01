@@ -21,11 +21,13 @@ INPUT_KEYS = ("kinase_net", "tf_net", "ms", "rna", "phospho", "kinopt", "tfopt",
 
 
 def _add(h, label: str, data: bytes) -> None:
+    """Feed ``label``, the length of ``data`` and ``data`` itself into the hash object ``h``."""
     h.update(f"{label}:{len(data)}:".encode())
     h.update(data)
 
 
 def _add_file(h, label: str, path) -> None:
+    """Feed the bytes of the file at ``path`` into ``h`` under ``label`` (``b"<absent>"`` when it is not a file)."""
     p = Path(path)
     _add(h, label, p.read_bytes() if p.is_file() else b"<absent>")
 
@@ -34,7 +36,12 @@ SOFTWARE = ("jax", "jaxlib", "diffrax", "equinox", "optimistix", "lineax", "jaxo
 
 
 def software_versions() -> dict:
-    """Versions of the packages the profile numbers depend on."""
+    """Versions of the packages the profile numbers depend on.
+
+    Returns:
+        dict: {package name: installed version} for every name in ``SOFTWARE``; an empty string for a package that is
+        not installed.
+    """
     out = {}
     for name in SOFTWARE:
         try:
@@ -45,7 +52,20 @@ def software_versions() -> dict:
 
 
 def run_fingerprint(run_config_path: str | Path, output_dir: str | Path) -> str:
-    """Hash of everything shared by all workers of one profile run."""
+    """Hash of everything shared by all workers of one profile run.
+
+    The SHA-256 covers the software versions, every file in the folder of ``run_config_path`` (the payload), the input
+    files named under ``INPUT_KEYS`` in the run configuration, ``priors_resolved.csv`` and the ``effective_settings``
+    of ``metadata.json`` in ``output_dir``, the networkmodel configuration file, and the source of ``config_loader.py``,
+    ``networkmodel/*.py`` and ``common/*.py``.
+
+    Args:
+        run_config_path (str | Path): The run configuration JSON of the profile payload.
+        output_dir (str | Path): The run's output folder.
+
+    Returns:
+        str: The hexadecimal digest.
+    """
     from networkmodel.config import CONFIG_PATH
 
     h = hashlib.sha256()
@@ -72,6 +92,16 @@ def run_fingerprint(run_config_path: str | Path, output_dir: str | Path) -> str:
 
 
 def worker_key(run_hash: str, name: str, *parts: bytes) -> str:
+    """Checkpoint key of one worker.
+
+    Args:
+        run_hash (str): The run fingerprint from ``run_fingerprint``.
+        name (str): The worker name (e.g. ``"reference"`` or ``"param_0003"``); also the key's prefix.
+        *parts (bytes): The worker's own arguments, hashed in order.
+
+    Returns:
+        str: ``"<name>_<first 24 hex digits of the SHA-256>"``.
+    """
     h = hashlib.sha256()
     _add(h, "run", run_hash.encode())
     _add(h, "worker", name.encode())
@@ -81,6 +111,15 @@ def worker_key(run_hash: str, name: str, *parts: bytes) -> str:
 
 
 def save(output_dir: str | Path, key: str, payload: dict) -> None:
+    """Write ``payload`` as JSON to ``<output_dir>/profile_checkpoints/<key>.json`` atomically.
+
+    The JSON goes to a temporary file in the same folder first, which is then renamed onto the target.
+
+    Args:
+        output_dir (str | Path): The run's output folder.
+        key (str): The checkpoint key from ``worker_key``.
+        payload (dict): The JSON-serialisable worker result.
+    """
     d = Path(output_dir) / CHECKPOINT_DIR
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / f".{key}.{os.getpid()}.tmp"
@@ -89,6 +128,15 @@ def save(output_dir: str | Path, key: str, payload: dict) -> None:
 
 
 def load(output_dir: str | Path, key: str) -> dict | None:
+    """Read the checkpoint ``key`` from ``<output_dir>/profile_checkpoints``.
+
+    Args:
+        output_dir (str | Path): The run's output folder.
+        key (str): The checkpoint key from ``worker_key``.
+
+    Returns:
+        dict | None: The saved payload, or None when the file is absent or is not valid JSON.
+    """
     path = Path(output_dir) / CHECKPOINT_DIR / f"{key}.json"
     if not path.is_file():
         return None

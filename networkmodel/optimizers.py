@@ -2,7 +2,7 @@
 
 ``minimize_bounded(objective, theta0, lower, upper, fixed_mask=None, fixed_values=None, optimizer=..., ...)``
 takes a scalar JAX objective of the raw (softplus-space) parameter vector, a raw start vector, raw box bounds and an
-optional fixed mask, and returns an :class:`OptimizerResult` with the optimized raw vector, status, stop reason,
+optional fixed mask, and returns an ``OptimizerResult`` with the optimized raw vector, status, stop reason,
 iteration and evaluation counts, the final objective, the KKT residual (projected-gradient norm) and the active set.
 
 Optimizers (``[networkmodel] optimizer``):
@@ -71,7 +71,36 @@ ACTIVE_TOL = 1e-12
 
 @dataclass
 class OptimizerResult:
-    """Result of one bounded optimization (raw parameter space)."""
+    """Result of one bounded optimization (raw parameter space).
+
+    Attributes:
+        theta (np.ndarray): The optimized raw parameter vector.
+        optimizer (str): Optimizer name (one of ``OPTIMIZERS``).
+        label (str): Human-readable optimizer label (``OPTIMIZER_LABELS``).
+        status (str): "converged", "near_converged" or "not_converged" (``convergence_class``).
+        stop_reason (str): Why the run stopped, with the counts and any restart or KKT note.
+        iterations (int): Iterations (summed over a restart).
+        n_fun_evals (int | None): Objective evaluations; None when not measured (jaxopt).
+        n_grad_evals (int | None): Gradient evaluations; None when not measured.
+        final_objective (float): Objective value at ``theta``.
+        kkt_residual (float): ``||clip(theta - g, l, u) - theta||_inf`` over the free coordinates (NaN without
+            diagnostics).
+        proj_grad_norm (float): 2-norm of the projected gradient over the free coordinates.
+        active_lower (list): Indices at their lower bound.
+        active_upper (list): Indices at their upper bound.
+        criteria (dict): The stopping criteria in force.
+        wall_time_s (float): Wall time in seconds.
+        state (Any): The jaxopt state (projected_gradient) or the scipy ``OptimizeResult``.
+        restarts (int): Fresh L-BFGS-B restarts from a near_converged stop (0 or 1; N26(b)).
+        status_before_restart (str): The status before the restart ("" without one).
+        kkt_before_restart (float): The KKT residual before the restart (NaN without one).
+        success (bool): The optimizer's own convergence flag.
+        max_residual (float): Largest bound violation of the end point before clipping.
+        kkt_stationarity (float): The stationarity residual of ``kkt_box``.
+        kkt_passed (bool): Whether every KKT condition of ``kkt_box`` passed.
+        accepted (bool): success and max_residual <= ``ACCEPT_RESIDUAL`` and KKT passed.
+        kkt (dict): The full ``kkt_box`` record.
+    """
 
     theta: np.ndarray
     optimizer: str
@@ -102,10 +131,15 @@ class OptimizerResult:
 
     @property
     def converged(self) -> bool:
+        """True when ``status`` is "converged"."""
         return self.status == "converged"
 
     def summary(self) -> dict:
-        """JSON-serialisable summary (no theta, no state)."""
+        """JSON-serialisable summary (no theta, no state).
+
+        Returns:
+            dict: All fields except theta and state, plus ``active_set_size``.
+        """
         d = asdict(self)
         for k in ("theta", "state"):
             d.pop(k, None)
@@ -121,7 +155,17 @@ NEAR_CONVERGED_KKT = 1e-5
 def convergence_class(status: str, kkt_residual: float, stop_reason: str = "", pgtol: float = 1e-6) -> str:
     """Owner's classes (P3 decision 6) by the KKT residual of a run with only finite evaluations:
     converged (KKT <= pgtol, or the optimizer's own convergence), near_converged (pgtol < KKT <= NEAR_CONVERGED_KKT),
-    not_converged (otherwise)."""
+    not_converged (otherwise).
+
+    Args:
+        status (str): The optimizer's own status; "converged" is kept.
+        kkt_residual (float): KKT residual of the end point.
+        stop_reason (str): The stop reason; one containing "non-finite" gives "not_converged".
+        pgtol (float): Tolerance of the "converged" class.
+
+    Returns:
+        str: "converged", "near_converged" or "not_converged".
+    """
     if status == "converged":
         return "converged"
     kkt = float(kkt_residual)
@@ -145,7 +189,14 @@ def _cache_key(objective):
 
 
 def _value_and_grad(objective):
-    """jit(value_and_grad(objective)), cached per objective so repeated fits (multistart, profiles) compile once."""
+    """jit(value_and_grad(objective)), cached per objective so repeated fits (multistart, profiles) compile once.
+
+    Args:
+        objective (Callable): Scalar JAX objective of the raw parameter vector.
+
+    Returns:
+        Callable: θ → (value, gradient).
+    """
     import jax
 
     key = _cache_key(objective)
@@ -163,6 +214,20 @@ def kkt_diagnostics(objective, theta, lower, upper, fixed_mask=None, grad=None):
 
     Over the free coordinates: KKT residual = max |clip(theta - g, l, u) - theta|; projected gradient = g in the
     interior, min(g, 0) at the lower bound, max(g, 0) at the upper bound.
+
+    A coordinate with a degenerate box (lower == upper) counts as fixed. A bound is active when the coordinate lies
+    within ``ACTIVE_TOL * (1 + |bound|)`` of it.
+
+    Args:
+        objective (Callable): Scalar JAX objective (used only when ``grad`` is None).
+        theta (array-like): The point (raw).
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        fixed_mask (array-like | None): Fixed coordinates, excluded from the diagnostics.
+        grad (array-like | None): The gradient at ``theta``, if already known.
+
+    Returns:
+        dict: kkt_residual, proj_grad_norm (2-norm), active_lower and active_upper (index lists).
     """
     theta = np.asarray(theta, dtype=np.float64)
     lower = np.asarray(lower, dtype=np.float64)
@@ -184,8 +249,15 @@ def kkt_diagnostics(objective, theta, lower, upper, fixed_mask=None, grad=None):
 
 
 def lbfgsb_criteria(**overrides) -> dict:
-    """The L-BFGS-B stopping criteria in force: LBFGSB_DEFAULTS, then [networkmodel] lbfgsb_* config keys, then
-    explicit overrides (None = keep)."""
+    """The L-BFGS-B stopping criteria in force: LBFGSB_DEFAULTS, then ``[networkmodel]`` lbfgsb_* config keys, then
+    explicit overrides (None = keep).
+
+    Args:
+        **overrides: Criteria keys of ``LBFGSB_DEFAULTS`` and their values.
+
+    Returns:
+        dict: The criteria.
+    """
     crit = dict(LBFGSB_DEFAULTS)
     try:
         import networkmodel.config as nmc
@@ -199,7 +271,14 @@ def lbfgsb_criteria(**overrides) -> dict:
 
 def slsqp_criteria(options: dict | None = None) -> dict:
     """scipy-slsqp criteria in force: SLSQP_DEFAULTS, then the options (slsqp_maxiter, slsqp_ftol,
-    kkt_stationarity_tol) from ``options`` or, when None, from the loaded config ([networkmodel])."""
+    kkt_stationarity_tol) from ``options`` or, when None, from the loaded config (``[networkmodel]``).
+
+    Args:
+        options (dict | None): Option values; None reads ``networkmodel.config.OPTIONS``.
+
+    Returns:
+        dict: maxiter, ftol, kkt_stationarity_tol, accept_residual and descriptive entries (ftol_meaning, gradient).
+    """
     if options is None:
         try:
             import networkmodel.config as nmc
@@ -224,7 +303,22 @@ def kkt_box(grad, theta, lower, upper, free=None, *, stationarity_tol: float = K
     u − theta <= active_tol; μ_l = max(g, 0) at an active lower bound, μ_u = max(−g, 0) at an active upper bound (the
     non-negative least-squares solution of g − μ_l + μ_u = 0 on the active set, which BVLS returns here).
     Residuals: stationarity max|g − μ_l + μ_u| / max(1, ‖g‖∞); primal feasibility max bound violation; dual feasibility
-    max(−μ) (0 by construction); complementary slackness max|μ_l (θ − l)|, |μ_u (u − θ)|."""
+    max(−μ) (0 by construction); complementary slackness max|μ_l (θ − l)|, |μ_u (u − θ)|.
+
+    Args:
+        grad (array-like): Gradient at ``theta``.
+        theta (array-like): The point (raw).
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        free (array-like | None): Boolean mask of the coordinates checked; None checks all.
+        stationarity_tol (float): Tolerance of the stationarity condition (the other tolerances are
+            ``KKT_TOLERANCES``).
+        active_tol (float): Distance within which a bound is active.
+
+    Returns:
+        dict: conditions ({condition: {residual, tolerance, passed}}), passed, gradient_inf_norm, active_lower and
+        active_upper (counts), active_tol and source.
+    """
     g = np.asarray(grad, dtype=np.float64)
     x = np.asarray(theta, dtype=np.float64)
     lo = np.asarray(lower, dtype=np.float64)
@@ -250,7 +344,19 @@ def kkt_box(grad, theta, lower, upper, free=None, *, stationarity_tol: float = K
 
 
 def criteria_record(optimizer: str, *, maxiter: int = 0, options: dict | None = None) -> dict:
-    """The stopping criteria of ``optimizer`` as recorded in metadata.json effective_settings ("optimizer_criteria")."""
+    """The stopping criteria of ``optimizer`` as recorded in metadata.json effective_settings ("optimizer_criteria").
+
+    Args:
+        optimizer (str): Optimizer name (case-insensitive).
+        maxiter (int): The ProjectedGradient iteration limit (recorded for "projected_gradient").
+        options (dict | None): Option values for "scipy-slsqp" (see ``slsqp_criteria``).
+
+    Returns:
+        dict: The criteria, with an "optimizer" key.
+
+    Raises:
+        ValueError: If ``optimizer`` is unknown.
+    """
     name = str(optimizer).strip().lower()
     if name == "projected_gradient":
         return {"optimizer": "projected_gradient", "maxiter": int(maxiter), "tol": 1e-6,
@@ -263,6 +369,8 @@ def criteria_record(optimizer: str, *, maxiter: int = 0, options: dict | None = 
 
 
 def _run_projected_gradient(objective, theta0, lower, upper, fixed_mask, fixed_values, maxiter, tol, logger_obj):
+    """jaxopt ProjectedGradient via ``backend.optimize_scalar_objective``; returns the 10-tuple ``minimize_bounded``
+    unpacks (theta, state, value, status, reason, iterations, nfev, ngev, wall time, criteria)."""
     from networkmodel.backend import optimize_scalar_objective
 
     t0 = time.perf_counter()
@@ -285,6 +393,8 @@ def _run_projected_gradient(objective, theta0, lower, upper, fixed_mask, fixed_v
 
 
 def _run_lbfgsb(objective, theta0, lower, upper, fixed_mask, fixed_values, crit, logger_obj):
+    """SciPy L-BFGS-B on the free coordinates with the exact JAX gradient; returns the same 10-tuple as
+    ``_run_projected_gradient``. "converged" needs scipy's convergence, only finite evaluations and KKT <= pgtol."""
     from scipy.optimize import minimize
 
     from networkmodel.backend import ensure_jax_float64, project_bounds
@@ -339,7 +449,10 @@ def _run_lbfgsb(objective, theta0, lower, upper, fixed_mask, fixed_values, crit,
 
 def _run_slsqp(objective, theta0, lower, upper, fixed_mask, fixed_values, crit, logger_obj):
     """SciPy SLSQP on the free coordinates with the exact JAX gradient (one value-and-gradient per new point; SciPy
-    asks for the value and the gradient at the same points)."""
+    asks for the value and the gradient at the same points).
+
+    Returns the 10-tuple of ``_run_projected_gradient`` plus the acceptance record; "converged" means accepted.
+    """
     from scipy.optimize import minimize
 
     from networkmodel.backend import ensure_jax_float64, project_bounds
@@ -400,7 +513,7 @@ def minimize_bounded(objective, theta0, lower, upper, *, fixed_mask=None, fixed_
                      optimizer: str = "projected_gradient", maxiter: int = 20000, tol: float = 1e-6,
                      lbfgsb_options: dict | None = None, logger_obj=None, diagnostics: bool = True,
                      restart_on_stall: bool | None = None, slsqp_options: dict | None = None) -> OptimizerResult:
-    """Minimize ``objective`` over the raw box [lower, upper] with the selected optimizer (see module docstring).
+    """Minimize ``objective`` over the raw box ``[lower, upper]`` with the selected optimizer (see module docstring).
 
     N26(b) (owner DECISIONS_M2 2b): an L-BFGS-B run that ends ``near_converged`` (a line-search stall near the
     optimum) is restarted ONCE with a fresh L-BFGS-B (new memory) from its end point; the lower objective is kept,
@@ -410,6 +523,30 @@ def minimize_bounded(objective, theta0, lower, upper, *, fixed_mask=None, fixed_
     ``maxiter``/``tol`` are the ProjectedGradient iteration limit and tolerance; ``lbfgsb_options`` overrides the
     L-BFGS-B criteria (keys of LBFGSB_DEFAULTS). ``diagnostics=False`` skips the KKT/active-set evaluation (one extra
     value-and-gradient call) and reports NaN / empty sets.
+
+    Args:
+        objective (Callable): Scalar JAX objective of the raw parameter vector.
+        theta0 (array-like): Raw start vector.
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        fixed_mask (array-like | None): Coordinates held at ``fixed_values``.
+        fixed_values (array-like | None): Values of the fixed coordinates (required with ``fixed_mask``).
+        optimizer (str): "projected_gradient", "lbfgsb" or "scipy-slsqp" (case-insensitive).
+        maxiter (int): ProjectedGradient iteration limit.
+        tol (float): ProjectedGradient tolerance.
+        lbfgsb_options (dict | None): Overrides of the L-BFGS-B criteria.
+        logger_obj (logging.Logger | None): Logger; None uses this module's logger.
+        diagnostics (bool): Compute the KKT diagnostics and the acceptance verdict.
+        restart_on_stall (bool | None): L-BFGS-B restart from a near_converged stop; None uses the criteria's
+            ``restart_on_stall``.
+        slsqp_options (dict | None): Option values for the SLSQP criteria and the KKT stationarity tolerance.
+
+    Returns:
+        OptimizerResult: The result, with the acceptance record.
+
+    Raises:
+        ValueError: If ``optimizer`` is unknown, or ``fixed_mask`` is given without ``fixed_values``.
+        RuntimeError: If the final objective is not finite.
     """
     import logging
 
@@ -522,7 +659,25 @@ def _own_success(name, state, reason, iterations, maxiter) -> bool:
 def acceptance_record(objective, theta, lower, upper, fixed_mask=None, *, own_success: bool,
                       stationarity_tol: float = KKT_TOLERANCES["stationarity"], diagnostics: bool = True,
                       log=None) -> dict:
-    """KinOpt/TFOpt acceptance record of an end point (success, max_residual, KKT verdict, accepted)."""
+    """KinOpt/TFOpt acceptance record of an end point (success, max_residual, KKT verdict, accepted).
+
+    The free coordinates exclude ``fixed_mask`` and degenerate boxes (lower == upper). A failure of the gradient or
+    KKT evaluation is logged and leaves the verdict unset (kkt_passed and accepted False).
+
+    Args:
+        objective (Callable): Scalar JAX objective.
+        theta (array-like): The end point (raw).
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        fixed_mask (array-like | None): Fixed coordinates.
+        own_success (bool): The optimizer's own convergence flag.
+        stationarity_tol (float): KKT stationarity tolerance.
+        diagnostics (bool): When False, only success and max_residual are filled.
+        log (logging.Logger | None): Logger for a failed KKT evaluation.
+
+    Returns:
+        dict: success, max_residual, kkt, kkt_stationarity, kkt_passed and accepted.
+    """
     lower = np.asarray(lower, dtype=np.float64)
     upper = np.asarray(upper, dtype=np.float64)
     theta = np.asarray(theta, dtype=np.float64)

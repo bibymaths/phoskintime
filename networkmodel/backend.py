@@ -1,4 +1,13 @@
-"""Provide JAX, Diffrax, and JAXopt utilities for scalar networkmodel simulation, multimodal loss evaluation, parameter projection, and ProjectedGradient optimization; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config."""
+"""Provide JAX, Diffrax, and JAXopt utilities for scalar networkmodel simulation, multimodal loss evaluation,
+parameter projection, and ProjectedGradient optimization.
+
+Main entry points: ``make_networkmodel_rhs`` (the JAX right-hand side of the network model), ``solve_diffrax``
+(trajectory with the configured implicit solver, ``networkmodel_solver_config``), ``predict_observables`` (model
+observables of every observation row), the data terms ``multimodal_loss_from_trajectory`` (weighted MSE) and
+``log_fc_gaussian_nll`` (−log likelihood of ln fold changes), ``make_simple_objective`` (the scalar objective of the
+fit, with the prior term), and ``optimize_scalar_objective`` (jaxopt ProjectedGradient). Importing the module enables
+JAX float64 and the persistent compilation cache; it runs no optimization and depends on ``networkmodel.config``.
+"""
 from __future__ import annotations
 
 import logging
@@ -31,7 +40,15 @@ ALIASES = {"rna": "mrna", "mrna": "mrna", "protein": "protein", "prot": "protein
 
 @dataclass(frozen=True)
 class DataMode:
-    """Describe which data layers contribute to the scalar loss"""
+    """Describe which data layers contribute to the scalar loss.
+
+    Attributes:
+        available_layers (tuple[str, ...]): The layers with data, in the order mrna, protein, phospho.
+        data_mode (str): The layers joined by "+".
+        fit_mrna (bool): mRNA data are fitted.
+        fit_protein (bool): Protein data are fitted.
+        fit_phospho (bool): Phosphosite data are fitted.
+    """
     available_layers: tuple[str, ...]
     data_mode: str
     fit_mrna: bool
@@ -40,28 +57,28 @@ class DataMode:
 
     @property
     def active_loss_terms(self) -> tuple[str, ...]:
-        """Return names of active loss terms
-        
+        """Return names of active loss terms.
+
         Returns:
-            Computed result from this routine.
+            tuple[str, ...]: ``"<layer>_loss"`` for every available layer.
         """
         return tuple(f"{layer}_loss" for layer in self.available_layers)
 
     @property
     def skipped_loss_terms(self) -> tuple[str, ...]:
-        """Return names of skipped loss terms
-        
+        """Return names of skipped loss terms.
+
         Returns:
-            Computed result from this routine.
+            tuple[str, ...]: ``"<layer>_loss"`` for every layer of ``LAYERS`` without data.
         """
         return tuple(f"{layer}_loss" for layer in LAYERS if layer not in self.available_layers)
 
 
 def ensure_jax_float64() -> bool:
-    """Enable JAX float64 mode
-    
+    """Enable JAX float64 mode.
+
     Returns:
-        Computed result from this routine.
+        bool: Whether ``jax_enable_x64`` is on afterwards.
     """
     jax.config.update("jax_enable_x64", True)
     return bool(jax.config.jax_enable_x64)
@@ -69,23 +86,27 @@ def ensure_jax_float64() -> bool:
 
 def detect_data_mode(*, mrna=None, protein=None, phospho=None, loss_data: Mapping | None = None,
                      logger_obj=None) -> DataMode:
-    """Detect which observed data layers are available
-    
+    """Detect which observed data layers are available.
+
+    With ``loss_data``, a layer is available when its count (n_r, n_p, n_ph) and its observation array (obs_rna,
+    obs_prot, obs_pho) are non-empty; otherwise when the given table or array is non-empty. The result is logged.
+
     Args:
-        mrna: Input value used by this routine.
-        protein: Input value used by this routine.
-        phospho: Input value used by this routine.
-        loss_data: Input value used by this routine.
-        logger_obj: Input value used by this routine.
-    
+        mrna (pd.DataFrame | array-like | None): mRNA data (used without ``loss_data``).
+        protein (pd.DataFrame | array-like | None): Protein data (used without ``loss_data``).
+        phospho (pd.DataFrame | array-like | None): Phosphosite data (used without ``loss_data``).
+        loss_data (Mapping | None): The precomputed loss arrays; takes precedence over the tables.
+        logger_obj (logging.Logger | None): Logger; None uses this module's logger.
+
     Returns:
-        Computed result from this routine.
-    
+        DataMode: The detected mode.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: If no layer has data.
     """
 
     def has_frame(x) -> bool:
+        """True for a non-empty DataFrame or array."""
         if x is None:
             return False
         if hasattr(x, "empty"):
@@ -119,14 +140,17 @@ def detect_data_mode(*, mrna=None, protein=None, phospho=None, loss_data: Mappin
 
 
 def validate_loss_data(loss_data: Mapping, mode: DataMode) -> None:
-    """Validate loss-array presence, shape, and finiteness
-    
+    """Validate loss-array presence, shape, and finiteness.
+
+    For every available layer the arrays p_*, t_*, obs_*, w_* (and s_pho for phospho) must exist, be 1-D, finite
+    and of equal length.
+
     Args:
-        loss_data: Input value used by this routine.
-        mode: Input value used by this routine.
-    
+        loss_data (Mapping): The loss arrays.
+        mode (DataMode): The fitted layers.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: If an array is missing, not 1-D, not finite, or the lengths of a layer differ.
     """
     required = {
         "protein": ("p_prot", "t_prot", "obs_prot", "w_prot"),
@@ -150,7 +174,15 @@ def validate_loss_data(loss_data: Mapping, mode: DataMode) -> None:
 
 @dataclass(frozen=True)
 class DiffraxSolverConfig:
-    """Store Diffrax implicit-solver configuration values"""
+    """Store Diffrax implicit-solver configuration values.
+
+    Attributes:
+        solver_name (str): "Kvaerno4" or "Kvaerno5" (any other name gives Kvaerno4).
+        rtol (float): Relative tolerance of the step-size controller and the root finder.
+        atol (float): Absolute tolerance of the step-size controller and the root finder.
+        max_steps (int): Step limit of the solve.
+        root_max_steps (int): Iteration limit of the implicit root finder.
+    """
     solver_name: str = "Kvaerno4"
     rtol: float = 1e-6
     atol: float = 1e-6
@@ -158,10 +190,11 @@ class DiffraxSolverConfig:
     root_max_steps: int = 20
 
     def solver(self):
-        """Create the configured Diffrax implicit solver
-        
+        """Create the configured Diffrax implicit solver.
+
         Returns:
-            Computed result from this routine.
+            diffrax.AbstractSolver: Kvaerno5 for "kvaerno5" (case-insensitive), else Kvaerno4, each with a VeryChord
+            root finder (rtol, atol, kappa 0.01) and ``root_max_steps``.
         """
         name = str(self.solver_name).lower()
         if name == "kvaerno5":
@@ -176,7 +209,8 @@ class DiffraxSolverConfig:
 
 
 def _default_rhs(t, y, args):
-    """Handle internal default rhs"""
+    """Placeholder RHS used by ``solve_diffrax`` without an ``rhs``: ``base - (0.05 + |base|) * y`` with ``base`` the
+    rates resized to the state length."""
     rates = args
     n = y.shape[0]
     base = jnp.resize(rates, (n,))
@@ -188,7 +222,11 @@ AUX_SCALAR_GROUPS = ("lambda_kin", "lambda_tf")
 
 
 def _unpack_theta_jax(theta, slices):
-    """Raw θ -> physical parameter dict (softplus, or exp under parameterisation "log", T1.1)"""
+    """Raw θ -> physical parameter dict (softplus, or exp under parameterisation "log", T1.1).
+
+    Keys: A_i, B_i, C_i, D_i, E_i, c_k, tf_scale, Dp_i, and lambda_kin / lambda_tf when ``slices`` has them; the
+    scalar groups are squeezed.
+    """
     from networkmodel import parameterisation as P
 
     scalars = ("tf_scale",) + tuple(k for k in AUX_SCALAR_GROUPS if k in slices)
@@ -209,7 +247,8 @@ def _unpack_theta_jax(theta, slices):
 
 
 def _flatten_params_for_slices_jax(params, slices):
-    """Handle internal flatten params for slices jax"""
+    """Flatten a parameter dict into one vector by the slice layout; raises ValueError for a missing group or a size
+    that does not match its slice."""
     total = max((int(sl.stop) for sl in slices.values()), default=0)
     flat = jnp.zeros(total, dtype=jnp.float64)
     for name, sl in slices.items():
@@ -224,7 +263,7 @@ def _flatten_params_for_slices_jax(params, slices):
 
 
 def _defaults_vector_jax(defaults, slices):
-    """Handle internal defaults vector jax"""
+    """Defaults as a float64 vector: None as is, a dict flattened by ``slices`` (required), anything else converted."""
     if defaults is None:
         return None
     if isinstance(defaults, Mapping):
@@ -235,17 +274,25 @@ def _defaults_vector_jax(defaults, slices):
 
 
 def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
-    """Build a JAX right-hand side for the current System topology
-    
+    """Build a JAX right-hand side for the current System topology.
+
+    The returned ``rhs(t, y, args)`` evaluates dy/dt of all proteins. ``args`` is a parameter dict, the raw θ (when
+    ``slices`` is given; mapped with the parameterisation's transform), or the tuple (c_k, A_i, B_i, C_i, D_i, Dp_i,
+    E_i, tf_scale). The kinase drive K(t) is the PCHIP drive of ``networkmodel.kinase_drive``; site inflow is
+    ``S = W @ (c_k * K(t))``; mRNA synthesis is modulated by the normalised TF input. With fitted weight smoothing,
+    W and the TF matrix are interpolated by lambda_kin / lambda_tf. The state layout and site transitions depend on
+    the model code: 2 combinatorial (one state per site subset), 1 sequential (N20), 4 saturating, otherwise
+    distributive. ``rhs.rhs_aux(t, y, args)`` returns the intermediates (K_raw, Kt, S_all, P_vec, TF_inputs, synth).
+
     Args:
-        sys: Input value used by this routine.
-        slices: Input value used by this routine.
+        sys: The System (idx, W_global, tf_mat, tf_deg, kin, and optional smoothing_targets and tf_drive).
+        slices (dict | None): {parameter group: slice of θ}, needed when ``args`` is a raw θ.
         model_id: model code (0/1/2/4); default the configured MODEL. A rebuild passes the run's own model.
         drive: a networkmodel.kinase_drive.KinaseDrive; default one built from sys.kin with the configured
             drive_extrapolation. A rebuild passes the run's own drive (TIME_RESOLVED_EXPORT).
-    
+
     Returns:
-        Computed result from this routine.
+        Callable: ``rhs(t, y, args) -> dy/dt`` with the attribute ``rhs_aux``.
     """
     from networkmodel.config import MODEL
 
@@ -277,6 +324,7 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
     max_states = int(np.max(getattr(idx, "n_states", np.ones(idx.N, dtype=np.int32)))) if idx.N else 1
 
     def _params(args):
+        """Parameter dict from a dict, a raw θ (with ``slices``) or the 8-tuple of parameter arrays."""
         if isinstance(args, dict):
             return args
         if slices is not None:
@@ -287,6 +335,7 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
                 "tf_scale": tf_scale}
 
     def _synth(Ai, tf_scale, u_raw):
+        """Effective mRNA synthesis from A_i, tf_scale and the TF input (squashed to u = u_raw / (1 + |u_raw|))."""
         u = u_raw / (1.0 + jnp.abs(u_raw))
         return jnp.where(
             u >= 0.0,
@@ -323,6 +372,7 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
         tf_slopes = jnp.asarray(_tf.slopes, dtype=jnp.float64)
 
     def _aux(t, y, args):
+        """(parameters, intermediates) at (t, y): kinase drive, site inflow, driver activity, TF input, synthesis."""
         par = _params(args)
 
         K_raw = _drive.evaluate(t, xp=jnp, grid=kin_grid, Kmat=kin_Kmat, slopes=kin_slopes)
@@ -367,6 +417,7 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
         return _aux(t, y, args)[1]
 
     def rhs(t, y, args):
+        """dy/dt at (t, y) for parameters ``args``."""
         par, aux = _aux(t, y, args)
         S_all, synth_all = aux["S_all"], aux["synth"]
 
@@ -485,8 +536,12 @@ def make_networkmodel_rhs(sys, slices=None, *, model_id=None, drive=None):
 
 
 def networkmodel_solver_config() -> DiffraxSolverConfig:
-    """The one networkmodel solver configuration (N5): [networkmodel.solver] tolerances and max_steps,
-    used by the fit, the export, the steady-state run, sensitivity and the posterior/profile rebuild."""
+    """The one networkmodel solver configuration (N5): ``[networkmodel.solver]`` tolerances and max_steps,
+    used by the fit, the export, the steady-state run, sensitivity and the posterior/profile rebuild.
+
+    Returns:
+        DiffraxSolverConfig: Kvaerno4 with ``config.ODE_REL_TOL``, ``ODE_ABS_TOL`` and ``ODE_MAX_STEPS``.
+    """
     from networkmodel.config import ODE_ABS_TOL, ODE_MAX_STEPS, ODE_REL_TOL
 
     return DiffraxSolverConfig(solver_name="Kvaerno4", rtol=float(ODE_REL_TOL), atol=float(ODE_ABS_TOL),
@@ -503,20 +558,26 @@ def solve_diffrax(y0, t_eval, params=None, rhs=None, config: DiffraxSolverConfig
     ``return_stats=True`` (DECISIONS_C1 item 6) also returns the solver statistics: num_steps, num_accepted_steps,
     num_rejected_steps, max_steps, max_steps_fraction, solver, rtol, atol (eager calls only; the trajectory is the
     same solve).
-    
+
+    The solve runs from ``t_eval[0]`` to ``t_eval[-1]`` with a PID step-size controller and saves at ``t_eval``.
+
     Args:
-        y0: Input value used by this routine.
-        t_eval: Input value used by this routine.
-        params: Input value used by this routine.
-        rhs: Input value used by this routine.
-        config: Input value used by this routine.
-    
+        y0 (array-like): Initial state.
+        t_eval (array-like): Strictly increasing, non-empty 1-D output times (may be traced).
+        params (array-like | tuple | list | dict | None): The RHS arguments, converted to float64; None gives ones.
+        rhs (Callable | None): ``rhs(t, y, args)``; None uses a placeholder RHS.
+        config (DiffraxSolverConfig | None): Solver settings; None uses the class defaults.
+        return_stats (bool): Also return the solver statistics.
+        adjoint (str | None): None (diffrax default) or "forward".
+
     Returns:
-        Computed result from this routine.
-    
+        jax.Array | tuple[jax.Array, dict]: The trajectory (one row per time), and the statistics with
+        ``return_stats``.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
-        RuntimeError: When optimization or simulation fails.
+        ValueError: If ``t_eval`` is empty, not 1-D or not increasing, ``adjoint`` is unknown, or the solution has
+            the wrong number of rows.
+        RuntimeError: If diffrax raises during the solve.
     """
     ensure_jax_float64()
     cfg = config or DiffraxSolverConfig()
@@ -580,7 +641,7 @@ def solve_diffrax(y0, t_eval, params=None, rhs=None, config: DiffraxSolverConfig
 
 
 def _extract_offsets(prot_map):
-    """Handle internal extract offsets"""
+    """(offsets, counts) columns of ``prot_map`` (shape (N, 2), or a flat offset/count sequence)."""
     pm = jnp.asarray(prot_map, dtype=jnp.int32)
     if pm.ndim == 1:
         # flat encoding: [offset0, count0, offset1, count1, ...]
@@ -660,7 +721,22 @@ def predict_observables(Y, loss_data: Mapping, mode: DataMode, *, networkmodel_l
     """{modality: (pred, obs, w)} of the active modalities, in the order protein, mRNA, phospho: the model observable
     of every observation row (fold change against the baseline time, or the T1.3 analytic scaling), the observed value
     and the row weight. The one place observables are computed; the loss reducers (multimodal_loss_from_trajectory:
-    weighted MSE; log_fc_gaussian_nll: −log likelihood of ln fold changes) work on its output (LK-1 seam)."""
+    weighted MSE; log_fc_gaussian_nll: −log likelihood of ln fold changes) work on its output (LK-1 seam).
+
+    Without ``networkmodel_layout`` the prediction is the raw state at the row's position (no fold change).
+
+    Args:
+        Y (jax.Array): Trajectory, one row per solver time.
+        loss_data (Mapping): The loss arrays (prot_map, p_*, t_*, s_pho, obs_*, w_*, baseline indices, layout).
+        mode (DataMode): The fitted layers.
+        networkmodel_layout (bool): Use the network state layout and fold changes.
+
+    Returns:
+        dict: {"protein" | "mrna" | "phospho": (pred, obs, w)} as JAX arrays.
+
+    Raises:
+        ValueError: If an observable scaling other than "fold_change" is used without the networkmodel layout.
+    """
     prot_map = jnp.asarray(loss_data["prot_map"], dtype=jnp.int32)
     offsets, counts = _extract_offsets(prot_map)
     layout = str(loss_data.get("state_layout", "standard"))
@@ -673,6 +749,7 @@ def predict_observables(Y, loss_data: Mapping, mode: DataMode, *, networkmodel_l
         raise ValueError("observable_scaling other than 'fold_change' needs the networkmodel layout")
 
     def _scaled(modality, h, obs, w):
+        """s·h + b per series with the analytic scale/offset of ``observable_scaling.series_scales``."""
         from networkmodel.observable_scaling import series_ids, series_scales
 
         ids, keys = series_ids(loss_data, modality)
@@ -733,13 +810,28 @@ def predict_observables(Y, loss_data: Mapping, mode: DataMode, *, networkmodel_l
 
 
 def _weighted_mse(pred, obs, w):
+    """Σ w (pred − obs)² / max(Σ w, 1)."""
     return jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
 
 
 def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weights: Mapping[str, float] | None = None,
                                     *, networkmodel_layout: bool = False):
     """Weighted multimodal loss Σ_m λ_m · MSE_m (observation_model "linear_fc_mse", the legacy data term) and the
-    per-modality MSE breakdown, from predict_observables."""
+    per-modality MSE breakdown, from predict_observables.
+
+    Each MSE_m is Σ w (pred − obs)² / max(Σ w, 1). λ_m comes from ``weights`` ("protein", "mrna" or "rna",
+    "phospho"; default 1.0).
+
+    Args:
+        Y (jax.Array): Trajectory, one row per solver time.
+        loss_data (Mapping): The loss arrays.
+        mode (DataMode): The fitted layers.
+        weights (Mapping[str, float] | None): The λ_m.
+        networkmodel_layout (bool): Passed to ``predict_observables``.
+
+    Returns:
+        tuple[jax.Array, dict]: The total and {modality: MSE_m}.
+    """
     weights = weights or {}
     total = jnp.asarray(0.0, dtype=jnp.float64)
     breakdown = {}
@@ -761,7 +853,19 @@ def likelihood_rows(loss_data: Mapping, mode: DataMode, weights: Mapping[str, fl
     """Static row selection of the log_fc_gaussian likelihood, per modality with data and λ_m > 0: the rows with
     weight > 0, without baseline rows whose observed fold change is exactly 1 (the model observable is 1 there by
     construction; the n_eff rule, utils.n_eff_per_modality). {modality: {"index", "z" = ln obs, "w", "n",
-    "sum_log_w"}}. An observed value <= 0 or not finite on a kept row is an error (a log fold change needs obs > 0)."""
+    "sum_log_w"}}. An observed value <= 0 or not finite on a kept row is an error (a log fold change needs obs > 0).
+
+    Args:
+        loss_data (Mapping): The loss arrays.
+        mode (DataMode): The fitted layers.
+        weights (Mapping[str, float] | None): The λ_m (keys "protein", "rna", "phospho").
+
+    Returns:
+        dict: The selection per modality as above.
+
+    Raises:
+        ValueError: If a kept observed value is <= 0 or not finite.
+    """
     weights = weights or {}
     out = {}
     for m, key, base, wkey in (("protein", "prot", "prot_base_idx", "protein"), ("mrna", "rna", "rna_base_idx", "rna"),
@@ -787,8 +891,23 @@ def log_fc_gaussian_nll(preds: Mapping, rows: Mapping, *, noise_sigma: str = "pr
     z_r = ln obs_r, ẑ_r = ln pred_r (pred floored at baselines.FC_FLOOR), z_r ~ N(ẑ_r, σ_m² / w_r) per modality m.
     noise_sigma "profiled": σ_m profiled in closed form, σ̂_m² = RSS_m / n_m (RSS_m = Σ_r w_r (z_r − ẑ_r)²), giving
     NLL_m = (n_m/2)·ln(RSS_m/n_m) + (n_m/2)·(1 + ln 2π) − ½ Σ ln w_r, the exact minimum over σ_m.
-    "fixed": σ_m = noise_delta[m], NLL_m = n_m ln σ_m + RSS_m/(2σ_m²) + (n_m/2) ln 2π − ½ Σ ln w_r.
-    Returns (total, breakdown): breakdown[m] = NLL_m, sigma_<m>, rss_<m>, n_<m>."""
+    "fixed": σ_m = ``noise_delta[m]``, NLL_m = n_m ln σ_m + RSS_m/(2σ_m²) + (n_m/2) ln 2π − ½ Σ ln w_r.
+    Returns (total, breakdown): ``breakdown[m]`` = NLL_m, sigma_<m>, rss_<m>, n_<m>.
+
+    In "profiled" mode σ̂_m² is floored at ``SIGMA_FLOOR``². Modalities without predictions or kept rows are skipped.
+
+    Args:
+        preds (Mapping): Output of ``predict_observables``.
+        rows (Mapping): Output of ``likelihood_rows``.
+        noise_sigma (str): "profiled" or "fixed".
+        noise_delta (Mapping | None): {modality: σ_m} for "fixed".
+
+    Returns:
+        tuple[jax.Array, dict]: The total NLL and the breakdown.
+
+    Raises:
+        ValueError: If ``noise_sigma`` is unknown.
+    """
     from networkmodel.baselines import FC_FLOOR
 
     if noise_sigma not in NOISE_SIGMA_MODES:
@@ -819,13 +938,15 @@ def log_fc_gaussian_nll(preds: Mapping, rows: Mapping, *, noise_sigma: str = "pr
 
 
 def project_simplex(x):
-    """Project a vector onto the probability simplex
-    
+    """Project a vector onto the probability simplex.
+
+    Euclidean projection by the sort-based threshold: ``max(x − θ, 0)`` with θ chosen so the result sums to 1.
+
     Args:
-        x: Input value used by this routine.
-    
+        x (array-like): 1-D vector.
+
     Returns:
-        Computed result from this routine.
+        jax.Array: The projected vector (float64).
     """
     x = jnp.asarray(x, dtype=jnp.float64)
     u = jnp.sort(x)[::-1]
@@ -838,14 +959,14 @@ def project_simplex(x):
 
 
 def project_alpha_blocks(alpha, block_ids):
-    """Project alpha blocks onto per-block simplexes
-    
+    """Project alpha blocks onto per-block simplexes.
+
     Args:
-        alpha: Input value used by this routine.
-        block_ids: Input value used by this routine.
-    
+        alpha (array-like): 1-D vector.
+        block_ids (array-like): Block id of each entry; each block is projected with ``project_simplex``.
+
     Returns:
-        Computed result from this routine.
+        jax.Array: The projected vector.
     """
     a = jnp.asarray(alpha, dtype=jnp.float64)
     bids = np.asarray(block_ids)
@@ -860,16 +981,20 @@ def project_alpha_blocks(alpha, block_ids):
 
 
 def project_beta_blocks(beta, block_ids, lower=-4.0, upper=4.0):
-    """Project beta blocks onto bounded per-block simplexes
-    
+    """Shift beta blocks toward a per-block sum of one within ``[lower, upper]``.
+
+    Per block: add the same shift so the values sum to 1, clip to ``[lower, upper]``, then redistribute the remaining
+    difference over the entries with room left, eight times. Values may be negative (not a simplex projection), and
+    the sum is not guaranteed to reach 1 exactly.
+
     Args:
-        beta: Input value used by this routine.
-        block_ids: Input value used by this routine.
-        lower: Input value used by this routine.
-        upper: Input value used by this routine.
-    
+        beta (array-like): 1-D vector.
+        block_ids (array-like): Block id of each entry.
+        lower (float): Lower bound of every entry.
+        upper (float): Upper bound of every entry.
+
     Returns:
-        Computed result from this routine.
+        jax.Array: The adjusted vector.
     """
     b = jnp.asarray(beta, dtype=jnp.float64)
     bids = np.asarray(block_ids)
@@ -891,17 +1016,17 @@ def project_beta_blocks(beta, block_ids, lower=-4.0, upper=4.0):
 
 
 def project_bounds(theta, lower, upper, fixed_mask=None, fixed_values=None):
-    """Project parameters onto bounds and fixed values
-    
+    """Project parameters onto bounds and fixed values.
+
     Args:
-        theta: Input value used by this routine.
-        lower: Input value used by this routine.
-        upper: Input value used by this routine.
-        fixed_mask: Input value used by this routine.
-        fixed_values: Input value used by this routine.
-    
+        theta (array-like): Raw parameter vector.
+        lower (array-like): Lower bounds.
+        upper (array-like): Upper bounds.
+        fixed_mask (array-like | None): Coordinates set to ``fixed_values`` after clipping.
+        fixed_values (array-like | None): Values of the fixed coordinates.
+
     Returns:
-        Computed result from this routine.
+        jax.Array: ``theta`` clipped into the box, with the fixed coordinates replaced.
     """
     clipped = jnp.clip(jnp.asarray(theta, dtype=jnp.float64), jnp.asarray(lower, dtype=jnp.float64),
                        jnp.asarray(upper, dtype=jnp.float64))
@@ -912,7 +1037,18 @@ def project_bounds(theta, lower, upper, fixed_mask=None, fixed_values=None):
 
 @dataclass
 class JaxoptResult:
-    """Store scalar JAXopt optimization outputs"""
+    """Store scalar JAXopt optimization outputs.
+
+    Attributes:
+        X (np.ndarray): Solution vectors.
+        F (np.ndarray): Objective values.
+        objective_value (float): The final objective.
+        params (np.ndarray): The optimized parameter vector.
+        state (object): The jaxopt state.
+        data_mode (DataMode): The fitted layers.
+        loss_breakdown (dict): Per-term objective values.
+        optimizer (str): Optimizer label.
+    """
     X: np.ndarray
     F: np.ndarray
     objective_value: float
@@ -925,27 +1061,29 @@ class JaxoptResult:
 
 def optimize_scalar_objective(objective_fun, theta0, lower, upper, *, maxiter=20000, tol=1e-6, fixed_mask=None,
                               fixed_values=None, logger_obj=None, verbose=0):
-    """Optimize a scalar objective with jaxopt.ProjectedGradient
-    
+    """Optimize a scalar objective with jaxopt.ProjectedGradient.
+
+    The projection is ``project_bounds`` (box, then fixed values); the step size comes from a backtracking line search
+    (at most 30 steps per iteration). The start is ``theta0`` projected.
+
     Args:
-        objective_fun: Input value used by this routine.
-        theta0: Input value used by this routine.
-        lower: Input value used by this routine.
-        upper: Input value used by this routine.
-        maxiter: Input value used by this routine.
-        tol: Input value used by this routine.
-        fixed_mask: Input value used by this routine.
-        fixed_values: Input value used by this routine.
-        logger_obj: Input value used by this routine.
+        objective_fun (Callable): Scalar JAX objective of the raw parameter vector.
+        theta0 (array-like): Raw start vector.
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        maxiter (int): Iteration limit.
+        tol (float): jaxopt tolerance.
+        fixed_mask (array-like | None): Fixed coordinates.
+        fixed_values (array-like | None): Values of the fixed coordinates.
+        logger_obj (logging.Logger | None): Logger; None uses this module's logger.
         verbose: jaxopt per-iteration printing (0 = off). Printing is a host callback, and JAX does
             not write executables with host callbacks to the persistent compilation cache.
-    
+
     Returns:
-        Computed result from this routine.
-    
+        tuple[np.ndarray, object, float]: The optimized parameters, the jaxopt state and the final objective.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
-        RuntimeError: When optimization or simulation fails.
+        RuntimeError: If jaxopt raises or the final objective is not finite.
     """
     ensure_jax_float64()
     log = logger_obj or logger
@@ -958,6 +1096,7 @@ def optimize_scalar_objective(objective_fun, theta0, lower, upper, *, maxiter=20
     fixed_values_j = None if fixed_values is None else jnp.asarray(fixed_values, dtype=jnp.float64)
 
     def projection(x, hyperparams):
+        """``project_bounds`` with the box from ``hyperparams`` and the fixed coordinates."""
         lo, hi = hyperparams
         return project_bounds(x, lo, hi, fixed_mask_j, fixed_values_j)
 
@@ -1007,7 +1146,19 @@ def optimize_scalar_objective(objective_fun, theta0, lower, upper, *, maxiter=20
 
 def prior_term_from_theta(prior, theta, slices, rates=None):
     """The PRIOR-A/B prior term at raw θ: model parameters through the slices (softplus); fitted prior
-    hyperparameters (c_k pooling fixed_tau: exp(mu)) on the tail of θ after the model block (softplus)."""
+    hyperparameters (c_k pooling fixed_tau: exp(mu)) on the tail of θ after the model block (softplus).
+
+    "softplus" here is the parameterisation's transform: exp under parameterisation "log" (T1.1).
+
+    Args:
+        prior (networkmodel.priors.Prior): The prior.
+        theta (array-like): Raw parameter vector.
+        slices (dict): {parameter group: slice of θ}.
+        rates (jax.Array | None): The physical model parameters in slice order, if already computed.
+
+    Returns:
+        jax.Array | None: ``prior.term`` at the physical values.
+    """
     theta = jnp.asarray(theta, dtype=jnp.float64)
     if rates is None:
         rates = _flatten_params_for_slices_jax(_unpack_theta_jax(theta, slices), slices)
@@ -1021,7 +1172,18 @@ def prior_term_from_theta(prior, theta, slices, rates=None):
 
 def network_steady_state(rhs, params, guess, *, t0, tol: float | None = None):
     """Rest point of the network RHS with the drive held at its value at ``t0`` (the pre-stimulus drive), as a function
-    of ``params`` (theta or a parameter dict/tuple), with implicit gradients (T1.2). NaN if not accepted."""
+    of ``params`` (theta or a parameter dict/tuple), with implicit gradients (T1.2). NaN if not accepted.
+
+    Args:
+        rhs (Callable): ``rhs(t, y, params)``.
+        params: The RHS arguments.
+        guess (array-like): Newton start.
+        t0 (float): Time at which the drive is held.
+        tol (float | None): Acceptance tolerance; None uses ``common.initial_conditions.STEADY_STATE_TOL``.
+
+    Returns:
+        jax.Array: The steady state, or NaN.
+    """
     from common.initial_conditions import STEADY_STATE_TOL, nonlinear_steady_state
 
     t0 = jnp.asarray(t0, dtype=jnp.float64)
@@ -1039,25 +1201,40 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
     The prior term comes only from ``prior`` (a networkmodel.priors.Prior, PRIOR-A); ``defaults`` and
     ``prior_weight`` are passed through to the quarantined PINN objective only. ``prior=None``, or a Prior with
     mode "none" (or strength 0), gives the data-only objective.
-    
+
+    The data term follows ``sys.observation_model``: "linear_fc_mse" (``multimodal_loss_from_trajectory``) or
+    "log_fc_gaussian" (``log_fc_gaussian_nll`` with ``sys.noise_sigma`` / ``sys.noise_delta``; its breakdown also
+    holds the linear MSEs as mse_<m>). Under ``sys.ic_policy = "steady_state_all"`` each evaluation starts from the
+    network steady state at θ, and the objective is NaN when none is accepted. An enabled ``pinn_config`` returns the
+    experimental PINN objective instead.
+
     Args:
-        loss_data: Input value used by this routine.
-        mode: Input value used by this routine.
-        time_grid: Input value used by this routine.
-        weights: Input value used by this routine.
-        defaults: Input value used by this routine.
-        prior_weight: Input value used by this routine.
-        networkmodel_layout: Input value used by this routine.
-        return_breakdown: Input value used by this routine.
-        y0: Input value used by this routine.
-        sys: Input value used by this routine.
-        slices: Input value used by this routine.
-    
+        loss_data (Mapping): The loss arrays.
+        mode (DataMode): The fitted layers.
+        time_grid (Sequence[float]): Solver times.
+        weights (Mapping | None): Modality weights λ_m.
+        defaults: Passed to the PINN objective only.
+        prior_weight (float): Passed to the PINN objective only.
+        networkmodel_layout (bool): Use the network state layout and fold changes.
+        return_breakdown (bool): The objective returns (total, breakdown).
+        y0 (array-like | None): Initial state; None gives ones of the layout's dimension.
+        sys: The System (observation model, noise settings, initial-condition policy); with ``slices`` it defines
+            the RHS.
+        slices (dict | None): {parameter group: slice of θ}.
+        pinn_config: PINN configuration (experimental) or None.
+        pinn_spec: PINN parameter layout.
+        solver_config (DiffraxSolverConfig | None): Solver settings; None uses ``networkmodel_solver_config``.
+        prior (networkmodel.priors.Prior | None): The prior.
+        adjoint (str | None): Passed to ``solve_diffrax``.
+        return_trajectory (bool): The objective returns (total, Y).
+
     Returns:
-        Computed result from this routine.
-    
+        Callable: ``objective(theta)`` returning the scalar total (or the tuple selected above).
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: When inputs are inconsistent or unsupported: invalid loss data, a ``y0`` of the wrong size, an
+            unknown observation model or initial-condition policy, "steady_state_all" without the network RHS, or
+            "log_fc_gaussian" with a prior in mode "penalty".
     """
     validate_loss_data(loss_data, mode)
     if pinn_config is not None and getattr(pinn_config, "enabled", False):
@@ -1130,6 +1307,7 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
         raise ValueError("initial_condition_policy 'steady_state_all' needs the network right-hand side")
 
     def objective(theta):
+        """Scalar objective at raw ``theta`` (see ``make_simple_objective`` for the return forms)."""
         theta = jnp.asarray(theta, dtype=jnp.float64)
         ok = None
         if model_rhs is not None:
@@ -1172,11 +1350,12 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
 
 
 def warn_deprecated_backend_options(options: Mapping | object | None, logger_obj=None):
-    """Warn about accepted-but-ignored backend options (and log what max_iter means: the iteration limit)
-    
+    """Warn about accepted-but-ignored backend options (and log what max_iter means: the iteration limit).
+
     Args:
-        options: Input value used by this routine.
-        logger_obj: Input value used by this routine.
+        options (Mapping | object | None): Options as a mapping or an object with attributes (e.g. the parsed
+            arguments); None does nothing.
+        logger_obj (logging.Logger | None): Logger; None uses this module's logger.
     """
     if options is None:
         return

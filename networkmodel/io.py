@@ -1,14 +1,14 @@
 """networkmodel inputs: the one path from the input files to the tables the model is built from (final phase, A1).
 
-Inputs (paths from [networkmodel] or the command line; relative paths resolve against the working directory):
+Inputs (paths from ``[networkmodel]`` or the command line; relative paths resolve against the working directory):
 
 ==============  ==========================================================================================  =====================
 input           file and columns                                                                            loader
 ==============  ==========================================================================================  =====================
 kinase network  input2: GeneID, Psite, Kinase ("{K1, K2}" lists one edge per kinase)                         read_kinase_network
 TF network      input4: Source, Target                                                                      read_tf_network
-MS              input1: GeneID, Psite (empty = protein row), x1..xn at [networkmodel.timepoints] protein   read_ms
-RNA             input3: GeneID, x1..xm at [networkmodel.timepoints] rna (optional)                          read_rna
+MS              input1: GeneID, Psite (empty = protein row), x1..xn at `[networkmodel.timepoints]` protein read_ms
+RNA             input3: GeneID, x1..xm at `[networkmodel.timepoints]` rna (optional)                        read_rna
 KinOpt          kinopt_results.xlsx: "Alpha Values" (edge α), "Beta Values" (kinase-level β: empty Psite)  read_kinopt
                 (optional per-start ensemble: the KinOpt run folder, General/multistart_params.npz)
 TFOpt           tfopt_results.xlsx: "Alpha Values" (edge α), "Beta Values" (TF-level β: empty PSite)       read_tfopt
@@ -17,9 +17,10 @@ CollecTRI       source_genesymbol, target_genesymbol, is_stimulation, is_inhibit
 ==============  ==========================================================================================  =====================
 
 ``load_data(args)`` runs them in this order and returns the seven tables the runner and the rebuild use:
-(kinase edges [protein, psite, kinase, alpha], TF edges [tf, target, alpha (, sign)], protein observations [protein,
-time, fc], phospho observations [protein, psite, time, fc], RNA observations [protein, time, fc], kinase-level β
-{kinase: β}, TF-level β {tf: β}). Identifiers: genes, kinases and TFs upper-cased and stripped; sites stripped.
+(kinase edges ``[protein, psite, kinase, alpha]``, TF edges ``[tf, target, alpha (, sign)]``, protein observations
+``[protein, time, fc]``, phospho observations ``[protein, psite, time, fc]``, RNA observations
+``[protein, time, fc]``, kinase-level β {kinase: β}, TF-level β {tf: β}). Identifiers: genes, kinases and TFs
+upper-cased and stripped; sites stripped.
 
 Options (networkmodel.options; defaults = the behaviour before v0.7.0):
 - missing_alpha_policy: an edge absent from the KinOpt/TFOpt "Alpha Values" sheet gets α = 1.0 ("one"), the mean α of
@@ -73,6 +74,7 @@ class InputError(ValueError):
 
 
 def _opt(args, key, default):
+    """``getattr(args, key, default)``, or ``default`` when ``args`` is None."""
     return getattr(args, key, default) if args is not None else default
 
 
@@ -88,6 +90,7 @@ def _empty_tidy_rna() -> pd.DataFrame:
 
 
 def _blank(value) -> bool:
+    """True for None, a float NaN or a value whose string form is empty after stripping."""
     return value is None or (isinstance(value, float) and np.isnan(value)) or str(value).strip() == ""
 
 
@@ -95,9 +98,22 @@ def _blank(value) -> bool:
 # networks
 # --------------------------------------------------------------------------------------------------------------------
 def read_kinase_network(path, report: dict | None = None) -> pd.DataFrame:
-    """Kinase→site edges [protein, psite, kinase], one row per kinase of a "{K1, K2}" cell, duplicates removed.
+    """Kinase→site edges ``[protein, psite, kinase]``, one row per kinase of a "{K1, K2}" cell, duplicates removed.
 
-    Rows with an empty gene, site or kinase cell are dropped and counted (they became "NAN" identifiers before)."""
+    Rows with an empty gene, site or kinase cell are dropped and counted (they became "NAN" identifiers before).
+    Proteins and kinases are upper-cased and stripped; sites are stripped.
+
+    Args:
+        path (str | Path): The kinase network CSV (columns GeneID, Psite, Kinase; matched case-insensitively, with
+            the alternatives protein/gene, site and k).
+        report (dict | None): Filled with the counts (rows, rows dropped, edges, duplicates removed).
+
+    Returns:
+        pd.DataFrame: The edges.
+
+    Raises:
+        InputError: If a required column is missing.
+    """
     report = {} if report is None else report
     df = _normcols(pd.read_csv(path))
     pcol = _find_col(df, ["geneid", "protein", "gene"])
@@ -126,7 +142,21 @@ def read_kinase_network(path, report: dict | None = None) -> pd.DataFrame:
 
 
 def read_tf_network(path, report: dict | None = None) -> pd.DataFrame:
-    """TF→target edges [tf, target], duplicates removed; rows with an empty cell are dropped and counted."""
+    """TF→target edges ``[tf, target]``, duplicates removed; rows with an empty cell are dropped and counted.
+
+    Identifiers are upper-cased and stripped.
+
+    Args:
+        path (str | Path): The TF network CSV (columns Source, Target; matched case-insensitively, with the
+            alternatives tf and gene).
+        report (dict | None): Filled with the counts (rows, rows dropped, duplicates removed).
+
+    Returns:
+        pd.DataFrame: The edges.
+
+    Raises:
+        InputError: If a required column is missing.
+    """
     report = {} if report is None else report
     df = _normcols(pd.read_csv(path))
     scol = _find_col(df, ["source", "tf"])
@@ -149,7 +179,24 @@ def merge_alpha(edges: pd.DataFrame, alpha: pd.DataFrame | None, keys: list[str]
                 what: str, report: dict) -> pd.DataFrame:
     """``edges`` with an ``alpha`` column merged from ``alpha`` (on ``keys``); edges without one per ``policy``
     (missing_alpha_policy). ``row_keys``: the row an edge belongs to (row_mean). No workbook: α = 1.0 for every edge
-    (priors: none), whatever the policy."""
+    (priors: none), whatever the policy.
+
+    Args:
+        edges (pd.DataFrame): The network edges.
+        alpha (pd.DataFrame | None): The workbook's α table (columns ``keys`` and alpha), or None without a workbook.
+        keys (list[str]): Columns identifying an edge.
+        row_keys (list[str]): Columns identifying the row of an edge (for "row_mean").
+        policy (str): "one" (α = 1.0), "row_mean" (mean α of the row's covered edges; 1.0 for a row without one) or
+            "drop" (edge removed).
+        what (str): Name of the network for the log.
+        report (dict): Filled with the counts (edges, without_alpha, policy and the policy's own counts).
+
+    Returns:
+        pd.DataFrame: The edges with an ``alpha`` column.
+
+    Raises:
+        InputError: If ``policy`` is unknown.
+    """
     if policy not in ALPHA_POLICIES:
         raise InputError(f"missing_alpha_policy must be one of {ALPHA_POLICIES}, got {policy!r}")
     if alpha is None:
@@ -185,6 +232,7 @@ def merge_alpha(edges: pd.DataFrame, alpha: pd.DataFrame | None, keys: list[str]
 # external result workbooks
 # --------------------------------------------------------------------------------------------------------------------
 def _norm_upper(s: pd.Series) -> pd.Series:
+    """The series as strings, stripped and upper-cased."""
     return s.astype(str).str.strip().str.upper()
 
 
@@ -210,11 +258,28 @@ def _summary_sheet(path, names) -> dict | None:
 
 
 def read_kinopt_starts(run_dir, n_alpha: int, n_beta: int, workbook_alpha: np.ndarray, workbook_beta: np.ndarray):
-    """Per-start KinOpt results of a run folder: (params [n_starts, n_alpha + n_beta], summary in params order,
+    """Per-start KinOpt results of a run folder: (params ``[n_starts, n_alpha + n_beta]``, summary in params order,
     record).
 
     The parameter order is the workbook's (the "Alpha Values" rows, then the "Beta Values" rows). The folder must belong
-    to the workbook: its selected start (rank 1) must equal the workbook's α and β to 1e-12."""
+    to the workbook: its selected start (rank 1) must equal the workbook's α and β to 1e-12.
+
+    Args:
+        run_dir (str | Path): The KinOpt run folder (with ``General/multistart_params.npz`` and
+            ``General/multistart_summary.csv``).
+        n_alpha (int): Number of α rows of the workbook.
+        n_beta (int): Number of β rows of the workbook.
+        workbook_alpha (np.ndarray): The workbook's α values.
+        workbook_beta (np.ndarray): The workbook's β values.
+
+    Returns:
+        tuple[np.ndarray, pd.DataFrame, dict]: The per-start parameters, the summary table (rows in the order of
+        the parameters) and a provenance record (paths' SHA-256, number of starts, selected start, check value).
+
+    Raises:
+        InputError: If a file is missing, the parameter shape does not match the workbook, or the selected start
+            differs from the workbook.
+    """
     run_dir = Path(str(run_dir)).expanduser()
     npz, csv = run_dir / "General" / "multistart_params.npz", run_dir / "General" / "multistart_summary.csv"
     for f in (npz, csv):
@@ -240,7 +305,18 @@ def read_kinopt_starts(run_dir, n_alpha: int, n_beta: int, workbook_alpha: np.nd
 
 def kinopt_ensemble_members(summary: pd.DataFrame, tol: float) -> list[int]:
     """Start ids of the ensemble: accepted starts (column ``accepted``, else ``success``) whose objective is within
-    the relative window fun <= best·(1 + tol) of the best accepted start, in start order."""
+    the relative window fun <= best·(1 + tol) of the best accepted start, in start order.
+
+    Args:
+        summary (pd.DataFrame): The per-start summary (start_id, fun, accepted or success).
+        tol (float): Relative objective window.
+
+    Returns:
+        list[int]: The member start ids.
+
+    Raises:
+        InputError: If no start is accepted.
+    """
     acc = (summary["accepted"] if "accepted" in summary else summary["success"]).astype(bool).to_numpy()
     fun = summary["fun"].astype(float).to_numpy()
     if not acc.any():
@@ -276,7 +352,21 @@ def _kinopt_ensemble(args, a_df, b_df):
 
 
 def read_kinopt(path, args=None, report: dict | None = None):
-    """(α table [protein, psite, kinase, alpha] or None, kinase-level β {kinase: β}). Absent workbook: (None, {})."""
+    """(α table ``[protein, psite, kinase, alpha]`` or None, kinase-level β {kinase: β}). Absent workbook: (None, {}).
+
+    Kinase-level β are the "Beta Values" rows with an empty Psite. With an ``args.kinopt_alpha_source`` other than
+    "workbook", α and β are replaced by the per-start ensemble (``_kinopt_ensemble``). The file's provenance is appended
+    to ``EXTERNAL_RESULTS_PROVENANCE``.
+
+    Args:
+        path (str | Path | None): The KinOpt result workbook (``kinopt_results.xlsx``).
+        args (argparse.Namespace | None): Run options (kinopt_alpha_source, kinopt_run_dir, kinopt_ensemble_tol,
+            kinopt_ensemble_member).
+        report (dict | None): Filled with the counts.
+
+    Returns:
+        tuple[pd.DataFrame | None, dict]: The α table and the kinase-level β.
+    """
     report = {} if report is None else report
     if is_absent(path):
         logger.warning(f"[Data] KinOpt results not found ({path!r}): using alpha = 1.0 for all kinase edges and no "
@@ -308,10 +398,18 @@ def read_kinopt(path, args=None, report: dict | None = None):
 
 
 def read_tfopt(path, report: dict | None = None):
-    """(α table [target, tf, alpha] or None, TF-level β {tf: β}). Absent workbook: (None, {}).
+    """(α table ``[target, tf, alpha]`` or None, TF-level β {tf: β}). Absent workbook: (None, {}).
 
     TFOpt 0.2.0 adds a ``Source`` column to "Beta Values" (protein | mrna | site): the TF-level row is still the one
-    with an empty PSite; its Source (which TF-level series TFOpt used) is counted in the report."""
+    with an empty PSite; its Source (which TF-level series TFOpt used) is counted in the report.
+
+    Args:
+        path (str | Path | None): The TFOpt result workbook (``tfopt_results.xlsx``).
+        report (dict | None): Filled with the counts.
+
+    Returns:
+        tuple[pd.DataFrame | None, dict]: The α table and the TF-level β.
+    """
     report = {} if report is None else report
     if is_absent(path):
         logger.warning(f"[Data] TFOpt results not found ({path!r}): using alpha = 1.0 for all TF edges and no TF "
@@ -341,7 +439,18 @@ def read_tfopt(path, report: dict | None = None):
 
 def read_collectri_signs(path, report: dict | None = None) -> dict:
     """{(TF, target): +1 | −1} from a CollecTRI file (is_stimulation / is_inhibition, 0/1). A pair whose rows disagree,
-    or whose rows have both or neither flag set, has no sign (left out, counted)."""
+    or whose rows have both or neither flag set, has no sign (left out, counted).
+
+    Args:
+        path (str | Path): The CollecTRI CSV.
+        report (dict | None): Filled with the path, SHA-256 and counts.
+
+    Returns:
+        dict: {(TF, target): +1 or -1}, identifiers upper-cased.
+
+    Raises:
+        InputError: If the path is absent or not a file.
+    """
     report = {} if report is None else report
     if _is_missing_input_path(path) or not Path(str(path)).expanduser().is_file():
         raise InputError(f"tf_sign_source = 'network' needs the CollecTRI file; not found: {path!r} (config key "
@@ -362,7 +471,24 @@ def read_collectri_signs(path, report: dict | None = None) -> dict:
 
 def attach_tf_signs(df_tf: pd.DataFrame, *, source: str, missing: str, signs: dict | None,
                     report: dict) -> pd.DataFrame:
-    """The TF edges with a ``sign`` column (tf_sign_source "network" / "none"); unchanged for "beta"."""
+    """The TF edges with a ``sign`` column (tf_sign_source "network" / "none"); unchanged for "beta".
+
+    "none" gives sign 1.0 on every edge; "network" takes the CollecTRI sign of each edge, and an edge without one is
+    activating (sign 1.0), dropped or an error according to ``missing``.
+
+    Args:
+        df_tf (pd.DataFrame): The TF edges (columns tf, target, ...).
+        source (str): "beta", "network" or "none".
+        missing (str): "activating", "drop" or "error".
+        signs (dict | None): {(TF, target): ±1} from ``read_collectri_signs`` (for "network").
+        report (dict): Filled with the sign source and counts.
+
+    Returns:
+        pd.DataFrame: The edges, with a ``sign`` column unless ``source`` is "beta".
+
+    Raises:
+        InputError: If ``source`` or ``missing`` is unknown, or an edge has no sign under ``missing = "error"``.
+    """
     if source not in SIGN_SOURCES:
         raise InputError(f"tf_sign_source must be one of {SIGN_SOURCES}, got {source!r}")
     if missing not in SIGN_MISSING:
@@ -398,6 +524,7 @@ def attach_tf_signs(df_tf: pd.DataFrame, *, source: str, missing: str, signs: di
 # observations
 # --------------------------------------------------------------------------------------------------------------------
 def _time_columns(df) -> list[str]:
+    """The columns named x1, x2, ... in numeric order."""
     return sorted([c for c in df.columns if re.fullmatch(r"x\d+", str(c))], key=lambda c: int(c[1:]))
 
 
@@ -407,6 +534,7 @@ def _n_missing(df, xcols) -> int:
 
 
 def _check_time_columns(df, grid, path, what):
+    """The time columns of ``df``; raises InputError when there are more of them than points in ``grid``."""
     xcols = _time_columns(df)
     if len(xcols) > len(grid):
         raise InputError(f"{what} file {path}: {len(xcols)} time columns (x1..x{len(xcols)}) but the {what} time grid "
@@ -416,9 +544,25 @@ def _check_time_columns(df, grid, path, what):
 
 
 def read_ms(path, *, time_points, scaling_method, report: dict | None = None):
-    """(protein observations [protein, time, fc], phospho observations [protein, psite, time, fc]) from the MS file,
-    scaled by ``scaling_method`` (networkmodel.utils.process_and_scale_raw_data; fc_start = each series divided by its
-    value at the first time). Rows with an empty Psite are protein rows."""
+    """(protein observations ``[protein, time, fc]``, phospho observations ``[protein, psite, time, fc]``) from the MS
+    file, scaled by ``scaling_method`` (networkmodel.utils.process_and_scale_raw_data; fc_start = each series divided
+    by its value at the first time). Rows with an empty Psite are protein rows.
+
+    Values that are not finite after scaling are dropped and counted. The scaling report goes to
+    ``SCALING_REPORT["ms"]``.
+
+    Args:
+        path (str | Path): The MS CSV (GeneID, Psite, x1..xn).
+        time_points (array-like): The protein time grid (one point per time column).
+        scaling_method (str): Scaling method passed to ``process_and_scale_raw_data``.
+        report (dict | None): Filled with the counts.
+
+    Returns:
+        tuple[pd.DataFrame, pd.DataFrame]: The protein and phospho observations.
+
+    Raises:
+        InputError: If there are more time columns than time points, or there is no GeneID column.
+    """
     report = {} if report is None else report
     raw = pd.read_csv(path)
     xcols = _check_time_columns(raw, time_points, path, "MS")
@@ -450,7 +594,25 @@ def read_ms(path, *, time_points, scaling_method, report: dict | None = None):
 
 
 def read_rna(path, *, time_points, scaling_method, report: dict | None = None) -> pd.DataFrame:
-    """RNA observations [protein, time, fc]; an absent path ("", None, "NA", "-") gives an empty table."""
+    """RNA observations ``[protein, time, fc]``; an absent path ("", None, "NA", "-") gives an empty table.
+
+    Values that are not finite after scaling are dropped and counted. The scaling report goes to
+    ``SCALING_REPORT["rna"]``.
+
+    Args:
+        path (str | Path | None): The RNA CSV (GeneID, x1..xm), or an absent-path marker.
+        time_points (array-like): The RNA time grid.
+        scaling_method (str): Scaling method passed to ``process_and_scale_raw_data``.
+        report (dict | None): Filled with the counts.
+
+    Returns:
+        pd.DataFrame: The RNA observations (empty when the path is absent).
+
+    Raises:
+        FileNotFoundError: If a non-absent path does not exist.
+        ValueError: If there is no gene identifier column or the scaled table lacks protein, time or fc.
+        InputError: If there are more time columns than time points.
+    """
     report = {} if report is None else report
     if _is_missing_input_path(path):
         logger.info("[Data] RNA input not provided; continuing with empty RNA modality.")
@@ -496,7 +658,17 @@ def load_data(args):
     ``args``: kinase_net, tf_net, ms, rna, kinopt, tfopt; optional time_points_protein / time_points_rna /
     scaling_method (default: the config's) and the options missing_alpha_policy, tf_sign_source,
     tf_sign_policy_missing, collectri, kinopt_alpha_source, kinopt_run_dir, kinopt_ensemble_tol,
-    kinopt_ensemble_member (default: the behaviour before v0.7.0)."""
+    kinopt_ensemble_member (default: the behaviour before v0.7.0).
+
+    Clears and refills ``EXTERNAL_RESULTS_PROVENANCE``, ``SCALING_REPORT`` and ``INPUT_REPORT``.
+
+    Args:
+        args (argparse.Namespace): Paths and options as above.
+
+    Returns:
+        tuple: (df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta, tf_beta): kinase edges, TF edges, protein,
+        phospho and RNA observations (DataFrames), kinase-level β and TF-level β (dicts).
+    """
     EXTERNAL_RESULTS_PROVENANCE.clear()
     SCALING_REPORT.clear()
     INPUT_REPORT.clear()

@@ -1,4 +1,10 @@
-"""Combined diagnostics and trajectory-feature utilities for networkmodel.
+"""Post-fit diagnostic reports of a networkmodel run: network topology and observability, parameters and bounds, and
+trajectory features.
+
+Entry points: `run_model_insights` (all reports in one call), `run_network_diagnostics`,
+`run_parameter_diagnostics`, `run_trajectory_feature_export`, `compute_trajectory_features` and
+`build_parameter_names`. Each report writes CSV/PNG files and a JSON summary under
+``<output_dir>/<report_subdir>/<report>/`` and returns the summary with the written paths.
 """
 from __future__ import annotations
 
@@ -23,11 +29,13 @@ LAYER_KEYS = {
 
 
 def _log(logger, level: str, msg: str, *args) -> None:
+    """Call ``logger.<level>(msg, *args)`` if the logger exists and has that level."""
     if logger is not None and hasattr(logger, level):
         getattr(logger, level)(msg, *args)
 
 
 def _json_default(x):
+    """JSON fallback: NumPy integers, floats and arrays as Python values, anything else as ``str``."""
     if isinstance(x, np.integer):
         return int(x)
     if isinstance(x, np.floating):
@@ -38,27 +46,31 @@ def _json_default(x):
 
 
 def _write_json(path: Path, payload: Mapping) -> None:
+    """Write ``payload`` as indented JSON to ``path``."""
     path.write_text(json.dumps(payload, indent=2, default=_json_default))
 
 
 def _report_dir(output_dir: str | Path, report_subdir: str, name: str) -> Path:
+    """Return (and create) ``<output_dir>/<report_subdir>/<name>``."""
     out = Path(output_dir) / report_subdir / name
     out.mkdir(parents=True, exist_ok=True)
     return out
 
 
 def _frame(df: pd.DataFrame | None) -> pd.DataFrame:
+    """Return a copy of ``df``, or an empty DataFrame for None."""
     return pd.DataFrame() if df is None else df.copy()
 
 
 def _observed_set(df: pd.DataFrame, column: str) -> set[str]:
+    """Return the non-missing values of ``column`` as strings (empty if the column is absent)."""
     if column not in df.columns:
         return set()
     return set(df[column].dropna().astype(str))
 
 
 def _nnz(mat, axis: int) -> np.ndarray:
-    """Return sparse non-zero counts by row (axis=1) or column (axis=0)."""
+    """Return sparse non-zero counts by row (axis=1) or column (axis=0); empty for None."""
     if mat is None:
         return np.asarray([], dtype=int)
     compressed = mat.tocsr() if axis == 1 and hasattr(mat, "tocsr") else mat.tocsc() if hasattr(mat, "tocsc") else mat
@@ -66,10 +78,12 @@ def _nnz(mat, axis: int) -> np.ndarray:
 
 
 def _as_float_array(x) -> np.ndarray:
+    """Return ``x`` as a float array (empty for None)."""
     return np.asarray([] if x is None else x, dtype=float)
 
 
 def _hist(values, title: str, xlabel: str, path: Path) -> None:
+    """Save a histogram of the finite ``values`` to ``path`` (nothing if there are none)."""
     values = np.asarray(values, dtype=float)
     values = values[np.isfinite(values)]
     if values.size == 0:
@@ -83,6 +97,7 @@ def _hist(values, title: str, xlabel: str, path: Path) -> None:
 
 
 def _barh_top(df: pd.DataFrame, value_col: str, label_col: str, title: str, path: Path, top_n: int = 30) -> None:
+    """Save a horizontal bar chart of the ``top_n`` largest ``value_col`` rows to ``path``."""
     if df.empty or value_col not in df.columns or label_col not in df.columns:
         return
     top = df.sort_values(value_col, ascending=False).head(top_n).iloc[::-1]
@@ -97,6 +112,7 @@ def _barh_top(df: pd.DataFrame, value_col: str, label_col: str, title: str, path
 
 
 def _empty_trajectory_row(layer: str, source: str, keys: list[str], values: tuple) -> dict:
+    """Return a feature row with no data points (NaN features, response_class "empty")."""
     row = {"layer": layer, "source": source, "entity": ":".join(map(str, values))}
     row.update(dict(zip(keys, values)))
     row.update(
@@ -141,7 +157,30 @@ def run_network_diagnostics(
         logger=None,
         report_subdir: str = "insights",
 ) -> dict:
-    """Write topology, observability, kinase-support, and TF-support reports."""
+    """Write topology, observability, kinase-support, and TF-support reports.
+
+    Writes, under ``<output_dir>/<report_subdir>/network/``: site_topology.csv (upstream kinases and observation per
+    site), protein_observability.csv, kinase_support.csv (downstream sites and input-trajectory range per kinase),
+    tf_support.csv, two degree histograms and network_diagnostics_summary.json. Sites without an upstream kinase and
+    unobserved proteins are logged as warnings.
+
+    Args:
+        idx (Index): Network index.
+        W_global (scipy.sparse matrix): Kinase-to-site weights (sites × kinases).
+        tf_mat (scipy.sparse matrix | None): TF regulatory matrix (targets × TFs).
+        kin_input (KinaseInput): Kinase input (``grid``, ``Kmat``).
+        df_kin (pd.DataFrame | None): Kinase-site edges (unused beyond copying).
+        df_tf (pd.DataFrame | None): TF edges (``tf``, ``target``).
+        df_prot (pd.DataFrame | None): Protein observations.
+        df_pho (pd.DataFrame | None): Phospho observations.
+        df_rna (pd.DataFrame | None): RNA observations.
+        output_dir (str | Path): Run output folder.
+        logger (logging.Logger | None): Logger.
+        report_subdir (str): Report subfolder.
+
+    Returns:
+        dict: Counts, matrix shapes, the kinase time grid and ``paths`` of the written files.
+    """
     out_dir = _report_dir(output_dir, report_subdir, "network")
     df_kin, df_tf, df_prot, df_pho, df_rna = map(_frame, (df_kin, df_tf, df_prot, df_pho, df_rna))
 
@@ -299,7 +338,18 @@ def run_network_diagnostics(
 
 
 def build_parameter_names(idx, slices: Mapping[str, slice]) -> list[str]:
-    """Return raw-theta parameter names matching the existing slice layout."""
+    """Return raw-theta parameter names matching the existing slice layout.
+
+    Names are ``c_k[<kinase>]``, ``Dp_i[<protein>_<site>]``, ``tf_scale`` and ``<group>[<protein>]``; a group whose
+    size does not match its labels gets ``<group>[<i>]``.
+
+    Args:
+        idx (Index): Network index (``kinases``, ``proteins``, ``sites``).
+        slices (Mapping[str, slice]): Group -> slice of the raw vector.
+
+    Returns:
+        list[str]: One name per raw coordinate.
+    """
     total = max((int(sl.stop) for sl in slices.values()), default=0)
     names = np.empty(total, dtype=object)
     for group, sl in slices.items():
@@ -317,6 +367,9 @@ def build_parameter_names(idx, slices: Mapping[str, slice]) -> list[str]:
 
 
 def _parameter_labels(group: str, values, idx) -> tuple[np.ndarray, list[str], str]:
+    """Return ``(values, labels, entity_type)`` of one parameter group.
+
+    Labels fall back to indices on a size mismatch."""
     arr = np.ravel(np.asarray(values, dtype=float))
     if group == "c_k":
         labels, entity_type = list(getattr(idx, "kinases", [])), "kinase"
@@ -332,6 +385,7 @@ def _parameter_labels(group: str, values, idx) -> tuple[np.ndarray, list[str], s
 
 
 def _physical_parameter_table(params: Mapping[str, object], idx) -> pd.DataFrame:
+    """Return the tidy table of physical parameters (parameter_group, entity_type, entity, local_index, value)."""
     rows = []
     for group, values in params.items():
         arr, labels, entity_type = _parameter_labels(group, values, idx)
@@ -349,6 +403,10 @@ def _physical_parameter_table(params: Mapping[str, object], idx) -> pd.DataFrame
 
 
 def _raw_bound_table(theta, lower, upper, names, slices, tol: float) -> pd.DataFrame:
+    """Return the raw-coordinate bound table: distance to each bound (absolute and relative to the box width) and flags
+    for near-bound (relative distance <= ``tol``) and fixed/degenerate (width <= 1e-12) coordinates. Empty without
+    theta and bounds.
+    """
     if theta is None or lower is None or upper is None:
         return pd.DataFrame()
     theta = np.ravel(np.asarray(theta, dtype=float))
@@ -401,7 +459,27 @@ def run_parameter_diagnostics(
         logger=None,
         report_subdir: str = "insights",
 ) -> dict:
-    """Write tidy parameter tables, group summaries, and optimizer-bound flags."""
+    """Write tidy parameter tables, group summaries, and optimizer-bound flags.
+
+    Writes, under ``<output_dir>/<report_subdir>/parameters/``: physical_parameters_tidy.csv,
+    physical_parameter_group_summary.csv, raw_theta_bound_flags.csv, raw_theta_parameters_near_bounds.csv, one
+    histogram per group and parameter_diagnostics_summary.json.
+
+    Args:
+        params (Mapping[str, object]): Physical parameters per group.
+        idx (Index): Network index.
+        slices (Mapping[str, slice]): Group -> slice of the raw vector.
+        output_dir (str | Path): Run output folder.
+        theta (array-like | None): Raw parameter vector.
+        lower (array-like | None): Raw lower bounds.
+        upper (array-like | None): Raw upper bounds.
+        bound_relative_tol (float): Relative distance to a bound that counts as near.
+        logger (logging.Logger | None): Logger.
+        report_subdir (str): Report subfolder.
+
+    Returns:
+        dict: Counts and ``paths`` of the written files.
+    """
     out_dir = _report_dir(output_dir, report_subdir, "parameters")
 
     physical = _physical_parameter_table(params, idx)
@@ -463,6 +541,10 @@ def run_parameter_diagnostics(
 
 def _trajectory_feature_row(layer: str, keys: list[str], key_values, sub: pd.DataFrame, value_col: str,
                             source: str) -> dict:
+    """Return the feature row of one series: baseline (first value), final, min, max, amplitude, AUC (trapezoid; also
+    centred on the baseline), times to peak and minimum, max |slope|, net change, final/baseline, recovery fraction,
+    monotonicity, direction changes and a response class ("induced", "repressed" or "flat").
+    """
     key_values = key_values if isinstance(key_values, tuple) else (key_values,)
     sub = sub.sort_values("time")
     t = pd.to_numeric(sub["time"], errors="coerce").to_numpy(dtype=float)
@@ -520,7 +602,22 @@ def _trajectory_feature_row(layer: str, keys: list[str], key_values, sub: pd.Dat
 
 
 def compute_trajectory_features(df: pd.DataFrame | None, *, layer: str, value_col: str, source: str) -> pd.DataFrame:
-    """Return one feature row per trajectory entity."""
+    """Return one feature row per trajectory entity.
+
+    Entities are grouped by ``protein`` (protein, rna) or ``protein`` and ``psite`` (phospho).
+
+    Args:
+        df (pd.DataFrame | None): Series with the key columns, ``time`` and ``value_col``.
+        layer (str): "protein", "rna" or "phospho".
+        value_col (str): Value column.
+        source (str): Label written to the ``source`` column.
+
+    Returns:
+        pd.DataFrame: The feature rows (empty for no data).
+
+    Raises:
+        ValueError: Unknown layer or missing columns.
+    """
     if df is None or df.empty:
         return pd.DataFrame()
     if layer not in LAYER_KEYS:
@@ -549,7 +646,26 @@ def run_trajectory_feature_export(
         logger=None,
         report_subdir: str = "insights",
 ) -> dict:
-    """Write trajectory-feature tables for predicted and observed series."""
+    """Write trajectory-feature tables for predicted and observed series.
+
+    Predicted series use ``pred_fc``, observed ones ``fc``. Writes, under
+    ``<output_dir>/<report_subdir>/trajectory_features/``: trajectory_features.csv, top_dynamic_entities.csv (predicted,
+    by amplitude), one bar chart per layer and trajectory_feature_summary.json.
+
+    Args:
+        df_prot_pred (pd.DataFrame | None): Predicted protein series.
+        df_rna_pred (pd.DataFrame | None): Predicted RNA series.
+        df_pho_pred (pd.DataFrame | None): Predicted phospho series.
+        output_dir (str | Path): Run output folder.
+        df_prot_obs (pd.DataFrame | None): Observed protein series.
+        df_rna_obs (pd.DataFrame | None): Observed RNA series.
+        df_pho_obs (pd.DataFrame | None): Observed phospho series.
+        logger (logging.Logger | None): Logger.
+        report_subdir (str): Report subfolder.
+
+    Returns:
+        dict: Counts, ``paths`` and, with predictions, the 20 most dynamic predicted entities.
+    """
     out_dir = _report_dir(output_dir, report_subdir, "trajectory_features")
     specs = (
         ("protein", df_prot_pred, "pred_fc", "predicted"),
@@ -622,7 +738,36 @@ def run_model_insights(
         logger=None,
         report_subdir: str = "insights",
 ) -> dict:
-    """Run available network, parameter, and trajectory reports from one call."""
+    """Run available network, parameter, and trajectory reports from one call.
+
+    The network report always runs; the parameter report needs ``params`` and ``slices``; the trajectory report runs
+    when any predicted or observed frame has rows.
+
+    Args:
+        idx (Index): Network index.
+        W_global (scipy.sparse matrix): Kinase-to-site weights.
+        output_dir (str | Path): Run output folder.
+        params (Mapping[str, object] | None): Physical parameters per group.
+        slices (Mapping[str, slice] | None): Group -> slice of the raw vector.
+        theta (array-like | None): Raw parameter vector.
+        lower (array-like | None): Raw lower bounds.
+        upper (array-like | None): Raw upper bounds.
+        tf_mat (scipy.sparse matrix | None): TF regulatory matrix.
+        kin_input (KinaseInput): Kinase input (``grid``, ``Kmat``).
+        df_kin (pd.DataFrame | None): Kinase-site edges.
+        df_tf (pd.DataFrame | None): TF edges.
+        df_prot (pd.DataFrame | None): Protein observations.
+        df_pho (pd.DataFrame | None): Phospho observations.
+        df_rna (pd.DataFrame | None): RNA observations.
+        df_prot_pred (pd.DataFrame | None): Predicted protein series.
+        df_rna_pred (pd.DataFrame | None): Predicted RNA series.
+        df_pho_pred (pd.DataFrame | None): Predicted phospho series.
+        logger (logging.Logger | None): Logger.
+        report_subdir (str): Report subfolder.
+
+    Returns:
+        dict: Report name ("network", "parameters", "trajectory_features") -> its summary.
+    """
     reports = {
         "network": run_network_diagnostics(
             idx=idx,

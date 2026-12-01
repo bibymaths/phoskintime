@@ -1,4 +1,12 @@
-"""Wrap the scalar JAX objective and optimizer used by the runner; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.jax_backend."""
+"""Wrap the scalar JAX objective and optimizer used by the runner.
+
+``GlobalODEScalarObjective`` builds the penalised scalar objective of the network model with
+``networkmodel.backend.make_simple_objective`` (weighted per-modality data terms plus an optional prior term), and
+solves it with ``networkmodel.optimizers.minimize_bounded`` (``solve``). It also gives diagnostics at a parameter
+vector: the solved trajectory, per-row residuals and ODE solver statistics. ``build_weight_functions`` accepts only
+uniform weighting (KNOWN_ISSUES N4); ``GlobalODE_MOO`` is a deprecated alias of the scalar objective. Importing the
+module runs no optimization.
+"""
 from __future__ import annotations
 
 import numpy as np
@@ -19,7 +27,21 @@ logger = setup_logger(log_dir=RESULTS_DIR)
 
 
 def _validate_slice_layout_covers_bounds(slices, bounds_size: int) -> int:
-    """Validate that non-empty theta slices cover [0, bounds_size) exactly once."""
+    """Validate that non-empty theta slices cover ``[0, bounds_size)`` exactly once.
+
+    Empty slices are allowed (a parameter group without members).
+
+    Args:
+        slices (dict): {group name: slice} with explicit start and stop and step None or 1.
+        bounds_size (int): Length of the mechanistic part of θ.
+
+    Returns:
+        int: ``bounds_size``.
+
+    Raises:
+        ValueError: If an entry is not such a slice, is out of range, overlaps another slice, or the slices leave
+            a gap or an uncovered tail.
+    """
     bounds_size = int(bounds_size)
     coverage = np.zeros(bounds_size, dtype=np.int8)
 
@@ -89,15 +111,20 @@ def _validate_slice_layout_covers_bounds(slices, bounds_size: int) -> int:
 
 
 def build_weight_functions(method_protein="uniform", method_rna="uniform", time_grid=None):
-    """Build placeholder weight functions for scalar optimization
-    
+    """Build placeholder weight functions for scalar optimization.
+
+    Only uniform weighting is implemented (KNOWN_ISSUES.md N4); the function validates the methods and returns them.
+
     Args:
-        method_protein: Input value used by this routine.
-        method_rna: Input value used by this routine.
-        time_grid: Input value used by this routine.
-    
+        method_protein (str): Weighting method for protein observations; must be "uniform".
+        method_rna (str): Weighting method for RNA observations; must be "uniform".
+        time_grid (array-like | None): Time grid, returned unchanged.
+
     Returns:
-        Computed result from this routine.
+        dict: {"protein": method_protein, "rna": method_rna, "time_grid": time_grid}.
+
+    Raises:
+        ValueError: If a method is not "uniform".
     """
     for name, method in (("protein", method_protein), ("rna", method_rna)):
         if method != "uniform":
@@ -109,28 +136,60 @@ def build_weight_functions(method_protein="uniform", method_rna="uniform", time_
 
 
 class GlobalODEScalarObjective:
-    """Evaluate and solve the scalar global ODE objective"""
+    """Evaluate and solve the scalar global ODE objective.
+
+    Attributes:
+        sys: The network system the objective simulates.
+        slices (dict): {parameter group: slice of θ}.
+        loss_data (dict): The observation arrays of the data terms.
+        defaults: Default parameter values passed to the objective.
+        prior: A ``networkmodel.priors.Prior`` or None (data-only objective).
+        lambdas (dict): Modality weights ("protein", "rna", "phospho", default 1.0) and the prior weight ("prior",
+            default 0.0).
+        time_grid (np.ndarray): The solve's time grid (float64).
+        xl (np.ndarray): Raw lower bounds of θ.
+        xu (np.ndarray): Raw upper bounds of θ.
+        n_var (int): Length of θ.
+        n_obj (int): Number of objectives (always 1).
+        fail_value (float): Value ``evaluate`` returns for a non-finite objective.
+        data_mode (DataMode): Which modalities the objective fits.
+        optimizer (str): Optimizer name (one of ``networkmodel.optimizers.OPTIMIZERS``).
+        final_loss_breakdown (dict): Per-term objective values at the end of ``solve``.
+        last_optimizer_result: The ``OptimizerResult`` of the last ``solve`` (None before).
+    """
 
     def __init__(self, sys, slices, loss_data, defaults, lambdas, time_grid, xl, xu, fail_value=1e12,
                  data_mode: DataMode | None = None, pinn_config=None, pinn_spec=None, solver_config=None,
                  optimizer: str = "projected_gradient", prior=None, **_):
-        """Initialize GlobalODEScalarObjective
-        
+        """Initialize GlobalODEScalarObjective.
+
+        Builds the objective (``make_simple_objective``) and a variant that also returns the per-term breakdown.
+        The initial state is ``sys.data_y0()`` when the system has it, else ``sys.y0()``.
+
         Args:
-            sys: Input value used by this routine.
-            slices: Input value used by this routine.
-            loss_data: Input value used by this routine.
-            defaults: Input value used by this routine.
-            lambdas: Input value used by this routine.
-            time_grid: Input value used by this routine.
-            xl: Input value used by this routine.
-            xu: Input value used by this routine.
-            fail_value: Input value used by this routine.
-            data_mode: Input value used by this routine.
-            _: Input value used by this routine.
-        
+            sys: The network system (structure, initial state, observation model, initial-condition policy).
+            slices (dict | None): {parameter group: slice of θ}; must not contain "alpha" or "beta". When given, the
+                non-empty slices must cover the mechanistic part of θ exactly (the bounds minus the prior's fitted
+                hyperparameters on the tail, or ``pinn_spec.base_size`` in PINN mode).
+            loss_data (dict): The observation arrays of the data terms.
+            defaults: Default parameter values passed to the objective.
+            lambdas (dict | None): Modality weights and the prior weight (see the class attributes).
+            time_grid (array-like): The solve's time grid.
+            xl (array-like): Raw lower bounds of θ (1-D).
+            xu (array-like): Raw upper bounds of θ (1-D, same length).
+            fail_value (float): Value ``evaluate`` returns for a non-finite objective.
+            data_mode (DataMode | None): Fitted modalities; None detects them from ``loss_data``.
+            pinn_config: PINN configuration (experimental) or None.
+            pinn_spec: PINN parameter layout; required when ``pinn_config`` is enabled.
+            solver_config: ODE solver configuration or None for the default.
+            optimizer (str): Optimizer name (case-insensitive), one of ``networkmodel.optimizers.OPTIMIZERS``.
+            prior: A ``networkmodel.priors.Prior`` or None (data-only).
+            **_: Further keyword arguments, ignored.
+
         Raises:
-            ValueError: When inputs are inconsistent or unsupported.
+            ValueError: When inputs are inconsistent or unsupported: xl/xu shapes, alpha/beta in ``slices``, a slice
+                layout that does not cover the bounds, a missing ``pinn_spec``, an unknown optimizer, or loss data
+                that do not match the data mode.
         """
         ensure_jax_float64()
         self.sys = sys
@@ -225,7 +284,18 @@ class GlobalODEScalarObjective:
 
     def solver_stats(self, x) -> dict:
         """ODE solver statistics (steps, accepted, rejected; DECISIONS_C1 item 6) of one solve at ``x`` with the
-        objective's own RHS, initial state, time grid and solver configuration. Diagnostic only; no effect on the fit."""
+        objective's own RHS, initial state, time grid and solver configuration. Diagnostic only; no effect on the fit.
+
+        Under the initial-condition policy "steady_state_all" the solve starts from the network steady state at ``x``,
+        as the objective does.
+
+        Args:
+            x (array-like): Raw parameter vector.
+
+        Returns:
+            dict: The solver statistics with ``available`` True, or {"available": False, "reason": ...} when there is
+            no system or initial state, or no accepted steady state.
+        """
         import jax.numpy as jnp
 
         from networkmodel.backend import make_networkmodel_rhs, networkmodel_solver_config, solve_diffrax
@@ -249,7 +319,11 @@ class GlobalODEScalarObjective:
         return stats
 
     def trajectory_fn(self):
-        """The objective variant that returns (objective, Y) (traceable; built once)."""
+        """The objective variant that returns (objective, Y) (traceable; built once).
+
+        Returns:
+            Callable: θ → (objective value, trajectory Y), cached on the instance after the first call.
+        """
         if getattr(self, "_objective_traj", None) is None:
             kwargs = dict(self._second_order_kwargs)
             self._objective_traj = make_simple_objective(kwargs.pop("loss_data"), kwargs.pop("mode"),
@@ -257,14 +331,31 @@ class GlobalODEScalarObjective:
         return self._objective_traj
 
     def trajectory(self, x):
-        """(objective, Y): the objective and the solved trajectory on the objective's time grid at raw ``x``."""
+        """(objective, Y): the objective and the solved trajectory on the objective's time grid at raw ``x``.
+
+        Args:
+            x (array-like): Raw parameter vector.
+
+        Returns:
+            tuple[float, np.ndarray]: The objective value and the trajectory as a float64 array.
+        """
         total, Y = self.trajectory_fn()(jnp.asarray(x, dtype=jnp.float64))
         return float(total), np.asarray(Y, dtype=np.float64)
 
     def residual_table(self, x):
         """Per-row residuals of the data term at raw ``x``: {modality: DataFrame(series, time_index, obs, pred,
         residual, in_likelihood)}. residual = ln obs − ln pred under observation_model "log_fc_gaussian", pred − obs
-        under "linear_fc_mse"; in_likelihood: the row counts (weight > 0, not a baseline row with obs = 1)."""
+        under "linear_fc_mse"; in_likelihood: the row counts (weight > 0, not a baseline row with obs = 1).
+
+        Under "log_fc_gaussian" the prediction is floored at ``baselines.FC_FLOOR`` before the logarithm. series is the
+        protein index, or "protein|site" for phospho rows.
+
+        Args:
+            x (array-like): Raw parameter vector.
+
+        Returns:
+            dict[str, pd.DataFrame]: One table per fitted modality.
+        """
         import pandas as pd
 
         from networkmodel.backend import OBS_KEYS, likelihood_rows, predict_observables
@@ -294,51 +385,60 @@ class GlobalODEScalarObjective:
 
     def second_order_objective(self):
         """The same penalised objective, differentiable twice in forward mode (jacfwd of jacfwd): for the exact Hessian
-        of the empirical-Bayes Laplace step."""
+        of the empirical-Bayes Laplace step.
+
+        Returns:
+            Callable: A new objective built with ``adjoint="forward"`` and the same data, weights, prior and system.
+        """
         kwargs = dict(self._second_order_kwargs)
         return make_simple_objective(kwargs.pop("loss_data"), kwargs.pop("mode"), kwargs.pop("time_grid"),
                                      adjoint="forward", **kwargs)
 
     def objective(self, x):
-        """Evaluate the scalar objective
-        
+        """Evaluate the scalar objective.
+
         Args:
-            x: Input value used by this routine.
-        
+            x (array-like): Raw parameter vector (converted to a float64 JAX array).
+
         Returns:
-            Computed result from this routine.
+            jax.Array: The objective value (a scalar; may be non-finite).
         """
         return self._objective(jnp.asarray(x, dtype=jnp.float64))
 
     def evaluate(self, x) -> float:
-        """Evaluate the scalar objective for compatibility callers
-        
+        """Evaluate the scalar objective for compatibility callers.
+
         Args:
-            x: Input value used by this routine.
-        
+            x (array-like): Raw parameter vector.
+
         Returns:
-            Computed result from this routine.
+            float: The objective value, or ``fail_value`` when it is not finite.
         """
         val = self.objective(x)
         return float(val) if np.isfinite(float(val)) else self.fail_value
 
     def _evaluate(self, x, out, *args, **kwargs):
-        """Handle internal evaluate"""
+        """Store ``[evaluate(x)]`` as a float64 array in ``out["F"]``."""
         out["F"] = np.asarray([self.evaluate(x)], dtype=np.float64)
 
     def solve(self, theta0, maxiter=50, tol=1e-6):
-        """Run the scalar bounded optimization with self.optimizer (networkmodel.optimizers; default ProjectedGradient)
-        
+        """Run the scalar bounded optimization with self.optimizer (networkmodel.optimizers; default ProjectedGradient).
+
+        In PINN "neuralode" mode the experimental Optax solver is used instead. Afterwards the per-group parameter
+        movement is logged, ``final_loss_breakdown`` is set from the breakdown objective at the result, and
+        ``last_optimizer_result`` holds the ``OptimizerResult`` (not in Optax mode).
+
         Args:
-            theta0: Input value used by this routine.
-            maxiter: Input value used by this routine.
-            tol: Input value used by this routine.
-        
+            theta0 (array-like): Raw start vector, same shape as the bounds.
+            maxiter (int): Iteration limit.
+            tol (float): Optimizer tolerance.
+
         Returns:
-            Computed result from this routine.
-        
+            tuple: (params, state, value): the optimized raw vector, the optimizer state and the final objective
+            value.
+
         Raises:
-            ValueError: When inputs are inconsistent or unsupported.
+            ValueError: If ``theta0`` and the bounds differ in shape.
         """
         theta0 = np.asarray(theta0, dtype=np.float64)
 
@@ -413,14 +513,14 @@ class GlobalODEScalarObjective:
 
 
 class GlobalODE_MOO(GlobalODEScalarObjective):
-    """Reject removed multi-objective optimization usage"""
+    """Deprecated alias: builds the single scalar objective (the multi-objective problem was removed)."""
 
     def __init__(self, *args, **kwargs):
-        """Initialize GlobalODE_MOO
-        
+        """Log a deprecation warning and initialize ``GlobalODEScalarObjective``.
+
         Args:
-            args: Positional arguments forwarded to the runner.
-            kwargs: Keyword arguments forwarded to the runner.
+            *args: Positional arguments forwarded to ``GlobalODEScalarObjective``.
+            **kwargs: Keyword arguments forwarded to ``GlobalODEScalarObjective``.
         """
         logger.warning(
             "[Deprecated API] GlobalODE_MOO now constructs a single-objective JAXopt problem, not a legacy multi-layer vector-objective problem.")

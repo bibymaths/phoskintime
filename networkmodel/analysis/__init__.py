@@ -40,19 +40,50 @@ ANALYSES = {
 
 
 def command(module: str, argv=()) -> list[str]:
-    """The subprocess command of ``python -m <module> <argv>``."""
+    """The subprocess command of ``python -m <module> <argv>``.
+
+    Args:
+        module (str): Dotted module name.
+        argv: Arguments, converted to strings.
+
+    Returns:
+        list[str]: Command list using the current interpreter (``sys.executable``).
+    """
     return [sys.executable, "-m", module, *[str(a) for a in argv]]
 
 
 def run_module(module: str, argv=(), **kwargs) -> int:
-    """Run ``python -m <module> <argv>`` from the repository root with the repository on the path; returns the exit
-    code. ``kwargs`` go to subprocess.run (e.g. stdout)."""
+    """Run ``python -m <module> <argv>`` with the repository root on the path; returns the exit code.
+
+    The repository root is prepended to ``PYTHONPATH``; the working directory is ``cwd`` from ``kwargs`` (default:
+    the current directory). The other ``kwargs`` go to subprocess.run (e.g. stdout).
+
+    Args:
+        module (str): Dotted module name.
+        argv: Arguments for the module.
+        **kwargs: ``cwd`` and further ``subprocess.run`` options.
+
+    Returns:
+        int: Exit code of the subprocess.
+    """
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
     return subprocess.run(command(module, argv), cwd=kwargs.pop("cwd", None), env=env, **kwargs).returncode
 
 
 def run_analysis(name: str, argv=(), **kwargs) -> int:
-    """Run the analysis ``name`` (a key of `ANALYSES`) with its command-line options; returns the exit code."""
+    """Run the analysis ``name`` (a key of `ANALYSES`) with its command-line options; returns the exit code.
+
+    Args:
+        name (str): Analysis name, a key of ``ANALYSES``.
+        argv: Command-line arguments for the analysis module.
+        **kwargs: Passed to ``run_module``.
+
+    Returns:
+        int: Exit code of the subprocess.
+
+    Raises:
+        KeyError: If ``name`` is not a known analysis.
+    """
     if name not in ANALYSES:
         raise KeyError(f"unknown analysis {name!r}; known: {', '.join(ANALYSES)}")
     return run_module(ANALYSES[name][0], argv, **kwargs)

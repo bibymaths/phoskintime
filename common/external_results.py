@@ -52,7 +52,13 @@ DOCS_HINT = ("See the 'External tools' page of the PhosKinTime documentation "
 
 @dataclass(frozen=True)
 class ToolContract:
-    """Required sheets and columns of one external tool's result workbook."""
+    """Required sheets and columns of one external tool's result workbook.
+
+    Attributes:
+        tool (str): Tool name (``"KinOpt"`` or ``"TFOpt"``).
+        default_filename (str): Conventional workbook name, used in error messages.
+        sheets (Mapping[str, tuple[str, ...]]): Sheet name to required columns.
+    """
 
     tool: str
     default_filename: str
@@ -90,7 +96,15 @@ class ExternalResultsError(ValueError):
 
 @dataclass
 class ExternalResults:
-    """A validated external result workbook."""
+    """A validated external result workbook.
+
+    Attributes:
+        tool (str): Tool name from the contract.
+        path (Path): Workbook path (``~`` expanded).
+        sha256 (str | None): SHA-256 of the file.
+        sheets (dict[str, pd.DataFrame]): The sheets that were read, by name.
+        metadata (dict[str, Any] | None): Content of the optional "Metadata" sheet.
+    """
 
     tool: str
     path: Path
@@ -99,6 +113,15 @@ class ExternalResults:
     metadata: dict[str, Any] | None = None
 
     def provenance(self, role: str) -> dict[str, Any]:
+        """Provenance record of the loaded workbook for ``metadata.json``.
+
+        Args:
+            role (str): What the run used the file for.
+
+        Returns:
+            dict[str, Any]: Tool, role, ``status: "loaded"``, path, resolved path, sha256, metadata and the sorted
+            names of the sheets read.
+        """
         return {
             "tool": self.tool,
             "role": role,
@@ -112,7 +135,16 @@ class ExternalResults:
 
 
 def absent_provenance(contract: ToolContract, path: Any, role: str) -> dict[str, Any]:
-    """Provenance record for a result file that was not used because it is absent."""
+    """Provenance record for a result file that was not used because it is absent.
+
+    Args:
+        contract (ToolContract): KINOPT or TFOPT.
+        path (Any): The configured path (``None`` or empty is recorded as None).
+        role (str): What the file would have been used for.
+
+    Returns:
+        dict[str, Any]: Tool, role, ``status: "absent"``, path and ``priors: "none"``.
+    """
     return {
         "tool": contract.tool,
         "role": role,
@@ -123,11 +155,23 @@ def absent_provenance(contract: ToolContract, path: Any, role: str) -> dict[str,
 
 
 def is_absent(path: Any) -> bool:
-    """True if no path is configured or the configured file does not exist."""
+    """True if no path is configured or the configured file does not exist.
+
+    Args:
+        path (Any): Configured path (``None``, empty or blank counts as not configured; ``~`` is expanded).
+
+    Returns:
+        bool: Whether the file is absent.
+    """
     return path is None or str(path).strip() == "" or not Path(str(path)).expanduser().exists()
 
 
 def _read_metadata_sheet(xls: pd.ExcelFile) -> dict[str, Any] | None:
+    """Key/value pairs of the optional "Metadata" sheet (any capitalisation), or None if there is none.
+
+    The first two columns are read without a header; rows with an empty key and a header row (key ``key``,
+    ``field`` or ``name``) are skipped.
+    """
     name = next((s for s in xls.sheet_names if str(s).strip().lower() == "metadata"), None)
     if name is None:
         return None
@@ -155,7 +199,11 @@ def read_external_results(path: Any, contract: ToolContract, sheets: Iterable[st
         required_columns: Optional per-sheet override of the contract columns (subset checks
             for callers that validate further columns themselves).
 
+    Returns:
+        ExternalResults: The requested sheets, the file's SHA-256 and the "Metadata" sheet content (if any).
+
     Raises:
+        KeyError: a requested sheet is not part of the contract.
         ExternalResultsMissing: no path configured, or the file does not exist.
         ExternalResultsError: unreadable workbook, or a missing sheet or column.
     """

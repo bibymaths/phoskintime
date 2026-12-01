@@ -2,6 +2,11 @@
 
 This module exists so posterior chains can be launched as independent Python
 processes without pickling a live JAX/Diffrax objective.
+
+Main entry points: ``build_run_system`` (the one path from the inputs and a run's settings to the network and
+``System``), ``load_run_system`` (the fitted System of a finished run), ``write_posterior_payload`` (the files a worker
+needs) and ``build_networkmodel_posterior_context`` (the ``InferenceContext`` a posterior or profile worker rebuilds
+from that payload).
 """
 
 from __future__ import annotations
@@ -47,6 +52,8 @@ logger = setup_logger(log_dir=RESULTS_DIR)
 
 
 def _build_parameter_names(theta0, slices, idx) -> list[str]:
+    """Parameter names in θ order: ``c_k[kinase]``, ``Dp_i[protein_site]``, the scalars by name, the other groups
+    as ``<group>[protein]``."""
     parameter_names = np.empty(theta0.shape[0], dtype=object)
 
     for name, sl in slices.items():
@@ -70,7 +77,15 @@ def _build_parameter_names(theta0, slices, idx) -> list[str]:
 
 def live_settings(args) -> dict:
     """The settings ``build_run_system`` reads, from a live run's arguments (the runner): the same keys a finished run
-    records in metadata.json effective_settings (networkmodel.run_settings)."""
+    records in metadata.json effective_settings (networkmodel.run_settings).
+
+    Args:
+        args (argparse.Namespace): The runner's parsed arguments.
+
+    Returns:
+        dict: scaling_method, time_points (protein, rna, phospho), parameterisation, model_code,
+        initial_condition_policy, steady_state_tol and options.
+    """
     from networkmodel import options as _options
     from networkmodel.config import MODEL, SCALING_METHOD
 
@@ -86,8 +101,19 @@ def live_settings(args) -> dict:
 
 
 def kinase_network_for_rebuild(df_kin, cfg: dict):
-    """The kinase network a rebuild uses: the pruned network the fit saved (cfg["preprocessed_kinase_net"], when the
-    fit ran network preprocessing), else ``df_kin``."""
+    """The kinase network a rebuild uses: the pruned network the fit saved (``cfg["preprocessed_kinase_net"]``, when the
+    fit ran network preprocessing), else ``df_kin``.
+
+    Args:
+        df_kin (pd.DataFrame): The kinase network from the inputs.
+        cfg (dict): The run configuration.
+
+    Returns:
+        pd.DataFrame: The kinase network to use.
+
+    Raises:
+        FileNotFoundError: If the saved pruned network is named but missing.
+    """
     pruned = (cfg or {}).get("preprocessed_kinase_net")
     if not pruned:
         return df_kin
@@ -112,7 +138,23 @@ def build_run_system(args, cfg: dict, run_eff: dict, *, preprocess=None, log=Non
     ``args``: inputs (kinase_net, tf_net, ms, rna, kinopt, tfopt), cores, normalize_fc_steady,
     use_initial_condition_from_data; ``run_eff``: load_run_settings(run) for a rebuild, live_settings(args) for the
     fit. Returns a SimpleNamespace (idx, df_kin, df_tf_model, tf_info, df_prot, df_rna, df_pho, df_prot_raw, kin_in,
-    W_global, tf_mat, tf_deg, defaults, sys, kin_beta_map, tf_beta_map, options, report)."""
+    W_global, tf_mat, tf_deg, defaults, sys, kin_beta_map, tf_beta_map, options, report).
+
+    The run's options are set on ``args`` (they drive ``load_data``), as are its scaling method and time grids.
+
+    Args:
+        args (argparse.Namespace | SimpleNamespace): Inputs and switches as above; modified in place.
+        cfg (dict): The run configuration (``preprocessed_kinase_net`` for a rebuild).
+        run_eff (dict): The run's settings.
+        preprocess (Callable | None): The runner's network preprocessing, or None.
+        log (logging.Logger | None): Logger; None uses this module's logger.
+
+    Returns:
+        SimpleNamespace: The fields listed above, plus weight_cfg.
+
+    Raises:
+        ValueError: If the run's model code differs from the loaded configuration's model.
+    """
     from networkmodel import options as _options
     from networkmodel import parameterisation as _param_mode
 
@@ -265,7 +307,21 @@ LAMBDA_START_MIN = 1e-3  # weight_smoothing_estimate: λ starts at max(configure
 def load_run_system(run_dir, *, params_file: str = "fitted_params_picked.json", cores: int = 1):
     """The fitted System of a finished run (its network per build_run_system, its fitted parameters), from the run's
     metadata.json (command_arguments) and recorded settings. Input paths are the run's; relative ones resolve against
-    the working directory, as in the run (KNOWN_ISSUES N37)."""
+    the working directory, as in the run (KNOWN_ISSUES N37).
+
+    The pruned network ``networkpruning/pruned_network_for_workers.csv`` is used when the run enabled network
+    preprocessing and the file exists.
+
+    Args:
+        run_dir (str | Path): The finished run's output folder.
+        params_file (str): JSON file of fitted parameters in ``run_dir``; keys that are defaults of the system are
+            applied.
+        cores (int): Cores for the rebuild.
+
+    Returns:
+        SimpleNamespace: The ``build_run_system`` result with the fitted parameters applied to ``sys`` and
+        ``run_settings`` set.
+    """
     import json as _json
 
     from networkmodel.run_settings import load_run_settings
@@ -298,6 +354,23 @@ def build_networkmodel_posterior_context(run_config_path: str | Path, chain_outp
 
     This function intentionally reconstructs the objective in a fresh process. ``prior_off=True`` rebuilds the
     data-only objective (prior weight 0), used by the profile likelihood (DECISIONS_C1 item 1).
+
+    The system comes from ``build_run_system`` with the run's recorded settings (N7, never the current config). θ0
+    and the bounds are the saved payload arrays; the rebuilt layout (including the prior's fitted hyperparameters,
+    PRIOR-B) and the parameter names must match them. With the prior on, the run's ``priors_resolved.csv`` is used
+    (PRIOR-A).
+
+    Args:
+        run_config_path (str | Path): The payload's ``posterior_run_config.json``.
+        chain_output_dir (str | Path): The worker's output folder (the context's ``output_dir``).
+        prior_off (bool): Rebuild the data-only objective.
+
+    Returns:
+        InferenceContext: The objective, θ0, bounds, data mode, parameter names, optimizer settings and n_eff.
+
+    Raises:
+        ValueError: If the rebuilt θ layout, the parameter names or the resolved priors do not match the payload.
+        FileNotFoundError: If the prior is on and the run has no ``priors_resolved.csv``.
     """
     run_config_path = Path(run_config_path)
     with open(run_config_path) as f:
@@ -447,7 +520,21 @@ def write_posterior_payload(
         lambdas: dict,
         output_dir: str | Path,
 ) -> Path:
-    """Write posterior payload needed by standalone posterior worker."""
+    """Write posterior payload needed by standalone posterior worker.
+
+    Writes ``<output_dir>/posterior_payload/``: posterior_theta0.npy, posterior_lower.npy, posterior_upper.npy,
+    posterior_parameter_names.json and posterior_run_config.json (input paths, cores, max_iter, seed, switches,
+    lambdas, tol, optimizer and, when set, the pruned kinase network).
+
+    Args:
+        ctx (InferenceContext): The fit's context (θ0, bounds, parameter names, tol, optimizer).
+        runner_args (argparse.Namespace): The runner's arguments.
+        lambdas (dict): The weights "protein", "rna", "phospho" and "prior".
+        output_dir (str | Path): The run's output folder.
+
+    Returns:
+        Path: The path of posterior_run_config.json.
+    """
     output_dir = Path(output_dir)
     payload_dir = output_dir / "posterior_payload"
     payload_dir.mkdir(parents=True, exist_ok=True)

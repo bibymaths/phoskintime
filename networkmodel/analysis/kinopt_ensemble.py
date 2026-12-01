@@ -13,7 +13,10 @@ extra runner flags), and writes:
   members' objective;
 - <out>/kinopt_ensemble.md: the same as a table.
 
+A member whose ``fitted_params_picked.json`` already exists is not rerun; a member whose runner fails is skipped.
+
 Usage:
+
     pixi run phoskintime analyze kinopt-ensemble --conf config.toml --kinopt <workbook> \
         --kinopt-run-dir <KinOpt run folder> --out <folder> [--tol 0.01] [--max-members 20] [-- <runner flags>]
 """
@@ -30,6 +33,16 @@ import pandas as pd
 
 
 def select_members(run_dir: str, tol: float, max_members: int | None) -> list[int]:
+    """Accepted KinOpt starts within ``tol`` of the best, ordered by objective.
+
+    Args:
+        run_dir (str): KinOpt run folder (reads ``General/multistart_summary.csv``).
+        tol (float): Tolerance passed to ``networkmodel.io.kinopt_ensemble_members``.
+        max_members (int | None): Keep at most this many (the best first); ``None`` or 0 keeps all.
+
+    Returns:
+        list[int]: KinOpt start ids.
+    """
     from networkmodel.io import kinopt_ensemble_members
 
     summary = pd.read_csv(Path(run_dir) / "General" / "multistart_summary.csv")
@@ -40,7 +53,15 @@ def select_members(run_dir: str, tol: float, max_members: int | None) -> list[in
 
 
 def flatten_parameters(fitted: dict, names: dict | None = None) -> dict:
-    """{label: value} from fitted_params_picked.json (vector groups as group[k])."""
+    """{label: value} from fitted_params_picked.json (vector groups as `group[k]`).
+
+    Args:
+        fitted (dict): Parameter group to value or vector.
+        names (dict | None): Optional labels per group (as from ``_labels``); used where available.
+
+    Returns:
+        dict: Flat label to float mapping.
+    """
     out = {}
     for group, value in fitted.items():
         v = np.ravel(np.asarray(value, dtype=float))
@@ -51,6 +72,17 @@ def flatten_parameters(fitted: dict, names: dict | None = None) -> dict:
 
 
 def summarise(members: dict[int, dict], objectives: dict[int, float]) -> pd.DataFrame:
+    """Per-parameter spread over the ensemble members.
+
+    Args:
+        members (dict[int, dict]): Member id to flat parameters (``flatten_parameters``).
+        objectives (dict[int, float]): Member id to final objective.
+
+    Returns:
+        pd.DataFrame: One row per parameter with ``mean``, ``sd`` (ddof 1; 0 for one member), ``min``, ``max`` and
+        ``relative_range`` ((max − min) / abs(mean); NaN if the mean is 0). ``attrs["objective"]`` holds the min, max
+        and count of the objectives.
+    """
     table = pd.DataFrame.from_dict(members, orient="index").sort_index()
     rows = []
     for col in table.columns:
@@ -66,7 +98,16 @@ def summarise(members: dict[int, dict], objectives: dict[int, float]) -> pd.Data
 
 
 def _labels(run: Path) -> dict:
-    """Parameter labels per group from the run's priors_resolved.csv (parameter order), if present."""
+    """Parameter labels per group from the run's priors_resolved.csv (parameter order), if present.
+
+    Groups ending in ``_hyper`` or ``_pool`` are skipped.
+
+    Args:
+        run (Path): Run folder.
+
+    Returns:
+        dict: Group to list of parameter names; empty if the file is missing.
+    """
     p = run / "priors_resolved.csv"
     if not p.is_file():
         return {}
@@ -79,6 +120,14 @@ def _labels(run: Path) -> dict:
 
 
 def main(argv=None) -> int:
+    """Command-line entry point; unknown arguments (after an optional ``--``) are passed to the runner.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: 0 on success, 1 if no member finished.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--conf", required=True)
     ap.add_argument("--kinopt", required=True, help="KinOpt workbook (its run folder must belong to it)")

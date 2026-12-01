@@ -5,7 +5,9 @@ Python script for analyzing TF and kinase counts in beta values and target gene 
 This script processes optimization results for Transcription Factors (TF) and Kinases,
 calculating statistics on phosphosites (PSites) and aggregating counts per target gene.
 
-Usage: pixi run phoskintime analyze counts [--tfopt-xlsx=<path>] [--kinopt-xlsx=<path>] [--out-dir=<path>]
+Entry points: ``main`` (the analysis), ``cli`` (command line), ``psite_counts_beta``.
+
+Usage: ``pixi run phoskintime analyze counts [--tfopt-xlsx=<path>] [--kinopt-xlsx=<path>] [--out-dir=<path>]``
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -150,7 +152,14 @@ def main(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse the command-line arguments (`phoskintime analyze` passes them through)."""
+    """Parse the command-line arguments (`phoskintime analyze` passes them through).
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        argparse.Namespace: ``tfopt_xlsx``, ``kinopt_xlsx`` and ``out_dir``.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tfopt-xlsx", default="data/tfopt_results.xlsx", help="Path to TFOpt result workbook.")
     parser.add_argument("--kinopt-xlsx", default="data/kinopt_results.xlsx", help="Path to KinOpt result workbook.")
@@ -159,7 +168,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def cli(argv: list[str] | None = None) -> None:
-    """CLI entry point that forwards parsed arguments to the analysis function."""
+    """CLI entry point that forwards parsed arguments to the analysis function.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+    """
     args = parse_args(argv)
     main(tfopt_xlsx=args.tfopt_xlsx, kinopt_xlsx=args.kinopt_xlsx, out_dir=args.out_dir)
 

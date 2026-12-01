@@ -28,6 +28,7 @@ ENVELOPE_TOL = 1e-5  # the N26 noise level (utils.REFERENCE_BEAT_TOL)
 
 
 def _with(theta, idx, value):
+    """A float64 copy of ``theta`` with coordinate ``idx`` set to ``value``."""
     out = np.asarray(theta, dtype=np.float64).copy()
     out[idx] = value
     return out
@@ -43,7 +44,39 @@ def walk_profile(objective: Callable, lower, upper, base_mask, idx: int, theta_r
     raw → physical value for the rows (default identity). ``on_point(rows)`` is called after every refit (partial
     output). Each row: side, grid_index, grid_value (raw), grid_value_physical, objective_value, convergence_status,
     stop_reason, iterations, success, optimizer_status, restarts, status_before_restart, failure_reason,
-    optimized_free_parameters (JSON), start_candidate, accepted, and envelope_refit for envelope replacements."""
+    optimized_free_parameters (JSON), start_candidate, accepted, and envelope_refit for envelope replacements.
+
+    Every refit calls ``optimizers.minimize_bounded`` with ``base_mask`` plus coordinate ``idx`` held fixed. A refit
+    that raises is recorded as a row with convergence_status "failed" and objective_value inf.
+
+    Args:
+        objective (Callable): The scalar objective of the raw parameter vector.
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        base_mask (array-like): Boolean mask of coordinates held fixed in every refit (besides ``idx``).
+        idx (int): Index of the profiled coordinate.
+        theta_ref (array-like): The reference vector; each side's first refit starts from it.
+        grids (dict): {"below": raw values, "above": raw values}, each ordered outward from the reference.
+        method (str): "legacy" or "continuation" (see the module docstring).
+        theta_hat (array-like | None): The fitted optimum used as a warm start by "continuation"; None means
+            ``theta_ref``.
+        f_ref (float): Reference objective value for the stopping rule.
+        threshold (float): Objective increase above ``f_ref`` counted as "above the threshold".
+        stop_after (int): Stop a side after this many consecutive usable points above the threshold (0 = never).
+        optimizer (str): Optimizer name passed to ``minimize_bounded``.
+        maxiter (int): Iteration limit per refit.
+        tol (float): Optimizer tolerance per refit.
+        to_physical (Callable | None): Raw → physical value for the rows (default identity).
+        row_extra (dict | None): Extra columns copied into every row.
+        on_point (Callable | None): Called as ``on_point(rows)`` after every point and after each envelope pass.
+        logger (logging.Logger | None): Logger for failures and side stops.
+
+    Returns:
+        list[dict]: One row per grid point, below side first, then above.
+
+    Raises:
+        ValueError: If ``method`` is not "legacy" or "continuation".
+    """
     from networkmodel.BayesianInference import objective_at
     from networkmodel.optimizers import minimize_bounded
 
@@ -60,6 +93,7 @@ def walk_profile(objective: Callable, lower, upper, base_mask, idx: int, theta_r
     solutions: dict[int, np.ndarray] = {}
 
     def refit(start_vec, gv, side, gi, label):
+        """Refit from ``start_vec`` with coordinate ``idx`` fixed at ``gv``; return (row, theta or None)."""
         mask = base_mask.copy()
         mask[idx] = True
         values = _with(start_vec, idx, gv)
@@ -84,6 +118,7 @@ def walk_profile(objective: Callable, lower, upper, base_mask, idx: int, theta_r
                     "optimized_free_parameters": "[]", "start_candidate": label}, None
 
     def usable(row):
+        """True when the row converged (or nearly) with a finite objective value."""
         return row["convergence_status"] in USABLE and np.isfinite(row["objective_value"])
 
     gi = 0

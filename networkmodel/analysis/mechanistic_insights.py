@@ -20,7 +20,10 @@ and 4 take the transcriptional strength from the model's TF terms (DECISIONS_S6 
 over basal synthesis A_i, and the row-normalised TF matrix weight. Insight 2 reports the signed lag (it was clipped at
 0 before v0.7.0; a negative lag means the protein signal leads the mRNA).
 
-Usage: pixi run phoskintime analyze insights --output-dir <run folder>
+Entry points: ``main`` (command line) and ``run_mechanistic_discovery``; the report is written to
+``<run folder>/Mechanistic_Discovery_Report.xlsx``.
+
+Usage: ``pixi run phoskintime analyze insights --output-dir <run folder>``
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -45,7 +48,16 @@ logger = setup_logger()
 
 def _transcription_gain(ode_sys, idx, time_grid):
     """Per protein: max over ``time_grid`` of synth_i(t) / A_i along the simulated trajectory (the right-hand side's
-    effective synthesis over its basal rate; KNOWN_ISSUES N8)."""
+    effective synthesis over its basal rate; KNOWN_ISSUES N8).
+
+    Args:
+        ode_sys: Fitted system.
+        idx: Model index (not used by the computation).
+        time_grid: Times at which the trajectory is simulated and the synthesis rate evaluated.
+
+    Returns:
+        np.ndarray: One gain per protein.
+    """
     from networkmodel.backend import make_networkmodel_rhs
     from networkmodel.simulate import simulate_diffrax
 
@@ -58,7 +70,16 @@ def _transcription_gain(ode_sys, idx, time_grid):
 
 
 def _tf_weight(ode_sys, target_i, tf_i):
-    """TF matrix weight of tf -> target divided by the target's TF row sum (tf_deg), as the right-hand side uses it."""
+    """TF matrix weight of tf -> target divided by the target's TF row sum (tf_deg), as the right-hand side uses it.
+
+    Args:
+        ode_sys: Fitted system (needs ``tf_mat`` and ``tf_deg``).
+        target_i (int): Target protein index.
+        tf_i (int): TF protein index.
+
+    Returns:
+        float: The normalised weight (the row sum is floored at 1e-12).
+    """
     w = float(ode_sys.tf_mat[target_i, tf_i])
     return w / max(float(ode_sys.tf_deg[target_i]), 1e-12)
 
@@ -221,6 +242,14 @@ def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, 
 # --- 2. THE MAIN LOADER: the run's own fitted System ---
 
 def main(argv=None):
+    """Command-line entry point (``--output-dir``, ``--cores``): rebuild the run's system and write the report.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Raises:
+        SystemExit: With code 1 if ``fitted_params_picked.json`` is missing.
+    """
     parser = argparse.ArgumentParser(description="Run Mechanistic Discovery on a fitted networkmodel run.")
     parser.add_argument("--output-dir", required=True, help="the run's result folder (metadata.json, "
                                                             "fitted_params_picked.json)")

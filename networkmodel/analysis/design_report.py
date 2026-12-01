@@ -10,8 +10,12 @@ term (f its value at θ̂; stated in the report).
 Writes <out>/<run name>/experiment_design.json and <out>/experiment_design_report.md (one table per run: designs ×
 rank, Δ log det F, smallest eigenvalue on the flat subspace, predicted two-sided count; the near-null combinations).
 
-Usage: pixi run phoskintime analyze design --runs <run1> [<run2> ...] --out <folder>
-         [--points 10] [--seed 0] [--rank-tol 1e-6]
+Entry points: ``main`` (command line), ``analyse_run`` (one run), ``report_lines`` (its Markdown section).
+
+Usage:
+
+    pixi run phoskintime analyze design --runs <run1> [<run2> ...] --out <folder>
+             [--points 10] [--seed 0] [--rank-tol 1e-6]
 """
 from __future__ import annotations
 
@@ -23,6 +27,15 @@ import numpy as np
 
 
 def _noise(problem, theta_raw) -> tuple[dict, str]:
+    """Noise level per modality at ``theta_raw`` and a description of the rule used (see the module docstring).
+
+    Args:
+        problem: The run's rebuilt optimisation problem.
+        theta_raw: Parameter vector on the optimiser's scale.
+
+    Returns:
+        tuple[dict, str]: σ per modality (``protein``, ``mrna``, ``phospho``) and the rule text.
+    """
     from networkmodel.utils import n_eff_per_modality
 
     _, br = problem._objective_raw(np.asarray(theta_raw, dtype=float))
@@ -41,6 +54,26 @@ def _noise(problem, theta_raw) -> tuple[dict, str]:
 
 
 def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -> dict:
+    """Score the experiment designs for one finished run and write ``<out>/experiment_design.json``.
+
+    Evaluates ``networkmodel.experiment_design.score_designs`` at θ̂, at the profile reference (if present) and at
+    ``points`` seeded log-uniform draws in the physical box (mapped back and clipped to the raw bounds). A point that
+    fails is recorded as ``{"failed": repr(exc)}``. Lognormal priors with finite width enter as prior precision
+    ``1 / width**2``.
+
+    Args:
+        run (Path): Finished run folder with ``posterior_payload/posterior_run_config.json``.
+        out (Path): Output folder for this run (rebuild files go to ``<out>/rebuild``).
+        points (int): Number of random draws.
+        seed (int): Seed of the draws.
+        rank_tol (float): Relative rank tolerance passed to ``score_designs``.
+
+    Returns:
+        dict: ``run``, ``sigma``, ``sigma_rule`` and ``points`` (label to scores).
+
+    Raises:
+        FileNotFoundError: If the run has no rebuild payload.
+    """
     from networkmodel import parameterisation as P
     from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
     from networkmodel.experiment_design import score_designs
@@ -82,6 +115,15 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -
 
 
 def report_lines(name: str, res: dict) -> list[str]:
+    """Markdown lines of one run's report section (current design at θ̂, near-null combinations, designs table, rank).
+
+    Args:
+        name (str): Section heading (the run name).
+        res (dict): Result of ``analyse_run``.
+
+    Returns:
+        list[str]: Markdown lines.
+    """
     lines = [f"## {name}", "", f"Noise: {res['sigma_rule']}: {res['sigma']}", ""]
     hat = res["points"].get("theta_hat", {})
     if "current" not in hat:
@@ -107,6 +149,16 @@ def report_lines(name: str, res: dict) -> list[str]:
 
 
 def main(argv=None) -> int:
+    """Command-line entry point; writes the per-run JSON files and ``experiment_design_report.md``.
+
+    A run that fails is reported in the Markdown file rather than stopping the others.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: Exit code 0.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--runs", nargs="+", required=True)
     ap.add_argument("--out", required=True)

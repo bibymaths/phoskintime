@@ -14,7 +14,16 @@ STEADY_STATE_TOL = 1e-8
 
 
 def _stable(f, y, args):
-    """All eigenvalues of df/dy at y have a negative real part (no gradient flows through the check)."""
+    """All eigenvalues of df/dy at y have a negative real part (no gradient flows through the check).
+
+    Args:
+        f: Function ``f(y, args)``.
+        y: State.
+        args: Further arguments of ``f``.
+
+    Returns:
+        A JAX boolean scalar.
+    """
     import jax
     import jax.numpy as jnp
 
@@ -26,7 +35,18 @@ def nonlinear_steady_state(f, guess, args, *, tol: float = STEADY_STATE_TOL, max
     """y* with f(y*, args) = 0, by Newton from ``guess``; gradients by the implicit function theorem
     (dy*/dargs = −(df/dy)⁻¹ df/dargs; optimistix ImplicitAdjoint), forward and reverse mode.
 
-    Accepted only if max|f(y*)| <= tol, y* >= −tol and the rest point is stable; otherwise every entry is NaN."""
+    Accepted only if max|f(y*)| <= tol, y* >= −tol and the rest point is stable; otherwise every entry is NaN.
+
+    Args:
+        f: Function ``f(y, args)`` whose root is sought (JAX-traceable).
+        guess: Starting point (converted to float64).
+        args: Further arguments of ``f``.
+        tol (float): Acceptance tolerance on the residual and on negative states.
+        max_steps (int): Maximum Newton steps.
+
+    Returns:
+        The steady state as a float64 JAX array, or an all-NaN array of the same shape.
+    """
     import jax
     import jax.numpy as jnp
     import optimistix as optx
@@ -41,7 +61,16 @@ def nonlinear_steady_state(f, guess, args, *, tol: float = STEADY_STATE_TOL, max
 
 
 def steady_state_report(f, y, args) -> dict:
-    """How close to rest y is: max |f|, smallest state, largest real part of the eigenvalues of df/dy."""
+    """How close to rest y is: max |f|, smallest state, largest real part of the eigenvalues of df/dy.
+
+    Args:
+        f: Function ``f(y, args)``.
+        y: State.
+        args: Further arguments of ``f``.
+
+    Returns:
+        dict: ``max_abs_rate``, ``min_state`` and ``max_real_eigenvalue`` as floats.
+    """
     import jax
     import jax.numpy as jnp
 

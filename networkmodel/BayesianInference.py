@@ -3,6 +3,12 @@
 The functions here operate on a caller-provided scalar JAX objective and numeric
 parameter vectors. They are used by the networkmodel workflow and keep
 pandas/matplotlib work outside differentiated functions.
+
+Main entry points: ``InferenceContext`` (the objective, start, bounds and optimizer settings), ``run_multistart``
+(multistart fit and start selection), ``run_profile_likelihood_standalone_processes`` (data-only profiles in
+``networkmodel.ProfileWorker`` subprocesses, with checkpoints and reference refinement), ``run_profile_likelihood``
+(in-process helper), ``run_numpyro_posterior`` and ``run_numpyro_posterior_standalone_processes`` (NumPyro NUTS
+chains, the latter in ``networkmodel.PosteriorWorker`` subprocesses).
 """
 from __future__ import annotations
 
@@ -36,6 +42,27 @@ logger = setup_logger(log_dir=RESULTS_DIR)
 
 @dataclass(frozen=True)
 class InferenceContext:
+    """Everything a fit, profile or posterior run needs about one objective (immutable).
+
+    Attributes:
+        objective_fun (Callable): Scalar JAX objective of the raw parameter vector.
+        theta0 (np.ndarray): Raw start vector (the fitted optimum for profiles and posteriors).
+        lower (np.ndarray): Raw lower bounds.
+        upper (np.ndarray): Raw upper bounds.
+        mode (DataMode): The fitted modalities.
+        output_dir (str | Path): Output folder.
+        parameter_names (tuple[str, ...] | None): Parameter names in θ order.
+        fixed_mask (np.ndarray | None): Coordinates held fixed.
+        fixed_values (np.ndarray | None): Values of the fixed coordinates.
+        alpha_block_ids (np.ndarray | None): Block ids for the α projection in the multistart parameter table.
+        beta_block_ids (np.ndarray | None): Block ids for the β projection in the multistart parameter table.
+        loss_kwargs (Mapping | None): Extra loss metadata copied to each worker.
+        maxiter (int): Optimizer iteration limit.
+        tol (float): Optimizer tolerance.
+        optimizer (str): Optimizer name (``networkmodel.optimizers.OPTIMIZERS``).
+        n_eff (int | None): Residuals in the active data terms (``utils.n_eff_from_loss_data``).
+    """
+
     objective_fun: Callable
     theta0: np.ndarray
     lower: np.ndarray
@@ -54,7 +81,17 @@ class InferenceContext:
     n_eff: int | None = None  # residuals in the active data terms (DECISIONS_C1 item 1; utils.n_eff_from_loss_data)
 
     def build_worker_kwargs(self, start_id: int, seed: int, theta_start: np.ndarray) -> dict:
-        """Create an immutable per-worker copy of numeric residual/loss metadata."""
+        """Create an immutable per-worker copy of numeric residual/loss metadata.
+
+        Args:
+            start_id (int): The start's id.
+            seed (int): The start's seed.
+            theta_start (np.ndarray): The start vector.
+
+        Returns:
+            dict: start_id, seed, copies of theta_start, bounds and fixed mask/values, the data-mode metadata and
+            the loss kwargs.
+        """
         return {
             "start_id": int(start_id),
             "seed": int(seed),
@@ -83,6 +120,18 @@ def configure_numpyro_parallel_chains(
     """Configure JAX CPU devices for parallel NumPyro NUTS chains.
 
     Must run before JAX is imported for XLA device-count changes to fully apply.
+
+    Sets the thread-count environment variables (when unset) to ``cpu_threads_per_chain`` and adds
+    ``--xla_force_host_platform_device_count=<chains>`` and ``--xla_cpu_multi_thread_eigen=false`` to ``XLA_FLAGS``;
+    logs a warning when JAX is already imported.
+
+    Args:
+        num_chains (int): Number of chains (at least 1).
+        cpu_threads_per_chain (int): Threads per chain (at least 1).
+        logger_obj (logging.Logger | None): Logger; None uses this module's logger.
+
+    Returns:
+        dict: num_chains, cpu_threads_per_chain and the resulting xla_flags.
     """
     log = logger_obj or logger
     chains = max(1, int(num_chains))
@@ -118,7 +167,17 @@ def configure_numpyro_parallel_chains(
 
 
 def configure_jax_parallelism(max_workers: int | None = None, logger_obj=None) -> dict:
-    """Set conservative thread env defaults before JAX work and report strategy."""
+    """Set conservative thread env defaults before JAX work and report strategy.
+
+    Thread-count variables default to 1, ``XLA_FLAGS`` defaults to single-threaded CPU, and JAX float64 is enabled.
+
+    Args:
+        max_workers (int | None): Requested workers (at least 1).
+        logger_obj (logging.Logger | None): Logger; None uses this module's logger.
+
+    Returns:
+        dict: requested_workers, effective_workers (the same), xla_flags and omp_num_threads.
+    """
     workers = max(1, int(max_workers or 1))
     for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ.setdefault(key, "1")
@@ -137,10 +196,27 @@ def configure_jax_parallelism(max_workers: int | None = None, logger_obj=None) -
 def generate_multistart_initials(theta0, lower, upper, n_starts: int, seed: int, fixed_mask=None, fixed_values=None,
                                  n_tail: int = 0) -> list[np.ndarray]:
     """Start 0: theta0 projected on the box; starts 1..n-1: log-uniform in physical space (softplus of the raw
-    coordinate) within [softplus(lower), softplus(upper)], mapped back with the inverse softplus (DECISIONS_C1 3).
+    coordinate) within ``[softplus(lower), softplus(upper)]``, mapped back with the inverse softplus (DECISIONS_C1 3).
 
     ``n_tail``: prior hyperparameters on the tail of θ (c_k partial pooling). The model block is drawn from the seed's
-    stream exactly as without a tail; the tail from its own stream (seed, 1), so pooling arms share the model starts."""
+    stream exactly as without a tail; the tail from its own stream (seed, 1), so pooling arms share the model starts.
+
+    The physical transform is that of ``networkmodel.parameterisation`` (softplus, or exp under "log"). Every start is
+    clipped into the box and has its fixed coordinates set (``backend.project_bounds``).
+
+    Args:
+        theta0 (array-like): Raw start 0.
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        n_starts (int): Number of starts.
+        seed (int): Random seed.
+        fixed_mask (array-like | None): Fixed coordinates.
+        fixed_values (array-like | None): Values of the fixed coordinates.
+        n_tail (int): Number of hyperparameters on the tail of θ.
+
+    Returns:
+        list[np.ndarray]: The raw start vectors.
+    """
     rng = np.random.default_rng(int(seed))
     n_tail = int(n_tail)
     if n_tail:
@@ -169,6 +245,7 @@ def generate_multistart_initials(theta0, lower, upper, n_starts: int, seed: int,
 
 
 def _param_names(n: int, names: Sequence[str] | None) -> list[str]:
+    """``n`` parameter names: ``names`` truncated or padded with ``param_<i>`` (all ``param_<i>`` when None)."""
     if names is None:
         return [f"param_{i}" for i in range(n)]
     out = list(names)
@@ -184,6 +261,7 @@ def _posterior_profile_bounds(
         nonnegative_prefixes: tuple[str, ...] = ("A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale"),
         eps: float = 1e-12,
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Copies of the raw bounds with every interval where upper <= lower widened to upper = lower + ``eps``."""
     lower_eff = np.asarray(lower, dtype=np.float64).copy()
     upper_eff = np.asarray(upper, dtype=np.float64).copy()
 
@@ -200,6 +278,8 @@ def _posterior_profile_bounds(
 
 
 def _run_one_start(ctx: InferenceContext, start_id: int, seed: int, theta_start: np.ndarray) -> tuple[dict, np.ndarray]:
+    """Fit one start with ``minimize_bounded``; returns (summary row, raw θ). A failure gives a row with success False
+    and an all-NaN θ."""
     worker_kwargs = ctx.build_worker_kwargs(start_id, seed, theta_start)
     begin = time.perf_counter()
     try:
@@ -275,7 +355,15 @@ def select_best_start(summary: pd.DataFrame, optimizer: str) -> tuple[int, str]:
 
     scipy-slsqp (KinOpt/TFOpt rule): the accepted start with the lowest objective (then the lowest start id); if no
     start is accepted, a warning and the lowest objective among the starts that ran. Other optimizers (unchanged):
-    the lowest objective among the starts that ran."""
+    the lowest objective among the starts that ran.
+
+    Args:
+        summary (pd.DataFrame): The multistart summary (start_id, success, final_objective, accepted).
+        optimizer (str): The optimizer name.
+
+    Returns:
+        tuple[int, str]: The kept start id and the rule that selected it.
+    """
     ran = summary[summary["success"].astype(bool)]
     if str(optimizer) == "scipy-slsqp" and "accepted" in summary:
         acc = ran[ran["accepted"].fillna(False).astype(bool)]
@@ -294,7 +382,27 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
     ``parallel`` (multistart_parallel; used when max_workers > 1): "threads" (the former behaviour, one process),
     "processes" (spawned worker processes, each with XLA/OpenMP/BLAS limited to one thread; each worker rebuilds the
     objective from the run's payload, ``payload`` = posterior_run_config.json, so its results are those of the
-    sequential path), or "sequential"."""
+    sequential path), or "sequential".
+
+    Writes ``optimization/multistart_summary.csv``, ``multistart_parameters.csv`` and ``best_fit.csv`` under
+    ``ctx.output_dir`` and plots under ``plots/multistart``. Start ``i`` uses seed ``seed + i``.
+
+    Args:
+        ctx (InferenceContext): The objective and settings.
+        n_starts (int): Number of starts.
+        seed (int): Base seed.
+        max_workers (int): Parallel workers; 1 runs sequentially.
+        parallel (str): "threads", "processes" or "sequential".
+        payload (str | Path | None): The run's ``posterior_run_config.json`` (required for "processes").
+
+    Returns:
+        dict: summary, parameters, best (DataFrames), best_start_id, output_dir, selection_rule and parallel (the
+        mode used).
+
+    Raises:
+        ValueError: If ``parallel`` is unknown, or "processes" is used without ``payload``.
+        RuntimeError: If every start failed.
+    """
     out = Path(ctx.output_dir) / "optimization"
     plot_dir = Path(ctx.output_dir) / "plots" / "multistart"
     out.mkdir(parents=True, exist_ok=True)
@@ -365,6 +473,7 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
 
 
 def _plot_multistart(summary: pd.DataFrame, params: pd.DataFrame, names: Sequence[str], plot_dir: Path) -> None:
+    """Objective histogram, ranked objectives and the first parameter against the objective (PNG files)."""
     finite = summary[np.isfinite(summary["final_objective"])]
     fig, ax = plt.subplots(figsize=(4, 3))
     ax.hist(finite["final_objective"], bins=max(1, min(10, len(finite))))
@@ -405,6 +514,28 @@ def run_profile_likelihood_standalone_processes(
 
     Each subprocess profiles one parameter over the requested grid and then exits,
     releasing JAX/XLA/LLVM memory back to the OS.
+
+    A reference worker (``ProfileWorker --reference``) runs first and writes ``profiles/profile_reference.json``; then
+    at most ``max_workers`` parameter workers run at once. Finished workers are checkpointed
+    (``networkmodel.profile_checkpoint``) and taken from the checkpoint on a restart. When a profile point beats the
+    reference by more than ``utils.REFERENCE_BEAT_TOL``, the reference is refitted from the best such point and every
+    profile is recomputed, for at most ``utils.REFINE_MAX_ROUNDS`` rounds (DECISIONS_C1_REFINE A); the parameters that
+    still beat it are recorded as unstable in ``profile_reference_refinement.json``.
+
+    Args:
+        run_config_path (str | Path): The payload's ``posterior_run_config.json``.
+        output_dir (str | Path): The run's output folder.
+        parameter_indices (Sequence[int]): Indices of the profiled parameters.
+        grid_size (int): Grid size passed to each worker.
+        max_workers (int): Parallel parameter workers.
+        timeout_seconds (int | None): Timeout of the reference worker; None or 0 reads
+            ``PROFILE_WORKER_TIMEOUT_SECONDS`` (0 = none).
+
+    Returns:
+        dict: summary (all profile points), worker_status, output_dir, reference and refinement.
+
+    Raises:
+        RuntimeError: If the reference worker fails or every parameter worker fails.
     """
     run_config_path = Path(run_config_path)
     output_dir = Path(output_dir)
@@ -428,6 +559,8 @@ def run_profile_likelihood_standalone_processes(
     )
 
     def _start_worker(param_idx: int, starts_file: Path | None = None):
+        """Launch a ProfileWorker subprocess (``param_idx < 0``: the reference); returns (index, process, log
+        handle, log path)."""
         worker_dir = worker_root / (f"param_{param_idx:04d}" if param_idx >= 0 else "reference")
         worker_dir.mkdir(parents=True, exist_ok=True)
 
@@ -480,6 +613,7 @@ def run_profile_likelihood_standalone_processes(
     run_hash = checkpoint.run_fingerprint(run_config_path, output_dir)
 
     def _reference(starts_file: Path | None = None) -> dict:
+        """The data-only reference: from its checkpoint, or by running the reference worker (and checkpointing it)."""
         key = checkpoint.worker_key(run_hash, "reference",
                                     b"" if starts_file is None else Path(starts_file).read_bytes())
         saved = checkpoint.load(output_dir, key)
@@ -507,6 +641,7 @@ def run_profile_likelihood_standalone_processes(
         return checkpoint.run_fingerprint(run_config_path, output_dir) == run_hash
 
     def _parameter_key(param_idx: int, reference: dict) -> str:
+        """Checkpoint key of one parameter worker (grid size and reference centre included)."""
         centre = json.dumps({k: reference.get(k) for k in ("f_ref", "theta_ref", "theta_hat")}, sort_keys=True)
         return checkpoint.worker_key(run_hash, f"param_{param_idx:04d}", str(int(grid_size)).encode(),
                                      centre.encode())
@@ -522,6 +657,7 @@ def run_profile_likelihood_standalone_processes(
         return status
 
     def _profiles(reference: dict):
+        """Run or restore every parameter worker; returns (summary, status table, per-parameter frames, statuses)."""
         pending = list(indices)
         running: list[tuple[int, subprocess.Popen, object, Path]] = []
         statuses = []
@@ -687,6 +823,21 @@ def run_profile_likelihood_standalone_processes(
 
 
 def run_profile_likelihood(ctx: InferenceContext, *, parameter_indices: Sequence[int], grid_size: int = 5) -> dict:
+    """In-process profile of ``ctx.objective_fun`` on a linear raw grid between the bounds of each parameter.
+
+    Profiles the objective as given, centred on ``ctx.theta0`` (no data-only reference refit, no labels); the runner
+    uses ``run_profile_likelihood_standalone_processes`` instead. delta_objective is relative to the lowest finite
+    objective of each parameter's profile. Writes ``profiles/profile_likelihood_<name>.csv``, the summary CSV and
+    plots under ``ctx.output_dir``.
+
+    Args:
+        ctx (InferenceContext): The objective and settings.
+        parameter_indices (Sequence[int]): Indices of the profiled parameters.
+        grid_size (int): Grid points per parameter.
+
+    Returns:
+        dict: summary (DataFrame of all points) and output_dir.
+    """
     out = Path(ctx.output_dir) / "profiles"
     plot_dir = Path(ctx.output_dir) / "plots" / "profile_likelihood"
     out.mkdir(parents=True, exist_ok=True)
@@ -768,7 +919,21 @@ PROFILE_SCALE_NOTE = ("data-only weighted-MSE objective (prior off); delta_objec
 def annotate_profile(df: pd.DataFrame, *, theta_ref_raw: float, f_ref: float, theta_hat_raw: float,
                      maxiter: int) -> pd.DataFrame:
     """N13 option A / DECISIONS_C1 item 1: label the profile scale, report the data-only reference (centre and
-    objective), the fitted (penalized) optimum, and per-point convergence (the optimizer's status "converged")."""
+    objective), the fitted (penalized) optimum, and per-point convergence (the optimizer's status "converged").
+
+    Without a convergence_status column, a point counts as converged when it succeeded within ``maxiter`` iterations.
+
+    Args:
+        df (pd.DataFrame): Profile points (objective_value, success, convergence_status or iterations).
+        theta_ref_raw (float): Raw reference value of the profiled parameter.
+        f_ref (float): Reference objective.
+        theta_hat_raw (float): Raw fitted value of the profiled parameter.
+        maxiter (int): The optimizer's iteration limit.
+
+    Returns:
+        pd.DataFrame: A copy with objective_scale, theta_ref_raw, f_ref, theta_hat_raw, delta_vs_reference and
+        converged columns.
+    """
     df = df.copy()
     df["objective_scale"] = PROFILE_SCALE_NOTE
     df["theta_ref_raw"] = float(theta_ref_raw)
@@ -783,7 +948,15 @@ def annotate_profile(df: pd.DataFrame, *, theta_ref_raw: float, f_ref: float, th
 
 
 def objective_at(objective_fun, theta) -> float:
-    """Objective at the fitted optimum (eager evaluation), for the profile reference."""
+    """Objective at the fitted optimum (eager evaluation), for the profile reference.
+
+    Args:
+        objective_fun (Callable): Scalar JAX objective.
+        theta (array-like): Raw parameter vector.
+
+    Returns:
+        float: The objective value, or NaN (logged) when the evaluation raises.
+    """
     import jax.numpy as jnp
 
     try:
@@ -794,6 +967,7 @@ def objective_at(objective_fun, theta) -> float:
 
 
 def _plot_profile(df: pd.DataFrame, path: Path) -> None:
+    """Plot one profile to ``path``: physical log axis for data-only profiles, raw axis otherwise."""
     fig, ax = plt.subplots(figsize=(4, 3))
     if "grid_value_physical" in df:  # data-only profile (DECISIONS_C1): physical, log axis
         d = df.sort_values("grid_value_physical")
@@ -921,6 +1095,32 @@ def run_numpyro_posterior(
         num_chains: int = 1,
         chain_method: str = "sequential",
 ) -> dict:
+    """Sample with NumPyro NUTS and write the posterior tables and plots under ``ctx.output_dir``.
+
+    The model as coded: ``theta_unit`` ~ Uniform(0, 1) per coordinate, mapped to raw θ = lower + (upper − lower) ·
+    theta_unit (fixed coordinates set to their clipped fixed values); ``sigma`` ~ Exponential(1); the factor
+    −0.5 · objective(θ) / (sigma² + 1e-6). NUTS is initialised at ``ctx.theta0`` mapped into the unit box. Physical
+    samples use the parameterisation's transform for the positive parameter groups. The summaries report ess as the
+    number of samples and r_hat as NaN.
+
+    Writes ``posterior/posterior_samples.csv`` (physical), ``posterior_samples_raw.csv``, ``posterior_summary.csv``,
+    ``posterior_summary_raw.csv``, ``posterior_predictive.csv`` and, when available, ``posterior_extra_fields.json``.
+
+    Args:
+        ctx (InferenceContext): The objective, start and raw bounds.
+        num_warmup (int): Warm-up iterations.
+        num_samples (int): Samples per chain.
+        seed (int): PRNG seed.
+        num_chains (int): Number of chains.
+        chain_method (str): NumPyro chain method.
+
+    Returns:
+        dict: samples, raw_samples, summary, raw_summary, posterior_predictive (DataFrames) and output_dir.
+
+    Raises:
+        RuntimeError: If NumPyro is not installed, raw samples leave the bounds, or physical samples are negative.
+        ValueError: If the raw bounds are not finite or have upper <= lower.
+    """
     try:
         import jax
         import jax.numpy as jnp
@@ -989,6 +1189,7 @@ def run_numpyro_posterior(
         fixed_values_raw_np = None
 
     def model():
+        """NumPyro model: unit-box θ, sigma ~ Exponential(1), objective factor (see the enclosing docstring)."""
         # Sample in unit box, then map into valid raw softplus-theta bounds.
         theta_unit = numpyro.sample(
             "theta_unit",
@@ -1234,6 +1435,25 @@ def run_numpyro_posterior_standalone_processes(
 
     This avoids passing a live JAX/Diffrax objective through multiprocessing.
     Each subprocess rebuilds the objective from disk and runs one sequential NUTS chain.
+
+    Chain ``i`` runs ``networkmodel.PosteriorWorker`` with seed ``seed + i``; the successful chains' samples are
+    combined into ``posterior/posterior_samples.csv`` with a summary, a predictive table and the chain status table.
+
+    Args:
+        run_config_path (str | Path): The payload's ``posterior_run_config.json``.
+        output_dir (str | Path): The run's output folder.
+        num_warmup (int): Warm-up iterations per chain.
+        num_samples (int): Samples per chain.
+        seed (int): Base seed.
+        num_processes (int): Number of chains (one process each).
+        timeout_seconds (int | None): Per-chain timeout; None or 0 reads ``POSTERIOR_CHAIN_TIMEOUT_SECONDS``
+            (0 = none). A chain past it is terminated.
+
+    Returns:
+        dict: samples, summary, posterior_predictive, chain_status (DataFrames) and output_dir.
+
+    Raises:
+        RuntimeError: If no chain succeeded.
     """
     run_config_path = Path(run_config_path)
     output_dir = Path(output_dir)
@@ -1626,6 +1846,7 @@ def _plot_ridgeline_parameter_distributions(
 
 
 def _plot_posterior(samples: pd.DataFrame, summary: pd.DataFrame, plot_dir: Path) -> None:
+    """Trace and density plots per numeric parameter, a ridgeline plot and a credible-interval plot."""
     density_dir = plot_dir / "density"
     density_dir.mkdir(parents=True, exist_ok=True)
 

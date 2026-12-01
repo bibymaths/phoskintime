@@ -24,7 +24,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_config(path=None) -> dict:
-    """The ``[networkmodel]`` table of a config.toml (default: the repository's config.toml).
+    """Read the ``[networkmodel]`` table of a config.toml (default: the repository's config.toml).
+
+    Args:
+        path (str | Path | None): Config file; ``None`` uses ``config.toml`` at the repository root.
 
     Returns:
         dict: the table, plus ``_config_path`` (the resolved file).
@@ -53,6 +56,16 @@ class ValidationReport:
 
 
 def _runtime_args(config, extra_args=(), output_dir=None):
+    """Parse runner options for ``config`` exactly as the runner would (`networkmodel.runner.parse_runtime_args`).
+
+    Args:
+        config (str | Path): config.toml passed as ``--conf``.
+        extra_args (Iterable): Further runner options, converted to strings.
+        output_dir (str | Path | None): If given, passed as ``--output-dir``.
+
+    Returns:
+        argparse.Namespace: The parsed runtime arguments.
+    """
     from networkmodel.runner import parse_runtime_args
 
     argv = ["--conf", str(config)] + [str(a) for a in extra_args]
@@ -63,16 +76,20 @@ def _runtime_args(config, extra_args=(), output_dir=None):
 
 
 def validate_inputs(config=None, extra_args=()) -> ValidationReport:
-    """Check what a run with this config would read, without fitting: the input files exist and parse, the KinOpt
-    and TFOpt workbooks meet the file contract, the time grids match the files' time columns, and the network can be
-    built (the same function every run uses, ``PosteriorObjective.build_run_system``).
+    """Check what a run with this config would read, without fitting.
+
+    Checks that the input files exist and parse, that the KinOpt and TFOpt workbooks meet the file contract, and that
+    the network can be built (the same function every run uses, ``PosteriorObjective.build_run_system``). A missing
+    KinOpt/TFOpt workbook is a warning (a run uses alpha = 1.0 and no priors for those edges); a workbook that breaks
+    the contract is an error. Runner options are parsed with a temporary output folder.
 
     Args:
-        config: config.toml (default: the repository's).
-        extra_args: Command-line options of the run that override the config (e.g. ``["--kinopt", path]``).
+        config (str | Path | None): config.toml (default: the repository's).
+        extra_args (Iterable): Command-line options of the run that override the config (e.g. ``["--kinopt", path]``).
 
     Returns:
-        ValidationReport
+        ValidationReport: ``ok`` is False if the options do not parse, a required input file is missing, a workbook
+            breaks the contract, or the network cannot be built.
     """
     import networkmodel.io as nm_io
     from common.external_results import KINOPT, TFOPT, ExternalResultsError, ExternalResultsMissing, \
@@ -116,14 +133,18 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
 
 
 def run(config=None, output_dir=None, extra_args=(), *, log=None) -> Path:
-    """One network-model run, as ``phoskintime run`` runs it (``python -m networkmodel.runner`` in a subprocess, so
-    its worker processes and JAX state stay out of the caller).
+    """Run one network-model fit, as ``phoskintime run`` runs it.
+
+    Runs ``python -m networkmodel.runner`` in a subprocess (with the repository root on ``PYTHONPATH``), so its worker
+    processes and JAX state stay out of the caller.
 
     Args:
-        config: config.toml (default: the repository's).
-        output_dir: Run folder (default: the config's ``output_dir``).
-        extra_args: Further runner options (``python -m networkmodel.runner --help``).
-        log: A path or open text file for the run's console output (default: inherit the caller's).
+        config (str | Path | None): config.toml (default: the repository's).
+        output_dir (str | Path | None): Run folder (default: the config's ``output_dir``, else ``results``, relative
+            paths taken from the repository root).
+        extra_args (Iterable): Further runner options (``python -m networkmodel.runner --help``).
+        log (str | Path | TextIO | None): A path or open text file for the run's console output (stdout and stderr);
+            default: inherit the caller's.
 
     Returns:
         Path: the run folder.
@@ -148,11 +169,16 @@ def run(config=None, output_dir=None, extra_args=(), *, log=None) -> Path:
 
 
 def read_results(run_dir) -> dict:
-    """The tables of a finished run as pandas DataFrames: the run bundle's tables (``trajectories``, ``parameters``,
-    ``metrics``, ``multistart``, ``profile_likelihood``, ``kinase_activity``, …), without writing a bundle.
+    """Read the tables of a finished run as pandas DataFrames, without writing a bundle.
+
+    These are the run bundle's tables (``trajectories``, ``parameters``, ``metrics``, ``multistart``,
+    ``profile_likelihood``, ``kinase_activity``, ...), built by `common.bundle.build_tables`.
+
+    Args:
+        run_dir (str | Path): The run folder.
 
     Returns:
-        dict: table name -> DataFrame, plus ``missing`` (table -> reason).
+        dict: table name -> DataFrame, plus ``missing`` (table -> reason, for missing and skipped tables).
     """
     from common.bundle import build_tables
 
@@ -161,28 +187,61 @@ def read_results(run_dir) -> dict:
 
 
 def bundle_path(run_dir) -> Path:
-    """Where a run writes its bundle (``<run>/<run name>.pkt.zip``)."""
+    """Return where a run writes its bundle (``<run>/<run name>.pkt.zip``).
+
+    Args:
+        run_dir (str | Path): The run folder.
+
+    Returns:
+        Path: The zipped bundle path (`common.bundle.default_output` with ``zip=True``).
+    """
     from common.bundle import default_output
 
     return default_output(run_dir, zip=True)
 
 
 def write_example(folder, **kwargs) -> Path:
-    """A synthetic example project (`networkmodel.example.write_example_project`); returns its config.toml."""
+    """Write a synthetic example project (`networkmodel.example.write_example_project`).
+
+    Args:
+        folder (str | Path): Folder to write the project into.
+        **kwargs (Any): Passed on to `networkmodel.example.write_example_project` (``n_starts``, ``cores``).
+
+    Returns:
+        Path: The project's config.toml.
+    """
     from networkmodel.example import write_example_project
 
     return write_example_project(folder, **kwargs)
 
 
 def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0) -> Path:  # noqa: A002
-    """Write a run bundle (`common.bundle.make_bundle`)."""
+    """Write a run bundle (`common.bundle.make_bundle`).
+
+    Args:
+        run_dir (str | Path): The run folder.
+        out (str | Path | None): Bundle folder or, with ``zip``, zip file (default: `common.bundle.default_output`).
+        zip (bool): Write ``<name>.pkt.zip`` instead of a folder.
+        max_input_mb (float): Inputs up to this size (MB) are copied into the bundle; larger ones are referenced.
+
+    Returns:
+        Path: the bundle folder or zip; `common.bundle.make_bundle` raises ``BundleError`` if ``run_dir`` is not a
+            finished run, no git commit is recorded, or the output exists.
+    """
     from common.bundle import make_bundle as _make
 
     return _make(run_dir, out, zip=zip, max_input_mb=max_input_mb)
 
 
 def check_bundle(path):
-    """Check a run bundle (`common.bundle.check_bundle`)."""
+    """Check a run bundle (`common.bundle.check_bundle`).
+
+    Args:
+        path (str | Path): Bundle folder or ``.zip`` file.
+
+    Returns:
+        BundleCheck: ``ok`` with the errors and warnings found.
+    """
     from common.bundle import check_bundle as _check
 
     return _check(path)

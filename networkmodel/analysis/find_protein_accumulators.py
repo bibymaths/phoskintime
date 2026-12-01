@@ -7,11 +7,14 @@ This script loads protein and RNA prediction files, calculates the maximum
 predicted fold-change (pred_fc) for each protein, and computes a coupling ratio:
     Ratio = Max_Protein_FC / (Max_RNA_FC + epsilon)
 
-Proteins with a ratio > 100 are flagged as 'Accumulators', suggesting massive
+Proteins with a ratio > 100 (``--threshold``, default 100) are flagged as 'Accumulators', suggesting massive
 protein abundance changes despite flat or low mRNA changes (e.g., due to
 post-transcriptional regulation or high stability).
 
+The result is printed (top 10 and the total count); no file is written.
+
 Usage:
+
     pixi run phoskintime analyze accumulators --prot pred_prot_picked.csv --rna pred_rna_picked.csv
 
 License: BSD-3-Clause
@@ -25,7 +28,14 @@ import pandas as pd
 
 
 def parse_args(argv=None):
-    """Parse command-line arguments."""
+    """Parse command-line arguments.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        argparse.Namespace: ``prot``, ``rna`` and ``threshold``.
+    """
     parser = argparse.ArgumentParser(
         description="Identify 'Accumulator' proteins (High Protein FC / Low RNA FC)."
     )
@@ -51,6 +61,17 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    """Command-line entry point: compute the per-protein ratio and print the accumulators.
+
+    The peak ``pred_fc`` per protein is taken over all rows of each file; only proteins present in both files are
+    compared, with ``1e-6`` added to the mRNA peak.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Raises:
+        SystemExit: With code 1 if a file or a required column is missing.
+    """
     args = parse_args(argv)
 
     # Validate file paths

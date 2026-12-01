@@ -9,6 +9,12 @@ writing; failures never silently truncate parameter vectors or invent edges.
 
 This intentionally supports only networkmodel MODEL=0.  Other model families
 and kinetic topologies must have separately tested reaction definitions.
+(The command-line entry point ``main`` refuses any other MODEL; the library
+function ``make_plan`` also builds plans for model codes 1, 2 and 4, which
+``verify_rhs`` checks against the JAX RHS, for programmatic callers.)
+
+Main entry points: ``main`` (CLI), ``rebuild_system_from_saved_exports``,
+``read_fitted_params``, ``make_plan``, ``verify_rhs`` and ``write_sbml``.
 
 Usage (from repository root):
     pixi run phoskintime export sbml \\
@@ -43,6 +49,18 @@ except ImportError:  # Plan-generation and pure-Python tests still work.
 
 @dataclass(frozen=True)
 class ReactionDef:
+    """One SBML reaction of an export plan.
+
+    Attributes:
+        id (str): SBML reaction id (built with ``sid("rx", kind, label)``).
+        name (str): Human-readable name, ``"<kind> <label>"``.
+        reactants (tuple[str, ...]): Species ids consumed with stoichiometry 1.
+        products (tuple[str, ...]): Species ids produced with stoichiometry 1.
+        modifiers (tuple[str, ...]): Species ids that appear in the rate law without being consumed (de-duplicated).
+        formula (str): Kinetic law in SBML L3 infix syntax.
+        reversible (bool): SBML ``reversible`` flag; set for phosphorylation reactions of a site whose fitted drive
+            is negative somewhere on the kinase grid.
+    """
     id: str
     name: str
     reactants: tuple[str, ...]
@@ -54,6 +72,28 @@ class ReactionDef:
 
 @dataclass
 class ExportPlan:
+    """Library-independent description of the SBML model to write.
+
+    Built by ``make_plan``; evaluated by ``evaluate_reaction_plan_rhs`` and written by ``write_sbml``.
+
+    Attributes:
+        genes (list[str]): Gene/protein names in model order.
+        sites (dict[str, list[str]]): Phosphosites per gene, in model order.
+        kinases (list[str]): Kinase names in model order.
+        species (dict[str, float | None]): Species id to initial amount; ``None`` marks a boundary species whose
+            value is set by an assignment rule (the kinase inputs).
+        parameters (dict[str, float | None]): Parameter id to value; ``None`` for parameters set by an assignment.
+        assignments (dict[str, str]): Assignment-rule target to SBML formula.
+        reactions (list[ReactionDef]): All reactions.
+        notes (list[str]): Free-text notes written into the SBML model notes.
+        raw_kinase_grid (list[float]): Time grid of the kinase-input matrix.
+        raw_kinase_matrix (list[list[float]]): Kinase-input values, one row per kinase.
+        counts (dict[str, int]): Summary counts (genes, kinases, sites, species, reactions, assignments,
+            reaction_modifiers).
+        model_code (int): networkmodel model family (0, 1, 2 or 4; see ``MODEL_NAMES``).
+        state_map (list[str]): SBML species id of every JAX state index.
+        events (list): SBML events as ``(id, trigger formula, [(target, formula), ...])``.
+    """
     genes: list[str]
     sites: dict[str, list[str]]
     kinases: list[str]
@@ -73,7 +113,23 @@ class ExportPlan:
 
 
 def sid(prefix: str, *parts: object) -> str:
-    """Unique-by-construction SIds are checked explicitly when added."""
+    """Build a valid SBML SId from a prefix and name parts.
+
+    Every part is converted to a string, characters outside ``[A-Za-z0-9_]`` become ``_``, runs of ``_`` are collapsed
+    and leading/trailing ``_`` stripped; the tokens are joined with ``_`` and prefixed with ``id_`` if the result
+    does not start with a letter or ``_``. Uniqueness is not guaranteed here; it is checked explicitly when ids are
+    added to a plan.
+
+    Args:
+        prefix (str): Leading token, e.g. ``"R"``, ``"X"`` or ``"rx"``.
+        *parts (object): Further tokens (gene, site, kinase names, ...).
+
+    Returns:
+        str: The sanitised identifier.
+
+    Raises:
+        ValueError: If a token is empty after sanitising.
+    """
     tokens = []
     for part in (prefix,) + parts:
         s = re.sub(r"[^A-Za-z0-9_]", "_", str(part))
@@ -88,6 +144,17 @@ def sid(prefix: str, *parts: object) -> str:
 
 
 def num(value: float) -> str:
+    """Format a number for an SBML formula with full double precision (``.17g``).
+
+    Args:
+        value (float): Value to format.
+
+    Returns:
+        str: The formatted number.
+
+    Raises:
+        ValueError: If the value is not finite.
+    """
     value = float(value)
     if not math.isfinite(value):
         raise ValueError(f"Non-finite value in SBML: {value}")
@@ -108,6 +175,24 @@ def _require_finite_nonnegative(value: Any, label: str) -> float:
 
 
 def read_fitted_params(results: Path, idx) -> dict[str, np.ndarray | float]:
+    """Read the chosen fitted physical parameters from ``fitted_params_picked.json``.
+
+    Checks the length of every vector against the index (``A_i`` to ``E_i``: ``idx.N``; ``Dp_i``:
+    ``idx.total_sites``; ``c_k``: number of kinases) and that every value is finite and nonnegative.
+
+    Args:
+        results (Path): Fitted networkmodel result directory.
+        idx: Model index (needs ``N``, ``total_sites`` and ``kinases``).
+
+    Returns:
+        dict[str, np.ndarray | float]: ``A_i``, ``B_i``, ``C_i``, ``D_i``, ``E_i``, ``Dp_i``, ``c_k`` as float
+        arrays and ``tf_scale`` as a float.
+
+    Raises:
+        FileNotFoundError: If the JSON file is missing.
+        KeyError: If a parameter group or ``tf_scale`` is missing.
+        ValueError: If a vector has the wrong length or a value is negative or not finite.
+    """
     path = results / "fitted_params_picked.json"
     if not path.is_file():
         raise FileNotFoundError(f"Need chosen fitted physical parameters: {path}")
@@ -131,6 +216,7 @@ def read_fitted_params(results: Path, idx) -> dict[str, np.ndarray | float]:
 
 
 def _edge_map(df: pd.DataFrame, keys: tuple[str, ...], value_col: str = "Weight") -> dict[tuple, float]:
+    """Sum of ``value_col`` per key tuple of an exported edge table, without entries of magnitude <= 1e-15."""
     missing = set(keys) | {value_col}
     missing -= set(df.columns)
     if missing:
@@ -145,6 +231,7 @@ def _edge_map(df: pd.DataFrame, keys: tuple[str, ...], value_col: str = "Weight"
 
 
 def _validate_edges(actual: dict[tuple, float], exported: dict[tuple, float], label: str) -> None:
+    """Raise ValueError if two edge maps differ (rtol 1e-6, atol 1e-9; missing keys count as 0)."""
     allkeys = set(actual) | set(exported)
     diffs = [(k, actual.get(k, 0), exported.get(k, 0))
              for k in sorted(allkeys)
@@ -155,7 +242,23 @@ def _validate_edges(actual: dict[tuple, float], exported: dict[tuple, float], la
 
 
 def check_rebuilt_network(results: Path, sys_obj) -> dict[str, int]:
-    """Cross-check against the existing PhosKinTime export schema."""
+    """Cross-check the rebuilt network against the run's saved network exports.
+
+    Compares the kinase-to-site matrix with ``network_W_global.csv``, the TF-to-gene matrix with
+    ``network_tf_mat.csv`` (relative tolerance 1e-6, absolute 1e-9) and the gene set with
+    ``model_parameters_genes.csv``.
+
+    Args:
+        results (Path): Fitted networkmodel result directory.
+        sys_obj: Rebuilt system (needs ``idx``, ``W_global`` and ``tf_mat``).
+
+    Returns:
+        dict[str, int]: Number of compared edges, keys ``kinase_site_edges`` and ``tf_gene_edges``.
+
+    Raises:
+        ValueError: If a matrix or the gene set differs from the saved export, or a column is missing.
+        FileNotFoundError: If a saved table is missing.
+    """
     idx = sys_obj.idx
     W = sys_obj.W_global.tocoo()
     actual_w = defaultdict(float)
@@ -183,6 +286,21 @@ def check_rebuilt_network(results: Path, sys_obj) -> dict[str, int]:
 
 
 def check_fitted_parameter_tables(results: Path, idx, par: dict) -> None:
+    """Check the fitted parameters from JSON against the saved parameter tables.
+
+    Compares ``A_i`` to ``E_i`` and ``tf_scale`` with ``model_parameters_genes.csv``, ``c_k`` with
+    ``model_parameters_kinases.csv`` and, when ``model_parameters_genes_psites.csv`` exists with the needed columns,
+    ``Dp_i`` with it.
+
+    Args:
+        results (Path): Fitted networkmodel result directory.
+        idx: Model index (needs ``proteins``, ``kinases``, ``sites`` and ``offset_s``).
+        par (dict): Fitted parameters as returned by ``read_fitted_params``.
+
+    Raises:
+        ValueError: If any value differs.
+        FileNotFoundError: If the gene or kinase table is missing.
+    """
     gen = _read(results / "model_parameters_genes.csv").set_index("Protein_Gene")
     mapping = {"A_i": "Synthesis_A", "B_i": "mRNA_Degradation_B", "C_i": "Translation_C",
                "D_i": "Protein_Degradation_D", "E_i": "De-Phosphorylation_E"}
@@ -211,6 +329,23 @@ def check_fitted_parameter_tables(results: Path, idx, par: dict) -> None:
 
 
 def check_phospho_drive_samples(results: Path, sys_obj, par: dict) -> int:
+    """Check the saved phosphorylation drives against the rebuilt system.
+
+    For every row of ``S_rates_picked.csv`` the drive ``W_global @ (kin.eval(t) * c_k)`` of the row's site is
+    recomputed and compared with the saved ``S`` (relative tolerance 1e-5, absolute 1e-8).
+
+    Args:
+        results (Path): Fitted networkmodel result directory.
+        sys_obj: Rebuilt system (needs ``idx``, ``W_global`` and ``kin``).
+        par (dict): Fitted parameters (needs ``c_k``).
+
+    Returns:
+        int: Number of rows checked.
+
+    Raises:
+        FileNotFoundError: If ``S_rates_picked.csv`` is missing.
+        ValueError: If the table schema is wrong, a site is unknown or a drive differs.
+    """
     path = results / "S_rates_picked.csv"
     if not path.is_file():
         raise FileNotFoundError(f"Cannot verify reconstructed time-varying drives without {path}")
@@ -231,7 +366,22 @@ def check_phospho_drive_samples(results: Path, sys_obj, par: dict) -> int:
 
 
 def check_initial_conditions_table(results: Path, sys_obj):
-    """Validate the ACTUAL long-schema initial_conditions_y0.csv, not a guessed vector."""
+    """Validate the ACTUAL long-schema initial_conditions_y0.csv, not a guessed vector.
+
+    Every mRNA, unphosphorylated-protein and phosphosite state of ``sys_obj.y0()`` must be present in the table and
+    agree with it (relative tolerance 1e-6, absolute 1e-8).
+
+    Args:
+        results (Path): Fitted networkmodel result directory.
+        sys_obj: Rebuilt system (needs ``idx`` and ``y0()``).
+
+    Returns:
+        int: Number of states checked.
+
+    Raises:
+        ValueError: If a column or state is missing, or a value differs.
+        FileNotFoundError: If the table is missing.
+    """
     file = results / "initial_conditions_y0.csv"
     df = _read(file)
     required = {"entity", "kind", "substate", "value"}
@@ -257,7 +407,18 @@ def check_initial_conditions_table(results: Path, sys_obj):
 
 
 def piecewise_stepwise(times: np.ndarray, levels: np.ndarray) -> str:
-    """Right-continuous sample-and-hold; mirrors KinaseInput.eval/ backend._stepwise."""
+    """Right-continuous sample-and-hold; mirrors KinaseInput.eval/ backend._stepwise.
+
+    Args:
+        times (np.ndarray): Strictly increasing, finite knot times.
+        levels (np.ndarray): Finite value at each knot.
+
+    Returns:
+        str: An SBML ``piecewise`` expression in ``time`` (a plain number for one knot).
+
+    Raises:
+        ValueError: If lengths differ, are zero, or the grid or values are invalid.
+    """
     times = np.asarray(times, dtype=float)
     levels = np.asarray(levels, dtype=float)
     if len(times) != len(levels) or len(times) < 1:
@@ -278,7 +439,21 @@ def piecewise_pchip(times, levels, slopes, extrapolation: str = "hold", tau: flo
     """Exact SBML piecewise cubic of the PCHIP kinase drive (N17; same knots, values and Fritsch–Carlson slopes as
     networkmodel.kinase_drive.KinaseDrive). One cubic per knot interval in power form about its left knot:
     y_i + d_i·u + c2·u² + c3·u³ (u = time − t_i); before the first knot the first value; after the last knot the
-    configured extrapolation ("hold": last value; "baseline": 1 + (y_last − 1)·exp(−(time − t_last)/tau))."""
+    configured extrapolation ("hold": last value; "baseline": 1 + (y_last − 1)·exp(−(time − t_last)/tau)).
+
+    Args:
+        times: Strictly increasing, finite knot times (at least two).
+        levels: Finite value at each knot.
+        slopes: Finite PCHIP slope at each knot.
+        extrapolation (str): ``"hold"`` or ``"baseline"``.
+        tau (float): Decay time constant for ``"baseline"``.
+
+    Returns:
+        str: An SBML ``piecewise`` expression in ``time``.
+
+    Raises:
+        ValueError: If the inputs are invalid or the extrapolation is unknown.
+    """
     t = np.asarray(times, dtype=float)
     y = np.asarray(levels, dtype=float)
     d = np.asarray(slopes, dtype=float)
@@ -306,6 +481,7 @@ def piecewise_pchip(times, levels, slopes, extrapolation: str = "hold", tau: flo
 
 
 def _species_ids(genes: list[str], sites: dict[str, list[str]], kinases: list[str]):
+    """Raise ValueError if two species get the same SId after sanitising (``sid``)."""
     all_ids = [sid("R", g) for g in genes] + [sid("P", g) for g in genes]
     all_ids += [sid("X", g, site) for g in genes for site in sites[g]]
     all_ids += [sid("K", k) for k in kinases]
@@ -324,7 +500,28 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
     phosphorylated", residue order; species X_<gene>_<site j>), 2 combinatorial (one species M_<gene>_<mask> per
     phosphorylation pattern), 4 saturation (as distributive with C·R/(1+R) translation and S·P/(1+P)
     phosphorylation). Every family mirrors networkmodel.backend.make_networkmodel_rhs term by term; verify_rhs checks
-    it against that RHS."""
+    it against that RHS.
+
+    Kinase inputs become boundary species set by an assignment ``c_k * <PCHIP drive>``; site drives ``S`` are
+    assignments ``sum(w * K)`` over the row of ``W_global``; TF input, its squashed form ``q`` and the synthesis rate
+    are assignments as in the backend.
+
+    Args:
+        sys_obj: Rebuilt system (needs ``idx``, ``kin``, ``W_global``, ``tf_mat``, ``tf_deg`` and ``y0()``).
+        fitted (dict[str, Any]): Fitted parameters as returned by ``read_fitted_params``.
+        drive_extrapolation (str | None): Extrapolation after the last kinase knot, passed to ``KinaseDrive``
+            (``None``: its default).
+        drive_baseline_tau (float | None): Time constant for the ``"baseline"`` extrapolation, passed to
+            ``KinaseDrive``.
+        model_code (int): Model family, one of ``MODEL_NAMES``.
+
+    Returns:
+        ExportPlan: The complete plan, with ``state_map`` and ``counts`` filled.
+
+    Raises:
+        ValueError: On an unknown model code, inconsistent or non-finite inputs, negative initial states,
+            identifier collisions, or an empty reaction/modifier graph.
+    """
     if model_code not in MODEL_NAMES:
         raise ValueError(f"Unknown model code {model_code}; supported {sorted(MODEL_NAMES)}")
     idx = sys_obj.idx
@@ -551,7 +748,20 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
 
 
 def independent_distributive_rhs(plan: ExportPlan, sys_obj, fitted: dict, t: float, y: np.ndarray) -> np.ndarray:
-    """Independent numerical implementation to compare with networkmodel.System.rhs."""
+    """Independent numerical implementation to compare with networkmodel.System.rhs.
+
+    Hand-written distributive (MODEL=0) right-hand side, evaluated in NumPy.
+
+    Args:
+        plan (ExportPlan): Plan supplying gene, site and kinase order.
+        sys_obj: System (needs ``idx``, ``kin``, ``W_global``, ``tf_mat`` and ``tf_deg``).
+        fitted (dict): Fitted parameters as returned by ``read_fitted_params``.
+        t (float): Time.
+        y (np.ndarray): State vector in the JAX state layout.
+
+    Returns:
+        np.ndarray: Time derivative, same shape as ``y``.
+    """
     idx = sys_obj.idx
     y = np.asarray(y, dtype=float)
     dydt = np.zeros_like(y)
@@ -599,6 +809,19 @@ def evaluate_reaction_plan_rhs(plan: ExportPlan, sys_obj, t: float, y: np.ndarra
     A safe AST subset is used solely for validation; arbitrary Python code and
     unknown functions are rejected.  This checks what the SBML contains rather
     than retesting a second handwritten model RHS.
+
+    Args:
+        plan (ExportPlan): Plan to evaluate.
+        sys_obj: System; only ``sys_obj.idx`` is used, and only when ``plan.state_map`` is empty.
+        t (float): Time (bound to the SBML symbol ``time``).
+        y (np.ndarray): State vector in the JAX state layout.
+
+    Returns:
+        np.ndarray: Net reaction flux into every state, same shape as ``y``.
+
+    Raises:
+        KeyError: If an expression uses an undefined symbol.
+        ValueError: On a cyclic assignment, an unsupported expression or a non-finite value.
     """
     y = np.asarray(y, dtype=float)
     env: dict[str, float] = {k: float(v) for k, v in plan.parameters.items() if v is not None}
@@ -688,7 +911,15 @@ def evaluate_reaction_plan_rhs(plan: ExportPlan, sys_obj, t: float, y: np.ndarra
 
 
 def _distributive_state_map(plan: ExportPlan, idx) -> list[str]:
-    """State layout R, P, X sites per gene (plans built before state_map was recorded)."""
+    """State layout R, P, X sites per gene (plans built before state_map was recorded).
+
+    Args:
+        plan (ExportPlan): Plan supplying genes and sites.
+        idx: Model index (needs ``state_dim`` and ``offset_y``).
+
+    Returns:
+        list[str]: SBML species id of every state index.
+    """
     out = [None] * int(idx.state_dim)
     for i, gene in enumerate(plan.genes):
         off = int(idx.offset_y[i])
@@ -704,6 +935,22 @@ def verify_rhs(plan: ExportPlan, sys_obj, fitted: dict, *, reference_backend: st
     The reference is the JAX/Diffrax fitting RHS from backend.py (N10: System.rhs is retired).
     reference_backend="legacy" calls sys_obj.rhs and is kept only for synthetic test systems that
     implement their own independent rhs.
+
+    The comparison uses the first kinase-grid time and, if there are at least two, the midpoint and second grid time,
+    at the state ``max(y0, 0) + 0.123`` (``np.allclose`` with rtol 1e-8, atol 1e-9).
+
+    Args:
+        plan (ExportPlan): Plan to check.
+        sys_obj: System the plan was built from.
+        fitted (dict): Fitted parameters passed to the JAX RHS.
+        reference_backend (str): ``"jax"`` or ``"legacy"``.
+
+    Returns:
+        dict[str, Any]: ``tested_times``, ``max_abs_rhs_error`` and ``reference_backend``.
+
+    Raises:
+        ValueError: If the reference backend is unknown.
+        RuntimeError: If the plan's RHS differs from the reference.
     """
     if reference_backend not in {"jax", "legacy"}:
         raise ValueError(f"Unsupported reference backend: {reference_backend}")
@@ -750,6 +997,25 @@ def _sbml_check(rc, label: str):
 
 
 def write_sbml(plan: ExportPlan, xml_path: Path) -> dict[str, Any]:
+    """Write a plan as SBML Level 3 Version 2 with libSBML, validate it and read it back.
+
+    All units are dimensionless, in one compartment ``cell`` of size 1. Species with a ``None`` initial value are
+    boundary species. Parameters that are targets of an assignment rule or event are non-constant.
+
+    Args:
+        plan (ExportPlan): Plan to write.
+        xml_path (Path): Output file; its parent directory is created.
+
+    Returns:
+        dict[str, Any]: ``path``, ``errors`` (always 0 on return), ``warnings_or_info`` (number of consistency
+        messages) and ``messages``.
+
+    Raises:
+        RuntimeError: If libSBML is not installed, an operation fails, consistency checking reports errors, or the
+            re-read file has a different reaction count.
+        ValueError: If a formula cannot be parsed.
+        IOError: If libSBML does not write the file.
+    """
     if libsbml is None:
         raise RuntimeError("Install python-libsbml in your PhosKinTime environment: uv pip install python-libsbml")
     doc = libsbml.SBMLDocument(3, 2)
@@ -866,6 +1132,20 @@ def write_sbml(plan: ExportPlan, xml_path: Path) -> dict[str, Any]:
 
 
 def metadata(plan: ExportPlan, fitting: dict, result_dir: Path, verification: dict, sbml_validation=None):
+    """Assemble the export manifest written to ``networkmodel_sbml_manifest.json``.
+
+    The ``model`` field is always ``"networkmodel/distributive"``.
+
+    Args:
+        plan (ExportPlan): Exported plan.
+        fitting (dict): Fitted parameters; only the group names are recorded.
+        result_dir (Path): Source result directory.
+        verification (dict): RHS comparison and table-check results.
+        sbml_validation (dict | None): Result of ``write_sbml``, if written.
+
+    Returns:
+        dict: JSON-serialisable manifest.
+    """
     return {"source_directory": str(result_dir), "source_fit": str(result_dir/"fitted_params_picked.json"),
             "model": "networkmodel/distributive", "network": plan.counts,
             "rhs_comparison": verification, "fit_parameter_groups": sorted(fitting),
@@ -882,6 +1162,14 @@ def rebuild_system_without_posterior_payload():
     Only topology, kinase inputs and the initial states are reconstructed. Fitted
     physical parameters are loaded separately from fitted_params_picked.json.
     Later strict checks must pass against the fitted result exports.
+
+    Reads the input paths and settings from the already imported ``networkmodel.config``.
+
+    Returns:
+        The rebuilt networkmodel system.
+
+    Raises:
+        RuntimeError: If the configuration uses ``tf_orphan_policy = "data_drive"`` or an estimated weight smoothing.
     """
     from networkmodel import config as cfg
     from networkmodel.PosteriorObjective import build_run_system
@@ -912,6 +1200,15 @@ class SavedKinaseInput:
     """
 
     def __init__(self, grid, matrix):
+        """Validate and store the saved grid and matrix.
+
+        Args:
+            grid: Strictly increasing, finite time grid.
+            matrix: Finite kinase-input values, shape (n_kinases, len(grid)).
+
+        Raises:
+            ValueError: If the grid or matrix is invalid.
+        """
         self.grid = np.asarray(grid, dtype=float)
         self.Kmat = np.asarray(matrix, dtype=float)
         if self.grid.ndim != 1 or not len(self.grid) or not np.all(np.isfinite(self.grid)):
@@ -922,6 +1219,14 @@ class SavedKinaseInput:
             raise ValueError("Invalid saved kinase input matrix")
 
     def eval(self, t):
+        """Evaluate the PCHIP kinase drive at time ``t`` with ``KinaseDrive``'s default extrapolation.
+
+        Args:
+            t (float): Time.
+
+        Returns:
+            Kinase-input values at ``t``, one per kinase.
+        """
         # Same PCHIP drive as the fit (N17).
         from networkmodel.kinase_drive import KinaseDrive
 
@@ -939,6 +1244,19 @@ def rebuild_system_from_saved_exports(results: Path):
     Subsequent checks compare the output with saved fitted parameters and
     phosphorylation-drive time series. This is independent of the current
     config.toml's data paths, which may have changed after optimization.
+
+    The returned system carries placeholder parameters (all ones) and the saved initial state as ``custom_y0``; the
+    caller sets the fitted parameters with ``update``.
+
+    Args:
+        results (Path): Fitted networkmodel result directory.
+
+    Returns:
+        networkmodel.network.System: The rebuilt system, with an empty proxy map.
+
+    Raises:
+        FileNotFoundError: If a required saved table is missing.
+        ValueError: If a table is incomplete, misordered, duplicated or inconsistent with another.
     """
     from scipy.sparse import coo_matrix
     from networkmodel.network import System
@@ -1121,7 +1439,17 @@ def rebuild_system_from_saved_exports(results: Path):
     return system
 
 def check_run_exportable(results: Path) -> None:
-    """Refuse runs whose recorded settings the saved-export rebuild does not reproduce (N31, N32, T1.2)."""
+    """Refuse runs whose recorded settings the saved-export rebuild does not reproduce (N31, N32, T1.2).
+
+    Reads ``effective_settings`` from ``metadata.json`` (missing file or key: the supported defaults) and requires
+    ``tf_orphan_policy = "proxy"``, zero weight smoothing and ``initial_condition_policy = "data"``.
+
+    Args:
+        results (Path): Fitted networkmodel result directory.
+
+    Raises:
+        RuntimeError: If a recorded setting differs from the supported value.
+    """
     meta = Path(results) / "metadata.json"
     settings = json.loads(meta.read_text()).get("effective_settings", {}) if meta.is_file() else {}
     supported = {"tf_orphan_policy": "proxy", "weight_smoothing_kin": 0.0, "weight_smoothing_tf": 0.0,
@@ -1133,6 +1461,21 @@ def check_run_exportable(results: Path) -> None:
 
 
 def main(argv=None) -> int:
+    """Command-line entry point: rebuild, verify and (unless ``--check-only``) write the SBML export.
+
+    Writes ``networkmodel_reactions.xml``, ``networkmodel_sbml_manifest.json`` and
+    ``networkmodel_reaction_graph_edges.csv`` to ``--out`` (default ``<results>/sbml_reactions``).
+
+    Args:
+        argv (list[str] | None): Command-line arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: Exit code 0 on success.
+
+    Raises:
+        RuntimeError: If the run is not exportable or the configured MODEL is not 0.
+        FileNotFoundError: If an explicit ``--run-config`` file does not exist.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--results", required=True, type=Path)
     ap.add_argument("--out", type=Path, default=None)

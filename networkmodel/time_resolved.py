@@ -46,7 +46,25 @@ PARAM_ORDER = ("c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale")  # 
 
 @dataclass
 class RebuiltRun:
-    """Everything the RHS needs, rebuilt from a finished run folder."""
+    """Everything the RHS needs, rebuilt from a finished run folder.
+
+    Attributes:
+        run_dir (Path): The run folder.
+        sys (SimpleNamespace): Minimal system (``idx``, ``W_global``, ``tf_mat``, ``tf_deg``, ``kin``).
+        model_id (int): Model code (``MODEL_NAMES``).
+        params (dict): Fitted physical parameters per group (``PARAM_ORDER``).
+        y0 (np.ndarray): Initial state (first row of the dense trajectories).
+        state_names (list): State column names of dense_trajectories.csv.
+        site_labels (list): ``(protein, psite)`` in W / S row order.
+        solver (DiffraxSolverConfig): The run's fit solver configuration.
+        drive_extrapolation (str): The run's drive_extrapolation.
+        drive_tau (float): The run's drive_baseline_tau.
+        obs_times (dict): Observation times per modality (``protein``, ``phospho``, ``rna``).
+        status (pd.DataFrame | None): parameter_status.csv, if present.
+        metadata (dict): The run's metadata.json.
+        rhs (object): The network RHS (with ``rhs_aux``).
+        rebuild_check (dict): Result of the check against the saved dense trajectories.
+    """
     run_dir: Path
     sys: SimpleNamespace
     model_id: int
@@ -65,10 +83,15 @@ class RebuiltRun:
 
     @property
     def idx(self):
+        """The rebuilt network index (``sys.idx``)."""
         return self.sys.idx
 
     def args(self):
-        """The parameter tuple in simulate_diffrax's form (tf_scale as a length-1 array)."""
+        """Return the parameter tuple in simulate_diffrax's form (tf_scale as a length-1 array).
+
+        Returns:
+            tuple: JAX float64 arrays in ``PARAM_ORDER``.
+        """
         import jax.numpy as jnp
 
         vals = [np.asarray(self.params[k], dtype=np.float64) for k in PARAM_ORDER[:-1]]
@@ -94,13 +117,30 @@ def _tree_dirty():
 
 
 def _read_csv(path: Path, what: str) -> pd.DataFrame:
+    """Read a CSV of the run with an exact float64 round trip; FileNotFoundError naming ``what`` if it is missing."""
     if not path.is_file():
         raise FileNotFoundError(f"{path} not found: the time-resolved rebuild needs the run's {what}.")
     return pd.read_csv(path, float_precision="round_trip")  # exact float64 round trip of the run's values
 
 
 def rebuild_run(run_dir) -> RebuiltRun:
-    """Rebuild the fitted model of a finished networkmodel run (no refit) and check it reproduces the run."""
+    """Rebuild the fitted model of a finished networkmodel run (no refit) and check it reproduces the run.
+
+    Reads metadata.json (effective settings), diagnostics/dense_trajectories.csv (state layout and y0),
+    S_rates_picked.csv (site order), network_kinase_inputs.csv (drive knots), network_W_global.csv, network_tf_mat.csv,
+    fitted_params_picked.json and, if present, parameter_status.csv.
+
+    Args:
+        run_dir (str | Path): The run folder.
+
+    Returns:
+        RebuiltRun: The rebuilt model, with ``rebuild_check`` filled.
+
+    Raises:
+        FileNotFoundError: metadata.json or a required CSV is missing.
+        ValueError: The run used tf_orphan_policy "data_drive", lacks effective settings, has an unknown model code,
+            or its files are inconsistent with each other.
+    """
     import scipy.sparse as sp
 
     from networkmodel.backend import DiffraxSolverConfig, make_networkmodel_rhs
@@ -203,6 +243,7 @@ def rebuild_run(run_dir) -> RebuiltRun:
 
 
 def _solve(model: RebuiltRun, times):
+    """Solve the rebuilt model from y0 at ``times`` with the run's solver configuration; returns float64 states."""
     from networkmodel.backend import solve_diffrax
 
     return np.asarray(solve_diffrax(model.y0, np.asarray(times, dtype=np.float64), params=model.args(),
@@ -210,7 +251,14 @@ def _solve(model: RebuiltRun, times):
 
 
 def _check_rebuild(model: RebuiltRun, dense: pd.DataFrame) -> dict:
-    """The rebuilt model must reproduce the run's saved dense trajectories (same grid, same solver config)."""
+    """Check that the rebuilt model reproduces the run's saved dense trajectories (same grid, same solver config).
+
+    Returns:
+        dict: Reference, number of points, max scaled absolute difference, bit identity and tolerance.
+
+    Raises:
+        RuntimeError: The max scaled difference is not finite or exceeds ``REBUILD_TOL``.
+    """
     saved = dense[model.state_names].to_numpy(dtype=np.float64)
     got = _solve(model, dense["time"].to_numpy(dtype=np.float64))
     scale = max(float(np.max(np.abs(saved))), 1e-300)
@@ -224,7 +272,25 @@ def _check_rebuild(model: RebuiltRun, dense: pd.DataFrame) -> dict:
 
 
 def time_sets(knots, obs_times: dict, t_end=None, n_log: int = N_LOG, n_lin: int = N_LIN):
-    """KNOTS (times, labels) and CONTINUOUS times. Labels: 'knot' and 'obs_<modality>', joined with ';'."""
+    """Return the KNOTS (times, labels) and CONTINUOUS times.
+
+    Labels: 'knot' and 'obs_<modality>', joined with ';'. CONTINUOUS holds ``n_lin`` linear points from the first KNOTS
+    time to ``t_end``, ``n_log`` log-spaced points from the first positive knot to ``t_end``, and every KNOTS time up
+    to ``t_end``.
+
+    Args:
+        knots (array-like): Kinase drive knots.
+        obs_times (dict): Observation times per modality.
+        t_end (float | None): End of the continuous grid (default: last knot).
+        n_log (int): Log-spaced points.
+        n_lin (int): Linear points.
+
+    Returns:
+        tuple: (k_times, k_labels, c_times, t_end).
+
+    Raises:
+        ValueError: ``t_end`` is not after the first time point.
+    """
     knots = np.asarray(knots, dtype=np.float64)
     labels: dict[float, list[str]] = {float(t): ["knot"] for t in knots}
     for mod in ("protein", "phospho", "rna"):
@@ -247,7 +313,18 @@ def time_sets(knots, obs_times: dict, t_end=None, n_log: int = N_LOG, n_lin: int
 
 
 def evaluate(model: RebuiltRun, times) -> dict:
-    """One solve at ``times`` (strictly increasing), then rhs_aux and rhs at every (t, y(t))."""
+    """Run one solve at ``times`` (strictly increasing), then rhs_aux and rhs at every (t, y(t)).
+
+    Logs a warning if ``times`` extend past the last kinase knot.
+
+    Args:
+        model (RebuiltRun): The rebuilt model.
+        times (array-like): Strictly increasing times.
+
+    Returns:
+        dict: The ``rhs_aux`` outputs (e.g. ``K_raw``, ``Kt``, ``S_all``, ``P_vec``, ``TF_inputs``, ``synth``) plus
+            ``time``, ``y`` and ``dydt``, as float64 arrays.
+    """
     import jax
     import jax.numpy as jnp
 
@@ -269,8 +346,18 @@ def evaluate(model: RebuiltRun, times) -> dict:
 
 
 def fluxes(model: RebuiltRun, ev: dict) -> pd.DataFrame:
-    """Per-transition fluxes as the RHS forms them (long table: time, flux, protein, site, from_state, to_state,
-    value). '' as from_state = a source, '' as to_state = a sink. Model 2: only proteins with <= 64 states."""
+    """Return per-transition fluxes as the RHS forms them.
+
+    Long table: time, flux, protein, site, from_state, to_state, value. '' as from_state = a source, '' as to_state = a
+    sink. Model 2: only proteins with <= 64 states.
+
+    Args:
+        model (RebuiltRun): The rebuilt model.
+        ev (dict): Output of `evaluate`.
+
+    Returns:
+        pd.DataFrame: The flux table.
+    """
     idx, p, m = model.idx, model.params, model.model_id
     Y, S, synth, T = ev["y"], ev["S_all"], ev["synth"], ev["time"]
     rows = []
@@ -328,7 +415,16 @@ def fluxes(model: RebuiltRun, ev: dict) -> pd.DataFrame:
 
 
 def dydt_from_fluxes(state_names, flux_df: pd.DataFrame, times) -> np.ndarray:
-    """Sum of inflows minus outflows per state (a check that the fluxes are complete)."""
+    """Return the sum of inflows minus outflows per state (a check that the fluxes are complete).
+
+    Args:
+        state_names (list): State names, in column order.
+        flux_df (pd.DataFrame): Output of `fluxes`.
+        times (array-like): The times of ``flux_df``.
+
+    Returns:
+        np.ndarray: Shape (n_times, n_states).
+    """
     pos = {n: k for k, n in enumerate(state_names)}
     t_index = {float(t): k for k, t in enumerate(np.asarray(times, dtype=np.float64))}
     dy = np.zeros((len(t_index), len(state_names)))
@@ -342,12 +438,17 @@ def dydt_from_fluxes(state_names, flux_df: pd.DataFrame, times) -> np.ndarray:
 
 
 def _raw_of(v):
+    """Return the raw coordinate of physical value(s) ``v``: ln in log mode, ``ln(expm1(v))`` in softplus mode."""
     from networkmodel import parameterisation as P
 
     return np.log(v) if P.is_log() else np.log(np.expm1(v))
 
 
 def _constants(model: RebuiltRun) -> pd.DataFrame:
+    """Return the fitted constants (parameter, group, entity, value, raw_value).
+
+    Columns of parameter_status.csv are joined when the run has them.
+    """
     idx = model.idx
     rows = []
     ent = {"c_k": idx.kinases, "A_i": idx.proteins, "B_i": idx.proteins, "C_i": idx.proteins, "D_i": idx.proteins,
@@ -366,6 +467,9 @@ def _constants(model: RebuiltRun) -> pd.DataFrame:
 
 
 def _set_tables(model: RebuiltRun, ev: dict, sel: np.ndarray, extra: dict) -> dict:
+    """Return the wide tables of one time set (kinase_drive, S_sites, driver_activity, tf_input, effective_synthesis,
+    states, dydt), each with time, ``extra`` columns and an ``extrapolated`` flag.
+    """
     idx = model.idx
     t = ev["time"][sel]
     ext = t > float(model.sys.kin.grid[-1])
@@ -394,6 +498,10 @@ LONG_NAMES = {"S_all": "S", "P_vec": "driver_activity", "TF_inputs": "tf_input",
 
 
 def _long(model: RebuiltRun, ev: dict, sets: dict, consts: pd.DataFrame) -> pd.DataFrame:
+    """Return the long table of every quantity and constant over both time sets.
+
+    Columns: time, time_set, quantity, entity, value, extrapolated.
+    """
     names = {"kinases": list(model.idx.kinases), "sites": [f"{p}_{s}" for p, s in model.site_labels],
              "proteins": list(model.idx.proteins), "states": list(model.state_names)}
     last = float(model.sys.kin.grid[-1])
@@ -415,7 +523,19 @@ def _long(model: RebuiltRun, ev: dict, sets: dict, consts: pd.DataFrame) -> pd.D
 
 def export_time_resolved(run_dir, out_dir=None, t_end=None, export_fluxes: bool = False,
                          n_log: int = N_LOG, n_lin: int = N_LIN) -> Path:
-    """Rebuild the run in ``run_dir`` (no refit) and write <run_dir>/time_resolved/ (or ``out_dir``)."""
+    """Rebuild the run in ``run_dir`` (no refit) and write ``<run_dir>/time_resolved/`` (or ``out_dir``).
+
+    Args:
+        run_dir (str | Path): The run folder.
+        out_dir (str | Path | None): Output folder.
+        t_end (float | None): End of the continuous grid (default: last knot).
+        export_fluxes (bool): Also write per-transition fluxes.
+        n_log (int): Log-spaced points of the continuous grid.
+        n_lin (int): Linear points of the continuous grid.
+
+    Returns:
+        Path: The output folder.
+    """
     model = rebuild_run(run_dir)
     out = Path(out_dir) if out_dir is not None else Path(run_dir) / "time_resolved"
     return export_model(model, out, t_end=t_end, export_fluxes=export_fluxes, n_log=n_log, n_lin=n_lin)
@@ -423,7 +543,22 @@ def export_time_resolved(run_dir, out_dir=None, t_end=None, export_fluxes: bool 
 
 def export_model(model: RebuiltRun, out, t_end=None, export_fluxes: bool = False,
                  n_log: int = N_LOG, n_lin: int = N_LIN) -> Path:
-    """Evaluate ``model`` on both time sets (one solve over their union) and write the time_resolved/ layout."""
+    """Evaluate ``model`` on both time sets (one solve over their union) and write the time_resolved/ layout.
+
+    Writes ``knots/`` and ``continuous/`` (wide CSV tables, optional fluxes.csv), constants.csv, long.parquet (or
+    long.csv if parquet cannot be written), time_resolved.npz and metadata.json; earlier outputs are removed first.
+
+    Args:
+        model (RebuiltRun): The rebuilt model.
+        out (str | Path): Output folder.
+        t_end (float | None): End of the continuous grid (default: last knot).
+        export_fluxes (bool): Also write per-transition fluxes.
+        n_log (int): Log-spaced points of the continuous grid.
+        n_lin (int): Linear points of the continuous grid.
+
+    Returns:
+        Path: The output folder.
+    """
     from common.results import file_sha256, git_commit, to_json_safe
 
     out = Path(out)
@@ -493,6 +628,7 @@ def export_model(model: RebuiltRun, out, t_end=None, export_fluxes: bool = False
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Return the argument parser of ``python -m networkmodel.time_resolved``."""
     ap = argparse.ArgumentParser(prog="python -m networkmodel.time_resolved",
                                  description="Time-resolved export of a finished networkmodel run (no refit).")
     ap.add_argument("--run-dir", required=True, help="A finished networkmodel run folder (with metadata.json).")
@@ -503,6 +639,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    """Command-line entry point: export a finished run and print the output folder.
+
+    Args:
+        argv (list[str] | None): Arguments (default: ``sys.argv``).
+
+    Returns:
+        int: 0.
+    """
     a = build_parser().parse_args(argv)
     from networkmodel.backend import ensure_jax_float64
 

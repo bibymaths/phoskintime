@@ -1,4 +1,8 @@
-"""Build transcription-factor and kinase-to-site matrices from interaction tables and index maps; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config."""
+"""Build the kinase-to-site weight matrix W and the TF regulatory matrix from interaction tables and the network index.
+
+Entry points: `build_W_parallel` (sites × kinases, alpha-weighted), `tf_edge_weights` and `build_tf_matrix`
+(targets × TFs). Depends on `networkmodel.config` (``RESULTS_DIR`` for the logger).
+"""
 
 import re
 import multiprocessing as mp
@@ -12,16 +16,16 @@ logger = setup_logger(log_dir=RESULTS_DIR)
 
 
 def site_key(site: str) -> int:
-    """Normalize a phosphorylation site label
-    
+    """Return the residue number of a phosphorylation site label (the first integer in it), used to sort sites.
+
     Args:
-        site: Input value used by this routine.
-    
+        site (str): Site label, e.g. ``"S_15"``.
+
     Returns:
-        Computed result from this routine.
-    
+        int: The first run of digits in ``site``.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: ``site`` contains no digits.
     """
     m = re.search(r"\d+", site)
     if m is None:
@@ -30,7 +34,10 @@ def site_key(site: str) -> int:
 
 
 def _build_single_W(args):
-    """Handle internal build single W"""
+    """Build one protein's block of W: rows are its sites sorted by `site_key` (the list is sorted in place), columns
+    kinases, entries the ``alpha`` of each (site, kinase) interaction (1.0 if absent). Interactions with a site or
+    kinase not in the index are skipped.
+    """
     p, interactions, sites_i, k2i, n_kinases = args
 
     # Sort sites for consistent row ordering
@@ -61,15 +68,15 @@ def _build_single_W(args):
 
 
 def build_W_parallel(interactions: pd.DataFrame, idx, n_cores=4) -> sparse.csr_matrix:
-    """Build kinase-to-site weight matrices in parallel
-    
+    """Build the global kinase-to-site weight matrix W, one protein block at a time, in a process pool.
+
     Args:
-        interactions: Input value used by this routine.
-        idx: Input value used by this routine.
-        n_cores: Input value used by this routine.
-    
+        interactions (pd.DataFrame): Kinase-site interactions (``protein``, ``psite``, ``kinase``, ``alpha``).
+        idx (Index): Network index (``proteins``, ``sites``, ``k2i``, ``kinases``).
+        n_cores (int): Worker processes; <= 1 builds serially.
+
     Returns:
-        Computed result from this routine.
+        sparse.csr_matrix: Sites (all proteins stacked in index order, sites sorted by `site_key`) × kinases.
     """
     logger.info(f"[Model] Building W matrices in parallel using {n_cores} cores...")
 
@@ -91,13 +98,23 @@ def build_W_parallel(interactions: pd.DataFrame, idx, n_cores=4) -> sparse.csr_m
 
 
 def tf_edge_weights(tf_net, tf_beta_map=None):
-    """Weight of every TF edge (row order of ``tf_net``): the one rule build_tf_matrix and the weight smoothing share.
+    """Return the weight of every TF edge (row order of ``tf_net``).
+
+    This is the one rule build_tf_matrix and the weight smoothing share.
 
     Without a ``sign`` column (tf_sign_source "beta", the legacy reading): α·β(TF), signed by the TF-level β
     (.mx/reports/ALPHA_BETA_review.md: β is a share inside TFOpt's TF activity, so its sign as a mode of regulation is
     an assumption). With a ``sign`` column (tf_sign_source "network" / "none"): sign·α·|β(TF)|, the sign of the edge
     (CollecTRI's mode of regulation, or +1). β of the TF named on the edge (under tf_orphan_policy "proxy" that is the
-    proxy's name; N31); 1.0 for a TF without a TF-level β."""
+    proxy's name; N31); 1.0 for a TF without a TF-level β. α is 1.0 when ``tf_net`` has no ``alpha`` column.
+
+    Args:
+        tf_net (pd.DataFrame | None): TF edges (``tf``, ``target``, optional ``alpha`` and ``sign``).
+        tf_beta_map (dict | None): TF -> TF-level β.
+
+    Returns:
+        np.ndarray: One weight per edge (empty for no edges).
+    """
     import numpy as np
 
     tf_beta_map = tf_beta_map or {}
@@ -111,8 +128,20 @@ def tf_edge_weights(tf_net, tf_beta_map=None):
 
 
 def build_tf_matrix(tf_net, idx, tf_beta_map=None, kin_beta_map=None):
-    """The TF regulatory matrix (targets × TFs, both indexed by idx.p2i): weight per edge from tf_edge_weights; edges
-    whose TF or target is not in the index are skipped. ``kin_beta_map`` is accepted for older callers and unused."""
+    """Build the TF regulatory matrix (targets × TFs, both indexed by idx.p2i) with weights from tf_edge_weights.
+
+    Edges whose TF or target is not in the index are skipped; a negative weight acts as repression in the RHS.
+    ``kin_beta_map`` is accepted for older callers and unused.
+
+    Args:
+        tf_net (pd.DataFrame | None): TF edges.
+        idx (Index): Network index (``p2i``, ``N``).
+        tf_beta_map (dict | None): TF -> TF-level β.
+        kin_beta_map (Any): Unused.
+
+    Returns:
+        sparse.csr_matrix: Shape (idx.N, idx.N).
+    """
     rows, cols, data = [], [], []
     if tf_net is not None and len(tf_net):
         weights = tf_edge_weights(tf_net, tf_beta_map)

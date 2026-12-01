@@ -1,14 +1,35 @@
+"""Encoding of a kinase-network table into the integer triplets of the network pruning (``encode_kinase_network``)."""
 from __future__ import annotations
 import pandas as pd
 import jax.numpy as jnp
 from .dataclasses import EncodedNetwork
 
 
-def _labels(vals): return tuple(sorted({str(v).strip().upper() for v in vals if str(v).strip()}))
+def _labels(vals):
+    """Sorted unique upper-cased, stripped, non-empty string labels."""
+    return tuple(sorted({str(v).strip().upper() for v in vals if str(v).strip()}))
 
 
 def encode_kinase_network(df_kin: pd.DataFrame, phospho_observations=None, protein_observations=None) -> tuple[
     EncodedNetwork, pd.DataFrame]:
+    """Encode a kinase -> (protein, site) table as integer triplets.
+
+    Protein and kinase names are stripped and upper-cased, sites stripped. Rows are grouped by (kinase, protein, psite):
+    the edge weight is the maximum ``alpha`` (1.0 if there is no ``alpha`` column) and the support count the number of
+    rows.
+
+    Args:
+        df_kin (pd.DataFrame): Table with ``protein``, ``psite``, ``kinase`` and optional ``alpha``.
+        phospho_observations (pd.DataFrame | None): Observed sites (``protein``, ``psite``).
+        protein_observations (pd.DataFrame | None): Observed proteins (``protein``); a kinase counts as observed if
+            it is among them.
+
+    Returns:
+        tuple[EncodedNetwork, pd.DataFrame]: The encoded network and the grouped table.
+
+    Raises:
+        ValueError: If a required column is missing.
+    """
     req = {"protein", "psite", "kinase"};
     miss = req - set(df_kin.columns)
     if miss: raise ValueError(f"kinase network missing columns: {sorted(miss)}")

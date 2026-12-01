@@ -1,6 +1,16 @@
 #! usr/bin/python
 
-"""Run the command-line networkmodel workflow that loads data, builds topology, optimizes parameters, and writes outputs; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.analysis, networkmodel.buildmat, networkmodel.cache, networkmodel.config, networkmodel.export, networkmodel.BayesianInference, networkmodel.io, networkmodel.jax_backend, networkmodel.mode_outputs, networkmodel.network, networkmodel.optproblem, networkmodel.params, networkmodel.scan, networkmodel.sensitivity, networkmodel.simulate, networkmodel.steadystate, networkmodel.utils."""
+"""Run the command-line networkmodel workflow: load data, build topology, optimize parameters, write outputs.
+
+Entry point: ``main`` (``pixi run networkmodel``). ``parse_runtime_args`` reads ``--conf`` first, loads that config
+(``load_networkmodel_config``) and builds the full parser from its values (``build_parser``);
+``initialize_run_contract`` creates the result directory and its provenance files. ``main`` then builds the network
+and System (``PosteriorObjective.build_run_system``), the bounds, the prior and the objective
+(``GlobalODEScalarObjective``), runs the fit (single start or multistart), the optional hyperparameter scan, profile
+likelihood, posterior sampling and sensitivity analysis, and exports the picked solution. The networkmodel runtime
+modules are imported only after the config is selected (``_import_runtime_dependencies``); importing this module runs
+no workflow.
+"""
 
 import os
 
@@ -42,7 +52,7 @@ global problem
 
 @atexit.register
 def _close_log_handlers():
-    """Handle internal close log handlers"""
+    """Flush and close every handler of the root logger (registered with atexit); errors are ignored."""
     lg = logging.getLogger()
     for h in list(lg.handlers):
         try:
@@ -72,6 +82,7 @@ def _jsonable_runtime(value: Any) -> Any:
 
 
 def _as_bool(value: Any) -> bool:
+    """A bool as is; a string is True for 1/true/yes/y/on (case-insensitive); anything else by ``bool()``."""
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
@@ -80,11 +91,19 @@ def _as_bool(value: Any) -> bool:
 
 
 def _default_config_path() -> Path:
+    """The repository's config.toml (``DEFAULT_CONFIG_PATH``)."""
     return DEFAULT_CONFIG_PATH
 
 
 def parse_config_path(argv: list[str] | None = None) -> Path | None:
-    """Parse only --conf so selected config is known before defaults are resolved."""
+    """Parse only --conf so selected config is known before defaults are resolved.
+
+    Args:
+        argv (list[str] | None): Command-line arguments; None reads ``sys.argv``.
+
+    Returns:
+        Path | None: The ``--conf`` path (user-expanded), or None when not given.
+    """
     pre_parser = argparse.ArgumentParser(add_help=False)
     pre_parser.add_argument("--conf", default=None)
     known, _ = pre_parser.parse_known_args(argv)
@@ -92,11 +111,22 @@ def parse_config_path(argv: list[str] | None = None) -> Path | None:
 
 
 def _resolve_config_path(conf_path: Path | None) -> Path:
+    """The absolute config path: ``conf_path``, or the default config when None."""
     return (conf_path or _default_config_path()).expanduser().resolve()
 
 
 def load_networkmodel_config(conf_path: Path | None):
-    """Load selected networkmodel config and expose it to networkmodel.config importers."""
+    """Load selected networkmodel config and expose it to networkmodel.config importers.
+
+    Sets the ``PHOSKINTIME_NETWORKMODEL_CONFIG`` environment variable to the resolved path and reloads
+    ``networkmodel.config`` when it is already imported.
+
+    Args:
+        conf_path (Path | None): The selected config file; None uses the default config.toml.
+
+    Returns:
+        The config object of ``config_loader.load_config_toml``.
+    """
     resolved = _resolve_config_path(conf_path)
     os.environ[NETWORKMODEL_CONFIG_ENV] = str(resolved)
     if "networkmodel.config" in sys.modules:
@@ -107,6 +137,8 @@ def load_networkmodel_config(conf_path: Path | None):
 
 
 def _model_code(model: Any) -> int:
+    """Model code of a model name: distributive 0, sequential/successive 1, combinatorial 2, saturating 4 (also for
+    unknown names); an int is returned as is."""
     if isinstance(model, int):
         return model
     name = str(model).strip().lower()
@@ -116,6 +148,7 @@ def _model_code(model: Any) -> int:
 
 
 def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path: Path | None) -> dict[str, Any]:
+    """The parser defaults and config-only settings taken from the loaded config (plus config-path provenance)."""
     default_path = _default_config_path().resolve()
     return {
         "conf": str(supplied_conf_path) if supplied_conf_path is not None else None,
@@ -199,7 +232,16 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
 
 
 def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
-    """Build the full parser after config-backed defaults are known."""
+    """Build the full parser after config-backed defaults are known.
+
+    Includes one flag per registered run option (``networkmodel.options.add_arguments``).
+
+    Args:
+        config_defaults (dict[str, Any]): Defaults from the selected config.
+
+    Returns:
+        argparse.ArgumentParser: The parser.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--conf", default=config_defaults["conf"],
                         help="Path to TOML config used for networkmodel defaults.")
@@ -322,7 +364,15 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
 
 
 def resolve_runtime_config(args: argparse.Namespace, config_defaults: dict[str, Any]) -> argparse.Namespace:
-    """Attach selected-config metadata and config-only defaults to parsed args."""
+    """Attach selected-config metadata and config-only defaults to parsed args.
+
+    Args:
+        args (argparse.Namespace): The parsed arguments (modified in place).
+        config_defaults (dict[str, Any]): Defaults from the selected config; keys absent from ``args`` are set.
+
+    Returns:
+        argparse.Namespace: ``args``.
+    """
     for key, value in config_defaults.items():
         if key not in vars(args):
             setattr(args, key, value)
@@ -330,7 +380,15 @@ def resolve_runtime_config(args: argparse.Namespace, config_defaults: dict[str, 
 
 
 def parse_runtime_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, dict[str, Any]]:
-    """Parse --conf first, load that config, then parse all args with selected defaults."""
+    """Parse --conf first, load that config, then parse all args with selected defaults.
+
+    Args:
+        argv (list[str] | None): Command-line arguments; None reads ``sys.argv``.
+
+    Returns:
+        tuple[argparse.Namespace, dict[str, Any]]: The arguments (with the config-only defaults attached) and the
+        config defaults.
+    """
     supplied_conf_path = parse_config_path(argv)
     resolved_config_path = _resolve_config_path(supplied_conf_path)
     config = load_networkmodel_config(supplied_conf_path)
@@ -341,6 +399,7 @@ def parse_runtime_args(argv: list[str] | None = None) -> tuple[argparse.Namespac
 
 
 def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
+    """Config provenance, effective inputs and requested settings of the run for metadata.json."""
     return {
         "supplied_config_path": args.conf,
         "resolved_config_path": args.resolved_config_path,
@@ -403,7 +462,7 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) -> None:
-    """Write the settings this run actually uses into metadata.json["effective_settings"] (META).
+    """Write the settings this run actually uses into ``metadata.json["effective_settings"]`` (META).
 
     These are the values in force in the code path, not the requested config values (those are in
     config_resolved.yaml).
@@ -494,7 +553,14 @@ POSTERIOR_DISABLED_MESSAGE = (
 
 
 def check_posterior_disabled(args: argparse.Namespace) -> None:
-    """N6: refuse posterior sampling before any work is done unless the run uses the LK-1 likelihood (LK-2)."""
+    """N6: refuse posterior sampling before any work is done unless the run uses the LK-1 likelihood (LK-2).
+
+    Args:
+        args (argparse.Namespace): The run's arguments (posterior_sampling, observation_model).
+
+    Raises:
+        ValueError: If posterior sampling is requested with an observation model other than "log_fc_gaussian".
+    """
     if bool(getattr(args, "posterior_sampling", False)) and \
             str(getattr(args, "observation_model", "linear_fc_mse")) != "log_fc_gaussian":
         raise ValueError(POSTERIOR_DISABLED_MESSAGE)
@@ -514,6 +580,7 @@ def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_ma
                          "'pseudo_observation' in the priors file (the Laplace step needs likelihood units)")
 
     def _fit(problem, theta_start, label):
+        """Inner fit of the outer loop: a single solve, or the run's multistart; returns (theta, objective)."""
         if args.n_starts <= 1:
             best_x, _, best_f = problem.solve(theta_start, maxiter=args.max_iter)
             return np.asarray(best_x, float), float(best_f)
@@ -600,7 +667,17 @@ def _record_observable_scales(output_dir, sys, idx):
 
 
 def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
-    """Create output/provenance files after config and CLI precedence are resolved."""
+    """Create output/provenance files after config and CLI precedence are resolved.
+
+    Creates the result directory, redirects module file logs to it, attaches the run logger, and writes the command,
+    the resolved config and metadata.json (inputs include the CollecTRI file when ``tf_sign_source`` is "network").
+
+    Args:
+        args (argparse.Namespace): The run's arguments; ``output_dir`` is replaced by the resolved result root.
+
+    Returns:
+        argparse.Namespace: ``args``.
+    """
     from common.results import attach_file_console_logger, ensure_result_dir, write_command, write_metadata, \
         write_resolved_config
     from config.logconf import setup_logger
@@ -688,13 +765,17 @@ def _import_runtime_dependencies() -> None:
     )
 
 def main():
-    """Run the networkmodel entry point
+    """Run the networkmodel entry point.
 
-    Returns:
-        Computed result from this routine.
+    Parses the command line (``parse_runtime_args``), sets the parameterisation, checks that posterior sampling is
+    allowed, creates the result directory, then loads the inputs, builds the System, bounds, prior and objective, fits
+    (single start or multistart), runs the requested scan, profile likelihood, posterior sampling and sensitivity
+    analysis, and exports the picked solution and its diagnostics to ``args.output_dir``.
 
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: When inputs are inconsistent or unsupported (e.g. an unknown model code, posterior sampling
+            without the log_fc_gaussian observation model, mismatched bound shapes).
+        RuntimeError: If ``noise_var = "pilot"`` gives no positive variance estimate.
     """
     args, config_defaults = parse_runtime_args()
     from networkmodel import parameterisation as _param_mode
@@ -749,6 +830,7 @@ def main():
     from networkmodel.tf_orphans import run_record
 
     def _preprocess(df_kin, df_tf, df_prot, df_pho, df_rna):
+        """Network preprocessing (``networkpruning``) of the kinase network; returns the pruned kinase table."""
         from networkpruning import NetworkPreprocessingConfig, preprocess_networkmodel_frames
         import dataclasses as _dc
 
@@ -1088,6 +1170,7 @@ def main():
                 nm_prior.strength, nm_prior.aggregation, nm_prior.n, nm_prior.n_hyper,
                 ", ".join(nm_prior.fallback_entities()) or "none")
     def _make_problem(_prior):
+        """The run's ``GlobalODEScalarObjective`` with the given prior."""
         return GlobalODEScalarObjective(
             prior=_prior,
             sys=sys,
@@ -1107,6 +1190,7 @@ def main():
     problem = _make_problem(nm_prior)
 
     def _is_pinn_runtime() -> bool:
+        """True when an enabled hybrid/neuralode PINN with neural parameters is in use."""
         return (
                 pinn_config is not None
                 and getattr(pinn_config, "enabled", False)
@@ -1116,6 +1200,7 @@ def main():
         )
 
     def _simulate_current(theta):
+        """Measured output tables at the current parameters (PINN simulation when in use)."""
         if _is_pinn_runtime():
             return simulate_pinn_and_measure(
                 sys=sys,

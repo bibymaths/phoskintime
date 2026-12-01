@@ -33,7 +33,9 @@ Outputs:
 
 Each output includes per-row distance, validity flags, ranks, and basic metadata columns (if present).
 
-Usage: pixi run phoskintime analyze similarity [--tfopt-xlsx=<path>] [--kinopt-xlsx=<path>] [--out-dir=<path>]
+Entry points: ``main`` (the analysis), ``cli`` (command line), ``compute_frechet_per_row``.
+
+Usage: ``pixi run phoskintime analyze similarity [--tfopt-xlsx=<path>] [--kinopt-xlsx=<path>] [--out-dir=<path>]``
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -269,6 +271,14 @@ def main(
     3. Computes distances.
     4. Saves results to CSV.
     5. Prints a summary to the console.
+
+    The time points are fixed in the code: nine TFOpt times (4 to 960) and fourteen KinOpt times (0 to 960). A
+    ``GeneID`` column of the KinOpt "Observed" sheet is renamed to ``Gene``.
+
+    Args:
+        tfopt_xlsx (str): TFOpt result workbook with "Observed" and "Estimated" sheets.
+        kinopt_xlsx (str): KinOpt result workbook with "Observed" and "Estimated" sheets.
+        out_dir (str): Output directory (created); receives ``frechet_tfopt.csv`` and ``frechet_kinopt.csv``.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -315,7 +325,14 @@ def main(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse the command-line arguments (`phoskintime analyze` passes them through)."""
+    """Parse the command-line arguments (`phoskintime analyze` passes them through).
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        argparse.Namespace: ``tfopt_xlsx``, ``kinopt_xlsx`` and ``out_dir``.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tfopt-xlsx", default="data/tfopt_results.xlsx", help="Path to TFOpt result workbook.")
     parser.add_argument("--kinopt-xlsx", default="data/kinopt_results.xlsx", help="Path to KinOpt result workbook.")
@@ -324,7 +341,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def cli(argv: list[str] | None = None) -> None:
-    """CLI entry point that forwards parsed arguments to the analysis function."""
+    """CLI entry point that forwards parsed arguments to the analysis function.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+    """
     args = parse_args(argv)
     main(tfopt_xlsx=args.tfopt_xlsx, kinopt_xlsx=args.kinopt_xlsx, out_dir=args.out_dir)
 

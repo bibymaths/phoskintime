@@ -1,4 +1,12 @@
-"""Load networkmodel settings from config.toml and expose typed module constants for paths, time grids, model selection, solver controls, optimization controls, regularization weights, inference options, sensitivity options, and metadata; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on no other networkmodel modules."""
+"""Load the networkmodel settings from config.toml and expose them as typed module constants.
+
+The file is ``$PHOSKINTIME_NETWORKMODEL_CONFIG`` (default ``config.toml`` in the working directory), read once at
+import with `config_loader.load_config_toml` into ``cfg``; importing this module raises ``FileNotFoundError`` if
+the file does not exist. networkmodel.runner sets the environment variable after parsing --conf and before importing
+the modules that read these constants. The constants cover input paths, time grids, model selection, solver
+controls, optimization controls, regularization weights, inference options, sensitivity options and metadata; each
+is commented where it is defined. No other networkmodel module is imported.
+"""
 import os
 from config_loader import load_config_toml
 
@@ -15,7 +23,9 @@ else:
 
 
 def _as_bool(x):
-    """Convert a value to a boolean"""
+    """Convert a config value to bool: strings "1", "true", "yes", "on" (any case) are True, other strings False, other
+    values by ``bool()``.
+    """
     if isinstance(x, bool):
         return x
     if isinstance(x, str):

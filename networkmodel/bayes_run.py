@@ -5,7 +5,7 @@
 network_spec) and runs one chain from the MAP (the payload's θ). Threads are limited as for the multistart workers.
 Writes to ``out_dir``:
 
-- posterior_samples.csv: θ (physical), σ_m and the pooled μ, τ per draw and chain;
+- posterior_samples.csv: θ (physical) of the free parameters, ln σ_m and the pooled μ, τ per draw and chain;
 - posterior_summary.csv: per parameter mean, sd, quantiles, split R-hat, bulk ESS, contraction, identifiability band;
 - posterior_diagnostics.json: divergences per chain, mean acceptance, steps, settings, max R-hat, min ESS, and
   "clean" (R-hat < 1.01, ESS > 400, no divergence).
@@ -23,6 +23,9 @@ _SPEC = None
 
 
 def _pooling_groups(mode: str, names_groups) -> tuple:
+    """Return the groups to pool for ``bayes_pooling`` mode: none, ``("c_k",)``, or every prior group except
+    ``tf_scale``, ``lambda_kin`` and ``lambda_tf`` (any other mode).
+    """
     if mode == "none":
         return ()
     if mode == "c_k":
@@ -31,6 +34,10 @@ def _pooling_groups(mode: str, names_groups) -> tuple:
 
 
 def _build(payload: str, settings: dict):
+    """Rebuild the run's objective from the payload (prior on, float64) and return ``(spec, theta_map, problem)``.
+
+    ``theta_map`` is the physical value of the payload's θ for the spec's parameters.
+    """
     import jax
 
     jax.config.update("jax_enable_x64", True)
@@ -52,6 +59,7 @@ def _build(payload: str, settings: dict):
 
 
 def _init_worker(payload: str, settings: dict, config_path: str | None):
+    """Worker initializer: set the run's config (if given) and store `_build`'s result in the module global."""
     global _SPEC
     if config_path:
         os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = config_path
@@ -59,6 +67,9 @@ def _init_worker(payload: str, settings: dict, config_path: str | None):
 
 
 def _chain(args):
+    """Run one chain ``(chain_id, seed, settings, sigma_map)`` from the MAP in a worker; returns `run_chain`'s result
+    with ``chain`` added.
+    """
     from networkmodel.bayes import init_values, observed_z, run_chain
 
     chain_id, seed, settings, sigma_map = args
@@ -74,7 +85,33 @@ def run_posterior(payload, out_dir, *, chains: int = 4, warmup: int = 1000, samp
                   pooling: str = "none", tau_scale: float = 1.0, sigma_prior_sd: float = 1.0,
                   noise_delta: dict | None = None, target_accept: float = 0.9, max_tree_depth: int = 10,
                   sigma_map: dict | None = None, prior_draw_count: int = 2000, processes: bool = True) -> dict:
-    """Run the chains, write the outputs (module docstring), return {"summary", "diagnostics"}."""
+    """Run the chains, write the outputs (see the module docstring) and return the summary and diagnostics.
+
+    With ``processes`` and more than one chain, each chain runs in a spawned worker process (thread limit 1); otherwise
+    the chains run one after another in this process. Chain c uses seed ``seed + c``; prior draws use
+    ``seed + 10000``.
+
+    Args:
+        payload (str | Path): The run's payload.
+        out_dir (str | Path): Output folder (created).
+        chains (int): Number of chains.
+        warmup (int): Warm-up iterations per chain.
+        samples (int): Kept draws per chain.
+        seed (int): Base seed.
+        pooling (str): "none", "c_k", or any other value to pool every prior group except tf_scale and the λ.
+        tau_scale (float): Scale of the HalfNormal prior on τ_g.
+        sigma_prior_sd (float): Sd of the ln σ_m prior.
+        noise_delta (dict | None): δ_m per modality.
+        target_accept (float): NUTS target acceptance probability.
+        max_tree_depth (int): Maximum NUTS tree depth.
+        sigma_map (dict | None): Initial σ per modality.
+        prior_draw_count (int): Prior draws for the contraction.
+        processes (bool): Run chains in worker processes.
+
+    Returns:
+        dict: ``summary`` (pd.DataFrame, as posterior_summary.csv) and ``diagnostics`` (dict, as
+            posterior_diagnostics.json).
+    """
     import pandas as pd
 
     from networkmodel.bayes import diagnostics, prior_draws

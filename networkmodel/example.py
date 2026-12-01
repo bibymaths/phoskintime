@@ -23,15 +23,17 @@ RNA_TIMES = [4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
 
 
 def _curve(t, amp, tau, base=1.0):
+    """Smooth synthetic time course ``base * (1 + amp * (t / tau) * exp(1 - t / tau))`` (peak ``base * (1 + amp)``
+    at ``t = tau``)."""
     t = np.asarray(t, float)
     return base * (1.0 + amp * (t / tau) * np.exp(1.0 - t / tau))
 
 
 def write_inputs(folder, *, flat_kinases: bool = False) -> dict[str, Path]:
-    """The four input CSVs and the two workbooks.
+    """Write the four input CSVs and the two workbooks.
 
     Args:
-        folder: Where to write (created).
+        folder (str | Path): Where to write (created).
         flat_kinases (bool): Constant kinase protein data, so the kinase drive is constant (an oracle case: under
             pre-equilibration the model stays at rest and every predicted fold change is 1).
 
@@ -89,7 +91,21 @@ def write_inputs(folder, *, flat_kinases: bool = False) -> dict[str, Path]:
 
 
 def config_text(template: str, settings: dict) -> str:
-    """``template`` (a config.toml) with ``key = value`` lines of [networkmodel] replaced (each key must exist)."""
+    """Return ``template`` (a config.toml) with ``key = value`` lines replaced.
+
+    For each key, the first line starting with ``key =`` is replaced. Booleans are written as ``true``/``false``,
+    numbers with ``repr``, anything else as a quoted string with backslashes turned into forward slashes.
+
+    Args:
+        template (str): The config.toml text.
+        settings (dict): Key -> new value; each key must have a line in ``template``.
+
+    Returns:
+        str: The edited config text.
+
+    Raises:
+        KeyError: ``template`` has no line for a key.
+    """
     text = template
     for key, value in settings.items():
         if isinstance(value, bool):
@@ -105,16 +121,21 @@ def config_text(template: str, settings: dict) -> str:
 
 
 def write_example_project(folder, *, n_starts: int = 4, cores: int | None = None) -> Path:
-    """An example project: ``data/`` (inputs and workbooks), ``priors_lognormal.toml``, ``config.toml`` (absolute
-    input paths, output ``results/``, a few starts, no profiles) and ``README.md``.
+    """Write an example project.
+
+    The project holds ``data/`` (inputs and workbooks), ``priors_lognormal.toml``, ``config.toml`` (the repository's
+    config.toml with absolute input paths, output ``results/``, a few starts, no profiles) and ``README.md``.
 
     Args:
-        folder: The project folder (created; must be empty or new).
+        folder (str | Path): The project folder (created; must be empty or new).
         n_starts (int): Multistart starts of the example run.
         cores (int | None): Cores for the run (default: up to 4).
 
     Returns:
         Path: the project's config.toml.
+
+    Raises:
+        FileExistsError: ``folder`` exists and is not empty.
     """
     folder = Path(folder).resolve()
     if folder.exists() and any(folder.iterdir()):

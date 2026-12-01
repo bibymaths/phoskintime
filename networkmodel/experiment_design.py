@@ -9,12 +9,14 @@ observables and initial state; no RHS copy:
 - D3 an RNA value at t = 0 (the RNA reference stays the first RNA time);
 - D4 absolute levels: ln mRNA and ln total protein (not fold changes) at the measured times;
 - D5 perturbations as a second condition at the measured times: each kinase inhibited to 50 % (c_k × 0.5) and each
-  TF target's transcription halved (A_i × 0.5) — the strongest single perturbation of each kind is reported;
+  TF target's transcription halved (A_i × 0.5) — the single perturbation with the largest Δ log det over both
+  kinds is reported;
 - D6 replicates: the current rows measured twice (σ/√2; the trivial baseline any design must beat).
 
 Score per design: numerical rank of S, Δ log det F_post against the current design (D-optimality), the smallest
 eigenvalue of F_post restricted to the current design's near-null subspace (E-optimality on the flat directions), the
-number of predicted two-sided parameters, and which named near-null combinations get resolved.
+number of predicted two-sided parameters, and which named near-null combinations get resolved. Entry point:
+`score_designs`.
 """
 from __future__ import annotations
 
@@ -25,7 +27,11 @@ D2_TIMES = (1440.0, 2880.0)
 
 
 def _solve(problem, raw, grid):
-    """Trajectory of the problem's system at raw θ on ``grid`` (its RHS, initial-state policy and solver config)."""
+    """Return the trajectory of the problem's system at raw θ on ``grid``.
+
+    Uses the problem's RHS, initial-state policy and solver config.
+    Under ``ic_policy`` "steady_state_all" the start is the network steady state when that is finite.
+    """
     import jax.numpy as jnp
 
     from networkmodel.backend import (make_networkmodel_rhs, network_steady_state, networkmodel_solver_config,
@@ -41,7 +47,7 @@ def _solve(problem, raw, grid):
 
 
 def _series(problem):
-    """Measured series of the current design: [(modality, protein index, site index or -1)]."""
+    """Return the measured series of the current design, sorted: ``[(modality, protein index, site index or -1)]``."""
     ld = problem.loss_data
     out = set()
     for m, key in (("protein", "prot"), ("mrna", "rna"), ("phospho", "pho")):
@@ -54,8 +60,21 @@ def _series(problem):
 
 
 def design_rows_function(problem, rows, grid, *, absolute=False):
-    """f(raw) -> model values of ``rows`` [(modality, protein, site, time)] on ``grid``: fold changes against the run's
-    baseline times (ln under the log model), or ln absolute levels (``absolute``)."""
+    """Build f(raw) -> model values of ``rows`` on ``grid``.
+
+    Values are fold changes against the run's baseline times (the nearest grid times), ln under the log model, or ln
+    absolute levels (``absolute``). Logs are taken of values floored at ``FC_FLOOR``.
+
+    Args:
+        problem (GlobalODEScalarObjective): The fit's objective (``loss_data``, ``sys``, plus what `_solve` uses).
+        rows (list): ``[(modality, protein, site, time)]``, modality "protein", "mrna" or "phospho", site -1 for none;
+            every time must be on ``grid``.
+        grid (array-like): Solver time grid.
+        absolute (bool): Unnormalised levels (always on the ln scale) instead of fold changes.
+
+    Returns:
+        Callable: ``f(raw) -> jax.Array`` with one value per row.
+    """
     import jax.numpy as jnp
 
     from networkmodel.backend import _extract_offsets, _global_networkmodel_observable
@@ -88,7 +107,18 @@ def design_rows_function(problem, rows, grid, *, absolute=False):
 
 
 def extra_rows(problem, design: str) -> tuple[list, np.ndarray, bool]:
-    """(rows, grid, absolute) of a design's extra rows."""
+    """Return the extra rows of design D1, D2, D3 or D4, with the grid to solve on.
+
+    Args:
+        problem (GlobalODEScalarObjective): The fit's objective (``loss_data``, ``data_mode``, ``sys``, ``time_grid``).
+        design (str): "D1", "D2", "D3" or "D4".
+
+    Returns:
+        tuple[list, np.ndarray, bool]: (rows, grid, absolute); ``absolute`` is True for D4.
+
+    Raises:
+        ValueError: Unknown ``design``.
+    """
     series = _series(problem)
     tp = {m: np.asarray(v, dtype=float) for m, v in (getattr(problem.sys, "_time_points", None) or {}).items()}
     grid0 = np.asarray(problem.time_grid, dtype=float)
@@ -111,7 +141,24 @@ def extra_rows(problem, design: str) -> tuple[list, np.ndarray, bool]:
 
 def score_designs(problem, theta_raw, sigma: dict, *, names=None, prior_precision=None, rank_tol=1e-6,
                   designs=("D1", "D2", "D3", "D4", "D5", "D6")) -> dict:
-    """Scores of the designs at raw θ (module docstring). ``sigma``: per-modality noise of the standardised rows."""
+    """Score the designs at raw θ (see the module docstring).
+
+    The current design's summary comes from `fisher_summary`; each design's S rows are appended and summarised with
+    the extra keys ``flat_min_eigenvalue``, ``delta_log_det``, ``two_sided`` and ``design``. A design that fails is
+    reported as ``{"design", "failed"}``; one without rows as ``{"design", "skipped"}``.
+
+    Args:
+        problem (GlobalODEScalarObjective): The fit's objective.
+        theta_raw (array-like): Raw parameter vector.
+        sigma (dict): Per-modality noise of the standardised rows (their mean is used for modalities not listed).
+        names (list[str] | None): Names of all parameters (restricted to the free ones).
+        prior_precision (array-like | None): Diagonal prior precision of all parameters.
+        rank_tol (float): Relative singular-value threshold.
+        designs (Iterable[str]): Designs to score.
+
+    Returns:
+        dict: ``current`` (with ``two_sided`` and ``flat_dimension``) and one entry per design.
+    """
     import jax
     import jax.numpy as jnp
 

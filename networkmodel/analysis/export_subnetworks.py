@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 """
 Export per-shared-node subnetworks in the original layouts of:
-- input2: rows with columns like [GeneID, Psite, Kinase, ...] where Kinase is a set-like string
-- input4: edges with columns like [Source, Target, ...] (all columns preserved)
+- input2: rows with columns like `[GeneID, Psite, Kinase, ...]` where Kinase is a set-like string
+- input4: edges with columns like `[Source, Target, ...]` (all columns preserved)
 
 For each shared node (appears in both networks), the script builds a merged graph and extracts
 a k-hop neighborhood (or the full weakly connected component if --hops auto), then writes:
 
   <outdir>/<SHARED_NODE>/<SHARED_NODE>_input2.csv
   <outdir>/<SHARED_NODE>/<SHARED_NODE>_input4.csv
+  <outdir>/<SHARED_NODE>/<SHARED_NODE>_graph.png  (drawing of the subnetwork)
 
 Also writes:
   <outdir>/INDEX.csv  (includes per-node counts and max hop distance reachable)
 
-Optionally writes:
-  <outdir>.zip  (zip of the outdir contents)
+Optionally writes (--zip):
+  <outdir>.zip  (INDEX.csv and every CSV under outdir; the PNGs are not included)
 
-Usage: pixi run phoskintime analyze subnetworks --hops 2 --outdir <outdir> <input2> <input4>
+Entry points: ``main`` (command line) and ``export_subnetworks``.
+
+Usage: ``pixi run phoskintime analyze subnetworks --input2 <input2> --input4 <input4> --outdir <outdir> --hops 2``
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -40,8 +43,9 @@ from matplotlib import pyplot as plt
 def parse_setlike(value) -> List[str]:
     """
     Parse strings like:
-      "{A, B, C}" or "A, B, C" or "['A','B']" (best-effort) into a list of tokens.
-    Keeps tokens as-is except trimming quotes/whitespace.
+      ``"{A, B, C}"`` or ``"A, B, C"`` or ``"['A','B']"`` (best-effort) into a list of tokens.
+    Keeps tokens as-is except trimming quotes/whitespace; duplicates are dropped (first occurrence kept) and missing
+    values give an empty list.
 
     Args:
         value: The raw string or object from the DataFrame cell.
@@ -162,26 +166,20 @@ def save_subnetwork_png(
       - center node emphasized (large size)
       - nodes that are shared (if provided) are slightly larger than others
 
-    Parameters
-    ----------
-    G_merged:
-        The merged directed graph containing both networks with edge attributes:
-          edge_type in {"reg","kinase"}.
-    center:
-        The shared node for this subnetwork (the focal point).
-    nodes:
-        The node set to visualize (e.g., k-hop neighborhood).
-    out_png:
-        Output file path.
-    shared_nodes:
-        Optional set of nodes that are shared between the two original networks.
-        Used for visual distinction (sizing).
-    label_mode:
-        "all": label every node (can get messy)
-        "center_only": only label the center
-        "smart": label center + nodes with degree>=3 within the subgraph (default)
-    dpi:
-        Output resolution.
+    Args:
+        G_merged (nx.DiGraph): The merged directed graph containing both networks with edge attributes
+            ``edge_type`` in ``{"reg", "kinase"}``.
+        center (str): The shared node for this subnetwork (the focal point).
+        nodes (Set[str]): The node set to visualize (e.g., k-hop neighborhood).
+        out_png (Path): Output file path (parent directories are created).
+        shared_nodes (Optional[Set[str]]): Optional set of nodes that are shared between the two original networks.
+            Used for visual distinction (sizing).
+        label_mode (str): ``"all"`` (default): label every node (can get messy); ``"center_only"``: only label the
+            center; any other value (e.g. ``"smart"``): label center + nodes with degree >= 3 within the subgraph.
+        dpi (int): Output resolution.
+
+    Raises:
+        ValueError: If the subgraph is empty.
     """
     out_png.parent.mkdir(parents=True, exist_ok=True)
 
@@ -243,7 +241,16 @@ def save_subnetwork_png(
 def compute_network_nodes_input2(
         df2: pd.DataFrame, gene_col: str, kinase_col: str
 ) -> Set[str]:
-    """Extract all unique nodes (Genes and Kinases) from input2."""
+    """Extract all unique nodes (Genes and Kinases) from input2.
+
+    Args:
+        df2 (pd.DataFrame): input2 table.
+        gene_col (str): Gene column.
+        kinase_col (str): Set-like kinase column.
+
+    Returns:
+        Set[str]: Gene and kinase names.
+    """
     nodes = set(df2[gene_col].astype(str))
     kin_nodes = set()
     for v in df2[kinase_col]:
@@ -255,7 +262,16 @@ def compute_network_nodes_input2(
 def compute_network_nodes_input4(
         df4: pd.DataFrame, source_col: str, target_col: str
 ) -> Set[str]:
-    """Extract all unique nodes (Sources and Targets) from input4."""
+    """Extract all unique nodes (Sources and Targets) from input4.
+
+    Args:
+        df4 (pd.DataFrame): input4 edge list.
+        source_col (str): Source column.
+        target_col (str): Target column.
+
+    Returns:
+        Set[str]: Source and target names.
+    """
     return set(df4[source_col].astype(str)) | set(df4[target_col].astype(str))
 
 
@@ -265,6 +281,14 @@ def k_hop_nodes_undirected(G: nx.DiGraph, center: str, k: int) -> Set[str]:
 
     k=0 -> {center}
     k=1 -> center + direct neighbors
+
+    Args:
+        G (nx.DiGraph): Graph (edge direction is ignored).
+        center (str): Start node; must be in the graph when ``k > 0``.
+        k (int): Number of hops; negative values give ``{center}``.
+
+    Returns:
+        Set[str]: The nodes within ``k`` hops, including ``center``.
     """
     if k < 0:
         return {center}
@@ -289,6 +313,13 @@ def weak_component_nodes(G: nx.DiGraph, center: str) -> Set[str]:
     """
     Extracts the full weakly connected component containing the center node.
     This includes all nodes reachable from the center by ignoring edge direction.
+
+    Args:
+        G (nx.DiGraph): Graph.
+        center (str): Node of interest.
+
+    Returns:
+        Set[str]: The component's nodes, or ``{center}`` if the node is not in the graph.
     """
     UG = G.to_undirected()
     if center not in UG:
@@ -305,6 +336,13 @@ def max_hops_reachable_in_component(G: nx.DiGraph, center: str) -> int:
     Calculates the maximum undirected shortest-path distance (eccentricity)
     from the center to any other node in its weak component.
     If isolated node -> 0.
+
+    Args:
+        G (nx.DiGraph): Graph.
+        center (str): Node of interest.
+
+    Returns:
+        int: The eccentricity of ``center`` within its component (0 if it is not in the graph).
     """
     UG = G.to_undirected()
     if center not in UG:
@@ -344,8 +382,22 @@ def export_subnetworks(
        - Saves CSVs and generates a visualization.
     4. Creates an index CSV and optional ZIP archive.
 
+    Args:
+        df2 (pd.DataFrame): input2 (kinase-substrate) table.
+        df4 (pd.DataFrame): input4 (regulatory edge) table.
+        outdir (Path): Output directory (created).
+        hops (Optional[int]): Neighbourhood size in undirected hops; ``None`` takes the full weak component.
+        gene_col (str): Gene column of input2.
+        psite_col (str): Phosphosite column of input2.
+        kinase_col (str): Set-like kinase column of input2.
+        source_col (str): Source column of input4.
+        target_col (str): Target column of input4.
+        sort_kinases_in_set (bool): Sort the kinases in the rewritten set strings.
+        make_zip (bool): Also write ``<outdir>.zip``.
+
     Returns:
-        Tuple[Path, Path]: Paths to the index file and the zip file.
+        Tuple[Path, Path]: Paths to the index file and the zip file (the zip path is returned even when
+        ``make_zip`` is false and no zip is written).
     """
     outdir.mkdir(parents=True, exist_ok=True)
 
@@ -465,6 +517,14 @@ def export_subnetworks(
 
 
 def main(argv=None) -> int:
+    """Command-line entry point (``--input2``, ``--input4``, ``--outdir``, ``--hops``, ``--zip``, column options).
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: 0 on success, 2 if an input file or column is missing or ``--hops`` is invalid.
+    """
     ap = argparse.ArgumentParser(
         description="Export per-shared-node subnetworks in the original input2/input4 layouts."
     )

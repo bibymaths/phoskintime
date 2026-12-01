@@ -1,17 +1,21 @@
 """Summary table of finished networkmodel runs (S8 summary table; E3 side-by-side of optimizers).
 
 One row per run (``--runs label=folder ...``), read from the run's files only (no refit):
-objective (kept start) and its terms; optimizer; starts converged / near-converged / not converged; accepted starts and
+objective (kept start); optimizer; starts converged / near-converged / not converged; accepted starts and
 KKT verdicts (KinOpt/TFOpt acceptance record, final phase A4); the kept start's KKT stationarity; fit wall time
 (metadata timestamp → fitted_params_picked.json); observation model, options that differ from the defaults; and, when
-profiles exist (<run>/profiles/ or a milestone labels CSV, ``--labels-dir``), the label counts and the
-fit-inside-interval verdict. N32: a c_k fixed because its KinOpt weights are ≈ 0 is annotated "set by the KinOpt
+labels exist (a milestone labels CSV ``<labels-dir>/<run folder name>_labels.csv``, else the identifiability labels in
+the run's metadata.json), the label counts and, from the CSV, the fit-inside-interval verdict. N32: a c_k fixed because its KinOpt weights are ≈ 0 is annotated "set by the KinOpt
 weight (N32)".
 
 Writes <out>.md and <out>.csv.
 
-Usage: pixi run phoskintime analyze summary --runs B4=<run> B4-slsqp=<run> ... --out <path stem>
-         [--labels-dir <milestone out>]
+Entry points: ``main`` (command line) and ``run_row`` (one run).
+
+Usage:
+
+    pixi run phoskintime analyze summary --runs B4=<run> B4-slsqp=<run> ... --out <path stem>
+             [--labels-dir <milestone out>]
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ import pandas as pd
 
 
 def _wall_time(run: Path, meta: dict) -> float:
+    """Seconds from the metadata timestamp to the modification time of fitted_params_picked.json (NaN if unknown)."""
     end = run / "fitted_params_picked.json"
     try:
         start = datetime.fromisoformat(meta["timestamp"]).timestamp()
@@ -33,6 +38,16 @@ def _wall_time(run: Path, meta: dict) -> float:
 
 
 def run_row(label: str, run: Path, labels_dir: Path | None) -> dict:
+    """One summary row for a run, read from its ``metadata.json`` (and the labels CSV, if any).
+
+    Args:
+        label (str): Row label.
+        run (Path): Run folder.
+        labels_dir (Path | None): Folder with ``<run folder name>_labels.csv`` from the milestone profiles.
+
+    Returns:
+        dict: Column name to value.
+    """
     from networkmodel.options import OPTIONS
 
     meta = json.loads((run / "metadata.json").read_text(encoding="utf-8"))
@@ -71,6 +86,14 @@ def run_row(label: str, run: Path, labels_dir: Path | None) -> dict:
 
 
 def main(argv=None) -> int:
+    """Command-line entry point: write ``<out>.csv`` and ``<out>.md`` and print the Markdown table.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: Exit code 0.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--runs", nargs="+", required=True, help="label=folder")
     ap.add_argument("--out", required=True, help="output path stem (.md and .csv are added)")

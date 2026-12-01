@@ -1,6 +1,8 @@
 """Exports of a finished run to exchange formats (``phoskintime export <format> ...``).
 
-- ``sbml``: the fitted model as SBML (every model family; the reaction plan is checked against the JAX RHS).
+- ``sbml``: the fitted model as SBML (the reaction plan is checked against the JAX RHS). The command refuses runs
+  with MODEL other than 0 (distributive); ``networkmodel.exchange.sbml.make_plan`` itself builds plans for every
+  model family (0/1/2/4), which the PEtab export uses.
 - ``petab``: a PEtab v1 problem (SBML, observables, measurements, parameters) for AMICI / pyPESTO
   (validation/petab/compare_amici.py).
 """
@@ -14,7 +16,21 @@ EXPORTS = {
 
 
 def run_export(name: str, argv=(), **kwargs) -> int:
-    """Run the export ``name`` (a key of `EXPORTS`) with its options; returns the exit code."""
+    """Run the export ``name`` (a key of `EXPORTS`) with its options; returns the exit code.
+
+    The export runs as a ``python -m <module>`` subprocess through ``networkmodel.analysis.run_module``.
+
+    Args:
+        name (str): Export name, a key of ``EXPORTS``.
+        argv: Command-line arguments for the export module.
+        **kwargs: Passed to ``run_module`` (``cwd`` and ``subprocess.run`` options).
+
+    Returns:
+        int: Exit code of the subprocess.
+
+    Raises:
+        KeyError: If ``name`` is not a known export.
+    """
     from networkmodel.analysis import run_module
 
     if name not in EXPORTS:

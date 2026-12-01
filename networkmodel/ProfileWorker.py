@@ -8,6 +8,10 @@ Run as:
 
 Data-only (DECISIONS_C1 items 1-2): run once with ``--reference`` first (writes profiles/profile_reference.json),
 then once per parameter.
+
+Started by ``run_profile_likelihood_standalone_processes`` (``networkmodel.BayesianInference``). Main entry points:
+``run_reference`` (the data-only reference and threshold), ``run_one_parameter_profile`` (the profile walk of one
+parameter, see ``networkmodel.profile_walk``) and ``main`` (the command line).
 """
 
 from __future__ import annotations
@@ -38,12 +42,14 @@ from config.logconf import setup_logger
 
 
 def _write_status(path: Path, status: dict) -> None:
+    """Write ``status`` as indented JSON to ``path``, creating its folder."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(status, f, indent=2)
 
 
 def _cleanup_after_grid_step(*objs) -> None:
+    """Release memory after a grid point: clear the JAX caches (errors ignored) and run the garbage collector."""
     for obj in objs:
         try:
             del obj
@@ -85,7 +91,16 @@ def _ordered(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def empty_profile_frame(param_name: str, idx: int) -> pd.DataFrame:
-    """Profile table with no points (empty grid), with the usual columns."""
+    """Profile table with no points (empty grid), with the usual columns.
+
+    Args:
+        param_name (str): Name of the profiled parameter (not used in the table).
+        idx (int): Index of the profiled parameter (not used in the table).
+
+    Returns:
+        pd.DataFrame: An empty frame with the ``PROFILE_COLUMNS``; the grid and objective columns are float, success
+        is bool.
+    """
     df = pd.DataFrame({c: pd.Series(dtype=float if c in ("grid_value", "grid_value_physical", "objective_value")
                                      else object) for c in PROFILE_COLUMNS})
     df["success"] = df["success"].astype(bool)
@@ -93,12 +108,36 @@ def empty_profile_frame(param_name: str, idx: int) -> pd.DataFrame:
 
 
 def reference_path(output_dir: str | Path) -> Path:
+    """Path of the data-only reference file, ``<output_dir>/profiles/profile_reference.json``.
+
+    Args:
+        output_dir (str | Path): The run's output folder.
+
+    Returns:
+        Path: The reference file path.
+    """
     return Path(output_dir) / "profiles" / "profile_reference.json"
 
 
 def reference_refit(objective, theta_hat, lower, upper, *, fixed_mask, maxiter, tol, optimizer, logger_obj=None):
     """Data-only reference optimum (DECISIONS_C1 item 1): refit from theta-hat (the fitted, penalized optimum) with
-    the data-only objective. Returns theta_ref, f_ref, f_at_theta_hat, converged, status, stop_reason, kkt_residual."""
+    the data-only objective. Returns theta_ref, f_ref, f_at_theta_hat, converged, status, stop_reason, kkt_residual.
+
+    Args:
+        objective (Callable): The data-only scalar objective of the raw parameter vector.
+        theta_hat (array-like): The start of the refit (raw).
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        fixed_mask (array-like | None): Coordinates held at their ``theta_hat`` values; None frees all.
+        maxiter (int): Optimizer iteration limit.
+        tol (float): Optimizer tolerance.
+        optimizer (str): Optimizer name passed to ``optimizers.minimize_bounded``.
+        logger_obj (logging.Logger | None): Logger passed to the optimizer.
+
+    Returns:
+        dict: theta_ref (float64 array), f_ref, f_at_theta_hat (the objective at the start), converged, status,
+        stop_reason, kkt_residual, restarts, status_before_restart and optimizer (the optimizer label).
+    """
     theta_hat = np.asarray(theta_hat, dtype=np.float64)
     fv = theta_hat.copy() if fixed_mask is not None else None
     res = minimize_bounded(objective, theta_hat, np.asarray(lower, dtype=np.float64),
@@ -118,7 +157,15 @@ REFERENCE_STARTS_FILE = "profile_reference_starts.npy"  # payload: up to 5 best 
 
 def select_reference(records):
     """DECISIONS_C1_FINAL item 2: the best (lowest objective) usable refit; usable = converged (KKT <= 1e-6) or
-    near_converged (<= 1e-5, the N26 noise level). None if no start is usable."""
+    near_converged (<= 1e-5, the N26 noise level). None if no start is usable.
+
+    Args:
+        records (list[dict]): One record per refit, each with at least "status" and "f" (the objective value).
+
+    Returns:
+        dict | None: The record with the lowest finite "f" among those whose status is in
+        ``utils.USABLE_STATUSES``, or None.
+    """
     from networkmodel.utils import USABLE_STATUSES
 
     usable = [r for r in records if r["status"] in USABLE_STATUSES and np.isfinite(float(r["f"]))]
@@ -131,7 +178,21 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
     DECISIONS_C1_FINAL item 2: the data-only objective is refitted from theta-hat and from the best kept multistart
     solutions (payload file profile_reference_starts.npy, up to 5; duplicates of theta-hat skipped); the best usable
     refit (converged or near_converged) is the reference. No usable refit -> threshold NaN, every label
-    'not assessed'."""
+    'not assessed'.
+
+    The threshold follows the run's observation model (``utils.profile_threshold``); under the option
+    ``n_eff_rule = "autocorrelation"`` n_eff is adjusted from the lag-1 autocorrelation of the residuals at the
+    reference (N36). Logs go to ``<output_dir>/profile_workers/reference``.
+
+    Args:
+        run_config_path (str | Path): The payload's run configuration JSON (``posterior_run_config.json``).
+        starts_file (str | Path | None): With a file, refit only from the raw starts it holds (rows of a ``.npy``
+            array; refinement round, DECISIONS_C1_REFINE A) instead of theta-hat and the kept multistart solutions.
+
+    Returns:
+        dict: The payload written to ``profile_reference.json`` (f_ref, status, usable, theta_ref, theta_hat,
+        parameter_names, n_eff, threshold, rule, the per-start records and related fields).
+    """
     from networkmodel.utils import PROFILE_RULE, profile_threshold
 
     run_config_path = Path(run_config_path)
@@ -230,8 +291,25 @@ def run_one_parameter_profile(
 
     The prior is off; the centre is the data-only reference (profile_reference.json, written by ``run_reference``).
     Grid: ``utils.profile_grid_physical`` with ceil(grid_size / 2) points per side (at least 4). Each side is walked
-    outward from the reference; every refit starts from the last usable (converged or near-converged) point of that side (the reference for
-    the first point), with the profiled coordinate fixed at the grid value.
+    outward from the reference; every refit starts from the last usable (converged or near-converged) point of that
+    side (the reference for the first point), with the profiled coordinate fixed at the grid value. Under the option
+    ``profile_method = "continuation"`` the walk also uses warm starts and an envelope check (see
+    ``networkmodel.profile_walk.walk_profile``).
+
+    Output goes to ``<output_dir>/profile_workers/param_<index:04d>``: ``profile_likelihood_<name>.csv`` (rewritten
+    after every grid point, then annotated by ``BayesianInference.annotate_profile``) and ``profile_status.json``.
+
+    Args:
+        run_config_path (str | Path): The payload's run configuration JSON (``posterior_run_config.json``).
+        parameter_index (int): Index of the profiled parameter in the raw parameter vector.
+        grid_size (int): Requested number of grid points (split over the two sides as above).
+
+    Returns:
+        dict: The final status (parameter_index, pid, success, state, failure_reason, result_csv, parameter_name,
+        grid_size).
+
+    Raises:
+        IndexError: If ``parameter_index`` is outside the parameter vector (recorded in the status, then re-raised).
     """
     from networkmodel.utils import profile_grid_physical
 
@@ -389,6 +467,11 @@ def run_one_parameter_profile(
 
 
 def main() -> None:
+    """Command-line entry point: ``--reference`` runs ``run_reference``, otherwise ``run_one_parameter_profile``.
+
+    Arguments: ``--run-config`` (required), ``--parameter-index`` (required without ``--reference``),
+    ``--grid-size`` (default 10), ``--reference`` and ``--starts-file`` (with ``--reference`` only).
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-config", required=True)
     parser.add_argument("--parameter-index", type=int, default=-1)

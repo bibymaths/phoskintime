@@ -1,4 +1,9 @@
-"""Build initial state vectors from optional observed baseline data; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config."""
+"""Build the initial state vector from observed baseline data (`build_y0_from_data`) and write it as a table
+(`_dump_y0`).
+
+The state layout follows ``MODEL`` from `networkmodel.config` (2: combinatorial bitmask states; 1: sequential;
+otherwise distributive/saturation).
+"""
 
 import os
 
@@ -13,11 +18,18 @@ logger = setup_logger(log_dir=RESULTS_DIR)
 
 
 def sequential_states_from_occupancy(occupancy, gene=None):
-    """Sequential-model states from per-site occupancies (N20).
+    """Return sequential-model states from per-site occupancies (N20).
 
     State j (j+1 sites phosphorylated, in site order) contains sites 0..j, so occupancy_j = sum_{k>=j} state_k and
     state_j = occupancy_j - occupancy_{j+1}. A sequential model can only represent non-increasing occupancies;
     other inputs are projected onto them by a running minimum (logged), so no state is negative.
+
+    Args:
+        occupancy (array-like): Occupancy per site, in site order.
+        gene (str | None): Name for the log message.
+
+    Returns:
+        np.ndarray: One state per site.
     """
     occ = np.asarray(occupancy, dtype=np.float64)
     mono = np.minimum.accumulate(occ)
@@ -28,7 +40,11 @@ def sequential_states_from_occupancy(occupancy, gene=None):
     return mono - nxt
 
 def _dump_y0(sys, out_dir, max_sites=200):
-    """Handle internal dump y0"""
+    """Write ``initial_conditions_y0.csv`` (entity, kind, substate, value) of ``sys.y0()`` to ``out_dir``.
+
+    Each row is also logged.
+    At most ``max_sites`` sites per protein are listed. Returns the table.
+    """
     idx = sys.idx
     y0 = sys.y0()  # uses custom_y0 if set
     rows = []
@@ -101,7 +117,9 @@ def _dump_y0(sys, out_dir, max_sites=200):
 
 
 def _dict_at_time(df, key_cols, t0, value_col="fc", time_col="time", tol=1e-8):
-    """Handle internal dict at time"""
+    """Return the mean ``value_col`` per key at time ``t0`` (within ``tol``); keys are strings, or tuples of strings for
+    several key columns. Empty dict for no data.
+    """
     if df is None or df.empty:
         return {}
 
@@ -137,21 +155,28 @@ def build_y0_from_data(
         time_tol=1e-8,
         max_pho_frac=0.3,  # at most 30% of protein initially phosphorylated
 ):
-    """Build an initial state vector from observed baseline data
-    
+    """Build an initial state vector from observed baseline data.
+
+    Per protein: mRNA = the first observed RNA value (default 1.0); total protein P_tot = the protein value at
+    ``t_init`` (default 1.0); site masses = the phospho values at ``t0_pho`` (default 0) scaled by
+    ``min(max_pho_frac, max_pho_frac / sum) * P_tot``. The unphosphorylated state gets ``P_tot`` minus the site
+    masses (combinatorial and distributive) or minus the sequential states (`sequential_states_from_occupancy`,
+    MODEL 1). Values are floored at ``eps``; in the combinatorial model only single-site masks with a positive mass
+    are set.
+
     Args:
-        idx: Input value used by this routine.
-        df_prot: Input value used by this routine.
-        df_rna: Input value used by this routine.
-        df_pho: Input value used by this routine.
-        t_init: Input value used by this routine.
-        t0_pho: Input value used by this routine.
-        eps: Input value used by this routine.
-        time_tol: Input value used by this routine.
-        max_pho_frac: Input value used by this routine.
-    
+        idx (Index): Network index (``state_dim``, ``proteins``, ``offset_y``, ``sites``).
+        df_prot (pd.DataFrame | None): Protein data (``protein``, ``time``, ``fc``).
+        df_rna (pd.DataFrame | None): RNA data (``protein``, ``time``, ``fc``).
+        df_pho (pd.DataFrame | None): Phospho data (``protein``, ``psite``, ``time``, ``fc``).
+        t_init (float): Time of the protein initial values.
+        t0_pho (float): Time of the phospho initial values.
+        eps (float): Floor of the state values.
+        time_tol (float): Absolute tolerance when matching times.
+        max_pho_frac (float): Bound on the phosphorylated fraction of the protein.
+
     Returns:
-        Computed result from this routine.
+        np.ndarray: y0 of length ``idx.state_dim``.
     """
 
     # ------------------------------------------------------------------

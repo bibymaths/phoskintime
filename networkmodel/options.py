@@ -1,6 +1,6 @@
 """One registry of the networkmodel run options added or cleaned up for v0.7.0 (final phase, A1).
 
-Every option is declared once, here: its config key ([networkmodel] table), type, allowed values, the default (the
+Every option is declared once, here: its config key (``[networkmodel]`` table), type, allowed values, the default (the
 legacy behaviour until the v0.7.0 freeze decision), the value a rebuild assumes when a finished run did not record the
 option (runs made before the option existed), and a one-line help text. The config loader, the runner's command line,
 metadata.json ("effective_settings") and the rebuild of a finished run (networkmodel.run_settings) all read this table,
@@ -19,6 +19,21 @@ from typing import Any
 
 @dataclass(frozen=True)
 class Option:
+    """One registered run option.
+
+    Attributes:
+        key (str): The config key in the ``[networkmodel]`` table (also the argparse destination).
+        kind (str): "choice", "float", "int", "bool", "path" or "table".
+        default (Any): The value when neither the config nor the command line sets it.
+        help (str): One-line help text (also the command-line help).
+        choices (tuple): Allowed values of a "choice" option.
+        low (float | None): Inclusive lower bound of a "float" or "int" option.
+        high (float | None): Inclusive upper bound of a "float" or "int" option.
+        run_default (Any): The value assumed for a finished run that did not record the option (when
+            ``run_default_set``).
+        run_default_set (bool): Whether ``run_default`` was given; otherwise old runs assume ``default``.
+    """
+
     key: str
     kind: str  # "choice" | "float" | "int" | "bool" | "path" | "table"
     default: Any
@@ -31,13 +46,17 @@ class Option:
 
     @property
     def flag(self) -> str:
+        """The command-line flag, ``--<key with _ replaced by ->``."""
         return "--" + self.key.replace("_", "-")
 
     def assumed_for_old_runs(self):
+        """The value assumed for a finished run that did not record the option: ``run_default`` if set, else
+        ``default``."""
         return self.run_default if self.run_default_set else self.default
 
 
 def _opt(key, kind, default, help, *, choices=(), low=None, high=None, **kw):
+    """Build an ``Option``; passing ``run_default=...`` sets ``run_default`` and ``run_default_set``."""
     if "run_default" in kw:
         return Option(key, kind, default, help, tuple(choices), low, high, kw["run_default"], True)
     return Option(key, kind, default, help, tuple(choices), low, high)
@@ -146,11 +165,28 @@ BY_KEY = {o.key: o for o in OPTIONS}
 
 
 class OptionError(ValueError):
+    """An option value or a combination of option values that cannot be used."""
+
     pass
 
 
 def coerce(opt: Option, value):
-    """Validated value of one option (raises OptionError with the key and the allowed values)."""
+    """Validated value of one option (raises OptionError with the key and the allowed values).
+
+    "choice" values are stripped and lower-cased; "bool" accepts booleans, 0/1 and the strings 1/true/yes/on and
+    0/false/no/off; "float" and "int" are converted and checked against ``low`` and ``high``; "path" is stripped;
+    other kinds are returned unchanged.
+
+    Args:
+        opt (Option): The option.
+        value (Any): The raw value; None gives the option's default.
+
+    Returns:
+        Any: The validated value.
+
+    Raises:
+        OptionError: If the value is not allowed for the option.
+    """
     if value is None:
         return opt.default
     if opt.kind == "choice":
@@ -180,7 +216,17 @@ def coerce(opt: Option, value):
 
 
 def parse_config(cfg: dict) -> dict:
-    """All registered options from the [networkmodel] table (defaults where absent), validated."""
+    """All registered options from the ``[networkmodel]`` table (defaults where absent), validated.
+
+    Args:
+        cfg (dict): The ``[networkmodel]`` config table.
+
+    Returns:
+        dict: {option key: validated value} for every option in ``OPTIONS``.
+
+    Raises:
+        OptionError: If a value is invalid or a combination cannot work (``check_combinations``).
+    """
     out = {o.key: coerce(o, cfg.get(o.key)) for o in OPTIONS}
     check_combinations(out)
     return out
@@ -188,7 +234,20 @@ def parse_config(cfg: dict) -> dict:
 
 def check_combinations(values: dict, *, scaling_method: str | None = None,
                        initial_condition_policy: str | None = None) -> None:
-    """Combinations that cannot work (raised before any fit)."""
+    """Combinations that cannot work (raised before any fit).
+
+    Checks: a ``kinopt_alpha_source`` other than "workbook" needs ``kinopt_run_dir``; "ensemble_member" needs
+    ``kinopt_ensemble_member >= 0``; ``observable_reference = "control"`` needs ``initial_condition_policy =
+    "steady_state_all"`` and ``scaling_method`` "none" (or "raw"), each checked only when given.
+
+    Args:
+        values (dict): {option key: value}.
+        scaling_method (str | None): The run's scaling method, or None to skip that check.
+        initial_condition_policy (str | None): The run's initial-condition policy, or None to skip that check.
+
+    Raises:
+        OptionError: If a combination cannot work.
+    """
     if values.get("kinopt_alpha_source", "workbook") != "workbook" and not values.get("kinopt_run_dir"):
         raise OptionError("[networkmodel] kinopt_alpha_source other than 'workbook' needs kinopt_run_dir (the KinOpt "
                           "run folder with General/multistart_params.npz).")
@@ -207,7 +266,12 @@ def check_combinations(values: dict, *, scaling_method: str | None = None,
 
 
 def add_arguments(parser, defaults: dict) -> None:
-    """One command-line flag per option (default: the config value in ``defaults``)."""
+    """One command-line flag per option (default: the config value in ``defaults``).
+
+    Args:
+        parser (argparse.ArgumentParser): The parser to extend.
+        defaults (dict): {option key: default value}; absent keys take the option's default.
+    """
     for o in OPTIONS:
         d = defaults.get(o.key, o.default)
         if o.kind == "choice":
@@ -223,13 +287,27 @@ def add_arguments(parser, defaults: dict) -> None:
 
 
 def effective(args) -> dict:
-    """The options as a run uses them (for metadata.json effective_settings["options"])."""
+    """The options as a run uses them (for metadata.json ``effective_settings["options"]``).
+
+    Args:
+        args (argparse.Namespace): The parsed command line.
+
+    Returns:
+        dict: {option key: value}; the option's default where ``args`` lacks the key.
+    """
     return {o.key: getattr(args, o.key, o.default) for o in OPTIONS}
 
 
 def from_run(eff: dict) -> dict:
     """Options of a finished run (its effective_settings). Recorded values win; older runs recorded the regulator
-    options at the top level of effective_settings; anything not recorded takes the value assumed for old runs."""
+    options at the top level of effective_settings; anything not recorded takes the value assumed for old runs.
+
+    Args:
+        eff (dict): The run's ``effective_settings`` from metadata.json.
+
+    Returns:
+        dict: {option key: value} for every option in ``OPTIONS``.
+    """
     recorded = dict(eff.get("options") or {})
     out = {}
     for o in OPTIONS:
@@ -243,5 +321,12 @@ def from_run(eff: dict) -> dict:
 
 
 def noise_delta(values: dict) -> dict:
-    """{modality: δ_m} from the per-modality keys."""
+    """{modality: δ_m} from the per-modality keys.
+
+    Args:
+        values (dict): Option values with ``noise_delta_<modality>`` keys.
+
+    Returns:
+        dict: {modality: δ as float} for protein, mrna and phospho; 0.1 for an absent key.
+    """
     return {m: float(values.get(f"noise_delta_{m}", 0.1)) for m in NOISE_MODALITIES}

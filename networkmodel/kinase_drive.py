@@ -2,13 +2,15 @@
 of the observed kinase fold-change series (KNOWN_ISSUES N17, owner decision: PCHIP).
 
 One definition is used everywhere: the JAX right-hand side of the fit and the exports evaluate the same coefficients
-with the same formula (xp = jax.numpy or numpy).
+with the same formula (xp = jax.numpy or numpy). Entry points: `KinaseDrive` and `pchip_slopes`.
 
-Extrapolation after the last knot ([networkmodel] drive_extrapolation, owner decision):
+Extrapolation after the last knot (``[networkmodel] drive_extrapolation``, owner decision):
+
 - "hold" (default): K(t) = K(t_last). Justified for this dataset because the stimulation is sustained (the
   stimulus is not withdrawn during or after the measured time course).
 - "baseline": K(t) = 1 + (K(t_last) − 1)·exp(−(t − t_last)/τ), a decay to fold change 1 with time constant
-  τ = [networkmodel] drive_baseline_tau (minutes).
+  τ = ``[networkmodel] drive_baseline_tau`` (minutes).
+
 Before the first knot the first value is held. Simulations past the last knot log a WARNING (simulate_diffrax).
 """
 from __future__ import annotations
@@ -19,7 +21,19 @@ EXTRAPOLATION_POLICIES = ("hold", "baseline")
 
 
 def pchip_slopes(x, Y):
-    """Fritsch–Carlson derivatives at the knots for every row of Y (identical to scipy's PchipInterpolator)."""
+    """Return the Fritsch–Carlson derivatives at the knots for every row of Y (identical to scipy's PchipInterpolator).
+
+    With two knots the slope is the secant. Interior slopes are the weighted harmonic mean of the neighbouring secants
+    (0 where they differ in sign); end slopes use the non-centred three-point formula with the PCHIP sign and
+    magnitude limits.
+
+    Args:
+        x (array-like): Strictly increasing knots, shape (n,).
+        Y (array-like): Values, shape (n_rows, n) (a 1-D array is treated as one row).
+
+    Returns:
+        np.ndarray: Slopes, shape (n_rows, n), float64.
+    """
     x = np.asarray(x, dtype=np.float64)
     Y = np.atleast_2d(np.asarray(Y, dtype=np.float64))
     h = np.diff(x)
@@ -47,9 +61,31 @@ def pchip_slopes(x, Y):
 
 
 class KinaseDrive:
-    """K(t) for all kinases from knots ``grid`` (n,) and values ``Kmat`` (n_kinases, n)."""
+    """K(t) for all kinases from knots ``grid`` (n,) and values ``Kmat`` (n_kinases, n).
+
+    Attributes:
+        extrapolation (str): "hold" or "baseline".
+        tau (float): Decay time constant of the "baseline" policy.
+        grid (np.ndarray): Knots, shape (n,).
+        Kmat (np.ndarray): Values per kinase, shape (n_kinases, n).
+        slopes (np.ndarray): PCHIP slopes at the knots (`pchip_slopes`), shape (n_kinases, n).
+    """
 
     def __init__(self, grid, Kmat, extrapolation=None, tau=None):
+        """Build the drive and its PCHIP slopes.
+
+        Args:
+            grid (array-like): Strictly increasing knots, at least two.
+            Kmat (array-like): Values per kinase and knot, shape (n_kinases, n).
+            extrapolation (str | None): "hold" or "baseline"; ``None`` reads ``DRIVE_EXTRAPOLATION`` from
+                `networkmodel.config`.
+            tau (float | None): Time constant for "baseline"; ``None`` reads ``DRIVE_BASELINE_TAU`` from
+                `networkmodel.config`.
+
+        Raises:
+            ValueError: Unknown ``extrapolation``, ``tau`` not > 0 with "baseline", or a grid that is not 1-D, strictly
+                increasing and of length >= 2.
+        """
         if extrapolation is None or tau is None:
             from networkmodel.config import DRIVE_BASELINE_TAU, DRIVE_EXTRAPOLATION
 
@@ -68,7 +104,21 @@ class KinaseDrive:
         self.slopes = pchip_slopes(self.grid, self.Kmat)
 
     def evaluate(self, t, xp=np, grid=None, Kmat=None, slopes=None):
-        """K(t) for a scalar t (vector over kinases). Pass xp=jax.numpy and jnp copies of grid/Kmat/slopes in JAX."""
+        """Return K(t) for a scalar t (vector over kinases).
+
+        Pass xp=jax.numpy and jnp copies of grid/Kmat/slopes in JAX. Before the first knot the first value is held;
+        after the last knot the extrapolation policy applies.
+
+        Args:
+            t (float): Time.
+            xp (module): Array namespace, ``numpy`` or ``jax.numpy``.
+            grid (array | None): Knots to use instead of ``self.grid``.
+            Kmat (array | None): Values to use instead of ``self.Kmat``.
+            slopes (array | None): Slopes to use instead of ``self.slopes``.
+
+        Returns:
+            array: K(t), shape (n_kinases,).
+        """
         g = self.grid if grid is None else grid
         K = self.Kmat if Kmat is None else Kmat
         d = self.slopes if slopes is None else slopes
@@ -89,5 +139,12 @@ class KinaseDrive:
         return xp.where(t > g[n - 1], decay, inside)
 
     def evaluate_many(self, times):
-        """K at many times, shape (n_kinases, n_times) (numpy)."""
+        """Return K at many times (NumPy).
+
+        Args:
+            times (array-like): Times.
+
+        Returns:
+            np.ndarray: Shape (n_kinases, n_times).
+        """
         return np.stack([self.evaluate(float(t)) for t in np.asarray(times, dtype=np.float64)], axis=1)

@@ -22,7 +22,17 @@ _CTX = None
 
 @contextlib.contextmanager
 def thread_limited_env(threads: int = 1):
-    """Temporarily set the thread-limit environment (inherited by spawned workers)."""
+    """Temporarily set the thread-limit environment (inherited by spawned workers).
+
+    Sets every variable in ``THREAD_ENV`` to ``threads`` and adds ``--xla_cpu_multi_thread_eigen=false
+    intra_op_parallelism_threads=<threads>`` to ``XLA_FLAGS``; the previous values are restored on exit.
+
+    Args:
+        threads (int): Threads per process.
+
+    Yields:
+        None: Control while the limits are set.
+    """
     saved = {k: os.environ.get(k) for k in (*THREAD_ENV, "XLA_FLAGS")}
     try:
         for k in THREAD_ENV:
@@ -41,7 +51,16 @@ def thread_limited_env(threads: int = 1):
 
 
 def _init(payload: str, config_path: str | None) -> None:
-    """Worker initializer: the run's config, then the objective rebuilt from the payload."""
+    """Worker initializer: the run's config, then the objective rebuilt from the payload.
+
+    Sets ``PHOSKINTIME_NETWORKMODEL_CONFIG`` (if given), enables JAX float64 and stores the context built by
+    ``build_networkmodel_posterior_context`` (output folder ``<payload folder>/multistart_worker``) in the module
+    global.
+
+    Args:
+        payload (str): Path of the run's payload file.
+        config_path (str | None): The run's config file.
+    """
     global _CTX
     if config_path:
         os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = config_path
@@ -56,6 +75,7 @@ def _init(payload: str, config_path: str | None) -> None:
 
 
 def _solve(item):
+    """Solve one ``(start_id, seed, theta)`` start in a worker with ``BayesianInference._run_one_start``."""
     from networkmodel.BayesianInference import _run_one_start
 
     start_id, seed, theta = item
@@ -63,7 +83,20 @@ def _solve(item):
 
 
 def solve_starts_in_processes(payload, items, *, n_workers: int, threads: int = 1):
-    """[(row, params)] of every (start_id, seed, theta) in ``items``, in the order of ``items``."""
+    """Solve every start in ``items`` in a "spawn" process pool and return the results in the order of ``items``.
+
+    The pool uses ``min(n_workers, len(items))`` processes (at least 1), started under `thread_limited_env`.
+
+    Args:
+        payload (str | Path): The run's payload, from which each worker rebuilds the objective.
+        items (Iterable): ``(start_id, seed, theta)`` per start.
+        n_workers (int): Maximum worker processes.
+        threads (int): Thread limit per worker.
+
+    Returns:
+        list: ``(row, params)`` per start (the return value of ``BayesianInference._run_one_start``), in the order of
+            ``items``.
+    """
     import numpy as np
 
     items = [(int(i), int(s), np.asarray(t, dtype=np.float64)) for i, s, t in items]
@@ -83,5 +116,6 @@ def solve_starts_in_processes(payload, items, *, n_workers: int, threads: int = 
 
 
 def _solve_indexed(pair):
+    """Return ``(k, _solve(item))`` for an ``(k, item)`` pair, so unordered results can be put back in order."""
     k, item = pair
     return k, _solve(item)

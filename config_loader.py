@@ -1,3 +1,9 @@
+"""Loader of ``config.toml``, the single configuration file of all PhosKinTime workflows.
+
+``load`` returns one table (with its ``modes`` overrides merged) plus the ``[paths]`` table and the project root;
+``config.constants`` uses it. ``load_config_toml`` parses and validates the `[networkmodel]` table into a
+``PhosKinConfig``; ``networkmodel.config`` uses it.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -54,6 +60,10 @@ def load(mode: str, section: str) -> dict[str, Any]:
     """
     Load configuration for a specific mode and section.
 
+    Reads ``config.toml`` from the project root (``_project_root``), takes the table ``section``, merges
+    ``<section>.modes.<mode>`` over it (recursively) and adds ``_paths`` (the ``[paths]`` table) and ``_root`` (the
+    project root as a string). Results are cached per (mode, section).
+
     Args:
         mode (str): The mode to load configuration for.
         section (str): The section to load configuration for.
@@ -84,6 +94,43 @@ def load(mode: str, section: str) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class PhosKinConfig:
+    """Parsed and validated `[networkmodel]` table of config.toml (built by ``load_config_toml``).
+
+    Field names mostly follow the TOML keys; the exceptions are listed here. Paths are kept as given (not resolved).
+
+    Attributes:
+        kinase_net (str | Path): Kinase network file (key ``kinase_net``).
+        tf_net (str | Path): TF network file (key ``tf_net``).
+        ms_data (str | Path): Protein/phosphosite data file (key ``ms``).
+        rna_data (str | Path): mRNA data file (key ``rna``).
+        kinopt_results (str | Path): KinOpt result workbook (key ``kinopt``).
+        tfopt_results (str | Path): TFOpt result workbook (key ``tfopt``).
+        time_points_prot (np.ndarray): Protein times (``[networkmodel.timepoints] protein``).
+        time_points_rna (np.ndarray): mRNA times (``timepoints.rna``).
+        time_points_phospho (np.ndarray): Phosphosite times (``timepoints.phospho_protein``; the protein times if
+            empty).
+        bounds_config (dict[str, tuple[float, float]]): Always empty (the table ``[networkmodel.bounds]`` is refused;
+            KNOWN_ISSUES N2).
+        model (str): ``[networkmodel.models] default_model``, else key ``model``.
+        ode_abs_tol (float): ``[networkmodel.solver] absolute_tolerance``.
+        ode_rel_tol (float): ``solver.relative_tolerance``.
+        ode_max_steps (int): ``solver.max_timesteps``.
+        loss_mode (int): Key ``loss`` (only 0 is accepted; KNOWN_ISSUES N3).
+        maximum_iterations (int): Key ``max_iter`` (former name ``n_gen``).
+        regularization_lambda (float): Key ``lambda_prior`` (or ``regularization.lambda``).
+        regularization_protein (float): Key ``lambda_protein`` (or ``regularization.protein``).
+        regularization_rna (float): Key ``lambda_rna`` (or ``regularization.rna``).
+        regularization_phospho (float): Key ``lambda_phospho`` (or ``regularization.phospho``).
+        results_dir (str | Path): Key ``output_dir`` (or ``output_directory``).
+        options (dict): Registered run options (``networkmodel.options.parse_config``); ``tf_orphan_policy``,
+            ``tf_data_drive_measurement``, ``data_drive_fallback``, ``weight_smoothing_kin`` and
+            ``weight_smoothing_tf`` are copies of its entries.
+        sensitvity_top_curves (int): Key ``sensitivity_top_curves`` (the field name is spelled without the "i").
+        available_models (tuple[str, ...]): ``[networkmodel.models] available_models``.
+        enable_hyperedge_preprocessing (bool): The ``hyperedge_*`` fields come from
+            ``[networkmodel.hyperedge_preprocessing]`` (see ``_parse_hyperedge_preprocessing_config``).
+        pinn_seed (int): Key ``pinn_seed``, default the run's ``seed``.
+    """
     kinase_net: str | Path
     tf_net: str | Path
     ms_data: str | Path
@@ -204,7 +251,21 @@ class PhosKinConfig:
 
 
 def _parse_hyperedge_preprocessing_config(cfg: dict[str, Any]) -> dict[str, Any]:
-    """Parse and validate optional pure-JAX hyperedge preprocessing settings."""
+    """Parse and validate optional pure-JAX hyperedge preprocessing settings.
+
+    Reads ``[networkmodel.hyperedge_preprocessing]``. Booleans may be given as strings (``1``, ``true``, ``yes``,
+    ``y``, ``on``); ``max_triplets`` 0 or missing means no limit.
+
+    Args:
+        cfg (dict[str, Any]): The `[networkmodel]` table.
+
+    Returns:
+        dict[str, Any]: The ``enable_hyperedge_preprocessing`` and ``hyperedge_*`` fields of ``PhosKinConfig``.
+
+    Raises:
+        ValueError: On negative thresholds or ``max_triplets``, a non-positive ``batch_size`` or an empty
+            ``output_subdir``.
+    """
     prep = cfg.get("hyperedge_preprocessing", {}) or {}
 
     def _bool(name: str, default: bool) -> bool:
@@ -271,7 +332,11 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
 
 
 def _warn_misplaced_networkmodel_keys(cfg: dict) -> None:
-    """Warn when a known [networkmodel] key sits in a sub-table, where the loader never reads it (X8)."""
+    """Warn when a known `[networkmodel]` key sits in a sub-table, where the loader never reads it (X8).
+
+    Args:
+        cfg (dict): The `[networkmodel]` table; one ``UserWarning`` is issued per sub-table with misplaced keys.
+    """
     import warnings
 
     for sub_name, sub in cfg.items():
@@ -289,6 +354,23 @@ def _warn_misplaced_networkmodel_keys(cfg: dict) -> None:
 
 
 def load_config_toml(path: str | Path) -> PhosKinConfig:
+    """Parse and validate the `[networkmodel]` table of a config.toml.
+
+    Missing keys take the defaults of the code (e.g. inputs ``data/input1.csv`` to ``data/input4.csv``). Deprecated
+    keys (``phospho``, ``n_gen``) give a ``FutureWarning``; known keys in a sub-table give a ``UserWarning``.
+
+    Args:
+        path (str | Path): The config.toml file.
+
+    Returns:
+        PhosKinConfig: The parsed configuration.
+
+    Raises:
+        ValueError: On unsupported or invalid settings (both ``max_iter`` and ``n_gen``; ``loss`` other than 0; an
+            unknown optimizer; non-positive L-BFGS-B settings; a ``[networkmodel.bounds]`` table; invalid
+            parameterisation, initial-condition policy, observable scaling, run options, ``steady_state_tol``,
+            drive extrapolation or ``fc_baseline_near_zero``; non-uniform weighting; invalid hyperedge settings).
+    """
     path = Path(path)
 
     with path.open("rb") as f:

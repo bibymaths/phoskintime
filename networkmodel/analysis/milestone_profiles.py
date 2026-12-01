@@ -9,8 +9,12 @@ none). The profile settings (profile_method, n_eff_rule, observation model) are 
 
 Writes <run>/profiles/ (as the runner does) and <out>/<run name>_labels.csv, <out>/milestone_profiles.md.
 
-Usage: pixi run phoskintime analyze profiles --runs <run1> [<run2> ...] --out <folder>
-         [--grid-size 10] [--workers 1] [--indices 0,3,5]
+Entry points: ``main`` (command line), ``labels`` (label table of one run), ``base_label``.
+
+Usage:
+
+    pixi run phoskintime analyze profiles --runs <run1> [<run2> ...] --out <folder>
+             [--grid-size 10] [--workers 1] [--indices 0,3,5]
 """
 from __future__ import annotations
 
@@ -23,6 +27,14 @@ import pandas as pd
 
 
 def free_indices(run: Path) -> list[int]:
+    """Indices of the free parameters of a run (upper bound > lower bound in ``posterior_payload/``).
+
+    Args:
+        run (Path): Run folder.
+
+    Returns:
+        list[int]: Parameter indices.
+    """
     payload = run / "posterior_payload"
     lo, hi = np.load(payload / "posterior_lower.npy"), np.load(payload / "posterior_upper.npy")
     return [int(i) for i in np.flatnonzero(hi > lo)]
@@ -33,13 +45,35 @@ BASE_LABELS = ("estimate (two-sided)", "upper limit only", "lower limit only", "
 
 def base_label(label: str) -> str:
     """The label without its qualifiers ("(approximate: …)", "(lower side not assessed)"): the longest base it starts
-    with. (A greedy regex on the last parenthesis also removed "(two-sided)" and "(flat)".)"""
+    with. (A greedy regex on the last parenthesis also removed "(two-sided)" and "(flat)".)
+
+    Args:
+        label (str): Full label.
+
+    Returns:
+        str: The matching base label from ``BASE_LABELS``, or the label unchanged if none matches.
+    """
     label = str(label)
     hits = [b for b in BASE_LABELS if label.startswith(b)]
     return max(hits, key=len) if hits else label
 
 
 def labels(run: Path, summary: pd.DataFrame, reference: dict) -> pd.DataFrame:
+    """Identifiability label, interval and fit-inside-interval verdict of every profiled parameter.
+
+    Values are reported on the physical scale (``logaddexp`` mapping). The fit-inside-interval verdict is one value
+    per run, repeated on every row.
+
+    Args:
+        run (Path): Run folder (reads ``posterior_payload/``).
+        summary (pd.DataFrame): Profile summary with a ``parameter_name`` column.
+        reference (dict): Profile reference (``f_ref``, ``threshold``; optional ``theta_ref``, ``status``,
+            ``f_at_theta_hat``).
+
+    Returns:
+        pd.DataFrame: One row per parameter (label, fitted and data-only values, interval, usable points,
+        ``fit_inside_interval``, number of better points).
+    """
     from networkmodel import parameterisation as P
     from networkmodel.utils import identifiability_from_profile
 
@@ -67,6 +101,14 @@ def labels(run: Path, summary: pd.DataFrame, reference: dict) -> pd.DataFrame:
 
 
 def main(argv=None) -> int:
+    """Command-line entry point: profile every run and write the label CSVs and ``milestone_profiles.md``.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: Exit code 0.
+    """
     from networkmodel import parameterisation as P
     from networkmodel.BayesianInference import run_profile_likelihood_standalone_processes
 

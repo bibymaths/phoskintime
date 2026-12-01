@@ -1,4 +1,4 @@
-"""Analytic observable scaling (T1.3; Loos, Krause, Hasenauer 2018), option [networkmodel] observable_scaling.
+"""Analytic observable scaling (T1.3; Loos, Krause, Hasenauer 2018), option ``[networkmodel] observable_scaling``.
 
 Observable series j (a protein's total protein, a gene's mRNA, a phosphosite's occupancy), rows t with weights w, data y
 and the UNNORMALISED model observable h(theta):
@@ -11,7 +11,9 @@ s and b are the exact inner minimisers of the weighted squared residual of their
 (DECISIONS_S6 3a: scales are positive, offsets signed), evaluated at every theta inside the objective (they are not
 fitted parameters and have no prior). The residual is convex in s once b is profiled out, so the bounded minimiser is
 s = max(s_free, S_MIN) and b = ȳ − s h̄ (exact at that s). A degenerate series (h ≡ 0, or constant h with an offset)
-gets s = S_MIN; its prediction is then 0 (h ≡ 0) or ȳ (offset), as before."""
+gets s = S_MIN; its prediction is then 0 (h ≡ 0) or ȳ (offset), as before. Entry points: `series_ids`,
+`series_scales` and `scales_from_trajectory`.
+"""
 
 from __future__ import annotations
 
@@ -24,7 +26,17 @@ MODALITIES = {"protein": ("prot", ("p_prot",)), "rna": ("rna", ("p_rna",)), "pho
 
 
 def series_ids(loss_data, modality):
-    """(series index of every observation row, list of series keys: (protein,) or (protein, site) indices)."""
+    """Return the series index of every observation row and the list of series keys.
+
+    Args:
+        loss_data (dict): The loss data; the index columns of ``modality`` are read (``p_prot``, ``p_rna``, or
+            ``p_pho`` and ``s_pho``).
+        modality (str): "protein", "rna" or "phospho".
+
+    Returns:
+        tuple: (ids, keys): ``ids`` (integer array) is the series index of every row; ``keys`` (list of tuples) are
+            the unique series keys, ``(protein,)`` or ``(protein, site)`` indices, sorted.
+    """
     suffix, columns = MODALITIES[modality]
     rows = np.stack([np.asarray(loss_data[c], dtype=np.int64) for c in columns], axis=1)
     keys, ids = np.unique(rows, axis=0, return_inverse=True)
@@ -32,7 +44,27 @@ def series_ids(loss_data, modality):
 
 
 def series_scales(h, y, w, ids, n_series, mode, xp=np):
-    """(s, b) per series, closed form; b = 0 for "analytic_scale". ``ids``: series index of every row (static)."""
+    """Return the closed-form (s, b) per series; b = 0 for "analytic_scale".
+
+    Sums per series are taken with a one-hot matrix built from ``ids``. Ratios with a denominator <= ``TINY`` are 0,
+    and series whose centred h has (numerically) zero weighted variance get s = 0 before the bound; s is then raised to
+    at least ``S_MIN``.
+
+    Args:
+        h (array): Unnormalised model observable per row.
+        y (array): Data per row.
+        w (array): Weight per row.
+        ids (array-like): Series index of every row (static, NumPy).
+        n_series (int): Number of series.
+        mode (str): "analytic_scale" or "analytic_scale_offset".
+        xp (module): Array namespace, ``numpy`` or ``jax.numpy``.
+
+    Returns:
+        tuple: (s, b), arrays of length ``n_series``.
+
+    Raises:
+        ValueError: ``mode`` is not an analytic mode.
+    """
     if mode not in MODES[1:]:
         raise ValueError(f"observable_scaling must be one of {MODES[1:]} here, got {mode!r}")
     ids = np.asarray(ids)
@@ -59,8 +91,19 @@ def series_scales(h, y, w, ids, n_series, mode, xp=np):
 
 
 def scales_from_trajectory(Y, loss_data, idx) -> dict:
-    """The run's optimal (s, b) for the trajectory ``Y`` on the loss time grid, keyed like the exports:
-    ("protein", gene), ("rna", gene), ("phospho", gene, psite). Only series with observations."""
+    """Return the run's optimal (s, b) for the trajectory ``Y`` on the loss time grid, keyed like the exports.
+
+    Keys are ("protein", gene), ("rna", gene) and ("phospho", gene, psite). Only series with observations are included.
+
+    Args:
+        Y (array): State trajectory on the loss time grid.
+        loss_data (dict): The run's loss data (observations, weights, index columns, ``observable_scaling``,
+            ``prot_map``, ``state_layout``).
+        idx (Index): Index object with ``proteins`` and ``sites`` (gene and site names).
+
+    Returns:
+        dict: key -> ``(s, b)`` as floats.
+    """
     import jax
     import jax.numpy as jnp
 

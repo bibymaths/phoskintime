@@ -42,7 +42,17 @@ from networkmodel.exchange.sbml import make_plan, num, sid, verify_rhs, write_sb
 
 
 def name_map(idx) -> dict[str, str]:
-    """PhosKinTime parameter name -> SBML parameter id (make_plan's ids)."""
+    """PhosKinTime parameter name -> SBML parameter id (make_plan's ids).
+
+    Names have the form ``tf_scale``, ``c_k[<kinase>]``, ``A_i[<gene>]`` ... ``E_i[<gene>]`` and
+    ``Dp_i[<gene>_<site>]``.
+
+    Args:
+        idx: Model index (needs ``kinases``, ``proteins`` and ``sites``).
+
+    Returns:
+        dict[str, str]: Parameter name to SBML id.
+    """
     out = {"tf_scale": "tf_scale"}
     for k in idx.kinases:
         out[f"c_k[{k}]"] = sid("ck", k)
@@ -55,6 +65,11 @@ def name_map(idx) -> dict[str, str]:
 
 
 def _refuse(eff: dict, opts: dict, prior) -> None:
+    """Stop the export for run settings that have no PEtab v1 form here (see the module docstring).
+
+    Raises:
+        SystemExit: Listing every refused setting.
+    """
     why = []
     if eff.get("initial_condition_policy", "data") != "data":
         why.append("initial_condition_policy steady_state_all (θ-dependent initial state)")
@@ -71,7 +86,23 @@ def _refuse(eff: dict, opts: dict, prior) -> None:
 
 
 def series_formula(plan, idx, y0, modality: str, p: int, s: int) -> tuple[str, str]:
-    """(observable id, formula) of one measured series."""
+    """(observable id, formula) of one measured series.
+
+    mRNA: ``R_<gene> / R4_<gene>``. Protein: sum of the gene's protein states divided by its initial value. Phospho:
+    sum of the states carrying site ``s`` (distributive/saturation: the site state; sequential: states ``s`` to the
+    last; combinatorial: patterns with bit ``s``) divided by its initial value.
+
+    Args:
+        plan: Export plan from ``make_plan`` (uses ``state_map`` and ``model_code``).
+        idx: Model index.
+        y0 (np.ndarray): Initial state vector (for the reference values).
+        modality (str): ``"mrna"``, ``"protein"`` or ``"phospho"``.
+        p (int): Protein index.
+        s (int): Site index within the protein (phospho only).
+
+    Returns:
+        tuple[str, str]: Observable id and observable formula.
+    """
     gene = idx.proteins[p]
     off = int(idx.offset_y[p])
     if modality == "mrna":
@@ -94,6 +125,23 @@ def series_formula(plan, idx, y0, modality: str, p: int, s: int) -> tuple[str, s
 
 
 def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
+    """Export a finished run as a PEtab v1 problem (see the module docstring for the content).
+
+    Rebuilds the posterior context from ``<run>/posterior_payload/posterior_run_config.json`` (intermediate files in
+    ``<out>/rebuild``), writes the PEtab files and the two ``phoskintime_reference`` files to ``out``.
+
+    Args:
+        run (Path): Finished networkmodel run folder.
+        out (Path): Output folder (created).
+        overwrite (bool): Replace an existing ``problem.yaml``.
+
+    Returns:
+        dict: The content of ``phoskintime_reference.json`` (objective at θ̂ term by term, settings, self-check).
+
+    Raises:
+        SystemExit: If ``problem.yaml`` exists without ``overwrite``, the run uses a refused setting, the
+            protein/phospho reference time is not the first time, or the observable self-check fails.
+    """
     from networkmodel import parameterisation as P
     from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
     from networkmodel.options import from_run
@@ -224,6 +272,7 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
 
 
 def _eval(formula, env, _ast):
+    """Evaluate an observable formula (numbers, names, + - * /, unary minus) in ``env``; division by 0 gives inf."""
     def visit(node):
         if isinstance(node, _ast.Constant):
             return float(node.value)
@@ -240,6 +289,14 @@ def _eval(formula, env, _ast):
 
 
 def main(argv=None) -> int:
+    """Command-line entry point (``--run``, ``--out``, ``--overwrite``); prints a summary of the export.
+
+    Args:
+        argv (list[str] | None): Command-line arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: Exit code 0.
+    """
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--run", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)

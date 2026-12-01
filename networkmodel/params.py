@@ -1,4 +1,8 @@
-"""Create raw parameter vectors and unpack optimized vectors into named kinetic parameter arrays; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config, networkmodel.utils."""
+"""Build the raw optimizer vector with its slices and bounds, and unpack a raw vector into physical parameters.
+
+Entry points: `init_raw_params` and `unpack_params`. Raw coordinates follow `networkmodel.parameterisation` (log or
+softplus). Depends on `networkmodel.utils` (softplus) and `networkmodel.parameterisation`.
+"""
 
 import numpy as np
 
@@ -25,17 +29,23 @@ def _to_phys(x):
 
 
 def init_raw_params(defaults, custom_bounds=None):
-    """Initialize raw optimizer parameters, slices, bounds, and defaults
-    
+    """Build the raw optimizer vector, the slice of every parameter group and the raw bounds.
+
+    Groups, in order: ``A_i``, ``B_i``, ``C_i``, ``D_i``, ``E_i``, ``c_k``, ``tf_scale``, ``Dp_i``, then
+    ``lambda_kin`` / ``lambda_tf`` if present in ``defaults`` (weight_smoothing_estimate, LK-1). Physical values and
+    bounds are converted to raw coordinates; every element of a group gets the group's bounds. The lambda groups default
+    to ``LAMBDA_BOUNDS`` when ``custom_bounds`` has none.
+
     Args:
-        defaults: Input value used by this routine.
-        custom_bounds: Input value used by this routine.
-    
+        defaults (dict): Physical starting values per group.
+        custom_bounds (dict | None): Physical ``(min, max)`` per group, from calculate_bio_bounds (N2).
+
     Returns:
-        Computed result from this routine.
-    
+        tuple: (theta0, slices, xl, xu): raw start vector (np.ndarray), group -> slice (dict), raw lower and upper
+            bounds (np.ndarray).
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: A group has no bounds, the vector and bound shapes differ, or ``alpha``/``beta`` would be optimized.
     """
     if custom_bounds is None:
         custom_bounds = {}
@@ -89,14 +99,15 @@ def init_raw_params(defaults, custom_bounds=None):
 
 
 def unpack_params(theta, slices):
-    """Unpack a raw optimizer vector into physical parameter arrays
-    
+    """Unpack a raw optimizer vector into physical parameter arrays.
+
     Args:
-        theta: Input value used by this routine.
-        slices: Input value used by this routine.
-    
+        theta (array): Raw optimizer vector.
+        slices (dict): Group -> slice, from `init_raw_params`.
+
     Returns:
-        Computed result from this routine.
+        dict: ``c_k``, ``A_i``, ``B_i``, ``C_i``, ``D_i``, ``Dp_i``, ``E_i`` (arrays), ``tf_scale`` and, when present,
+            ``lambda_kin`` / ``lambda_tf`` (scalars).
     """
     return {
         "c_k": _to_phys(theta[slices["c_k"]]),

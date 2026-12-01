@@ -6,7 +6,14 @@ Temporal Sensitivity Analysis Script
 This script performs global sensitivity analysis (GSA) on a mechanistic model to identify the most influential parameters.
 It uses the SALib library for Sobol' indices and Saltelli sampling to quantify parameter importance.
 
-Usage: pixi run phoskintime analyze temporal --results-dir results --samples 128
+For every protein of the run, the varied parameters are ``c_k`` of every kinase and ``E_i`` of every protein listed
+as a TF in the model's TF edges, each uniform in 0.5 to 1.5 times its fitted value; the output is the protein's
+predicted fold change at 0, 5, 15, 30, 60, 90 and 120 min. One HTML heatmap of the total-order indices (top 20
+parameters) per protein is written to ``<results-dir>/global_sensitivity_analysis/gsa_<protein>.html``.
+
+Entry points: ``main`` (command line), ``run_full_gsa``, ``plot_temporal_heatmap``.
+
+Usage: ``pixi run phoskintime analyze temporal --results-dir results --samples 128``
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -34,7 +41,14 @@ logger = setup_logger()
 def setup_gsa_system(results_dir):
     """The fitted System of the run in ``results_dir``: its own network (inputs, KinOpt/TFOpt weights, data scaling,
     tf_orphan_policy, weight smoothing) built by the same code as the fit's rebuild, with its fitted parameters
-    (networkmodel.PosteriorObjective.load_run_system; DECISIONS_S6 3c). Returns (System, Index, the model's TF edges)."""
+    (networkmodel.PosteriorObjective.load_run_system; DECISIONS_S6 3c). Returns (System, Index, the model's TF edges).
+
+    Args:
+        results_dir: Run folder.
+
+    Returns:
+        tuple: The fitted system, its index and the model's TF edge table (may be ``None``).
+    """
     from networkmodel.PosteriorObjective import load_run_system
 
     net = load_run_system(results_dir)
@@ -47,6 +61,15 @@ def setup_gsa_system(results_dir):
 def temporal_gsa_worker(args):
     """
     Runs a single simulation for a specific parameter set (Saltelli sample).
+
+    Sets the sampled ``ck_<kinase>`` and ``Ei_<protein>`` values on the system (in place) and simulates it.
+
+    Args:
+        args (tuple): ``(system, index, sampled values, parameter names, target protein, time grid)``.
+
+    Returns:
+        np.ndarray: The target protein's ``pred_fc`` at the grid times, or zeros if the simulation gives no complete
+        trajectory for it.
     """
     sys, idx, x_values, param_names, target_protein, time_grid = args
 
@@ -82,6 +105,20 @@ def temporal_gsa_worker(args):
 def run_full_gsa(sys, idx, df_tf, target_protein, n_samples=128):
     """
     Performs Sobol sensitivity analysis for a single target protein.
+
+    Saltelli sampling without second-order terms; simulations run in a process pool with ``os.cpu_count() - 1``
+    workers (at least 1).
+
+    Args:
+        sys: Fitted system.
+        idx: Model index.
+        df_tf (pd.DataFrame): TF edges with a ``tf`` column (selects the varied ``E_i``).
+        target_protein (str): Protein whose predicted fold change is the output.
+        n_samples (int): Saltelli base sample size.
+
+    Returns:
+        tuple: A list with one entry per time point (``time``, total-order indices ``ST``, parameter ``names``) and
+        the SALib problem definition.
     """
     time_grid = [0.0, 5.0, 15.0, 30.0, 60.0, 90.0, 120.0]
     param_names = []
@@ -131,6 +168,16 @@ def run_full_gsa(sys, idx, df_tf, target_protein, n_samples=128):
 def plot_temporal_heatmap(temporal_results, target_protein, output_dir):
     """
     Generates and saves a heatmap of Total Sensitivity Indices (ST).
+
+    Negative indices are shown as 0; only the 20 parameters with the largest maximum index are plotted.
+
+    Args:
+        temporal_results (list): First element of the result of ``run_full_gsa``.
+        target_protein (str): Protein name (title and file name).
+        output_dir (Path): Output folder.
+
+    Returns:
+        Path: The written ``gsa_<protein>.html``.
     """
     data = []
     for entry in temporal_results:
@@ -158,6 +205,14 @@ def plot_temporal_heatmap(temporal_results, target_protein, output_dir):
 
 
 def main(argv=None):
+    """Command-line entry point (``--results-dir``, ``--samples``): run the analysis for every protein of the run.
+
+    Errors (missing folder, failed rebuild, a failed protein) are logged; the function then returns or continues
+    with the next protein.
+
+    Args:
+        argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+    """
     parser = argparse.ArgumentParser(description="Run Global Sensitivity Analysis (GSA) for all proteins.")
     parser.add_argument("--results-dir", required=True, help="Directory containing fitted model parameters.")
     parser.add_argument("--samples", type=int, default=128,

@@ -1,7 +1,12 @@
 """Standalone posterior worker for one NumPyro NUTS chain.
 
+``run_numpyro_posterior_standalone_processes`` (``networkmodel.BayesianInference``) starts one process per chain.
+Each rebuilds the posterior context from the run configuration (``build_networkmodel_posterior_context``), runs one
+chain with ``run_numpyro_posterior`` and records its progress in
+``<output_dir>/posterior_chains/chain_<id>/chain_status.json``. Entry point: ``main``.
+
 Run as:
-    python -m networkmodel.posterior_worker --run-config ... --chain-id 0
+    python -m networkmodel.PosteriorWorker --run-config ... --chain-id 0 --seed ... --num-warmup ... --num-samples ...
 """
 
 from __future__ import annotations
@@ -27,12 +32,23 @@ from config.logconf import setup_logger
 
 
 def _write_status(path: Path, status: dict) -> None:
+    """Write ``status`` as indented JSON to ``path``, creating its folder."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(status, f, indent=2)
 
 
 def main() -> None:
+    """Run one NUTS chain from the command-line arguments.
+
+    Arguments: ``--run-config`` (the run configuration JSON), ``--chain-id``, ``--seed``, ``--num-warmup`` and
+    ``--num-samples``. The chain writes to ``<output_dir>/posterior_chains/chain_<id:03d>``; its ``chain_status.json``
+    passes through the states "started", "rebuilding_objective", "running_numpyro" and "complete" (or "failed" with
+    ``failure_reason``).
+
+    Raises:
+        Exception: Any exception of the chain is recorded in ``chain_status.json`` and re-raised.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-config", required=True)
     parser.add_argument("--chain-id", type=int, required=True)
