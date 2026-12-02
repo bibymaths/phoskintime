@@ -128,7 +128,7 @@ changelog-latest = "git cliff --latest -o CHANGELOG.md"
 test = "pytest"
 
 # Run notebook tests with nbmake.
-test-notebooks = "pytest --nbmake notebooks/*.ipynb"
+test-notebooks = "pytest --nbmake --nbmake-timeout=900 notebooks/*.ipynb"  # per cell, as tools/build_tutorials.py
 
 # Run tests with coverage reporting.
 test-cov = "pytest --cov=. --cov-report=term-missing --cov-report=xml"
