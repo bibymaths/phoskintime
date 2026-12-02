@@ -748,11 +748,13 @@ class Prior:
                 const += math.log(self.rows[ks[0]]["hyper_width"]) - ls + 0.5 * math.log(2.0 * math.pi)
         return total + const
 
-    def _pooled(self, theta_physical, hyper_physical):
+    def _pooled(self, theta_physical, hyper_physical, xp=None):
         """pooling fixed_tau, in penalty units (2 × −log density, constants dropped), summed over the pools:
-        Σ_k ((ln θ_k − mu)/tau)² + ((mu − mu0)/s_mu)²,  mu = ln(hyper), tau fixed (convex: no collapse)."""
-        import jax.numpy as jnp
-
+        Σ_k ((ln θ_k − mu)/tau)² + ((mu − mu0)/s_mu)²,  mu = ln(hyper), tau fixed (convex: no collapse).
+        ``xp``: array namespace (None: jax.numpy)."""
+        if xp is None:
+            import jax.numpy as xp
+        jnp = xp
         pools = _pool_members(self.rows, "fixed_tau")
         th, hyper = jnp.asarray(theta_physical), jnp.asarray(hyper_physical)
         total = 0.0
@@ -896,8 +898,9 @@ class Prior:
         """
         import pandas as pd
 
-        if self.n_hyper:
-            raise ValueError("pooling fixed_tau (fitted hyperparameter mu) has no PEtab v1 parameter-table form")
+        if self.n_hyper and self.mode != "penalty":
+            raise ValueError("pooling fixed_tau (fitted hyperparameter mu) is defined in mode 'penalty' only")
+        pooled = self.fixed_tau_marginals()
         out = []
         for r in self.rows:
             fam, lo, hi = r["family"], r["lower"], r["upper"]
@@ -905,7 +908,10 @@ class Prior:
                    "lowerBound": lo, "upperBound": hi, "estimate": 1,
                    "initializationPriorType": "parameterScaleUniform",
                    "initializationPriorParameters": f"{math.log(lo)!r};{math.log(hi)!r}"}
-            if self.mode == "none" or fam == "flat":
+            if r["parameter"] in pooled:  # fixed_tau member: its marginal prior (μ integrated out; petab_correlation)
+                mu0, sd = pooled[r["parameter"]]
+                row.update(objectivePriorType="parameterScaleNormal", objectivePriorParameters=f"{mu0!r};{sd!r}")
+            elif self.mode == "none" or fam == "flat":
                 row.update(objectivePriorType="uniform", objectivePriorParameters=f"{lo!r};{hi!r}")
             elif fam == "hierarchical_lognormal":
                 raise ValueError(f"{r['parameter']}: hierarchical_lognormal has no PEtab v1 parameter-table form")
@@ -920,6 +926,47 @@ class Prior:
                                objectivePriorParameters=f"{math.log(r['center'])!r};{s!r}")
             out.append(row)
         return pd.DataFrame(out)
+
+    # ---- pooling fixed_tau as a correlated prior (PHASE_FINAL_ADD7 item 5) ----
+    def _fixed_tau_pools(self):
+        """[(hyper row, member row indices)] of the fixed_tau pools, in hyperparameter order."""
+        pools = _pool_members(self.rows, "fixed_tau")
+        return [(h, pools[h.get("pool") or h["group"][: -len("_hyper")]]) for h in self.hyper_rows]
+
+    def fixed_tau_marginals(self) -> dict:
+        """{member parameter: (mu0, sd)} of the fixed_tau pools with mu integrated out: ln θ_k ~ N(mu0, τ_eff² + s_eff²)
+        (τ_eff, s_eff the effective sds of the penalty term, ``_sigma_eff``). With ``petab_correlation`` this is the
+        exact Gaussian prior of the members; its MAP in θ equals the joint MAP over (θ, mu) of ``_pooled``."""
+        out = {}
+        for h, ks in self._fixed_tau_pools():
+            sd = self._sigma_eff(math.sqrt(float(h["hyper_width"]) ** 2 + float(h["width"]) ** 2))
+            for k in ks:
+                out[self.rows[k]["parameter"]] = (float(h["center"]), float(sd))
+        return out
+
+    def petab_correlation(self) -> dict:
+        """{(member a, member b): ρ} of the fixed_tau pools, ρ = s_mu² / (τ² + s_mu²) (the shared mu, integrated out),
+        for sbmlsim's ``prior_correlation`` (a Gaussian copula of the members' marginal priors)."""
+        pairs = {}
+        for h, ks in self._fixed_tau_pools():
+            tau, s = float(h["hyper_width"]), float(h["width"])
+            rho = s * s / (tau * tau + s * s)
+            names = [self.rows[k]["parameter"] for k in ks]
+            for i, a in enumerate(names):
+                for b in names[i + 1:]:
+                    pairs[(a, b)] = rho
+        return pairs
+
+    def conditional_mu(self, theta_physical) -> np.ndarray:
+        """The fitted hyperparameters exp(mu) that minimise ``_pooled`` for the members' values: per pool
+        mu = (Σ_k ln θ_k / τ² + mu0 / s_mu²) / (K / τ² + 1 / s_mu²), clipped to the hyperparameter's bounds."""
+        th = np.asarray(theta_physical, dtype=float)
+        out = []
+        for h, ks in self._fixed_tau_pools():
+            tau2, s2 = float(h["hyper_width"]) ** 2, float(h["width"]) ** 2
+            mu = (np.sum(np.log(th[np.asarray(ks)])) / tau2 + float(h["center"]) / s2) / (len(ks) / tau2 + 1.0 / s2)
+            out.append(min(max(math.exp(mu), h["lower"]), h["upper"]))
+        return np.asarray(out, dtype=float)
 
     def to_numpyro(self):
         """{parameter: (numpyro distribution, space)} with space 'linear' (density over θ) or 'log' (density over

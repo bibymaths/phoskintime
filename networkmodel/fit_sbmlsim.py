@@ -47,9 +47,7 @@ def write_problem(problem_def, theta_start, output_dir: Path, *, eff: dict) -> t
     """
     import json
 
-    from sbmlsim.fit.petab_v2.conversion import convert_v1
-
-    from networkmodel.exchange.petab import export_problem
+    from networkmodel.exchange.petab import convert, export_problem
 
     out = Path(output_dir)
     v1, v2 = out / PETAB_V1, out / PETAB_V2
@@ -61,8 +59,7 @@ def write_problem(problem_def, theta_start, output_dir: Path, *, eff: dict) -> t
         import shutil
 
         shutil.rmtree(v2)
-    convert_v1(v1 / "problem.yaml", v2)
-    return v2 / "problem.yaml", ref
+    return convert(v1, v2), ref
 
 
 def unsupported(problem_def, eff: dict) -> list[str]:
@@ -92,6 +89,11 @@ def _raw_vector(problem_def, values: dict[str, float]) -> np.ndarray:
         else:
             continue
         raw[k] = float(np.asarray(P.to_raw_np(np.asarray([theta], dtype=float)))[0])
+    prior = problem_def.prior
+    if prior is not None and prior.n_hyper:  # pooling fixed_tau: mu at its conditional optimum (mu integrated out)
+        n_model = max(int(sl.stop) for sl in problem_def.slices.values())
+        phys = np.asarray(P.to_physical_np(raw[:n_model]), dtype=float)
+        raw[n_model:n_model + prior.n_hyper] = np.asarray(P.to_raw_np(prior.conditional_mu(phys)), dtype=float)
     return raw
 
 
@@ -122,13 +124,13 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     from dataclasses import replace
 
     from sbmlsim.fit.options import ObjectiveType
-    from sbmlsim.fit.petab_v2.reader import from_petab
+    from networkmodel.exchange.petab import load_sbmlsim
     from sbmlsim.fit.result import OptimizationResult
     from sbmlsim.fit.runner import run_optimization
 
     out = Path(output_dir)
     yaml_file, ref = write_problem(problem_def, theta_start, out, eff=eff)
-    problem, settings = from_petab(yaml_file)
+    problem, settings = load_sbmlsim(yaml_file)
     prior_on = problem_def.prior is not None and bool(getattr(problem_def.prior, "active", False))
     objective = ObjectiveType.POSTERIOR if prior_on else ObjectiveType.LIKELIHOOD
     if rtol is None or atol is None:

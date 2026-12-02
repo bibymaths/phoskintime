@@ -103,7 +103,7 @@ def run_posterior(run_dir, out_dir, *, chains: int = 4, samples: int = 1000, see
     from sbmlsim.fit.fisher import DEFAULT_RANK_TOLERANCE, fisher_information
     from sbmlsim.fit.options import ObjectiveType
     from sbmlsim.fit.parameters import ParameterSet
-    from sbmlsim.fit.petab_v2.reader import from_petab
+    from networkmodel.exchange.petab import load_sbmlsim
     from sbmlsim.fit.posterior import posterior_laplace
     from sbmlsim.fit.result import OptimizationResult
 
@@ -126,7 +126,7 @@ def run_posterior(run_dir, out_dir, *, chains: int = 4, samples: int = 1000, see
     problem_def = load_problem(run)
     prior_on = problem_def.prior is not None and bool(getattr(problem_def.prior, "active", False))
     objective = ObjectiveType.POSTERIOR if prior_on else ObjectiveType.LIKELIHOOD
-    problem, settings = from_petab(yaml_file)
+    problem, settings = load_sbmlsim(yaml_file)
     settings = replace(settings, objective=objective, relative_tolerance=float(rtol), absolute_tolerance=float(atol))
 
     fits = OptimizationResult.from_directory(run / fs.RUNS_DIR).df_fits
@@ -138,7 +138,7 @@ def run_posterior(run_dir, out_dir, *, chains: int = 4, samples: int = 1000, see
     fisher = fisher_information(problem, settings, ps, rank_tolerance=1e-300, n_cores=int(cores))
     data_max = float(np.linalg.eigvalsh(np.asarray(fisher.matrix, float)).max())
     tol, tol_rule = rank_tolerance(table, data_max, DEFAULT_RANK_TOLERANCE)
-    problem, settings = from_petab(yaml_file)  # a fresh problem for the posterior (the Fisher call initialised one)
+    problem, settings = load_sbmlsim(yaml_file)  # a fresh problem for the posterior (the Fisher call initialised one)
     settings = replace(settings, objective=objective, relative_tolerance=float(rtol), absolute_tolerance=float(atol))
     post = posterior_laplace(problem, settings, ps, rank_tolerance=tol, n_cores=int(cores))
     post.write(out / "posterior.json")

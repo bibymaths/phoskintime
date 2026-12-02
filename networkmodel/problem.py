@@ -474,8 +474,8 @@ class Problem:
         when it covers the problem. Until each is ported (PHASE_FINAL_ADD6/ADD7), ``value`` and ``terms`` evaluate
         such problems with the JAX objective."""
         why = []
-        if self.n_hyper:
-            why.append("fitted prior hyperparameters (pooling fixed_tau)")
+        if self.n_hyper and self.prior is not None and self.prior.mode != "penalty":
+            why.append("fitted prior hyperparameters (pooling fixed_tau) outside mode 'penalty'")
         return why
 
     def numpy_objective(self, *, prior_off: bool = False):

@@ -59,14 +59,27 @@ def _compare(out: Path, conf: Path) -> dict:
 SMOOTHING = ["--weight-smoothing-estimate", "true", "--weight-smoothing-kin", "0.3", "--weight-smoothing-tf", "0.2"]
 
 
-@pytest.mark.parametrize("case", ["linear", "log", "smoothing", "steady_state"])
+def pooled_priors(folder, pooling: str, source: str = "priors_lognormal.toml"):
+    """The repository's priors file with the D_i group pooled (``pooling = "<pooling>"``)."""
+    text = (ROOT / source).read_text(encoding="utf-8")
+    head = "[group.D_i]\n"
+    assert text.count(head) == 1
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"priors_{pooling}.toml"
+    path.write_text(text.replace(head, head + f'pooling = "{pooling}"\n'), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("case", ["linear", "log", "smoothing", "steady_state", "fixed_tau"])
 def test_the_numpy_objective_equals_the_jax_objective(tmp_path, case):
     """``smoothing``: weight_smoothing_estimate, λ_kin and λ_tf fitted (SBML parameters in the rate laws);
     ``steady_state``: initial_condition_policy steady_state_all (roadrunner's rest point under the drive held at t0,
-    accepted with PhosKinTime's rule, against the JAX Newton solve)."""
+    accepted with PhosKinTime's rule, against the JAX Newton solve); ``fixed_tau``: pooling fixed_tau of D_i (the pooled
+    penalty term with mu on the tail of θ)."""
     log = ["--observation-model", "log_fc_gaussian", "--prior-file", str(ROOT / "priors_likelihood.toml")]
     flags = {"linear": [], "smoothing": SMOOTHING, "log": log,
-             "steady_state": ["--initial-condition-policy", "steady_state_all"]}[case]
+             "steady_state": ["--initial-condition-policy", "steady_state_all"],
+             "fixed_tau": ["--prior-file", str(pooled_priors(tmp_path / "priors", "fixed_tau"))]}[case]
     out, conf, rc = run_networkmodel(tmp_path, flags=flags, max_iter=5)
     assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
     r = _compare(out, conf)

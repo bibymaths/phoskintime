@@ -6,7 +6,7 @@ the observables, the data term and the prior term are the formulas of ``networkm
 multimodal_loss_from_trajectory, likelihood_rows / log_fc_gaussian_nll, prior_term_from_theta) and of
 ``networkmodel.noise`` (the σ_m prior) in numpy. ``tests/test_objective_np.py`` checks them against the JAX objective.
 
-Not covered: fitted prior hyperparameters (pooling fixed_tau).
+Pooling fixed_tau is covered in mode 'penalty' (the only mode it is defined in).
 
 Entry point: ``Objective`` (``Objective(problem).value(theta)``, ``.terms(theta)``).
 """
@@ -138,8 +138,8 @@ class Objective:
         if self.ic_policy not in ("data", "steady_state_all"):
             raise ValueError(f"initial_condition_policy must be 'data' or 'steady_state_all', got {self.ic_policy!r}")
         prior = problem.prior
-        if prior is not None and getattr(prior, "n_hyper", 0):
-            raise NotImplementedError("fitted prior hyperparameters (pooling fixed_tau) have no numpy objective")
+        if prior is not None and getattr(prior, "n_hyper", 0) and prior.mode != "penalty":
+            raise NotImplementedError("pooling fixed_tau is defined in mode 'penalty' only")
         self.prior = None if prior_off or prior is None or not prior.active else prior
         self.obs_model = str(getattr(self.sys, "observation_model", "linear_fc_mse"))
         lam = problem.lambdas
@@ -200,6 +200,10 @@ class Objective:
             if self.prior.mode == "penalty":
                 r = np.asarray(self.prior.residuals(rates, xp=np), float)
                 ss = float(np.sum(r * r))
+                if self.prior.n_hyper:  # pooling fixed_tau: the pooled term at the fitted exp(mu) (tail of θ)
+                    hyper = np.asarray(self.P.to_physical_np(theta[self.n_model:self.n_model + self.prior.n_hyper]),
+                                       float)
+                    ss += float(self.prior._pooled(rates, hyper, xp=np))
                 n = self.prior.n
                 prior_term = self.prior.strength * (ss / n if self.prior.aggregation == "mean" else ss)
             else:

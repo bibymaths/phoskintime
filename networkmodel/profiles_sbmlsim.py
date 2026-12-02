@@ -51,23 +51,21 @@ CHI2_1_95 = 3.841458820694124  # χ²(1, 0.95), as utils.profile_threshold
 def _petab(problem_def, theta, folder: Path, *, eff: dict, noise_variance: float = 0.5):
     """Write the data-only PEtab problem at ``theta`` (θ, no ln-parameters) in ``folder``/v1 and v2; returns
     (v2 YAML, the export's reference record)."""
-    from sbmlsim.fit.petab_v2.conversion import convert_v1
-
-    from networkmodel.exchange.petab import export_problem
+    from networkmodel.exchange.petab import convert, export_problem
 
     if folder.exists():
         shutil.rmtree(folder)
     ref = export_problem(problem_def, np.asarray(theta, float), folder / "v1", eff=eff, label=str(folder),
                          log_parameters=False, noise_variance=noise_variance)
-    convert_v1(folder / "v1" / "problem.yaml", folder / "v2")
-    return folder / "v2" / "problem.yaml", ref
+    return convert(folder / "v1", folder / "v2"), ref
 
 
 def _settings(yaml_file: Path, *, rtol: float, atol: float):
     from sbmlsim.fit.options import ObjectiveType
-    from sbmlsim.fit.petab_v2.reader import from_petab
 
-    problem, settings = from_petab(yaml_file)
+    from networkmodel.exchange.petab import load_sbmlsim
+
+    problem, settings = load_sbmlsim(yaml_file)
     return problem, replace(settings, objective=ObjectiveType.LIKELIHOOD, relative_tolerance=float(rtol),
                             absolute_tolerance=float(atol))
 

@@ -74,8 +74,8 @@ def refused_settings(eff: dict, opts: dict, prior) -> list[str]:
     why = []
     if eff.get("observable_scaling", "fold_change") != "fold_change":
         why.append(f"observable_scaling {eff.get('observable_scaling')} (T1.3)")
-    if prior is not None and prior.n_hyper:
-        why.append("prior hyperparameters (pooling fixed_tau)")
+    if prior is not None and prior.n_hyper and prior.mode != "penalty":
+        why.append("prior hyperparameters (pooling fixed_tau) outside mode 'penalty'")
     return why
 
 
@@ -334,8 +334,19 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
                   "objectivePriorParameters": f"{math.log(nz.delta[m])!r};{float(nz.prior_sd)!r}"}
                  for k, m in enumerate(nz.modalities)]
         par = pd.concat([par, pd.DataFrame(extra)], ignore_index=True)
+    renamed = {}
     if log_parameters:
+        before = list(par["parameterId"])
         par, obs_rows = _to_log_parameters(plan, par, obs_rows)
+        renamed = dict(zip(before, par["parameterId"]))
+    # pooling fixed_tau (PHASE_FINAL_ADD7 item 5): the members' correlation, applied by load_sbmlsim
+    corr = prior.petab_correlation() if prior is not None and prior.n_hyper else {}
+    if corr:
+        pairs = [[renamed.get(nmap[a], nmap[a]), renamed.get(nmap[b], nmap[b]), float(rho)]
+                 for (a, b), rho in corr.items()]
+        (out / CORRELATION_FILE).write_text(json.dumps({"prior_correlation": pairs}, indent=1), encoding="utf-8")
+    else:
+        (out / CORRELATION_FILE).unlink(missing_ok=True)
     sbml_check = sm.write_sbml(plan, sys_obj, out / "model.xml")
     if sbml_check["errors"]:
         raise SystemExit(f"PEtab export: the SBML model has {sbml_check['errors']} errors: {sbml_check['messages']}")
@@ -372,6 +383,44 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
                                if not log_model else float(sum(math.log(r["measurement"]) for r in ref_rows)))}
     (out / "phoskintime_reference.json").write_text(json.dumps(ref, indent=2, default=float) + "\n", encoding="utf-8")
     return ref
+
+
+CORRELATION_FILE = "prior_correlation.json"
+
+
+def convert(v1_dir, v2_dir) -> Path:
+    """PEtab v1 -> v2 (``sbmlsim.fit.petab_v2.conversion.convert_v1``), carrying the prior correlation file; returns
+    the v2 YAML file."""
+    import shutil
+
+    from sbmlsim.fit.petab_v2.conversion import convert_v1
+
+    v1_dir, v2_dir = Path(v1_dir), Path(v2_dir)
+    convert_v1(v1_dir / "problem.yaml", v2_dir)
+    if (v1_dir / CORRELATION_FILE).is_file():
+        shutil.copyfile(v1_dir / CORRELATION_FILE, v2_dir / CORRELATION_FILE)
+    return v2_dir / "problem.yaml"
+
+
+def load_sbmlsim(yaml_file):
+    """``sbmlsim.fit.petab_v2.reader.from_petab`` with the prior correlation of the problem folder applied (pooling
+    fixed_tau: ``problem.prior_correlation``, a Gaussian copula of the members' marginal priors). Every sbmlsim step of
+    PhosKinTime (fit, profiles, Laplace, empirical Bayes) loads its problem with this.
+
+    Returns:
+        tuple: (OptimizationProblem, FitSettings).
+    """
+    from sbmlsim.fit.petab_v2.reader import from_petab
+
+    yaml_file = Path(yaml_file)
+    problem, settings = from_petab(yaml_file)
+    path = yaml_file.parent / CORRELATION_FILE
+    if path.is_file():
+        from sbmlsim.uncertainty.covariance import Covariance
+
+        pairs = json.loads(path.read_text(encoding="utf-8"))["prior_correlation"]
+        problem.prior_correlation = Covariance.correlation({(a, b): float(rho) for a, b, rho in pairs})
+    return problem, settings
 
 
 def _pre_equilibration(plan, t0: float) -> None:

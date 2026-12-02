@@ -211,3 +211,19 @@ def test_the_runner_fits_steady_state_all_with_sbmlsim(tmp_path):
     assert len(ok) >= 1
     offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
     assert np.ptp(offset) <= 1e-4 * max(1.0, float(np.abs(offset).max())), offset
+
+
+def test_the_runner_fits_fixed_tau_pooling_with_sbmlsim(tmp_path):
+    """pooling fixed_tau (PHASE_FINAL_ADD7 item 5): the members' marginal prior (mu integrated out) and their
+    correlation (prior_correlation.json, applied by exchange.petab.load_sbmlsim); mu is mapped back at its conditional
+    optimum, so sbmlsim's cost and PhosKinTime's objective differ by one constant."""
+    from tests.test_objective_np import pooled_priors
+
+    out, _conf, rc = _run(tmp_path / "run", 3, flags=["--prior-file", str(pooled_priors(tmp_path, "fixed_tau"))])
+    assert rc == 0, (tmp_path / "run" / "run.log").read_text()[-3000:]
+    corr = json.loads((out / "problem" / "petab_v2" / "prior_correlation.json").read_text())["prior_correlation"]
+    assert corr and all(0.0 < rho < 1.0 for _a, _b, rho in corr)
+    ok = pd.read_csv(out / "optimization" / "multistart_summary.csv").query("success")
+    assert len(ok) >= 1
+    offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
+    assert np.ptp(offset) <= 1e-5 * max(1.0, float(np.abs(offset).max())), offset

@@ -127,5 +127,32 @@ def test_fixed_tau_round_trip_seam_and_adapters(tmp_path):
     sp = jax.nn.softplus(raw)
     assert float(prior_term_from_theta(back, raw, slices)) == float(pr.term(sp[:10], sp[10:]))
     assert pr.hyper_init().shape == (1,) and pr.hyper_bounds()[0].shape == (1,)
-    with pytest.raises(ValueError, match="pool"):
-        pr.to_petab()
+    # PHASE_FINAL_ADD7 item 5: the PEtab form is the members' marginal prior (mu integrated out) plus the correlation
+    import math
+
+    h = pr.hyper_rows[0]
+    tab = pr.to_petab().set_index("parameterName")
+    corr = pr.petab_correlation()
+    members = sorted({n for pair in corr for n in pair})
+    assert len(members) >= 2
+    sd = pr._sigma_eff(math.sqrt(h["hyper_width"] ** 2 + h["width"] ** 2))
+    for name in members:
+        assert tab.loc[name, "objectivePriorType"] == "parameterScaleNormal"
+        assert tab.loc[name, "objectivePriorParameters"] == f"{h['center']!r};{sd!r}"
+    rho = h["width"] ** 2 / (h["hyper_width"] ** 2 + h["width"] ** 2)
+    assert all(abs(v - rho) < 1e-15 for v in corr.values())
+
+
+def test_fixed_tau_conditional_mu_minimises_the_pooled_term():
+    """The conditional mu (the fit maps sbmlsim's repeats back with it) is the minimiser of the pooled penalty term
+    in mu; the marginal prior + correlation is that term minimised over mu, up to a constant."""
+    import numpy as np
+
+    pr = _resolve(tau=0.8)
+    rng = np.random.default_rng(0)
+    th = np.exp(rng.normal(-2.0, 1.0, len(pr.rows)))
+    mu_hat = pr.conditional_mu(th)
+    f = lambda m: float(pr._pooled(th, np.asarray([m]), xp=np))  # noqa: E731
+    lo, hi = pr.hyper_rows[0]["lower"], pr.hyper_rows[0]["upper"]
+    grid = np.exp(np.linspace(np.log(lo), np.log(hi), 2001))
+    assert f(mu_hat[0]) <= min(f(g) for g in grid) + 1e-12

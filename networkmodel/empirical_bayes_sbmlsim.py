@@ -58,13 +58,11 @@ def _fit_and_laplace(problem_def, prior, theta_start, folder: Path, *, eff, core
     from sbmlsim.fit.fisher import DEFAULT_RANK_TOLERANCE, fisher_information
     from sbmlsim.fit.options import ObjectiveType, SamplingType
     from sbmlsim.fit.parameters import ParameterSet
-    from sbmlsim.fit.petab_v2.conversion import convert_v1
-    from sbmlsim.fit.petab_v2.reader import from_petab
     from sbmlsim.fit.posterior import posterior_laplace
     from sbmlsim.fit.result import OptimizationResult
     from sbmlsim.fit.runner import run_optimization
 
-    from networkmodel.exchange.petab import export_problem
+    from networkmodel.exchange.petab import convert, export_problem, load_sbmlsim
     from networkmodel.fit_sbmlsim import _raw_vector
     from networkmodel.posterior_sbmlsim import rank_tolerance
 
@@ -73,11 +71,10 @@ def _fit_and_laplace(problem_def, prior, theta_start, folder: Path, *, eff, core
     problem_def.set_prior(prior)
     export_problem(problem_def, np.asarray(theta_start, float), folder / "v1", eff=eff, label=str(folder),
                    log_parameters=True)
-    convert_v1(folder / "v1" / "problem.yaml", folder / "v2")
-    yaml_file = folder / "v2" / "problem.yaml"
+    yaml_file = convert(folder / "v1", folder / "v2")
 
     def _problem():
-        p, s = from_petab(yaml_file)
+        p, s = load_sbmlsim(yaml_file)
         return p, replace(s, objective=ObjectiveType.POSTERIOR, relative_tolerance=float(rtol),
                           absolute_tolerance=float(atol))
 
