@@ -1,3 +1,14 @@
+"""Preprocessing of the raw inputs into input1-4 (``pixi run phoskintime prep``, i.e. ``python -m processing.cleanup``).
+
+Reads the raw files from ``processing/raw/`` (CollecTRI.csv, input2.csv, MS_Gaussian_updated_09032023.csv,
+Rout_LimmaTable.csv), writes input1.csv (phosphosite/protein time series, fold changes 2**log2), input1_wstd.csv
+(with standard deviations), input3.csv (mRNA time series, fold changes) and input4.csv (TF -> mRNA edges), maps gene
+ids to symbols with MyGene.info (network access), then moves input1-4 to ``<repo>/data/``. Importing the module
+changes the working directory to ``processing/`` (``os.chdir``); the intermediate files are written there.
+
+Steps (run in this order by ``__main__``): ``process_collecttri``, ``process_msgauss``, ``process_msgauss_std``,
+``process_routlimma``, ``update_gene_symbols`` and ``move_processed_files``.
+"""
 import os
 import shutil
 import pandas as pd
@@ -21,6 +32,9 @@ def process_collecttri():
     """
     Processes the CollecTRI file to clean and filter mRNA-TF interactions.
     Removes complex interactions, filters by target genes, and saves the result.
+
+    Reads ``raw/CollecTRI.csv`` and ``raw/input2.csv``; keeps ``Source``/``Target`` gene-symbol pairs whose target is
+    a ``GeneID`` of input2.csv, writes them to ``input4.csv`` and copies input2.csv to the working directory.
     """
 
     # Load CollecTRI.csv and keep only the source and target columns
@@ -85,6 +99,11 @@ def format_site(site):
 def process_msgauss():
     """
     Processes the MS Gaussian data file to generate time series data.
+
+    Reads ``raw/MS_Gaussian_updated_09032023.csv``, converts ``predict_mean`` to ``2**predict_mean``, pivots to one
+    row per (GeneID, Psite) with the 14 ``unit_time`` values as columns ``x1``-``x14``, formats the sites with
+    ``format_site`` and writes ``input1.csv``, keeping rows whose site starts with ``Y_``, ``S_`` or ``T_`` or is
+    empty.
     """
 
     # Load the MS_Gaussian file
@@ -175,6 +194,9 @@ def process_msgauss_std():
 def process_routlimma():
     """
     Processes the Rout Limma table to generate time series data for mRNA.
+
+    Reads ``raw/Rout_LimmaTable.csv``, keeps the nine contrasts 4 min to 16 h against control as ``x1``-``x9``,
+    converts them with ``2**value`` and writes ``input3.csv``.
     """
 
     # Load Rout_LimmaTable.csv and select desired columns
@@ -217,6 +239,9 @@ def process_routlimma():
 def update_gene_symbols(filename):
     """
     Updates the GeneID column in a CSV file by mapping GeneIDs to gene/protein symbols.
+
+    Queries MyGene.info (human; scopes ensembl.gene, entrezgene, symbol); ids without a hit are kept unchanged.
+    The file is overwritten.
 
     Args:
         filename (str): The path to the CSV file to be updated. The file must contain a 'GeneID' column.
@@ -269,7 +294,9 @@ PROCESSED_FILES = ("input1.csv", "input2.csv", "input3.csv", "input4.csv")
 
 def move_processed_files():
     """
-    Moves the processed input files (input1-4) from processing/ into <repo>/data/.
+    Moves the processed input files (input1-4) from processing/ into `<repo>/data/`.
+
+    A file is removed from processing/ only after it was copied; missing files are logged and skipped.
     """
     os.makedirs(DATA_DIR, exist_ok=True)
 

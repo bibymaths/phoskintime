@@ -17,7 +17,6 @@ kinase_net = "custom/kinase_network.csv"
 tf_net = "custom/tf_network.csv"
 ms = "custom/protein.csv"
 rna = "custom/rna.csv"
-phospho = "custom/phospho.csv"
 kinopt = "custom/kinopt.xlsx"
 tfopt = "custom/tfopt.xlsx"
 output_dir = "{outdir.as_posix()}"
@@ -181,3 +180,47 @@ def test_n_gen_warning_is_visible_with_default_filters(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert "n_gen is deprecated" in r.stderr
+
+
+def test_removed_phospho_key_warns_and_is_ignored(tmp_path):
+    """A1: the separate phospho input was never read; the key warns (FutureWarning) and is ignored."""
+    from config_loader import load_config_toml
+
+    conf = tmp_path / "c.toml"
+    _write_network_config(conf, tmp_path / "out")
+    conf.write_text(conf.read_text(encoding="utf-8").replace('rna = "custom/rna.csv"\n',
+                                                               'rna = "custom/rna.csv"\nphospho = "x.csv"\n'),
+                    encoding="utf-8")
+    with pytest.warns(FutureWarning, match="phospho is not an input"):
+        cfg = load_config_toml(conf)
+    assert not hasattr(cfg, "phospho_data")
+
+
+def test_registered_options_reach_the_runner_arguments(tmp_path):
+    """A1: every registered option (networkmodel.options) is a config key and a command-line flag."""
+    from networkmodel import runner
+    from networkmodel.options import OPTIONS
+
+    conf = tmp_path / "c.toml"
+    _write_network_config(conf, tmp_path / "out")
+    conf.write_text(conf.read_text(encoding="utf-8").replace("[networkmodel]\n",
+                                                               '[networkmodel]\nmissing_alpha_policy = "row_mean"\n'),
+                    encoding="utf-8")
+    args, _ = runner.parse_runtime_args(["--conf", str(conf), "--tf-sign-source", "none"])
+    for o in OPTIONS:
+        assert hasattr(args, o.key), o.key
+    assert args.missing_alpha_policy == "row_mean"
+    assert args.tf_sign_source == "none"
+    assert args.ck_prior_centre == "kinopt_beta"  # legacy default
+
+
+def test_unknown_option_value_is_rejected(tmp_path):
+    from config_loader import load_config_toml
+
+    conf = tmp_path / "c.toml"
+    _write_network_config(conf, tmp_path / "out")
+    conf.write_text(conf.read_text(encoding="utf-8").replace("[networkmodel]\n",
+                                                               '[networkmodel]\ntf_sign_source = "maybe"\n'),
+                    encoding="utf-8")
+    with pytest.raises(ValueError, match="tf_sign_source"):
+        load_config_toml(conf)

@@ -1,4 +1,4 @@
-"""A small synthetic networkmodel input set (no real data), for end-to-end runner tests (DECISIONS_S6 item 2).
+"""End-to-end runner helpers on the synthetic example inputs (networkmodel.example; DECISIONS_S6 item 2).
 
 Network:
 - kinases K1 (also a protein with a site) and K2 (kinase only, measured protein);
@@ -21,61 +21,7 @@ PROTEIN_TIMES = [0.0, 0.5, 0.75, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 60.0, 120.0, 24
 RNA_TIMES = [4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
 
 
-def _curve(t, amp, tau, base=1.0):
-    t = np.asarray(t, float)
-    return base * (1.0 + amp * (t / tau) * np.exp(1.0 - t / tau))
-
-
-def write_inputs(folder: Path, *, flat_kinases: bool = False) -> dict[str, Path]:
-    """``flat_kinases``: the kinases' protein data are constant, so the kinase drive is constant (an oracle case: under
-    pre-equilibration the model then stays at rest and every predicted fold change is 1)."""
-    folder.mkdir(parents=True, exist_ok=True)
-    kin = pd.DataFrame({"GeneID": ["A", "A", "B", "K1"], "Psite": ["S_1", "S_2", "Y_4", "T_3"],
-                        "Kinase": ["{K1}", "{K1, K2}", "{K1, K2}", "{K2}"]})
-    tf = pd.DataFrame({"Source": ["T1", "T1", "T2", "T3", "A"], "Target": ["A", "B", "A", "K1", "B"]})
-    ms_rows = []
-    for gene, psite, amp, tau in [("A", "", 0.3, 30.0), ("B", "", -0.2, 60.0), ("K1", "", 0.5, 8.0),
-                                  ("K2", "", 0.8, 4.0), ("T3", "", 0.4, 120.0), ("A", "S_1", 1.2, 4.0),
-                                  ("A", "S_2", 0.7, 16.0), ("B", "Y_4", 0.9, 8.0), ("K1", "T_3", 1.5, 2.0),
-                                  ("T1", "S_9", 0.6, 30.0)]:
-        v = _curve(PROTEIN_TIMES, 0.0 if (flat_kinases and gene in ("K1", "K2") and not psite) else amp, tau,
-                   base=2.0)
-        ms_rows.append({"GeneID": gene, "Psite": psite, **{f"x{i + 1}": x for i, x in enumerate(v)}})
-    rna_rows = []
-    for gene, amp, tau in [("A", 0.6, 60.0), ("B", 0.4, 120.0), ("K1", -0.3, 30.0), ("T1", 1.0, 30.0)]:
-        v = _curve(RNA_TIMES, amp, tau, base=3.0)
-        rna_rows.append({"GeneID": gene, **{f"x{i + 1}": x for i, x in enumerate(v)}})
-    paths = {"kinase_net": folder / "kinase_net.csv", "tf_net": folder / "tf_net.csv", "ms": folder / "ms.csv",
-             "rna": folder / "rna.csv", "kinopt": folder / "kinopt_results.xlsx",
-             "tfopt": folder / "tfopt_results.xlsx"}
-    kin.to_csv(paths["kinase_net"], index=False)
-    tf.to_csv(paths["tf_net"], index=False)
-    pd.DataFrame(ms_rows).to_csv(paths["ms"], index=False)
-    pd.DataFrame(rna_rows).to_csv(paths["rna"], index=False)
-    kinopt = {
-        "Alpha Values": pd.DataFrame({"Gene": ["A", "A", "A", "B", "B", "K1"],
-                                      "Psite": ["S_1", "S_2", "S_2", "Y_4", "Y_4", "T_3"],
-                                      "Kinase": ["K1", "K1", "K2", "K1", "K2", "K2"],
-                                      "Alpha": [1.0, 1.0, 0.0, 0.7, 0.3, 1.0]}),
-        # As in real KinOpt output: per kinase a protein row (empty Psite) and one row per own site; sum 1, signed.
-        "Beta Values": pd.DataFrame({"Kinase": ["K1", "K1", "K2"], "Psite": [None, "T_3", None],
-                                     "Beta": [-0.4, 1.4, 1.0]}),
-        "Estimated": pd.DataFrame({"Gene": ["A"], "Psite": ["S_1"]}),
-    }
-    tfopt = {
-        "Alpha Values": pd.DataFrame({"mRNA": ["A", "B", "A", "K1", "B"], "TF": ["T1", "T1", "T2", "T3", "A"],
-                                      "Value": [0.6, 0.5, 0.4, 1.0, 0.5]}),
-        # As in real TFOpt output: a TF-level row plus one row per TF site; sum 1 per TF, signed (A: -0.7 + 1.7).
-        "Beta Values": pd.DataFrame({"TF": ["T1", "T1", "T2", "T3", "A", "A"],
-                                     "PSite": [None, "S_9", None, None, None, "S_1"],
-                                     "Value": [0.6, 0.4, 1.0, 1.0, -0.7, 1.7]}),
-        "Estimated": pd.DataFrame({"mRNA": ["A"]}),
-    }
-    for key, sheets in (("kinopt", kinopt), ("tfopt", tfopt)):
-        with pd.ExcelWriter(paths[key]) as writer:
-            for name, df in sheets.items():
-                df.to_excel(writer, sheet_name=name, index=False)
-    return paths
+from networkmodel.example import write_inputs  # noqa: E402,F401  (the inputs live in the library: phoskintime example)
 
 
 def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, profile: bool = False,
@@ -120,7 +66,7 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
     conf = write_config(folder / "config.toml", model=model, profile=until_payload)
     out = folder / "out"
     cmd = [sys.executable, "-m", "networkmodel.runner", "--conf", str(conf), "--kinase-net", str(p["kinase_net"]),
-           "--tf-net", str(p["tf_net"]), "--ms", str(p["ms"]), "--phospho", str(p["ms"]), "--rna", str(p["rna"]),
+           "--tf-net", str(p["tf_net"]), "--ms", str(p["ms"]), "--rna", str(p["rna"]),
            "--kinopt", str(p["kinopt"]), "--tfopt", str(p["tfopt"]), "--output-dir", str(out), "--cores", "1",
            "--max-iter", str(max_iter), "--optimizer", "projected_gradient", *flags]
     env = dict(os.environ, MPLBACKEND="Agg")

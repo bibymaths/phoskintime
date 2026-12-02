@@ -4,6 +4,68 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Three ways to use PhosKinTime**, as KinOpt and TFOpt: the command line `phoskintime` (`example`, `validate`,
+  `run`, `bundle create|verify|inspect`, `analyze <name>`, `export sbml|petab`, `app`, `prep`, `clean`), the guided
+  app in the browser (`phoskintime app`, `networkmodel/app/`, standard library only) and the library
+  (`networkmodel.api`: `validate_inputs`, `run`, `read_results`, `make_bundle`, `check_bundle`, `write_example`).
+- **Run bundles** for PhosKinTime-Vis (`common/bundle`, contract 1.0 in `contracts/phoskintime/1.0`); every run
+  writes `<run>/<run name>.pkt.zip` (`--no-bundle`).
+- Run bundle tables `sensitivity` (the Morris indices, when the run computed them) and `steady_state` (per protein R,
+  P_unphos, P_phos, P_total at the end of the steady-state simulation); `steady_state_protein_summary.csv` gains a
+  `time` column (the final time; no value changes). phoskintime-vis's Sensitivity and Steady-state panels get data.
+- `phoskintime example`: a synthetic example project (`networkmodel/example.py`, also the end-to-end test inputs).
+- `optimization/frechet_selection.csv`: the Fréchet distance of every candidate solution and the selected one
+  (formerly only inside the dashboard pickle); the selected distances are in the bundle's `metrics`.
+- Brand marks in the KinOpt/TFOpt family style (`tools/build_brand.py`, `docs/assets/brand/`); documentation on
+  `zensical.toml` with the logo, a command-line page, an app page, a library page and the run-bundle page; README in
+  the sibling layout. The release workflow gains a `pypi` job (trusted publishing from the GitHub environment `pypi`,
+  gated by a smoke test of the installed wheel).
+
+- **Tutorials** 00–11 in the structure of the KinOpt and TFOpt series (`notebooks/NN_*.ipynb`, synthetic example,
+  each step cross-referenced to the matching KinOpt/TFOpt tutorial), executed and rendered into the documentation by
+  `tools/build_tutorials.py` (`docs-build`, `docs-tutorials`); the former educational notebook is tutorial 11.
+- A captioned video of the app on its documentation page (`tools/record_app_video.cjs`).
+- Docstrings (Google style) for every public module, class, function and method of the library, for the API
+  reference; about 20 docstrings that misdescribed the code were corrected (docstring-only changes, checked by
+  `tools/check_docstring_only.py`).
+
+### Changed
+
+- `scripts/` is gone: the user-facing analyses are `networkmodel/analysis/` (`phoskintime analyze`), the SBML and
+  PEtab exports `networkmodel/exchange/` (`phoskintime export`), `common/utils/tables.py` is
+  `phoskintime analyze kinopt-tables`; the LK-1/LK-2 entry checks moved to `tools/`; the EGFR/CBC 2026 poster scripts
+  to `docs/provenance/egfr_cbc2026/` (provenance, not entry points).
+- The docs deployment builds with the pinned Zensical of the pixi docs environment and deploys from `global`
+  (it was set to `main`).
+
+### Removed
+
+- Both Streamlit dashboards (`dashboard/`, `networkmodel/dashboard_app.py`, the `dashboard`, `dashboard-dev` and
+  `network-dashboard` tasks), the dashboard pickle `artifacts/dashboard_bundle.pkl` (`networkmodel/dashboard_bundle.py`;
+  PhosKinTime-Vis reads the run bundle instead), the compatibility package `global_model/`,
+  `common.external_results.inspect_external_results` (dashboard only), the legacy Streamlit app
+  `scripts/legacy/compare_mechanisms.py` and `scripts/export/export_model_documentation.py` (failed at import since
+  before v0.7.0, KNOWN_ISSUES V26). Their last commit is 6d73041.
+- Dependencies used only by removed code (owner approval): streamlit, ansi2html, gravis (default environment),
+  adjusttext, scikit-learn, graphviz, python-graphviz; pixi.lock drops 22 packages, no version changes.
+- `mkdocs.yml` (replaced by `zensical.toml`), and outdated documentation (dashboard guides, the old CLI reference,
+  the scripts page, unreferenced images and the LC-MS background page).
+
+- **protwise** (the per-protein ODE workflow) and everything only it used (owner decision, 2026-11-30): the
+  `protwise/` package, the `model` and `all` CLI commands and the `model` / `phoskintime-all` pixi tasks, the
+  dashboard's ProtWise launcher, panel and "PhosKinTime all" entry, the `[ode]` section of `config.toml`,
+  `config/config.py`, `config/helpers/`, `common/utils/latexit.py`, the protwise report helpers in
+  `common/utils/display.py`, the linear initial-condition helpers in `common/initial_conditions.py`,
+  `networkmodel.backend.optimize_scalar_objective_tracked`, the protwise branch of
+  `scripts/export/export_model_documentation.py`, `scripts/analysis/protwise_drive_check.py`,
+  `examples/protwise_optimization_sanity.py`, notebook 03, the protwise documentation pages (models, steady state,
+  parameter estimation, confidence intervals, knockout, plotting) and their tests. Baselines B1 and B3 (protwise) leave
+  the parity set. The network model is unchanged: networkmodel modules now import `setup_logger` from
+  `config.logconf`, and `config/constants.py` keeps only the `[paths]` constants (the shared log folder is now
+  `<logs_dir>/phoskintime_logs`). KNOWN_ISSUES entries on protwise are kept and marked closed.
+
 ## [0.7.0a1] - 2026-11-30
 
 Pre-release. A software release of the work since v0.6.0: the optimiser and identifiability work (branch opt/2026-12)

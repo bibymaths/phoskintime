@@ -50,6 +50,9 @@ __pycache__/
 .idea/
 
 site/
+# Tutorials rendered from notebooks/ by tools/build_tutorials.py
+/docs/tutorials/
+/.tutorials_cache/
 # Ignore generated educational notebook outputs while preserving directory structure
 /notebooks/outputs/**
 !/notebooks/outputs/
@@ -76,3 +79,6 @@ coverage.xml
 
 # Persistent JAX compilation cache (common/jax_cache.py; PHOSKINTIME_JAX_CACHE_DIR)
 /.jax_cache/
+
+# Derived from third-party databases (OmniPath) with their own licences: never committed
+networks/

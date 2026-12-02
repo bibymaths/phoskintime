@@ -1,4 +1,11 @@
-"""Simulate a System with Diffrax and extract protein, RNA, and phospho measurement tables; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config, networkmodel.jax_backend."""
+"""Simulate a System with Diffrax and extract protein, RNA, and phospho measurement tables.
+
+``simulate_diffrax`` solves the network model at the system's current parameters with the JAX right-hand side the fit
+uses (``networkmodel.backend``); ``measure_trajectory`` turns a solved trajectory into predicted fold-change tables;
+``simulate_and_measure`` does both at the export solver settings (``EXPORT_SOLVER_SETTINGS``, the fit's, N5). The PINN
+variants (``simulate_pinn_diffrax``, ``simulate_pinn_and_measure``) belong to the experimental PINN path. Importing the
+module runs no simulation; it depends on ``networkmodel.config`` and ``networkmodel.backend``.
+"""
 
 import warnings
 import numpy as np
@@ -21,7 +28,20 @@ EXPORT_SOLVER_SETTINGS = {"solver_name": "Kvaerno4", "rtol": float(ODE_REL_TOL),
                           "max_steps": int(ODE_MAX_STEPS)}
 
 def combinatorial_site_signals_streaming(states, n_sites):
-    """Return per-site combinatorial signals without building an ns x n_sites bit matrix."""
+    """Return per-site combinatorial signals without building an ns x n_sites bit matrix.
+
+    The signal of site ``j`` at each time is the sum of the states whose index has bit ``j`` set.
+
+    Args:
+        states (array-like): Time-by-state array of one protein's phosphorylation states.
+        n_sites (int): Number of sites.
+
+    Returns:
+        np.ndarray: Time-by-site array (float64).
+
+    Raises:
+        ValueError: If ``states`` is not two-dimensional.
+    """
     state_view = np.asarray(states, dtype=np.float64)
     if state_view.ndim != 2:
         raise ValueError("states must be a two-dimensional time-by-state array")
@@ -52,18 +72,22 @@ def _warn_past_last_knot(sys, t_eval):
             t_end, last, policy)
 
 def simulate_diffrax(sys, t_eval, rtol=None, atol=None, max_steps=None, solver_name="Kvaerno4"):
-    """Simulate a System over requested time points with Diffrax
-    
+    """Simulate a System over requested time points with Diffrax.
+
+    Starts from ``sys.y0()`` with the system's current parameters (c_k, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale) and
+    the JAX RHS of ``backend.make_networkmodel_rhs`` (cached on the system as ``_cached_jax_rhs``). Logs a warning
+    when ``t_eval`` ends past the last kinase knot.
+
     Args:
-        sys: Input value used by this routine.
-        t_eval: Input value used by this routine.
-        rtol: Input value used by this routine.
-        atol: Input value used by this routine.
-        max_steps: Input value used by this routine.
-        solver_name: Input value used by this routine.
-    
+        sys: The network system.
+        t_eval (array-like): Output times, from the first to the last.
+        rtol (float | None): Relative tolerance; None uses ``config.ODE_REL_TOL``.
+        atol (float | None): Absolute tolerance; None uses ``config.ODE_ABS_TOL``.
+        max_steps (int | None): Step limit; None uses ``config.ODE_MAX_STEPS``.
+        solver_name (str): Diffrax solver name.
+
     Returns:
-        Computed result from this routine.
+        np.ndarray: The trajectory, one row per time in ``t_eval`` (float64).
     """
     y0 = np.asarray(sys.y0(), dtype=np.float64)
     cfg = DiffraxSolverConfig(
@@ -93,7 +117,16 @@ def simulate_diffrax(sys, t_eval, rtol=None, atol=None, max_steps=None, solver_n
     )
 
 def jax_rhs_value(sys, t, y):
-    """dy/dt of the fitted system at (t, y) from the JAX RHS used by the fit (N10; replaces System.rhs)."""
+    """dy/dt of the fitted system at (t, y) from the JAX RHS used by the fit (N10; replaces System.rhs).
+
+    Args:
+        sys: The network system (its current parameters are used).
+        t (float): Time.
+        y (array-like): State vector.
+
+    Returns:
+        np.ndarray: dy/dt (float64).
+    """
     params = (sys.c_k, sys.A_i, sys.B_i, sys.C_i, sys.D_i, sys.Dp_i, sys.E_i,
               np.asarray([sys.tf_scale], dtype=np.float64))
     rhs = getattr(sys, "_cached_jax_rhs", None)
@@ -105,28 +138,53 @@ def jax_rhs_value(sys, t, y):
                       dtype=np.float64)
 
 
-def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=None):
+def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=None, baseline_times=None):
     """Extract protein, RNA, and phospho measurement tables from a solved trajectory.
 
     ``scales`` (T1.3, networkmodel.observable_scaling.scales_from_trajectory): {series key: (s, b)}; a series listed
-    there is predicted as s·h + b, every other series as its fold change."""
+    there is predicted as s·h + b, every other series as its fold change.
+
+    Fold changes are taken against the trajectory at the baseline time of each modality
+    (``baselines.baseline_index``). Per protein, RNA is the state at ``idx.offset_y``; protein is the sum of the
+    protein states. The phospho signal of a site depends on ``config.MODEL``: 2 (combinatorial) sums the states with
+    the site's bit set; 1 (sequential) sums the states from that site's position on (N20); otherwise the site's own
+    state. Series keys of ``scales`` are ("rna", protein), ("protein", protein) and ("phospho", protein, psite).
+
+    Args:
+        Y (array-like): Solved trajectory, one row per entry of ``times``.
+        idx: The state index (proteins, offset_y, n_states, n_sites, sites).
+        times (array-like): Times of the rows of ``Y``.
+        t_points_p (array-like): Protein observation times kept in the output.
+        t_points_r (array-like): RNA observation times kept in the output.
+        t_points_pho (array-like): Phospho observation times kept in the output.
+        scales (dict | None): {series key: (s, b)} or None.
+        baseline_times (dict | None): The run's baseline times (``sys.baseline_times``); None uses the configured
+            ones.
+
+    Returns:
+        tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]: Protein (columns protein, time, pred_fc), RNA (protein,
+        time, pred_fc) and phospho (protein, psite, time, pred_fc) tables, restricted to the given observation times.
+    """
     Y = np.asarray(Y, dtype=np.float64)
     times = np.asarray(times, dtype=np.float64)
 
     def _bidx(t0: float) -> int:
+        """Index of the time in ``times`` nearest ``t0``."""
         return int(np.argmin(np.abs(times - float(t0))))
 
     from networkmodel.baselines import baseline_index, model_fold_change  # baseline times defined once (N7)
 
     def _pred(key, h, base):
+        """Prediction of series ``key``: s·h + b when ``scales`` lists it, else the fold change of h against base."""
         if scales and key in scales:
             s_j, b_j = scales[key]
             return s_j * h + b_j
         return model_fold_change(h, base)
 
-    prot_b = baseline_index(times, "protein")
-    rna_b = baseline_index(times, "rna")
-    pho_b = baseline_index(times, "phospho")
+    # The run's baseline times (sys.baseline_times; observable_reference), default the configured ones.
+    prot_b = baseline_index(times, "protein", baseline_times)
+    rna_b = baseline_index(times, "rna", baseline_times)
+    pho_b = baseline_index(times, "phospho", baseline_times)
 
     rows_p, rows_r, rows_pho = [], [], []
 
@@ -218,16 +276,41 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scal
     return df_p, df_r, df_pho
 
 def simulate_and_measure(sys, idx, t_points_p, t_points_r, t_points_pho):
-    """Simulate mechanistic System and return measured output tables."""
+    """Simulate mechanistic System and return measured output tables.
+
+    Solves on the union of the observation times at ``EXPORT_SOLVER_SETTINGS`` and applies the observable scales of
+    ``observable_scales`` and the system's baseline times.
+
+    Args:
+        sys: The network system.
+        idx: The state index.
+        t_points_p (array-like): Protein observation times.
+        t_points_r (array-like): RNA observation times.
+        t_points_pho (array-like): Phospho observation times.
+
+    Returns:
+        tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]: The protein, RNA and phospho tables of
+        ``measure_trajectory``.
+    """
     times = np.unique(np.concatenate([t_points_p, t_points_r, t_points_pho]).astype(np.float64))
     Y = simulate_diffrax(sys, times, rtol=EXPORT_SOLVER_SETTINGS["rtol"], atol=EXPORT_SOLVER_SETTINGS["atol"],
                          max_steps=EXPORT_SOLVER_SETTINGS["max_steps"])
-    return measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=observable_scales(sys, idx))
+    return measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=observable_scales(sys, idx),
+                              baseline_times=getattr(sys, "baseline_times", None))
 
 
 def observable_scales(sys, idx):
     """T1.3: the analytic (s, b) of the current parameters, from a solve on the fit's observation grid; None under
-    "fold_change". ``sys.observable_data`` = (loss_data, solver_times) is set by the runner."""
+    "fold_change". ``sys.observable_data`` = (loss_data, solver_times) is set by the runner.
+
+    Args:
+        sys: The network system.
+        idx: The state index.
+
+    Returns:
+        dict | None: {series key: (s, b)} from ``observable_scaling.scales_from_trajectory``, or None when
+        ``sys.observable_data`` is not set.
+    """
     data = getattr(sys, "observable_data", None)
     if data is None:
         return None
@@ -251,7 +334,28 @@ def simulate_pinn_diffrax(
     max_steps=None,
     solver_name="Kvaerno4",
 ):
-    """Simulate hybrid or pure NeuralODE PINN model with trained neural parameters."""
+    """Simulate hybrid or pure NeuralODE PINN model with trained neural parameters.
+
+    Experimental path (N12). Without an enabled PINN configuration, or with mode "off", this is
+    ``simulate_diffrax``. Mode "hybrid" adds the network's output to the mechanistic RHS; mode "neuralode" uses the
+    network alone. Non-finite values of the solution are replaced (NaN and +inf by 1e6, -inf by -1e6).
+
+    Args:
+        sys: The network system (initial state ``sys.y0()``).
+        theta (array-like): Raw parameter vector: mechanistic part (``pinn_spec.base_size``) and network weights
+            (``pinn_spec.nn_slice``).
+        slices (dict): {parameter group: slice} of the mechanistic part.
+        pinn_config: PINN configuration (enabled, mode, t_scale, y_scale).
+        pinn_spec: PINN parameter layout.
+        t_eval (array-like): Output times.
+        rtol (float | None): Relative tolerance; None uses ``config.ODE_REL_TOL``.
+        atol (float | None): Absolute tolerance; None uses ``config.ODE_ABS_TOL``.
+        max_steps (int | None): Step limit; None uses ``config.ODE_MAX_STEPS``.
+        solver_name (str): Diffrax solver name.
+
+    Returns:
+        np.ndarray: The trajectory, one row per time in ``t_eval`` (float64).
+    """
     if pinn_config is None or pinn_spec is None or not getattr(pinn_config, "enabled", False):
         return simulate_diffrax(
             sys,
@@ -288,6 +392,7 @@ def simulate_pinn_diffrax(
         mech_rhs = make_networkmodel_rhs(sys, slices)
 
     def rhs(ti, yi, args):
+        """Hybrid or neural RHS on scaled time and state; ``args`` = (mechanistic θ, neural model)."""
         base_theta_arg, nn_model_arg = args
 
         yi = jnp.asarray(yi, dtype=jnp.float64)
@@ -351,7 +456,25 @@ def simulate_pinn_and_measure(
     t_points_r,
     t_points_pho,
 ):
-    """Simulate fitted hybrid/neuralode PINN model and return measured output tables."""
+    """Simulate fitted hybrid/neuralode PINN model and return measured output tables.
+
+    Solves with ``simulate_pinn_diffrax`` on the union of the observation times (rtol 1e-5, atol 1e-7, at most 5000
+    steps) and measures with ``measure_trajectory`` without observable scales.
+
+    Args:
+        sys: The network system.
+        idx: The state index.
+        theta (array-like): Raw parameter vector including the network weights.
+        slices (dict): {parameter group: slice} of the mechanistic part.
+        pinn_config: PINN configuration.
+        pinn_spec: PINN parameter layout.
+        t_points_p (array-like): Protein observation times.
+        t_points_r (array-like): RNA observation times.
+        t_points_pho (array-like): Phospho observation times.
+
+    Returns:
+        tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]: The protein, RNA and phospho tables.
+    """
     times = np.unique(np.concatenate([t_points_p, t_points_r, t_points_pho]).astype(np.float64))
 
     Y = simulate_pinn_diffrax(

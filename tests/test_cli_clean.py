@@ -35,7 +35,7 @@ REMOVE = [
     "phoskintime.egg-info/PKG-INFO",
     "networkmodel/__pycache__/backend.cpython-312.pyc",
     "networkmodel/sub/stale.pyc",
-    "protwise/models/kernel.nbc",
+    "networkmodel/kernel.nbc",
     ".pytest_cache/v/cache/lastfailed",
     "tests/.mypy_cache/3.12/x.json",
 ]
@@ -47,7 +47,7 @@ EXPECTED_TARGETS = {
     "phoskintime.egg-info",
     "networkmodel/__pycache__",
     "networkmodel/sub/stale.pyc",
-    "protwise/models/kernel.nbc",
+    "networkmodel/kernel.nbc",
     ".pytest_cache",
     "tests/.mypy_cache",
 }

@@ -1,0 +1,710 @@
+"""Write the run bundle of a finished network-model run (``<run>.pkt/`` or ``<run>.pkt.zip``).
+
+A bundle is the external, versioned form of a run for phoskintime-vis and other readers: ``manifest.json``,
+``provenance/`` (the run's metadata, configuration, logs and, when small enough, copies of its inputs), ``tables/``
+(Parquet, typed by ``tables.json``) and ``arrays/`` (``.npy``). The run folder is read, never modified. Every table of
+the contract is present or listed in ``manifest.missing`` with the reason; ``null`` means missing, never 0.
+
+Main entry points: ``make_bundle`` (write a bundle), ``build_tables`` (the tables and arrays only),
+``default_output``, ``typed_table`` and ``split_parameter_name``.
+"""
+from __future__ import annotations
+
+import builtins
+import hashlib
+import io
+import json
+import re
+import shutil
+import uuid
+import zipfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from common.bundle.contract import BUNDLE_SCHEMA, load_contract, order_sha256
+
+REPOSITORY = "https://github.com/bibymaths/phoskintime"
+DOI = "10.5281/zenodo.15351017"
+WORKFLOW = "networkmodel"
+#: model_trajectories.csv "type" -> contract layer id
+LAYERS = {"RNA": "rna", "Protein": "protein", "Phosphorylation": "phospho"}
+LAYER_LABELS = {"rna": "mRNA", "protein": "Protein", "phospho": "Phosphosite"}
+#: Files of the run folder copied to provenance/ when present.
+PROVENANCE_FILES = ("metadata.json", "command.txt", "console.log", "config_resolved.yaml", "priors_resolved.csv",
+                    "mode_metadata.json", "fitted_params_picked.json", "parameter_status.csv",
+                    "profiles/profile_reference.json", "posterior/posterior_diagnostics.json",
+                    "posterior/posterior_summary.csv")
+NOT_PRODUCED = "not produced by the network model"
+#: Units of table columns (written to manifest.files[].columns[].unit; time is in minutes, values are fold changes).
+COLUMN_UNITS = {"trajectories": {"time": "min", "value_obs": "fold change", "value_pred": "fold change"},
+                "kinase_activity": {"time": "min"},
+                "steady_state": {"time": "min", "value": "model level (not a fold change)"}}
+
+
+class BundleError(RuntimeError):
+    """The run folder cannot be bundled (the message says why)."""
+
+
+@dataclass
+class BuiltTables:
+    """Tables and arrays derived from a run folder, with what is missing or skipped and why.
+
+    Attributes:
+        tables (dict): Contract table name to DataFrame.
+        arrays (dict): Array name to ``(array, axes, unit)``.
+        matrix_labels (list): Labels of the matrix arrays.
+        missing (list): Entries for contract tables that could not be built, with the reason.
+        skipped (list): Entries for outputs deliberately left out, with the reason.
+        warnings (list): Warning entries (``code``, ``message``) for the manifest.
+    """
+
+    tables: dict = field(default_factory=dict)
+    arrays: dict = field(default_factory=dict)
+    matrix_labels: list = field(default_factory=list)
+    missing: list = field(default_factory=list)
+    skipped: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read_csv(path: Path) -> pd.DataFrame | None:
+    return pd.read_csv(path) if path.is_file() else None
+
+
+def _first(run: Path, *names) -> Path | None:
+    for n in names:
+        if (run / n).is_file():
+            return run / n
+    return None
+
+
+_NAME = re.compile(r"^(?P<prefix>[A-Za-z_]+?)\[(?P<entity>[^\]]+)\]$")
+
+
+def split_parameter_name(name: str) -> dict:
+    """protein / psite / kinase of a network-model parameter name (``A_i[ABL2]``, ``Dp_i[ABL2_S_620]``,
+    ``c_k[MAPK3]``, ``tf_scale``).
+
+    ``c_k`` names give the kinase; ``Dp_i`` names are split at the first ``_`` of the entity into protein and psite;
+    other bracketed names give the protein. Names without brackets give all None.
+
+    Args:
+        name (str): Parameter name.
+
+    Returns:
+        dict: ``protein``, ``psite`` and ``kinase`` (each a string or None).
+    """
+    out = {"protein": None, "psite": None, "kinase": None}
+    m = _NAME.match(str(name))
+    if not m:
+        return out
+    prefix, entity = m.group("prefix"), m.group("entity")
+    if prefix.startswith("c_k"):
+        out["kinase"] = entity
+    elif prefix.startswith("Dp_i") and "_" in entity:
+        protein, psite = entity.split("_", 1)
+        out.update(protein=protein, psite=psite)
+    else:
+        out["protein"] = entity
+    return out
+
+
+def _state(layer: str, protein: str, psite) -> str:
+    if layer == "rna":
+        return f"{protein}_R"
+    if layer == "protein":
+        return f"{protein}_P"
+    return f"{protein}_{psite}"
+
+
+def _nullable_str(v):
+    return None if v is None or (isinstance(v, float) and np.isnan(v)) or str(v) == "" else str(v)
+
+
+# ---------------------------------------------------------------------------------------------- tables
+
+def _trajectories(run: Path, out: BuiltTables):
+    """Build ``trajectories`` and ``state_index`` from model_trajectories.csv; unknown layer types are left out."""
+    df = _read_csv(run / "model_trajectories.csv")
+    if df is None:
+        df = _read_csv(run / "tables" / "model_trajectories.csv")
+    if df is None:
+        raise BundleError(f"{run}: model_trajectories.csv not found (not a finished network-model run?)")
+    unknown = sorted(set(df["type"]) - set(LAYERS))
+    if unknown:
+        out.warnings.append({"code": "unknown_layer", "message": f"trajectory rows of type {unknown} were left out"})
+        df = df[df["type"].isin(list(LAYERS))]
+    layer = df["type"].map(LAYERS)
+    psite = [(_nullable_str(p) if lay == "phospho" else None) for p, lay in zip(df["psite"], layer)]
+    traj = pd.DataFrame({
+        "workflow": WORKFLOW, "scenario": "fit", "sample_id": "best", "layer": layer.to_numpy(),
+        "protein": df["protein"].astype(str).to_numpy(), "psite": psite,
+        "state": [_state(lay, p, s) for lay, p, s in zip(layer, df["protein"].astype(str), psite)],
+        "time": df["time"].astype(float).to_numpy(),
+        "value_obs": df["fc_obs"].astype(float).to_numpy(), "value_pred": df["fc_pred"].astype(float).to_numpy()})
+    out.tables["trajectories"] = traj
+    order = traj.drop_duplicates("state")[["state", "layer", "protein", "psite"]].reset_index(drop=True)
+    order.insert(0, "index", np.arange(len(order), dtype=np.int64))
+    out.tables["state_index"] = order
+    return traj
+
+
+def _parameters(run: Path, out: BuiltTables):
+    """Build ``parameters`` (best fit from parameter_status.csv, plus multistart rows); returns names and groups."""
+    st = _first(run, "parameter_status.csv", "tables/parameter_status.csv")
+    if st is None:
+        raise BundleError(f"{run}: parameter_status.csv not found")
+    ps = pd.read_csv(st)
+    rows = []
+    for r in ps.itertuples(index=False):
+        parts = split_parameter_name(r.parameter)
+        rows.append({"workflow": WORKFLOW, "scenario": "fit", "sample_id": "best", "name": str(r.parameter),
+                     "group": _nullable_str(getattr(r, "group", None)), "label": None, **parts,
+                     "value": float(r.value), "lower": getattr(r, "lower", np.nan),
+                     "upper": getattr(r, "upper", np.nan), "unit": None,
+                     "identifiability_label": _nullable_str(getattr(r, "label", None)),
+                     "status": _nullable_str(getattr(r, "status", None)),
+                     "value_data_only": getattr(r, "value_data_only", np.nan),
+                     "profile_lower": getattr(r, "profile_lower", np.nan),
+                     "profile_upper": getattr(r, "profile_upper", np.nan)})
+    best_names = [r["name"] for r in rows]
+    ms = _first(run, "optimization/multistart_parameters.csv")
+    if ms is not None:
+        wide = pd.read_csv(ms)
+        groups = {r["name"]: r["group"] for r in rows}
+        for r in wide.to_dict("records"):
+            for name in best_names:
+                if name in r and pd.notna(r[name]):
+                    rows.append({"workflow": WORKFLOW, "scenario": "multistart",
+                                 "sample_id": f"start{int(r['start_id'])}", "name": name, "group": groups.get(name),
+                                 "label": None, **split_parameter_name(name), "value": float(r[name]),
+                                 "lower": np.nan, "upper": np.nan, "unit": None})
+    out.tables["parameters"] = pd.DataFrame(rows)
+    return best_names, {r["name"]: r["group"] for r in rows if r["sample_id"] == "best"}
+
+
+def _metrics(run: Path, traj: pd.DataFrame, out: BuiltTables):
+    """Build ``metrics``: RMSE, MAE and n_obs overall, per layer and per protein, plus objective, Fréchet and profile
+    reference values when the run has them."""
+    rows = []
+    ok = traj.dropna(subset=["value_obs", "value_pred"])
+    for (layer, protein), g in [((None, None), ok)] + [((lay, None), g) for lay, g in ok.groupby("layer")] + \
+            [((lay, p), g) for (lay, p), g in ok.groupby(["layer", "protein"])]:
+        r = g["value_pred"] - g["value_obs"]
+        for metric, value in (("rmse", float(np.sqrt(np.mean(r ** 2)))), ("mae", float(np.mean(np.abs(r)))),
+                              ("n_obs", float(len(g)))):
+            rows.append({"workflow": WORKFLOW, "scenario": "fit", "layer": layer, "protein": protein,
+                         "metric": metric, "value": value})
+    so = _first(run, "scalar_objective.csv", "tables/scalar_objective.csv")
+    if so is not None:
+        rows.append({"workflow": WORKFLOW, "scenario": "fit", "layer": None, "protein": None,
+                     "metric": "objective", "value": float(pd.read_csv(so)["scalar_objective"].iloc[0])})
+    sel = _first(run, "optimization/frechet_selection.csv")
+    if sel is not None:
+        f = pd.read_csv(sel)
+        f = f[f["selected"].astype(str).str.lower().eq("true")]
+        if len(f):
+            for layer, col in ((None, "frechet_total"), ("protein", "frechet_protein"), ("rna", "frechet_rna"),
+                               ("phospho", "frechet_phospho")):
+                if col in f:
+                    rows.append({"workflow": WORKFLOW, "scenario": "fit", "layer": layer, "protein": None,
+                                 "metric": "frechet_distance", "value": float(f[col].iloc[0])})
+    ref = run / "profiles" / "profile_reference.json"
+    if ref.is_file():
+        r = json.loads(ref.read_text(encoding="utf-8"))
+        for metric, key in (("data_objective_at_fit", "f_at_theta_hat"), ("data_only_optimum", "f_ref"),
+                            ("profile_threshold", "threshold")):
+            v = r.get(key)
+            rows.append({"workflow": WORKFLOW, "scenario": "fit", "layer": None, "protein": None, "metric": metric,
+                         "value": float(v) if v is not None else None})
+    out.tables["metrics"] = pd.DataFrame(rows)
+
+
+def _multistart(run: Path, out: BuiltTables):
+    """Build ``multistart`` from optimization/multistart_summary.csv, or record it as missing."""
+    p = _first(run, "optimization/multistart_summary.csv")
+    if p is None:
+        out.missing.append({"artifact": "multistart", "reason": "the run has no optimization/multistart_summary.csv",
+                            "workflow": WORKFLOW})
+        return
+    s = pd.read_csv(p)
+    sel = s["selected_best"].astype(str).str.lower().eq("true") if "selected_best" in s else False
+    df = pd.DataFrame({"workflow": WORKFLOW, "start": s["start_id"].astype(np.int64),
+                       "objective": pd.to_numeric(s["final_objective"], errors="coerce"),
+                       "converged": s["convergence_status"].astype(str).eq("converged"), "selected": sel})
+    for extra in ("convergence_status", "accepted", "kkt_residual", "kkt_passed", "runtime_seconds"):
+        if extra in s:
+            df[extra] = s[extra]
+    out.tables["multistart"] = df
+
+
+def _profiles(run: Path, out: BuiltTables):
+    """Build ``profile_likelihood`` (objective minus f_ref; NaN for unusable points), or record it as missing."""
+    summary = _first(run, "profiles/profile_likelihood_summary.csv")
+    ref = run / "profiles" / "profile_reference.json"
+    if summary is None or not ref.is_file():
+        out.missing.append({"artifact": "profile_likelihood", "reason": "no profile likelihoods in this run",
+                            "workflow": WORKFLOW})
+        return
+    r = json.loads(ref.read_text(encoding="utf-8"))
+    f_ref = r.get("f_ref")
+    statistic = ("delta_neg_log_likelihood" if r.get("observation_model") == "log_fc_gaussian"
+                 else "delta_data_objective")
+    s = pd.read_csv(summary)
+    usable = s["convergence_status"].astype(str).isin(["converged", "near_converged"])
+    delta = pd.to_numeric(s["objective_value"], errors="coerce") - (f_ref if f_ref is not None else np.nan)
+    out.tables["profile_likelihood"] = pd.DataFrame({
+        "workflow": WORKFLOW, "name": s["parameter_name"].astype(str),
+        "grid_value": pd.to_numeric(s["grid_value_physical"], errors="coerce"),
+        "delta": delta.where(usable), "space": "physical", "statistic": statistic,
+        "side": s.get("side"), "convergence_status": s["convergence_status"].astype(str),
+        "threshold": float(r["threshold"]) if r.get("threshold") is not None else np.nan})
+    out.tables["profile_likelihood"] = out.tables["profile_likelihood"].dropna(subset=["grid_value"])
+
+
+def _kinase_activity(run: Path, out: BuiltTables):
+    """Build ``kinase_activity`` (long form) from diagnostics/dense_kinase_drive.csv, or record it as missing."""
+    p = _first(run, "diagnostics/dense_kinase_drive.csv")
+    if p is None:
+        out.missing.append({"artifact": "kinase_activity", "reason": "the run has no diagnostics/dense_kinase_drive.csv",
+                            "workflow": WORKFLOW})
+        return
+    wide = pd.read_csv(p)
+    long = wide.melt(id_vars="time", var_name="kinase", value_name="value")
+    out.tables["kinase_activity"] = pd.DataFrame({
+        "workflow": WORKFLOW, "kinase": long["kinase"].astype(str), "time": long["time"].astype(float),
+        "value": long["value"].astype(float), "representation": "rhs_pchip"})
+
+
+def _matrices(run: Path, out: BuiltTables):
+    """Build the dense kinase-site and TF-target weight matrices (absent edges 0) and their labels, or skip them."""
+    for name, fname, row, col in (("matrix_W_site_kinase", "network_W_global.csv", "Site", "Kinase"),
+                                  ("matrix_tf_target_tf", "network_tf_mat.csv", "Target", "Source_TF")):
+        p = _first(run, fname, f"tables/{fname}")
+        if p is None:
+            out.skipped.append({"artifact": name, "reason": f"the run has no {fname}", "workflow": WORKFLOW})
+            continue
+        e = pd.read_csv(p)
+        rows, cols = sorted(e[row].astype(str).unique()), sorted(e[col].astype(str).unique())
+        m = np.zeros((len(rows), len(cols)), dtype=np.float64)  # an absent edge has weight 0 in the model
+        ri, ci = {r: i for i, r in enumerate(rows)}, {c: i for i, c in enumerate(cols)}
+        for a, b, w in zip(e[row].astype(str), e[col].astype(str), e["Weight"].astype(float)):
+            m[ri[a], ci[b]] = w
+        out.arrays[name] = (m, ["row", "col"], None)
+        out.matrix_labels += [{"matrix": name, "axis": 0, "position": i, "label": r} for i, r in enumerate(rows)]
+        out.matrix_labels += [{"matrix": name, "axis": 1, "position": i, "label": c} for i, c in enumerate(cols)]
+
+
+def _posterior(run: Path, best_names: list, out: BuiltTables):
+    """Build the ``posterior_draws`` array (chain, draw, parameter; NaN for fixed parameters), or record why not."""
+    p = _first(run, "posterior/posterior_samples.csv")
+    if p is None:
+        out.missing.append({"artifact": "posterior_draws", "reason": "no posterior sampling in this run "
+                            "(posterior_sampling off)", "workflow": WORKFLOW})
+        return
+    s = pd.read_csv(p)
+    if "chain" not in s:
+        out.skipped.append({"artifact": "posterior_draws", "reason": "posterior_samples.csv has no chain column "
+                            "(legacy layout)", "workflow": WORKFLOW})
+        return
+    chains = sorted(s["chain"].unique())
+    n_draw = int(s.groupby("chain").size().min())
+    arr = np.full((len(chains), n_draw, len(best_names)), np.nan)
+    sampled = [n for n in best_names if n in s]
+    for ci, c in enumerate(chains):
+        g = s[s["chain"] == c].head(n_draw)
+        for pi, n in enumerate(best_names):
+            if n in g:
+                arr[ci, :, pi] = g[n].to_numpy(dtype=float)
+    if len(sampled) < len(best_names):
+        out.warnings.append({"code": "posterior_fixed_parameters",
+                             "message": f"{len(best_names) - len(sampled)} parameters were not sampled (fixed); "
+                                        "their posterior_draws entries are NaN"})
+    out.arrays["posterior_draws"] = (arr, ["chain", "draw", "parameter"], None)
+
+
+def _sensitivity(run: Path, metadata: dict, out: BuiltTables):
+    p = _first(run, "sensitivity_indices.csv", "sensitivity/sensitivity_indices.csv")
+    if p is None:
+        out.missing.append({"artifact": "sensitivity", "reason": "the sensitivity analysis was not run for this run "
+                            "(sensitivity = true / --sensitivity)", "workflow": WORKFLOW})
+        return
+    s = pd.read_csv(p)
+    metric = ((metadata.get("effective_settings") or {}).get("sensitivity_metric")) or "total_signal"
+    out.tables["sensitivity"] = pd.DataFrame({
+        "workflow": WORKFLOW, "protein": None, "output": str(metric), "parameter": s["Parameter"].astype(str),
+        "mu": pd.to_numeric(s.get("mu"), errors="coerce") if "mu" in s else np.nan,
+        "mu_star": pd.to_numeric(s["mu_star"], errors="coerce"), "sigma": pd.to_numeric(s["sigma"], errors="coerce"),
+        "mu_star_conf": pd.to_numeric(s.get("mu_star_conf"), errors="coerce") if "mu_star_conf" in s else np.nan})
+
+
+#: steady_state_protein_summary.csv column -> state name in the steady_state table
+STEADY_STATES = {"R_ss": "R", "P_unphos_ss": "P_unphos", "P_phos_ss": "P_phos", "P_total_ss": "P_total"}
+
+
+def _steady_state(run: Path, out: BuiltTables):
+    p = _first(run, "steady_state_summary/steady_state_protein_summary.csv")
+    if p is None:
+        out.missing.append({"artifact": "steady_state", "reason": "the run has no steady-state summary",
+                            "workflow": WORKFLOW})
+        return
+    s = pd.read_csv(p)
+    if "time" not in s:
+        out.missing.append({"artifact": "steady_state", "reason": "the run's steady-state summary has no time column "
+                            "(written by PhosKinTime v0.7.0 or later)", "workflow": WORKFLOW})
+        return
+    rows = [{"workflow": WORKFLOW, "protein": str(r["protein"]), "state": state, "time": float(r["time"]),
+             "value": float(r[col]) if pd.notna(r[col]) else None, "dydt_abs": None}
+            for _, r in s.iterrows() for col, state in STEADY_STATES.items() if col in s]
+    out.tables["steady_state"] = pd.DataFrame(rows)
+
+
+def build_tables(run_dir) -> BuiltTables:
+    """Derive the contract's tables and arrays from a finished network-model run folder (read only).
+
+    Args:
+        run_dir (str | Path): The run's output folder.
+
+    Returns:
+        BuiltTables: tables (DataFrames), arrays, matrix labels, missing/skipped entries and warnings.
+    """
+    run = Path(run_dir)
+    out = BuiltTables()
+    traj = _trajectories(run, out)
+    best_names, _ = _parameters(run, out)
+    _metrics(run, traj, out)
+    _multistart(run, out)
+    _profiles(run, out)
+    _kinase_activity(run, out)
+    _matrices(run, out)
+    _posterior(run, best_names, out)
+    meta_path = run / "metadata.json"
+    _sensitivity(run, json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}, out)
+    _steady_state(run, out)
+    if out.matrix_labels:
+        out.tables["matrix_labels"] = pd.DataFrame(out.matrix_labels)
+    reasons = {
+        "embeddings": "the network model has no embeddings (PCA/t-SNE were protwise outputs, removed in v0.7.0)",
+        "convergence": "the network model records no per-iteration objective history",
+        "pareto": "single scalar objective: pareto_F.csv holds one value, not a front",
+        "knockouts": NOT_PRODUCED, "perturbations": NOT_PRODUCED, "parameter_profiles": NOT_PRODUCED,
+        "perturbation_samples": NOT_PRODUCED,
+        "matrix_labels": "the run has no network matrices",
+    }
+    for name in load_contract()["tables"]:
+        if name not in out.tables and not any(m["artifact"] == name for m in out.missing + out.skipped):
+            out.missing.append({"artifact": name, "reason": reasons.get(name, NOT_PRODUCED), "workflow": WORKFLOW})
+    return out
+
+
+# ------------------------------------------------------------------------------------------ typing
+
+_ARROW = None
+
+
+def _pa():
+    global _ARROW
+    if _ARROW is None:
+        import pyarrow as pa
+        _ARROW = pa
+    return _ARROW
+
+
+def _arrow_type(dtype: str):
+    pa = _pa()
+    return {"string": pa.string(), "int64": pa.int64(), "int32": pa.int32(), "float64": pa.float64(),
+            "float32": pa.float32(), "bool": pa.bool_()}[dtype]
+
+
+def _extra_dtype(series: pd.Series) -> str:
+    if pd.api.types.is_bool_dtype(series):
+        return "bool"
+    if pd.api.types.is_integer_dtype(series):
+        return "int64"
+    if pd.api.types.is_numeric_dtype(series):
+        return "float64"
+    return "string"
+
+
+def _column_values(series: pd.Series, dtype: str) -> list:
+    if dtype == "string":
+        return [None if v is None or (isinstance(v, float) and np.isnan(v)) else str(v) for v in series]
+    if dtype == "bool":
+        return [None if v is None or (isinstance(v, float) and np.isnan(v)) else
+                (str(v).lower() == "true" if isinstance(v, str) else bool(v)) for v in series]
+    if dtype in ("int64", "int32"):
+        return [None if pd.isna(v) else int(v) for v in series]
+    return [None if v is None or pd.isna(v) else float(v) for v in series]
+
+
+def typed_table(df: pd.DataFrame, spec: dict, units: dict | None = None):
+    """A pyarrow Table with the contract's dtypes and nullability (extra columns typed as string/int64/float64/bool).
+
+    Contract columns come first, in contract order, followed by the extra columns of ``df``.
+
+    Args:
+        df (pd.DataFrame): Table to convert.
+        spec (dict): Contract table spec (``columns`` with ``name``, ``dtype``, ``nullable``, ``unit``; optional
+            ``name`` for messages).
+        units (dict | None): Column units overriding the contract's (a unit ``"from manifest"`` is written as None).
+
+    Raises:
+        BundleError: If a contract column is not in ``df`` or a non-nullable column has missing values.
+
+    Returns:
+        (pyarrow.Table, list[dict]): the table and its manifest column entries.
+    """
+    pa = _pa()
+    cols, arrays, fields = [], [], []
+    known = {c["name"]: c for c in spec["columns"]}
+    for c in spec["columns"]:
+        if c["name"] not in df:
+            raise BundleError(f"table {spec.get('name', '?')}: column {c['name']} not built")
+    for name in list(known) + [c for c in df.columns if c not in known]:
+        c = known.get(name) or {"name": name, "dtype": _extra_dtype(df[name]), "nullable": True, "unit": None}
+        values = _column_values(df[name], c["dtype"])
+        if not c.get("nullable", False) and any(v is None for v in values):
+            raise BundleError(f"column {name} has missing values but the contract says it is not nullable")
+        arrays.append(pa.array(values, type=_arrow_type(c["dtype"])))
+        fields.append(pa.field(name, _arrow_type(c["dtype"]), nullable=c.get("nullable", False)))
+        unit = (units or {}).get(name, c.get("unit"))
+        cols.append({"name": name, "dtype": c["dtype"], "unit": None if unit == "from manifest" else unit,
+                     "nullable": c.get("nullable", False)})
+    return pa.Table.from_arrays(arrays, schema=pa.schema(fields)), cols
+
+
+def _parquet_bytes(table) -> bytes:
+    import pyarrow.parquet as pq
+    buf = io.BytesIO()
+    pq.write_table(table, buf)
+    return buf.getvalue()
+
+
+def _npy_bytes(arr: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    np.save(buf, np.ascontiguousarray(arr, dtype="<f8"), allow_pickle=False)
+    return buf.getvalue()
+
+
+# ------------------------------------------------------------------------------------- known issues
+
+def known_issues(root: Path) -> tuple[list, dict | None]:
+    """Open entries of KNOWN_ISSUES.md (State column starting with "Open") and the file's provenance.
+
+    Table rows with at least six cells whose first cell is an issue id (e.g. ``N31``) are read; the last cell is the
+    state, the fifth the description.
+
+    Args:
+        root (Path): Folder holding KNOWN_ISSUES.md.
+
+    Returns:
+        tuple[list, dict | None]: The open entries (``id``, ``severity``, ``status``, ``title``, ``text``) and the
+        file's path, git commit and sha256; ``([], None)`` if the file is missing.
+    """
+    path = root / "KNOWN_ISSUES.md"
+    if not path.is_file():
+        return [], None
+    text = path.read_text(encoding="utf-8")
+    items = []
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 6 or not re.match(r"^[A-Z]+[0-9]+[a-z]?$", cells[0]):
+            continue
+        state = cells[-1]
+        if not state.lower().startswith("open"):
+            continue
+        desc = re.sub(r"\*\*|`", "", cells[4])
+        items.append({"id": cells[0], "severity": cells[1], "status": state.split(".")[0][:200],
+                      "title": desc.split(". ")[0][:160], "text": desc[:2000]})
+    from common.results import git_commit
+    return items, {"path": "KNOWN_ISSUES.md", "commit": git_commit(), "sha256": _sha256(text.encode("utf-8"))}
+
+
+# ------------------------------------------------------------------------------------------- writer
+
+def _layers(metadata: dict) -> list:
+    es = metadata.get("effective_settings", {}) or {}
+    base = es.get("baseline_times") or {}
+    method = ((es.get("options") or {}).get("observable_reference")) or "baseline_time"
+    layers = []
+    for lid in ("rna", "protein", "phospho"):
+        entry = {"id": lid, "label": LAYER_LABELS[lid], "unit": "fold change"}
+        if lid in base and base[lid] is not None:
+            entry["fold_change_baseline"] = {"time": float(base[lid]), "method": str(method)}
+        layers.append(entry)
+    return layers
+
+
+def _writer_version() -> str:
+    from common.results import package_version
+    v = package_version()
+    if v:
+        return str(v)
+    root = Path(__file__).resolve().parents[2] / "__init__.py"
+    m = re.search(r'__version__\s*=\s*"([^"]+)"', root.read_text(encoding="utf-8")) if root.is_file() else None
+    return m.group(1) if m else "unknown"
+
+
+def default_output(run_dir, zip: bool = False) -> Path:
+    """``<run>/<run name>.pkt`` (``.pkt.zip`` with zip).
+
+    Args:
+        run_dir: Run folder (resolved).
+        zip (bool): Return the zip file name.
+
+    Returns:
+        Path: The default bundle path inside the run folder.
+    """
+    run = Path(run_dir).resolve()
+    return run / f"{run.name}.pkt{'.zip' if zip else ''}"
+
+
+def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0, *, synthetic: bool = False) -> Path:
+    """Write the bundle of a finished network-model run.
+
+    Args:
+        run_dir: The run's output folder (read only).
+        out: Bundle folder (``<name>.pkt``) or, with ``zip``, zip file; default `default_output`. Must not exist.
+        zip (bool): Write ``<name>.pkt.zip`` (entries under ``<name>.pkt/``) instead of a folder.
+        max_input_mb (float): Inputs up to this size are copied to ``provenance/inputs/``; larger ones are referenced
+            by sha256 (warning ``input_not_copied``).
+        synthetic (bool): Mark the bundle as built from synthetic data (warning ``synthetic``).
+
+    Returns:
+        Path: the bundle folder or zip.
+
+    Raises:
+        BundleError: not a finished network-model run, no git commit recorded, the output exists, or
+            config_resolved.yaml is missing.
+    """
+    from common.results import code_provenance
+
+    as_zip = zip  # the keyword matches KinOpt's make_bundle; the builtin is builtins.zip below
+    run = Path(run_dir).resolve()
+    meta_path = run / "metadata.json"
+    if not meta_path.is_file():
+        raise BundleError(f"{run}: no metadata.json (not a finished network-model run)")
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+    code = metadata.get("code") or {}
+    commit = code.get("git_commit") or metadata.get("git_commit")
+    if not commit or not re.fullmatch(r"[0-9a-f]{7,40}", str(commit)):
+        raise BundleError(f"{run}: the run records no git commit of its code; a bundle needs one (producer.git_commit)")
+    target = Path(out).resolve() if out else default_output(run, as_zip)
+    if target.exists():
+        raise BundleError(f"{target} exists; remove it or choose another --out")
+    name = target.name[:-4] if target.name.endswith(".zip") else target.name
+    if not name.endswith(".pkt"):
+        name = f"{name}.pkt"
+
+    contract = load_contract()
+    built = build_tables(run)
+    files: dict[str, tuple[bytes, dict]] = {}
+    warnings = list(built.warnings)
+    if synthetic:
+        warnings.append({"code": "synthetic", "message": "built from a synthetic run folder (test fixture), not data"})
+
+    for rel in PROVENANCE_FILES:
+        p = run / rel
+        if p.is_file():
+            files[f"provenance/{rel}"] = (p.read_bytes(), {"kind": "provenance"})
+    cfg = run / "config_resolved.yaml"
+    if not cfg.is_file():
+        raise BundleError(f"{run}: config_resolved.yaml not found")
+    inputs = []
+    for i, item in enumerate(metadata.get("inputs") or []):
+        if not isinstance(item, dict) or not item.get("sha256"):
+            continue
+        src = Path(item.get("resolved_path") or item.get("path") or "")
+        entry = {"name": Path(str(item.get("path") or src)).name, "sha256": item["sha256"],
+                 "bytes": int(item.get("size_bytes") or 0), "source_path": str(item.get("path") or src),
+                 "copied": False}
+        if src.is_file() and src.stat().st_size <= max_input_mb * 2 ** 20:
+            data = src.read_bytes()
+            if _sha256(data) == item["sha256"]:
+                rel = f"provenance/inputs/{i:02d}_{src.name}"
+                files[rel] = (data, {"kind": "provenance"})
+                entry.update(copied=True, path=rel)
+            else:
+                warnings.append({"code": "input_changed", "message": f"input {entry['name']} changed since the run; "
+                                 "referenced by its recorded sha256, not copied"})
+        else:
+            warnings.append({"code": "input_not_copied", "message": f"input {entry['name']} "
+                             f"{'is larger than ' + str(max_input_mb) + ' MB' if src.is_file() else 'is not found'}; "
+                             "referenced by sha256"})
+        inputs.append(entry)
+
+    for tname, df in built.tables.items():
+        spec = contract["tables"][tname]
+        table, cols = typed_table(df, {**spec, "name": tname}, COLUMN_UNITS.get(tname))
+        files[f"tables/{tname}.parquet"] = (_parquet_bytes(table), {"kind": "table", "table": tname,
+                                                                    "rows": table.num_rows, "columns": cols})
+    for aname, (arr, axes, unit) in built.arrays.items():
+        files[f"arrays/{aname}.npy"] = (_npy_bytes(arr), {"kind": "array", "array": {
+            "name": aname, "dtype": "float64", "shape": [int(s) for s in arr.shape], "axes": axes, "unit": unit}})
+
+    params = built.tables["parameters"]
+    best = params[params["sample_id"] == "best"]
+    groups = sorted({g for g in best["group"] if g})
+    issues, issues_source = known_issues(Path(code_provenance().get("code_root") or Path(__file__).resolve()
+                                              .parents[2]))
+    file_entries = [{"path": p, "sha256": _sha256(d), "bytes": len(d), **info} for p, (d, info) in
+                    sorted(files.items())]
+    es = metadata.get("effective_settings", {}) or {}
+    _v = _writer_version()
+    manifest = {
+        "bundle_schema": BUNDLE_SCHEMA,
+        "bundle_id": "pkt-" + _sha256("".join(f["sha256"] for f in file_entries).encode())[:16],
+        "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_created_utc": metadata.get("timestamp"),
+        "producer": {"phoskintime_version": str(metadata.get("package_version") or _v), "git_commit": str(commit),
+                     **({"git_dirty": bool(code["git_dirty"])} if isinstance(code.get("git_dirty"), bool) else {}),
+                     **({"code_fingerprint": code["code_fingerprint"]} if code.get("code_fingerprint") else {}),
+                     "repository": REPOSITORY, "doi": DOI, "bundle_writer_version": _v},
+        "workflows": [WORKFLOW],
+        "model": {"model_id": str(es.get("model") or "networkmodel"),
+                  **({"variant": f"model_code {es['model_code']}"} if es.get("model_code") is not None else {}),
+                  "description": "PhosKinTime global network model (signalling and gene-regulatory ODE system)"},
+        "config_sha256": _sha256(cfg.read_bytes()),
+        "parameter_order_sha256": order_sha256(best["name"]),
+        "state_order_sha256": order_sha256(built.tables["state_index"]["state"]),
+        "layers": _layers(metadata),
+        "parameters": [{"name": n, "label": None, "group": g, "unit": None, "description": None}
+                       for n, g in builtins.zip(best["name"], best["group"])],
+        "parameter_groups": [{"id": g, "label": None, "unit": None, "description": None} for g in groups],
+        "inputs": inputs,
+        "files": file_entries,
+        "missing": built.missing,
+        "skipped": built.skipped,
+        "warnings": warnings,
+        "known_issues_open": issues,
+        **({"known_issues_source": issues_source} if issues_source else {}),
+    }
+    manifest_bytes = (json.dumps(manifest, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+
+    staging = target.parent / f".partial-{uuid.uuid4().hex}"
+    try:
+        staging.mkdir(parents=True)
+        if as_zip:
+            tmp = staging / "bundle.zip"
+            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr(f"{name}/manifest.json", manifest_bytes)
+                for p, (d, _) in sorted(files.items()):
+                    zf.writestr(f"{name}/{p}", d)
+            tmp.rename(target)
+        else:
+            root = staging / name
+            for p, (d, _) in files.items():
+                (root / p).parent.mkdir(parents=True, exist_ok=True)
+                (root / p).write_bytes(d)
+            (root / "manifest.json").write_bytes(manifest_bytes)
+            root.rename(target)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return target

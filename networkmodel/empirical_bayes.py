@@ -43,15 +43,31 @@ EXACT_HESSIAN_MAX = 500
 
 
 class EmpiricalBayesError(RuntimeError):
-    """The Laplace step cannot be computed, or the run is not a result. ``record`` (from fit_pools) holds what was
-    computed up to the failure."""
+    """The Laplace step cannot be computed, or the run is not a result.
+
+    Attributes:
+        record (dict | None): What was computed up to the failure (set by fit_pools).
+    """
 
     record: dict | None = None
 
 
 def tau_update(S: float, K: int, tau0: float = TAU0, s_tau: float = S_TAU) -> float:
-    """argmax over u = ln tau of −K u − S/(2 e^{2u}) − (u − ln tau0)²/(2 s_tau²), S = Σ_k ((m_k − mu)² + V_k).
-    The derivative −K + S e^{−2u} − (u − ln tau0)/s_tau² is strictly decreasing: one root."""
+    """Return the MAP tau of a pool from its sum of squares S and member count K.
+
+    argmax over u = ln tau of −K u − S/(2 e^{2u}) − (u − ln tau0)²/(2 s_tau²), S = Σ_k ((m_k − mu)² + V_k).
+    The derivative −K + S e^{−2u} − (u − ln tau0)/s_tau² is strictly decreasing: one root, found by brentq on
+    u in (ln 1e-8, ln 1e8); if the derivative is already <= 0 at the lower end, 1e-8 is returned.
+
+    Args:
+        S (float): Σ_k ((m_k − mu)² + V_k).
+        K (int): Number of members with a variance.
+        tau0 (float): Centre of the tau hyperprior.
+        s_tau (float): Sd of the ln tau hyperprior.
+
+    Returns:
+        float: tau.
+    """
 
     def d(u):
         return -K + S * math.exp(-2.0 * u) - (u - math.log(tau0)) / s_tau ** 2
@@ -63,15 +79,36 @@ def tau_update(S: float, K: int, tau0: float = TAU0, s_tau: float = S_TAU) -> fl
 
 
 def hyper_change(old, new) -> float:
-    """Largest relative change of (mu, tau); mu relative to max(|mu|, 1) (a relative change of a mean near 0 on the
-    ln scale is undefined)."""
+    """Return the largest relative change of (mu, tau); mu relative to max(|mu|, 1) (a relative change of a mean near 0
+    on the ln scale is undefined).
+
+    Args:
+        old (tuple): Previous (mu, tau).
+        new (tuple): New (mu, tau).
+
+    Returns:
+        float: The larger of the two changes.
+    """
     return max(abs(new[0] - old[0]) / max(abs(old[0]), 1.0), abs(new[1] - old[1]) / old[1])
 
 
 def pool_update(m, V, tau0: float = TAU0, s_tau: float = S_TAU, indefinite=None):
-    """(mu, tau, number of members used for tau). Members in an indefinite Hessian direction (mask ``indefinite``) are
-    left out of the whole update (DECISIONS_S5 2d); with none left mu is None. Other members without a variance
-    (V = NaN: at a bound) count for mu only; with no variance at all tau is None."""
+    """Return (mu, tau, number of members used for tau) of one pool.
+
+    Members in an indefinite Hessian direction (mask ``indefinite``) are left out of the whole update (DECISIONS_S5 2d);
+    with none left mu is None. Other members without a variance (V = NaN: at a bound) count for mu only; with no
+    variance at all tau is None.
+
+    Args:
+        m (array-like): ln θ̂ of the members.
+        V (array-like): Laplace posterior variance of ln θ per member (NaN: none).
+        tau0 (float): Centre of the tau hyperprior.
+        s_tau (float): Sd of the ln tau hyperprior.
+        indefinite (array-like | None): Bool mask of members in an indefinite direction.
+
+    Returns:
+        tuple: (mu, tau, n_used); mu and tau may be None as described above.
+    """
     m, V = np.asarray(m, float), np.asarray(V, float)
     if indefinite is not None:
         keep = ~np.asarray(indefinite, bool)
@@ -88,7 +125,7 @@ def pool_update(m, V, tau0: float = TAU0, s_tau: float = S_TAU, indefinite=None)
 
 def ln_variances(f, theta, *, ln_theta, members, free, kappa, method: str = "auto", derivatives: str = "reverse",
                  info: dict | None = None):
-    """Laplace posterior variance of ln θ for the coordinates ``members`` of the raw vector ``theta``.
+    """Return the Laplace posterior variance of ln θ for the coordinates ``members`` of the raw vector ``theta``.
 
     ``f``: the full penalised objective (data + all priors) of the raw vector; ``ln_theta``: raw -> ln physical
     (elementwise); ``free``: mask of coordinates that are neither fixed nor at an active bound. Returns one value per
@@ -96,7 +133,27 @@ def ln_variances(f, theta, *, ln_theta, members, free, kappa, method: str = "aut
     conjugate gradients, exact diagonal entries of H⁻¹ for the members) or "auto" (hessian up to 500 free
     coordinates). derivatives "reverse" (grad/jacrev) or "forward" (jacfwd throughout, for an ODE objective built with
     the forward-mode adjoint: the default adjoint cannot be differentiated twice). A member in a direction of
-    non-positive curvature also gets NaN; its position is listed in ``info["indefinite"]``."""
+    non-positive curvature also gets NaN; its position is listed in ``info["indefinite"]``. The raw-coordinate variance
+    is scaled by 2·kappa (objective units, see the module docstring) and by the squared derivative of ``ln_theta``.
+
+    Args:
+        f (Callable): Objective of the raw vector.
+        theta (array-like): Raw vector at the optimum.
+        ln_theta (Callable): Elementwise raw -> ln physical map.
+        members (array-like): Coordinates whose variance is wanted.
+        free (array-like): Bool mask of free coordinates.
+        kappa (float): Weight of one pseudo-observation.
+        method (str): "auto", "hessian" or "cg".
+        derivatives (str): "reverse" or "forward".
+        info (dict | None): If given, receives ``indefinite`` (positions in ``members``).
+
+    Returns:
+        np.ndarray: One variance per member.
+
+    Raises:
+        ValueError: Unknown ``method`` or ``derivatives``.
+        EmpiricalBayesError: The Hessian of the free coordinates is not finite.
+    """
     import jax
     import jax.numpy as jnp
 
@@ -158,7 +215,11 @@ def ln_variances(f, theta, *, ln_theta, members, free, kappa, method: str = "aut
 
 
 def _cg_diagonal(matvec, n: int, j: int, rtol: float = 1e-12) -> float | None:
-    """[H⁻¹]_jj from H x = e_j by conjugate gradients; None if the iteration meets non-positive curvature."""
+    """Return ``[H⁻¹]_jj`` from H x = e_j by conjugate gradients; None if the iteration meets non-positive curvature.
+
+    Raises:
+        EmpiricalBayesError: Conjugate gradients did not converge within 10·n + 10 iterations.
+    """
     b = np.zeros(n)
     b[j] = 1.0
     x, r = np.zeros(n), b.copy()
@@ -181,13 +242,29 @@ def _cg_diagonal(matvec, n: int, j: int, rtol: float = 1e-12) -> float | None:
 
 def run_empirical_bayes(initial, inner, *, theta0, max_iter: int = MAX_ITER, tol: float = TOL,
                         tau_min: float = TAU_MIN, logger=None, history=None, on_iteration=None) -> dict:
-    """EM-style outer loop.
+    """Run the EM-style outer loop.
 
     ``initial``: {pool: (mu, tau)}. ``inner(values, theta_start)`` fits with those values fixed and returns
-    {theta, objective, ln_members: {pool: array}, V: {pool: array, NaN where there is no variance}}.
-    ``on_iteration(history)`` is called after each iteration.
-    Returns {status: "converged" | "empirical_bayes_floor" | "empirical_bayes_not_converged", iterations, values (the
-    updated mu, tau), values_fit (those of the last inner fit), theta, objective, history}."""
+    {theta, objective, ln_members: {pool: array}, V: {pool: array, NaN where there is no variance}} (optionally
+    ``indefinite_mask``, ``terms``, ``members_indefinite``). ``on_iteration(history)`` is called after each iteration.
+    The loop stops as "empirical_bayes_floor" as soon as a tau is <= ``tau_min``, as "converged" after ``CONSECUTIVE``
+    settled iterations, otherwise after ``max_iter`` iterations.
+
+    Args:
+        initial (dict): pool -> (mu, tau) of the first inner fit.
+        inner (Callable): The inner fit, as above.
+        theta0 (array-like): Start of the first inner fit.
+        max_iter (int): Maximum outer iterations.
+        tol (float): Settled when the largest `hyper_change` is below this (and every pool has a variance).
+        tau_min (float): Floor at which the run stops with "empirical_bayes_floor".
+        logger (logging.Logger | None): Logs one line per iteration.
+        history (list | None): List to append the iteration records to (kept by the caller if the loop fails).
+        on_iteration (Callable | None): Called with the history after each iteration.
+
+    Returns:
+        dict: {status: "converged" | "empirical_bayes_floor" | "empirical_bayes_not_converged", iterations, values (the
+            updated mu, tau), values_fit (those of the last inner fit), theta, objective, history}.
+    """
     values = {g: (float(mu), float(tau)) for g, (mu, tau) in initial.items()}
     theta, previous, settled_in_a_row = np.asarray(theta0, float), None, 0
     history = [] if history is None else history  # the caller's list survives a failure
@@ -242,7 +319,9 @@ def run_empirical_bayes(initial, inner, *, theta0, max_iter: int = MAX_ITER, tol
 
 
 def _flags(status, history, max_iter) -> list:
-    """What a reader of the outputs must see about this run."""
+    """Return what a reader of the outputs must see about this run: no convergence, members in an indefinite Hessian
+    direction, and pools without any posterior variance.
+    """
     flags = []
     if status != "converged":
         flags.append(f"NOT CONVERGED: {status} after {len(history)} of at most {max_iter} iterations")
@@ -262,7 +341,7 @@ AT_BOUND_RTOL = 1e-8
 
 def fit_pools(prior, make_problem, fit, *, theta0, lower, upper, fixed, kappa, ln_theta, logger=None,
               max_iter: int = MAX_ITER, on_iteration=None) -> dict:
-    """The outer loop around the usual fit.
+    """Run the outer loop around the usual fit.
 
     ``make_problem(prior)`` builds the objective (``.objective(raw)``); ``fit(problem, theta_start, label)`` runs the
     usual fit with theta_start as its first start and returns (theta, objective). Run 0 ("none") uses the independent
@@ -270,7 +349,29 @@ def fit_pools(prior, make_problem, fit, *, theta0, lower, upper, fixed, kappa, l
     Returns {prior (pools at the final mu, tau), theta (last inner optimum), theta_none, record}. A floored tau is a
     failure (EmpiricalBayesError); no convergence within max_iter and indefinite members are flagged in the record
     ("flags", "converged") and in the final priors. ``on_iteration(record)`` gets the record so far, status
-    "running"."""
+    "running". Coordinates within ``AT_BOUND_RTOL`` of a bound get no variance.
+
+    Args:
+        prior (Prior): The run's Prior with "empirical_bayes" pools.
+        make_problem (Callable): Prior -> objective.
+        fit (Callable): ``fit(problem, theta_start, label) -> (theta, objective)``.
+        theta0 (array-like): Start of the "none" fit (raw).
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        fixed (array-like | None): Bool mask of fixed coordinates.
+        kappa (float): Weight of one pseudo-observation; must equal the prior strength.
+        ln_theta (Callable): Elementwise raw -> ln physical map.
+        logger (logging.Logger | None): Progress logger.
+        max_iter (int): Maximum outer iterations.
+        on_iteration (Callable | None): Progress callback.
+
+    Returns:
+        dict: ``prior``, ``theta``, ``theta_none`` and ``record``.
+
+    Raises:
+        EmpiricalBayesError: The prior strength is not one pseudo-observation, the loop failed (``record`` attached),
+            or a tau reached the floor.
+    """
     # The M-step assumes the members' prior is exactly N(mu, tau²) in likelihood units: one pseudo-observation.
     if not math.isclose(prior.strength, float(kappa), rel_tol=1e-12):
         raise EmpiricalBayesError(f"empirical_bayes needs pseudo_observations = 1 in the priors file (prior strength "

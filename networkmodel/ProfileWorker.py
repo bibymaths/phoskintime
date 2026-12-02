@@ -8,6 +8,10 @@ Run as:
 
 Data-only (DECISIONS_C1 items 1-2): run once with ``--reference`` first (writes profiles/profile_reference.json),
 then once per parameter.
+
+Started by ``run_profile_likelihood_standalone_processes`` (``networkmodel.BayesianInference``). Main entry points:
+``run_reference`` (the data-only reference and threshold), ``run_one_parameter_profile`` (the profile walk of one
+parameter, see ``networkmodel.profile_walk``) and ``main`` (the command line).
 """
 
 from __future__ import annotations
@@ -31,19 +35,21 @@ os.environ.setdefault(
 import numpy as np
 import pandas as pd
 
-from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
+from networkmodel.PosteriorObjective import build_networkmodel_posterior_context, run_directories
 from networkmodel.BayesianInference import _param_names
 from networkmodel.optimizers import minimize_bounded
-from config.config import setup_logger
+from config.logconf import setup_logger
 
 
 def _write_status(path: Path, status: dict) -> None:
+    """Write ``status`` as indented JSON to ``path``, creating its folder."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(status, f, indent=2)
 
 
 def _cleanup_after_grid_step(*objs) -> None:
+    """Release memory after a grid point: clear the JAX caches (errors ignored) and run the garbage collector."""
     for obj in objs:
         try:
             del obj
@@ -79,8 +85,22 @@ PROFILE_COLUMNS = ("parameter_name", "parameter_index", "grid_index", "side", "g
                    "active_loss_terms")
 
 
+def _ordered(df: pd.DataFrame) -> pd.DataFrame:
+    """PROFILE_COLUMNS first (the order before profile_walk), then any further columns."""
+    return df[[c for c in PROFILE_COLUMNS if c in df.columns] + [c for c in df.columns if c not in PROFILE_COLUMNS]]
+
+
 def empty_profile_frame(param_name: str, idx: int) -> pd.DataFrame:
-    """Profile table with no points (empty grid), with the usual columns."""
+    """Profile table with no points (empty grid), with the usual columns.
+
+    Args:
+        param_name (str): Name of the profiled parameter (not used in the table).
+        idx (int): Index of the profiled parameter (not used in the table).
+
+    Returns:
+        pd.DataFrame: An empty frame with the ``PROFILE_COLUMNS``; the grid and objective columns are float, success
+        is bool.
+    """
     df = pd.DataFrame({c: pd.Series(dtype=float if c in ("grid_value", "grid_value_physical", "objective_value")
                                      else object) for c in PROFILE_COLUMNS})
     df["success"] = df["success"].astype(bool)
@@ -88,12 +108,36 @@ def empty_profile_frame(param_name: str, idx: int) -> pd.DataFrame:
 
 
 def reference_path(output_dir: str | Path) -> Path:
+    """Path of the data-only reference file, ``<output_dir>/profiles/profile_reference.json``.
+
+    Args:
+        output_dir (str | Path): The run's output folder.
+
+    Returns:
+        Path: The reference file path.
+    """
     return Path(output_dir) / "profiles" / "profile_reference.json"
 
 
 def reference_refit(objective, theta_hat, lower, upper, *, fixed_mask, maxiter, tol, optimizer, logger_obj=None):
     """Data-only reference optimum (DECISIONS_C1 item 1): refit from theta-hat (the fitted, penalized optimum) with
-    the data-only objective. Returns theta_ref, f_ref, f_at_theta_hat, converged, status, stop_reason, kkt_residual."""
+    the data-only objective. Returns theta_ref, f_ref, f_at_theta_hat, converged, status, stop_reason, kkt_residual.
+
+    Args:
+        objective (Callable): The data-only scalar objective of the raw parameter vector.
+        theta_hat (array-like): The start of the refit (raw).
+        lower (array-like): Raw lower bounds.
+        upper (array-like): Raw upper bounds.
+        fixed_mask (array-like | None): Coordinates held at their ``theta_hat`` values; None frees all.
+        maxiter (int): Optimizer iteration limit.
+        tol (float): Optimizer tolerance.
+        optimizer (str): Optimizer name passed to ``optimizers.minimize_bounded``.
+        logger_obj (logging.Logger | None): Logger passed to the optimizer.
+
+    Returns:
+        dict: theta_ref (float64 array), f_ref, f_at_theta_hat (the objective at the start), converged, status,
+        stop_reason, kkt_residual, restarts, status_before_restart and optimizer (the optimizer label).
+    """
     theta_hat = np.asarray(theta_hat, dtype=np.float64)
     fv = theta_hat.copy() if fixed_mask is not None else None
     res = minimize_bounded(objective, theta_hat, np.asarray(lower, dtype=np.float64),
@@ -113,7 +157,15 @@ REFERENCE_STARTS_FILE = "profile_reference_starts.npy"  # payload: up to 5 best 
 
 def select_reference(records):
     """DECISIONS_C1_FINAL item 2: the best (lowest objective) usable refit; usable = converged (KKT <= 1e-6) or
-    near_converged (<= 1e-5, the N26 noise level). None if no start is usable."""
+    near_converged (<= 1e-5, the N26 noise level). None if no start is usable.
+
+    Args:
+        records (list[dict]): One record per refit, each with at least "status" and "f" (the objective value).
+
+    Returns:
+        dict | None: The record with the lowest finite "f" among those whose status is in
+        ``utils.USABLE_STATUSES``, or None.
+    """
     from networkmodel.utils import USABLE_STATUSES
 
     usable = [r for r in records if r["status"] in USABLE_STATUSES and np.isfinite(float(r["f"]))]
@@ -126,13 +178,27 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
     DECISIONS_C1_FINAL item 2: the data-only objective is refitted from theta-hat and from the best kept multistart
     solutions (payload file profile_reference_starts.npy, up to 5; duplicates of theta-hat skipped); the best usable
     refit (converged or near_converged) is the reference. No usable refit -> threshold NaN, every label
-    'not assessed'."""
+    'not assessed'.
+
+    The threshold follows the run's observation model (``utils.profile_threshold``); under the option
+    ``n_eff_rule = "autocorrelation"`` n_eff is adjusted from the lag-1 autocorrelation of the residuals at the
+    reference (N36). Logs go to ``<output_dir>/profile_workers/reference``.
+
+    Args:
+        run_config_path (str | Path): The payload's run configuration JSON (``posterior_run_config.json``).
+        starts_file (str | Path | None): With a file, refit only from the raw starts it holds (rows of a ``.npy``
+            array; refinement round, DECISIONS_C1_REFINE A) instead of theta-hat and the kept multistart solutions.
+
+    Returns:
+        dict: The payload written to ``profile_reference.json`` (f_ref, status, usable, theta_ref, theta_hat,
+        parameter_names, n_eff, threshold, rule, the per-start records and related fields).
+    """
     from networkmodel.utils import PROFILE_RULE, profile_threshold
 
     run_config_path = Path(run_config_path)
     with open(run_config_path) as f:
         run_cfg = json.load(f)
-    out_dir = Path(run_cfg["output_dir"])
+    out_dir, payload_dir = run_directories(run_config_path, run_cfg)
     work = out_dir / "profile_workers" / "reference"
     work.mkdir(parents=True, exist_ok=True)
     logger = setup_logger(log_dir=work)
@@ -140,7 +206,7 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
                                                prior_off=True)
     theta_hat = np.asarray(ctx.theta0, dtype=np.float64)
     starts = [("theta_hat", theta_hat)]
-    extra = Path(run_cfg["payload_dir"]) / REFERENCE_STARTS_FILE
+    extra = payload_dir / REFERENCE_STARTS_FILE
     if starts_file is not None:  # DECISIONS_C1_REFINE A: refinement round, only the given starts
         starts = [(f"refine_start{k + 1}", np.asarray(th, dtype=np.float64))
                   for k, th in enumerate(np.atleast_2d(np.load(starts_file)))]
@@ -167,6 +233,23 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
     n_eff = int(ctx.n_eff or 0)
     names = _param_names(len(ctx.theta0), ctx.parameter_names)
     th_ref = thetas[best["start"]] if best is not None else theta_hat
+    # LK-1: the run's observation model sets the threshold rule; n_eff_rule "autocorrelation" (N36) adjusts n_eff
+    # from the lag-1 autocorrelation of the residuals at the reference.
+    from networkmodel.options import from_run
+    from networkmodel.run_settings import load_run_settings
+    from networkmodel.utils import PROFILE_RULE_LIKELIHOOD, n_eff_autocorrelation
+
+    opts = from_run(load_run_settings(out_dir))
+    problem = getattr(ctx.objective_fun, "__self__", None)
+    obs_model = str(getattr(getattr(problem, "sys", None), "observation_model", "linear_fc_mse"))
+    n_eff_used, inflation, n_eff_ac = n_eff, 1.0, None
+    if opts.get("n_eff_rule") == "autocorrelation" and best is not None and problem is not None:
+        tab = problem.residual_table(th_ref)
+        series = {m: [g.sort_values("time_index")["residual"].to_numpy()
+                      for _, g in df[df["in_likelihood"]].groupby("series", sort=True)] for m, df in tab.items()}
+        n_eff_ac = n_eff_autocorrelation(series)
+        inflation, n_eff_used = float(n_eff_ac["total"]["inflation"]), float(n_eff_ac["total"]["n_eff"])
+        logger.info("[ProfileWorker] n_eff_rule autocorrelation: %s", n_eff_ac)
     from networkmodel.BayesianInference import objective_at
 
     payload = {
@@ -179,8 +262,12 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
         "kkt_residual": float(best["kkt_residual"]) if best is not None else float("nan"),
         "starts": records, "theta_ref": np.asarray(th_ref, float).tolist(), "theta_hat": theta_hat.tolist(),
         "parameter_names": list(names), "n_eff": n_eff,
-        "threshold": profile_threshold(f_ref=best["f"], n_eff=n_eff) if best is not None else float("nan"),
-        "rule": PROFILE_RULE, "prior": "off (data-only objective)",
+        "threshold": profile_threshold(f_ref=best["f"], n_eff=n_eff_used, observation_model=obs_model,
+                                       inflation=inflation) if best is not None else float("nan"),
+        "rule": PROFILE_RULE_LIKELIHOOD if obs_model == "log_fc_gaussian" else PROFILE_RULE,
+        "observation_model": obs_model, "n_eff_rule": opts.get("n_eff_rule", "rows"),
+        "n_eff_autocorrelation": n_eff_ac, "threshold_inflation": inflation,
+        "prior": "off (data-only objective)",
         "note": "reference = best usable (converged or near_converged) data-only refit from theta-hat and the best "
                 "kept multistart solutions; threshold NaN when no start is usable: every label is then 'not "
                 "assessed'"}
@@ -204,8 +291,25 @@ def run_one_parameter_profile(
 
     The prior is off; the centre is the data-only reference (profile_reference.json, written by ``run_reference``).
     Grid: ``utils.profile_grid_physical`` with ceil(grid_size / 2) points per side (at least 4). Each side is walked
-    outward from the reference; every refit starts from the last usable (converged or near-converged) point of that side (the reference for
-    the first point), with the profiled coordinate fixed at the grid value.
+    outward from the reference; every refit starts from the last usable (converged or near-converged) point of that
+    side (the reference for the first point), with the profiled coordinate fixed at the grid value. Under the option
+    ``profile_method = "continuation"`` the walk also uses warm starts and an envelope check (see
+    ``networkmodel.profile_walk.walk_profile``).
+
+    Output goes to ``<output_dir>/profile_workers/param_<index:04d>``: ``profile_likelihood_<name>.csv`` (rewritten
+    after every grid point, then annotated by ``BayesianInference.annotate_profile``) and ``profile_status.json``.
+
+    Args:
+        run_config_path (str | Path): The payload's run configuration JSON (``posterior_run_config.json``).
+        parameter_index (int): Index of the profiled parameter in the raw parameter vector.
+        grid_size (int): Requested number of grid points (split over the two sides as above).
+
+    Returns:
+        dict: The final status (parameter_index, pid, success, state, failure_reason, result_csv, parameter_name,
+        grid_size).
+
+    Raises:
+        IndexError: If ``parameter_index`` is outside the parameter vector (recorded in the status, then re-raised).
     """
     from networkmodel.utils import profile_grid_physical
 
@@ -214,7 +318,7 @@ def run_one_parameter_profile(
     with open(run_config_path) as f:
         run_cfg = json.load(f)
 
-    base_output_dir = Path(run_cfg["output_dir"])
+    base_output_dir, _ = run_directories(run_config_path, run_cfg)
     param_out = base_output_dir / "profile_workers" / f"param_{int(parameter_index):04d}"
     param_out.mkdir(parents=True, exist_ok=True)
 
@@ -284,86 +388,41 @@ def run_one_parameter_profile(
             idx, param_name, v_ref, len(below), len(above),
         )
 
-        grid_i = 0
-        for side, pts in (("below", below), ("above", above)):
-            start = theta_ref.copy()
-            for gv_phys in pts:
-                gv = float(np.clip(_softplus_inv(gv_phys), lower_eff[idx], upper_eff[idx]))
-                logger.info("[ProfileWorker] parameter=%s side=%s grid=%d value=%.8g (raw %.8g)",
-                            param_name, side, grid_i, float(gv_phys), gv)
-                fixed_mask = base_mask.copy()
-                fixed_mask[idx] = True
-                fixed_values = start.copy()
-                fixed_values[idx] = gv
-                params = None
-                state = None
-                try:
-                    res = minimize_bounded(
-                        ctx.objective_fun,
-                        fixed_values,
-                        lower_eff,
-                        upper_eff,
-                        maxiter=ctx.maxiter,
-                        tol=ctx.tol,
-                        fixed_mask=fixed_mask,
-                        fixed_values=fixed_values,
-                        optimizer=ctx.optimizer,
-                        logger_obj=logger,
-                    )
-                    params, value, state = res.theta, res.final_objective, res.state
-                    row = {
-                        "parameter_name": param_name,
-                        "parameter_index": idx,
-                        "grid_index": grid_i,
-                        "side": side,
-                        "grid_value": gv,
-                        "grid_value_physical": float(gv_phys),
-                        "objective_value": float(value),
-                        "iterations": int(res.iterations),
-                        "success": True,
-                        "optimizer_status": res.label,
-                        "convergence_status": res.status,
-                        "stop_reason": res.stop_reason,
-                        "restarts": int(getattr(res, "restarts", 0)),
-                        "status_before_restart": str(getattr(res, "status_before_restart", "")),
-                        "failure_reason": "",
-                        "optimized_free_parameters": json.dumps(np.asarray(params, dtype=float).tolist()),
-                        "data_mode": ctx.mode.data_mode,
-                        "active_loss_terms": ",".join(ctx.mode.active_loss_terms),
-                    }
-                    if res.status in ("converged", "near_converged"):  # usable (DECISIONS_C1_FINAL 2)
-                        start = np.asarray(params, dtype=np.float64).copy()
-                except Exception as exc:
-                    logger.exception("[ProfileWorker] Failed parameter index=%d grid=%d value=%.8g",
-                                     idx, grid_i, float(gv))
-                    row = {
-                        "parameter_name": param_name,
-                        "parameter_index": idx,
-                        "grid_index": grid_i,
-                        "side": side,
-                        "grid_value": gv,
-                        "grid_value_physical": float(gv_phys),
-                        "objective_value": np.inf,
-                        "iterations": -1,
-                        "success": False,
-                        "optimizer_status": "failed",
-                        "convergence_status": "failed",
-                        "stop_reason": "",
-                        "failure_reason": repr(exc),
-                        "optimized_free_parameters": "[]",
-                        "data_mode": ctx.mode.data_mode,
-                        "active_loss_terms": ",".join(ctx.mode.active_loss_terms),
-                    }
-                rows.append(row)
-                grid_i += 1
-                partial_df = pd.DataFrame(rows)
-                partial_df["delta_objective"] = partial_df["objective_value"] - float(ref["f_ref"])
-                partial_df.to_csv(param_out / f"profile_likelihood_{param_name}.csv", index=False)
-                _cleanup_after_grid_step(params, state, fixed_mask, fixed_values)
+        from networkmodel.options import from_run
+        from networkmodel.profile_walk import walk_profile
+        from networkmodel.run_settings import load_run_settings
+
+        opts = from_run(load_run_settings(base_output_dir))
+        method = str(opts.get("profile_method", "legacy"))
+
+        def _write(partial):
+            partial_df = _ordered(pd.DataFrame(partial))
+            partial_df["delta_objective"] = partial_df["objective_value"] - float(ref["f_ref"])
+            partial_df.to_csv(param_out / f"profile_likelihood_{param_name}.csv", index=False)
+            _cleanup_after_grid_step()  # as before: JAX caches and garbage released after every grid point
+
+        grids = {side: [float(np.clip(_softplus_inv(v), lower_eff[idx], upper_eff[idx])) for v in pts]
+                 for side, pts in (("below", below), ("above", above))}
+        rows = walk_profile(
+            ctx.objective_fun, lower_eff, upper_eff, base_mask, idx, theta_ref, grids, method=method,
+            theta_hat=np.asarray(ref["theta_hat"], dtype=np.float64), f_ref=float(ref["f_ref"]),
+            threshold=float(ref.get("threshold", float("nan"))),
+            stop_after=int(opts.get("profile_stop_after", 2)) if method == "continuation" else 0,
+            optimizer=ctx.optimizer, maxiter=ctx.maxiter, tol=ctx.tol, to_physical=lambda v: float(_softplus(v)),
+            row_extra={"parameter_name": param_name, "parameter_index": idx, "data_mode": ctx.mode.data_mode,
+                       "active_loss_terms": ",".join(ctx.mode.active_loss_terms)},
+            on_point=_write, logger=logger)
+        # the physical grid values as requested (not re-derived from the clipped raw value)
+        phys_grid = {("below", k): float(v) for k, v in enumerate(below)}
+        phys_grid.update({("above", k): float(v) for k, v in enumerate(above)})
+        n_below = len(below)
+        for r in rows:
+            k = r["grid_index"] if r["side"] == "below" else r["grid_index"] - n_below
+            r["grid_value_physical"] = phys_grid.get((r["side"], k), r["grid_value_physical"])
 
         # A parameter whose box is a point (masked, zero data influence) or whose reference sits on both bounds has
         # no grid: an empty profile, labelled "not assessed" downstream.
-        result_df = pd.DataFrame(rows) if rows else empty_profile_frame(param_name, idx)
+        result_df = _ordered(pd.DataFrame(rows)) if rows else empty_profile_frame(param_name, idx)
         result_df["delta_objective"] = result_df["objective_value"] - float(ref["f_ref"])
 
         from networkmodel.BayesianInference import annotate_profile
@@ -408,6 +467,11 @@ def run_one_parameter_profile(
 
 
 def main() -> None:
+    """Command-line entry point: ``--reference`` runs ``run_reference``, otherwise ``run_one_parameter_profile``.
+
+    Arguments: ``--run-config`` (required), ``--parameter-index`` (required without ``--reference``),
+    ``--grid-size`` (default 10), ``--reference`` and ``--starts-file`` (with ``--reference`` only).
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-config", required=True)
     parser.add_argument("--parameter-index", type=int, default=-1)

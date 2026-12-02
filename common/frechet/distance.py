@@ -1,3 +1,7 @@
+"""Discrete Fréchet distance between two polylines (Numba-compiled).
+
+Entry point: ``frechet_distance``; used by ``networkmodel.analysis.curve_similarity``.
+"""
 import numpy as np
 from numba import njit, prange
 import numpy.typing as npt
@@ -10,9 +14,13 @@ def frechet_distance(true_coords: FloatArray, pred_coords: FloatArray) -> float:
     """
     Compute the discrete Fréchet distance between two curves.
 
+    Point distances are Euclidean; the coupling is found by dynamic programming over all point pairs. The function is
+    compiled eagerly for C-contiguous float64 arrays of shape (n_points, n_dims) (``fastmath=True``, parallel
+    distance matrix).
+
     Args:
-        true_coords (FloatArray): The coordinates of the true curve.
-        pred_coords (FloatArray): The coordinates of the predicted curve.
+        true_coords (FloatArray): The coordinates of the true curve, shape (n, d).
+        pred_coords (FloatArray): The coordinates of the predicted curve, shape (m, d).
 
     Returns:
         float: The discrete Fréchet distance between the two curves.

@@ -1,120 +1,324 @@
-"""
-Command‑line entry point for the phoskintime pipeline.
+"""The ``phoskintime`` command line (``pixi run phoskintime <command>``, i.e. ``python -m config.cli``).
 
-Usage
---------------
-# Run from the repository root through pixi (the `phoskintime` task is
-# `python -m config.cli`; see pixi.toml).
+PhosKinTime is used three ways: this command line, the guided app (``phoskintime app``) and the library
+(``networkmodel.api``). KinOpt and TFOpt are separate tools; their result workbooks are inputs here (see the External
+tools page).
 
-# preprocessing -> validate KinOpt/TFOpt result files -> model
-pixi run phoskintime all
+    phoskintime example my-project                  # a synthetic example project (config.toml, inputs, workbooks)
+    phoskintime validate --conf my-project/config.toml
+    phoskintime run --conf my-project/config.toml   # one network-model run (any runner option after it)
+    phoskintime bundle inspect <run>/<run>.pkt.zip  # the run bundle for phoskintime-vis (create / verify / inspect)
+    phoskintime analyze --list                      # post-run analyses: summary, profiles, design, insights, ...
+    phoskintime export sbml|petab ...               # exchange formats
+    phoskintime app                                 # the guided app in the browser
+    phoskintime prep                                # preprocessing of the raw inputs (processing.cleanup)
+    phoskintime clean                               # caches and build artifacts
 
-# run only preprocessing
-pixi run phoskintime prep
-
-# KinOpt and TFOpt are separate tools (github.com/bibymaths/KinOpt and TFOpt).
-# Their result workbooks are inputs here; see the 'External tools' docs page.
-
-# run the model
-pixi run phoskintime model
-
-# run the integrated Global Model
-pixi run phoskintime networkmodel
-
-# remove caches and build artifacts
-pixi run phoskintime clean
+The commands are functions of the typer application ``app`` (``bundle`` is the sub-application ``bundle_app``);
+their docstrings are the ``--help`` texts, cut at the form feed before their ``Args`` sections. ``clean_targets``
+lists what ``clean`` removes.
 """
 import os
 import shutil
-from pathlib import Path
 import subprocess as sp
 import sys
+from pathlib import Path
+
 import typer
 
 # …/phoskintime
 ROOT = Path(__file__).resolve().parent.parent
-# current venv’s python
+# current venv's python
 PY = sys.executable
+#: Options that pass every further argument through to the underlying module.
+PASS_THROUGH = {"allow_extra_args": True, "ignore_unknown_options": True, "help_option_names": []}
 
 
-def _run(cmd: list[str]) -> None:
-    """
-    Echo + run from the package root.
+def _run(cmd: list[str]) -> int:
+    """Echo and run ``python -m <cmd>`` from the repository root; returns its exit code.
+
+    The repository root is prepended to ``PYTHONPATH``.
+
     Args:
-        cmd: List of command line arguments.
+        cmd (list[str]): Module name followed by its arguments.
+
     Returns:
-        None
+        int: Exit code of the subprocess.
     """
     typer.echo(f"$ {' '.join(cmd)}")
-    sp.check_call([PY, "-m", *cmd], cwd=ROOT)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
+    return sp.call([PY, "-m", *cmd], cwd=ROOT, env=env)
 
 
-def _python_module(module: str, cfg: Path | None, outdir: Path | None = None) -> list[str]:
-    """
-    Return `python module [--conf path]`.
-
-    Args:
-        module: Python module to run.
-        cfg: Path to the configuration file (optional).
-    Returns:
-        List of command line arguments.
-    """
-    cmd = [module]
-    if cfg is not None:
-        cmd += ["--conf", str(cfg)]
-    if outdir is not None:
-        cmd += ["--outdir", str(outdir)]
-    return cmd
-
-
-app = typer.Typer(help="CLI shortcuts for the phoskintime workflow")
+app = typer.Typer(help="PhosKinTime: signalling and gene-regulation network model (command line).",
+                  no_args_is_help=True)
 
 
 @app.command()
 def prep():
-    """
-    Preprocess data (processing.cleanup).
-    """
-    _run(["processing.cleanup"])
+    """Preprocess the raw inputs (processing.cleanup); writes input1-4 to data/."""
+    raise typer.Exit(code=_run(["processing.cleanup"]))
 
 
-@app.command()
-def model(
-        outdir: Path | None = typer.Option(None, "--outdir", "--output-dir", file_okay=False, dir_okay=True,
-                                           help="Directory for workflow outputs."),
-        conf: Path | None = typer.Option(
-            None, "--conf", file_okay=True, dir_okay=False, writable=False,
-            help="Path to model config file. Uses defaults if omitted."
-        ),
-):
-    """
-    Run the model (runner.main).
+@app.command(context_settings=PASS_THROUGH)
+def run(ctx: typer.Context):
+    """Run the network model: phoskintime run --conf config.toml <runner options>. Every option goes to
+    python -m networkmodel.runner (phoskintime run --help lists them). The run ends by writing its bundle
+    <run>/<run name>.pkt.zip (--no-bundle skips it).\f
 
     Args:
-        conf: Path to model config file. Uses defaults if omitted.
-    Returns:
-        None
+        ctx (typer.Context): Holds the runner arguments (``ctx.args``).
+
+    Raises:
+        typer.Exit: With the runner's exit code.
     """
-    _run(_python_module("protwise.runner.main", conf, outdir))
+    raise typer.Exit(code=_run(["networkmodel.runner", *ctx.args]))
+
+
+@app.command(context_settings=PASS_THROUGH, hidden=True)
+def networkmodel(ctx: typer.Context):
+    """Former name of run.\f
+
+    Args:
+        ctx (typer.Context): Holds the runner arguments (``ctx.args``).
+
+    Raises:
+        typer.Exit: With the runner's exit code.
+    """
+    raise typer.Exit(code=_run(["networkmodel.runner", *ctx.args]))
+
+
+@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def validate(ctx: typer.Context,
+             conf: Path = typer.Option(ROOT / "config.toml", "--conf", exists=True, dir_okay=False,
+                                       help="config.toml of the run."),
+             verbose: bool = typer.Option(False, "--verbose", "-v", help="Also print what was read.")):
+    """Check what a run with this config would read, without fitting: input files, the KinOpt/TFOpt file contract,
+    time columns, and that the network can be built. Further runner options override the config.\f
+
+    Prints warnings, errors, (with ``--verbose``) the counts and ``ok`` or ``INVALID``.
+
+    Args:
+        ctx (typer.Context): Further runner options (``ctx.args``).
+        conf (Path): config.toml of the run.
+        verbose (bool): Also print what was read.
+
+    Raises:
+        typer.Exit: With code 1 if the inputs are invalid.
+    """
+    import json
+
+    from networkmodel.api import validate_inputs
+
+    res = validate_inputs(conf, ctx.args)
+    for w in res.warnings:
+        typer.echo(f"warning: {w}")
+    for e in res.errors:
+        typer.echo(f"error: {e}", err=True)
+    if verbose and res.counts:
+        typer.echo(json.dumps(res.counts, indent=2, default=str))
+    typer.echo("ok" if res.ok else "INVALID")
+    if not res.ok:
+        raise typer.Exit(code=1)
 
 
 @app.command()
-def networkmodel(
-        outdir: Path | None = typer.Option(None, "--outdir", "--output-dir", file_okay=False, dir_okay=True,
-                                           help="Directory for workflow outputs."),
-        conf: Path | None = typer.Option(
-            "config.toml", "--conf", file_okay=True, dir_okay=False, writable=False,
-            help="Path to global model config file. Uses config.toml by default."
-        ),
-):
-    """
-    Run the integrated Global Model (networkmodel.runner).
+def example(folder: Path = typer.Argument(..., help="New (or empty) project folder."),
+            n_starts: int = typer.Option(4, "--n-starts", help="Multistart starts of the example run."),
+            cores: int | None = typer.Option(None, "--cores", help="Cores for the run (default: up to 4).")):
+    """Write a synthetic example project: data/ (inputs and KinOpt/TFOpt workbooks, invented curves), config.toml
+    and README.md. Then: phoskintime validate --conf <folder>/config.toml and phoskintime run --conf ....\f
 
-    This runs the unified optimization pipeline defined in the [networkmodel]
-    section of your configuration.
+    Args:
+        folder (Path): New (or empty) project folder.
+        n_starts (int): Multistart starts of the example run.
+        cores (int | None): Cores for the run (None: up to 4).
+
+    Raises:
+        typer.Exit: With code 2 if ``write_example_project`` refuses the folder (``FileExistsError``).
     """
-    # Assuming the package is named 'networkmodel' and has a 'runner.py'
-    _run(_python_module("networkmodel.runner", conf, outdir))
+    from networkmodel.example import write_example_project
+
+    try:
+        conf = write_example_project(folder, n_starts=n_starts, cores=cores)
+    except FileExistsError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2)
+    typer.echo(f"wrote {conf.parent} (config: {conf})")
+
+
+@app.command(name="app")
+def app_command(port: int = typer.Option(8765, "--port", help="Port on 127.0.0.1."),
+                no_browser: bool = typer.Option(False, "--no-browser", help="Do not open a browser."),
+                workspace: Path = typer.Option(Path.cwd(), "--workspace",
+                                               help="Folder for the app's projects and runs (default: here).")):
+    """The guided app in the browser: set up and validate a project, run and monitor the network model, browse runs,
+    run the analyses and download the bundle for phoskintime-vis. Local only (127.0.0.1).\f
+
+    Args:
+        port (int): Port on 127.0.0.1.
+        no_browser (bool): Do not open a browser.
+        workspace (Path): Folder for the app's projects and runs (default: the current directory).
+    """
+    from networkmodel.app.server import serve
+
+    serve(port=port, open_browser=not no_browser, workspace=workspace)
+
+
+@app.command(context_settings=PASS_THROUGH)
+def analyze(ctx: typer.Context):
+    """Post-run analyses: phoskintime analyze <name> <options>; phoskintime analyze --list lists them and
+    phoskintime analyze <name> --help shows an analysis's options.\f
+
+    Args:
+        ctx (typer.Context): The analysis name followed by its options (``ctx.args``).
+
+    Raises:
+        typer.Exit: With code 2 for an unknown analysis, else with the analysis's exit code.
+    """
+    from networkmodel.analysis import ANALYSES, run_analysis
+
+    args = list(ctx.args)
+    if not args or args[0] in ("--list", "-l", "--help", "-h", "list"):
+        typer.echo("phoskintime analyze <name> <options>   (<name> --help for its options)\n")
+        for name, (_, desc) in ANALYSES.items():
+            typer.echo(f"  {name:<16} {desc}")
+        return
+    if args[0] not in ANALYSES:
+        typer.echo(f"unknown analysis {args[0]!r}; phoskintime analyze --list", err=True)
+        raise typer.Exit(code=2)
+    raise typer.Exit(code=run_analysis(args[0], args[1:]))
+
+
+@app.command(context_settings=PASS_THROUGH)
+def export(ctx: typer.Context):
+    """Exports of a finished run: phoskintime export sbml|petab <options> (<format> --help).\f
+
+    Args:
+        ctx (typer.Context): The export format followed by its options (``ctx.args``).
+
+    Raises:
+        typer.Exit: With code 2 for an unknown format, else with the export's exit code.
+    """
+    from networkmodel.exchange import EXPORTS, run_export
+
+    args = list(ctx.args)
+    if not args or args[0] in ("--list", "-l", "--help", "-h", "list"):
+        typer.echo("phoskintime export <format> <options>   (<format> --help for its options)\n")
+        for name, (_, desc) in EXPORTS.items():
+            typer.echo(f"  {name:<8} {desc}")
+        return
+    if args[0] not in EXPORTS:
+        typer.echo(f"unknown export {args[0]!r}; phoskintime export --list", err=True)
+        raise typer.Exit(code=2)
+    raise typer.Exit(code=run_export(args[0], args[1:]))
+
+
+bundle_app = typer.Typer(help="Run bundles (<run>.pkt / .pkt.zip): the versioned, checksummed export of a "
+                                "network-model run that phoskintime-vis reads (contract: contracts/phoskintime/1.0).")
+app.add_typer(bundle_app, name="bundle")
+
+
+@bundle_app.command("create")
+def bundle_create(
+        run_dir: Path | None = typer.Argument(None, exists=True, file_okay=False, dir_okay=True,
+                                              help="Folder of a finished network-model run."),
+        out: Path | None = typer.Option(None, "--out", help="Bundle folder or, with --zip, zip file "
+                                        "(default: <run>/<run name>.pkt[.zip]); with --synthetic-fixtures the folder "
+                                        "for network.pkt and network.pkt.zip."),
+        as_zip: bool = typer.Option(False, "--zip", help="Write <name>.pkt.zip instead of a folder."),
+        max_input_mb: float = typer.Option(50.0, "--max-input-mb", help="Copy inputs up to this size; larger ones "
+                                           "are referenced by sha256."),
+        synthetic_fixtures: bool = typer.Option(False, "--synthetic-fixtures", help="Write bundles of a small "
+                                                "synthetic run (no data; test fixtures for phoskintime-vis)."),
+):
+    """Write the bundle of a finished network-model run (the run folder is not modified).\f
+
+    Every written bundle is checked with ``check_bundle``.
+
+    Args:
+        run_dir (Path | None): Folder of a finished network-model run.
+        out (Path | None): Bundle folder or zip (default ``<run>/<run name>.pkt[.zip]``); with
+            ``synthetic_fixtures`` the folder for the fixtures (default ``bundle_fixtures``).
+        as_zip (bool): Write a zip instead of a folder.
+        max_input_mb (float): Copy inputs up to this size; larger ones are referenced by sha256.
+        synthetic_fixtures (bool): Write the bundles of the synthetic run instead.
+
+    Raises:
+        typer.BadParameter: If neither a run folder nor ``--synthetic-fixtures`` is given.
+        typer.Exit: With code 2 on a ``BundleError``, 1 if a written bundle fails the check.
+    """
+    from common.bundle import BundleError, check_bundle, make_bundle
+
+    try:
+        if synthetic_fixtures:
+            from common.bundle.synthetic import write_synthetic_fixtures
+            paths = write_synthetic_fixtures(out or Path("bundle_fixtures"))
+        elif run_dir is None:
+            raise typer.BadParameter("give a run folder (or --synthetic-fixtures)")
+        else:
+            paths = [make_bundle(run_dir, out, zip=as_zip, max_input_mb=max_input_mb)]
+    except BundleError as exc:
+        typer.echo(f"[bundle] {exc}", err=True)
+        raise typer.Exit(code=2)
+    for p in paths:
+        res = check_bundle(p)
+        typer.echo(f"[bundle] wrote {p} ({'ok' if res.ok else 'INVALID'})")
+        if not res.ok:
+            for e in res.errors:
+                typer.echo(f"  error: {e}", err=True)
+            raise typer.Exit(code=1)
+
+
+@bundle_app.command("verify")
+def bundle_verify(bundle: Path = typer.Argument(..., exists=True, help="Bundle folder or .pkt.zip.")):
+    """Check a bundle against the contract: manifest schema, sha256 and size of every file, no unlisted files, table
+    columns and dtypes, every contract table present or declared missing, order hashes, copied inputs.\f
+
+    Args:
+        bundle (Path): Bundle folder or ``.pkt.zip``.
+
+    Raises:
+        typer.Exit: With code 1 if the bundle is invalid.
+    """
+    from common.bundle import check_bundle
+
+    res = check_bundle(bundle)
+    for w in res.warnings:
+        typer.echo(f"warning: {w}")
+    for e in res.errors:
+        typer.echo(f"error: {e}", err=True)
+    typer.echo("ok" if res.ok else "INVALID")
+    if not res.ok:
+        raise typer.Exit(code=1)
+
+
+@bundle_app.command("inspect")
+def bundle_inspect(bundle: Path = typer.Argument(..., exists=True, help="Bundle folder or .pkt.zip.")):
+    """Summarise a bundle: producer, model, tables (rows), arrays (shapes), missing and skipped artifacts.\f
+
+    Args:
+        bundle (Path): Bundle folder or ``.pkt.zip``.
+    """
+    import json
+
+    from common.bundle.contract import BundleSource
+
+    m = json.loads(BundleSource(bundle).read("manifest.json"))
+    pr = m.get("producer", {})
+    typer.echo(f"{m.get('bundle_id')}  schema {m.get('bundle_schema')}  created {m.get('created_utc')}")
+    typer.echo(f"producer: phoskintime {pr.get('phoskintime_version')} @ {pr.get('git_commit')}; "
+               f"model {m.get('model', {}).get('model_id')} ({', '.join(m.get('workflows', []))})")
+    for f in m.get("files", []):
+        if f.get("kind") == "table":
+            typer.echo(f"  table  {f['table']:<22} {f.get('rows')} rows")
+        elif f.get("kind") == "array":
+            typer.echo(f"  array  {f['array']['name']:<22} shape {f['array'].get('shape')}")
+    for key in ("missing", "skipped"):
+        for item in m.get(key, []):
+            typer.echo(f"  {key:<8} {item.get('artifact'):<22} {item.get('reason')}")
+    for w in m.get("warnings", []):
+        typer.echo(f"  warning {w.get('code', '')}: {w.get('message')}")
 
 
 # Caches removed anywhere in the repository (except inside SKIP_DIRS).
@@ -132,6 +336,12 @@ def clean_targets(root: Path) -> list[Path]:
 
     Caches are matched at any depth; build/, dist/ and *.egg-info only at the top
     level of *root*. Nothing inside .pixi/ or .git/ is ever matched.
+
+    Args:
+        root (Path): Folder to scan.
+
+    Returns:
+        list[Path]: Sorted, de-duplicated paths (cache directories, cache files and top-level build artifacts).
     """
     root = Path(root)
     targets: list[Path] = []
@@ -172,81 +382,6 @@ def clean():
             typer.echo(f"Error deleting {path}: {e}")
 
     typer.echo(f"Cleaned up {count} cached files and directories.")
-
-
-def _external_result_paths(model_conf: Path | None) -> tuple[Path | None, Path | None]:
-    """KinOpt/TFOpt workbook paths the model stage will read ([ode.inputs] psite_excel / rna_excel).
-
-    Same resolution as protwise (config/config.py): [ode] overlaid with [ode.modes.local],
-    relative paths resolved against the repository root.
-    """
-    import tomllib
-
-    cfg = Path(model_conf).expanduser() if model_conf else ROOT / "config.toml"
-    with cfg.open("rb") as fh:
-        raw = tomllib.load(fh)
-    ode = raw.get("ode", {}) or {}
-    inputs = dict(ode.get("inputs", {}) or {})
-    inputs.update((((ode.get("modes", {}) or {}).get("local", {}) or {}).get("inputs", {}) or {}))
-
-    def resolve(value) -> Path | None:
-        if not value:
-            return None
-        p = Path(str(value)).expanduser()
-        return p if p.is_absolute() else ROOT / p
-
-    return resolve(inputs.get("psite_excel")), resolve(inputs.get("rna_excel"))
-
-
-def validate_external_results(model_conf: Path | None = None) -> None:
-    """Check the KinOpt/TFOpt result workbooks the model stage reads; exit early if not usable.
-
-    Applies the same check as protwise (common/external_results.py, "Estimated" sheet present).
-    """
-    from common.external_results import KINOPT, TFOPT, ExternalResultsError, ExternalResultsMissing, \
-        read_external_results
-
-    psite, rna = _external_result_paths(model_conf)
-    for path, contract in ((psite, KINOPT), (rna, TFOPT)):
-        try:
-            res = read_external_results(path, contract, sheets=("Estimated",), required_columns={"Estimated": ()})
-        except (ExternalResultsMissing, ExternalResultsError) as exc:
-            typer.echo(f"[all] {contract.tool} result file not usable: {exc}", err=True)
-            typer.echo("[all] Produce it with the standalone tool and point [ode.inputs] "
-                       f"{'psite_excel' if contract is KINOPT else 'rna_excel'} at it. "
-                       "See docs/Documentation/external_tools.md.", err=True)
-            raise typer.Exit(code=2)
-        typer.echo(f"[all] {contract.tool} results OK: {res.path} (sha256 {res.sha256})")
-
-
-@app.command()
-def all(
-        model_conf: Path | None = typer.Option(None, help="model config file (also used to locate the "
-                                                          "KinOpt/TFOpt result files, [ode.inputs])"),
-        outdir: Path | None = typer.Option(None, "--outdir", "--output-dir", file_okay=False, dir_okay=True,
-                                           help="Base directory for workflow outputs."),
-):
-    """
-    Run preprocessing, check the external KinOpt/TFOpt result files, then the model.
-    Preprocessing -> validate KinOpt/TFOpt results -> Model.
-
-    KinOpt and TFOpt are separate tools; this command does not run them. If their result
-    files are missing or malformed, it stops before the model stage.
-
-    Note: This command does NOT run the global network simulation (networkmodel).
-    Use ``python -m config.cli networkmodel`` (or ``pixi run networkmodel``) for that.
-
-    Args:
-        model_conf: Path to model config file. Uses defaults if omitted.
-        outdir: Base directory for workflow outputs.
-    Returns:
-        None
-    """
-    prep()
-    validate_external_results(model_conf)
-    # typer's @app.command() returns the plain function, so call it directly
-    # (the previous `<command>.callback(...)` calls raised AttributeError).
-    model(conf=model_conf, outdir=(outdir / "protwise" if outdir else None))
 
 
 if __name__ == "__main__":

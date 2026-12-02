@@ -1,5 +1,10 @@
-# Project metadata and tool configuration only. pixi.toml stays the source of truth for
-# environments and dependencies; this file has no [build-system] and is not a pixi manifest.
+# Project metadata, packaging and tool configuration. pixi.toml stays the source of truth for the environments and
+# dependencies of development and of reproduced runs (pixi.lock); this file is not a pixi manifest. The [build-system]
+# builds the sdist and wheel that the release workflow publishes to PyPI (trusted publishing, environment `pypi`).
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "phoskintime"
@@ -9,6 +14,35 @@ readme = "README.md"
 authors = [{ name = "Abhinav Mishra", email = "mishraabhinav36@gmail.com" }]
 license = "BSD-3-Clause"
 requires-python = "==3.12.*"
+# Runtime dependencies of the installed package (pip install phoskintime). Ranges around the versions pinned in
+# pixi.toml/pixi.lock, which is what the tests and the reproduced runs use; the lock stays the reference.
+dependencies = [
+    "numpy>=2.4,<3",
+    "pandas>=3.0,<4",
+    "pyarrow>=24,<25",
+    "scipy>=1.17,<2",
+    "numba>=0.65,<0.66",
+    "matplotlib>=3.10,<4",
+    "seaborn>=0.13,<0.14",
+    "plotly>=6.6,<7",
+    "openpyxl>=3.1,<4",
+    "xlsxwriter>=3.2,<4",
+    "tabulate>=0.10,<0.11",
+    "jinja2>=3.1,<4",
+    "pyyaml>=6,<7",
+    "salib>=1.5,<2",
+    "jax>=0.10,<0.11",
+    "jaxopt>=0.8,<0.9",
+    "diffrax>=0.7,<0.8",
+    "optimistix>=0.1,<0.2",
+    "numpyro>=0.21,<0.22",
+    "networkx>=3.6,<4",
+    "mygene>=3.2,<4",
+    "tqdm>=4.67,<5",
+    "typer>=0.25,<1",
+    "tomli>=2.4,<3",
+    "python-libsbml>=5.21,<6",
+]
 keywords = [
     "phosphorylation",
     "ODE",
@@ -35,6 +69,27 @@ classifiers = [
 Homepage = "https://bibymaths.github.io/phoskintime/"
 Documentation = "https://bibymaths.github.io/phoskintime/"
 Repository = "https://github.com/bibymaths/phoskintime"
+Changelog = "https://github.com/bibymaths/phoskintime/blob/global/CHANGELOG.md"
+Issues = "https://github.com/bibymaths/phoskintime/issues"
+
+[project.scripts]
+phoskintime = "config.cli:app"
+
+[tool.setuptools]
+py-modules = ["config_loader"]
+
+[tool.setuptools.packages.find]
+include = ["networkmodel", "networkmodel.*", "networkpruning", "networkpruning.*", "common", "common.*",
+           "config", "config.*", "processing", "processing.*"]
+
+[tool.setuptools.data-files]
+# Default config and priors: next to the code in a clone, in <prefix>/share/phoskintime/ when installed
+# (config_loader.shipped_file).
+"share/phoskintime" = ["config.toml", "priors_lognormal.toml", "priors_legacy.toml", "priors_likelihood.toml"]
+
+[tool.setuptools.package-data]
+"common.bundle" = ["contract/*/*.json", "schema/*.json"]
+"networkmodel.app" = ["static/*"]
 
 [tool.ruff]
 target-version = "py312"
@@ -61,17 +116,10 @@ omit = [
 [tool.coverage.report]
 fail_under = 60
 include = [
-    "protwise/paramest/normest.py",
-    "protwise/models/diffrax_solver.py",
-    "protwise/models/distmod.py",
-    "protwise/models/protwise.py",
-    "protwise/models/randmod.py",
-    "protwise/models/succmod.py",
     "networkmodel/BayesianInference.py",
     "networkmodel/OptimizationProblem.py",
     "networkmodel/backend.py",
     "networkmodel/cache.py",
     "networkmodel/config.py",
-    "networkmodel/dashboard_bundle.py",
     "networkmodel/mode_outputs.py",
 ]

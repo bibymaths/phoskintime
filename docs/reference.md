@@ -8,65 +8,13 @@
 
 ::: processing.map
 
-## ODE Modelling & Parameter Estimation
+## Configuration, logging and utilities
 
-### Configuration
- 
 ::: config.cli
-::: config.config
 ::: config.constants
 ::: config.logconf
-
-### Core Functions
-
-::: protwise.paramest.normest
-::: protwise.paramest.toggle
-
-### Weights for Curve Fitting
-
-::: protwise.models.weights
-
-### Parameter Estimation
-
-::: protwise.paramest.core
-
-### Confidence Intervals using Linearization
-
-::: protwise.paramest.identifiability.ci
-
-### Knockout Analysis
-
-::: protwise.knockout.helper
-
-### Perturbation & Parameter Sensitivity Analysis
-
-::: protwise.sensitivity.analysis
-
-### Model Diagram
-
-::: protwise.models.diagram.helpers
-
-### Protein Wise Model Types
-
-::: protwise.models.distmod
-::: protwise.models.randmod
-::: protwise.models.succmod
-
-### Steady-State Calculation
-
-::: protwise.steady.initdist
-::: protwise.steady.initrand
-::: protwise.steady.initsucc
-
-### Plotting
-
-::: protwise.plotting.plotting
-
-### Utility Functions
-
 ::: common.utils.display
 ::: common.utils.tables
-::: common.utils.latexit 
 
 ## Global ODE Model
 
@@ -107,11 +55,37 @@
 
 ::: networkmodel.sensitivity
 ::: networkmodel.export
-::: networkmodel.dashboard_app
-::: networkmodel.dashboard_bundle
 ::: networkmodel.mode_outputs
 
 ### Utilities
 
 ::: networkmodel.utils
 ::: networkmodel.cache
+
+## Library, bundle, analyses and exports
+
+::: networkmodel.api
+::: networkmodel.example
+::: common.bundle.build
+::: common.bundle.contract
+::: common.bundle.synthetic
+::: networkmodel.analysis
+::: networkmodel.exchange
+::: networkmodel.exchange.sbml
+::: networkmodel.exchange.petab
+
+## Options, optimizers, profiles and the posterior (v0.7.0)
+
+::: networkmodel.options
+::: networkmodel.optimizers
+::: networkmodel.multistart_workers
+::: networkmodel.priors
+::: networkmodel.tf_orphans
+::: networkmodel.profile_walk
+::: networkmodel.bayes
+::: networkmodel.bayes_run
+::: networkmodel.sensitivity_matrix
+::: networkmodel.experiment_design
+::: networkmodel.time_resolved
+::: common.external_results
+::: common.results

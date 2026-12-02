@@ -10,8 +10,9 @@ __project_name__ = "phoskintime"
 
 
 def main(*args, **kwargs):
-    from protwise.runner.main import main as _main
-    return _main(*args, **kwargs)
+    """The phoskintime command line (config.cli: prep, networkmodel, clean)."""
+    from config.cli import app
+    return app(*args, **kwargs)
 
 
 __all__ = ["main", "__version__", "__author__", "__email__", "__license__", "__description__", "__url__", "__project_name__"]

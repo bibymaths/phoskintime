@@ -1,3 +1,7 @@
+"""Per-site alpha/beta tables (LaTeX and CSV) from a KinOpt result workbook (``phoskintime analyze kinopt-tables``).
+
+Entry points: ``main`` (command line), ``generate_tables``, ``save_tables`` and ``save_master_table``.
+"""
 import os
 import pandas as pd
 from pandas import MultiIndex, concat
@@ -13,11 +17,16 @@ def generate_tables(xlsx_file_path):
     """
     Generate hierarchical tables from the XLSX file containing alpha and beta values.
 
+    The workbook is read through the KinOpt file contract (sheets "Alpha Values" and "Beta Values"). The loop groups
+    the "Alpha Values" rows by a column named ``Protein``, which the contract does not require (it names the column
+    ``Gene``); a workbook without a ``Protein`` column raises ``KeyError``.
+
     Args:
         xlsx_file_path (str): Path to the XLSX file containing alpha and beta values.
 
     Returns:
-        tuple: containing protein, psite, and the corresponding table.
+        list: One ``((protein, psite), table)`` tuple per protein and site, the table holding the formatted alpha
+        values of the site's kinases and the beta values of those kinases under a two-level column index.
     """
     # Load alpha and beta values from the KinOpt result workbook (file contract:
     # common/external_results.py; raises with file/sheet/columns if malformed).
@@ -137,14 +146,25 @@ def save_master_table(folder="latex", output_file="latex/all_tables.tex"):
     print(f"Generated {output_file} with {len(files)} entries.")
 
 
-if __name__ == "__main__":
+def main(argv=None) -> int:
+    """`phoskintime analyze kinopt-tables`: per-site LaTeX/CSV alpha/beta tables from a KinOpt workbook.
+
+    Writes ``<outdir>/<protein>_<psite>.tex`` and ``.csv`` per table, then ``master.tex`` (in the current directory)
+    including the ``.tex`` files found in the folder ``latex`` relative to the current directory, which must exist.
+
+    Args:
+        argv (list[str] | None): Arguments (``xlsx``, ``--outdir``); ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: Exit code 0.
+    """
     import argparse
 
     parser = argparse.ArgumentParser(
         description="Write per-site LaTeX/CSV alpha/beta tables from a KinOpt result workbook.")
     parser.add_argument("xlsx", help="KinOpt result workbook (kinopt_results.xlsx) produced by the KinOpt tool.")
     parser.add_argument("--outdir", default=str(OUT_DIR), help="Output directory (default: config OUT_DIR).")
-    cli_args = parser.parse_args()
+    cli_args = parser.parse_args(argv)
 
     # Define the input and output paths
     xlsx_file_path = cli_args.xlsx
@@ -165,3 +185,8 @@ if __name__ == "__main__":
     save_master_table("latex", "master.tex")
 
     logger.info(f"LaTeX and CSV tables have been saved to {output_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

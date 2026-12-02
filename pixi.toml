@@ -14,8 +14,9 @@ pip = "==26.1.2"
 # Core numerical/scientific stack
 numpy = "==2.4.5"
 pandas = "==3.0.3"
+# Parquet tables of the run bundle (common/bundle); was already installed as a dependency of another package.
+pyarrow = "==24.0.0"
 scipy = "==1.17.1"
-scikit-learn = "==1.8.0"
 numba = "==0.65.1"
 
 # Plotting, visualization, and file I/O
@@ -24,8 +25,6 @@ seaborn = "==0.13.2"
 plotly = "==6.6.0"
 openpyxl = "==3.1.5"
 xlsxwriter = "==3.2.9"
-adjusttext = "==1.3.0"
-ansi2html = "==1.9.2"
 
 # Optimization, sensitivity analysis, and modeling utilities
 salib = "==1.5.2"
@@ -36,25 +35,17 @@ optimistix = "==0.1.0"
 numpyro = "==0.21.0"
 
 # Graph/network tooling
-graphviz = "==14.1.2"
-python-graphviz = "==0.21"
-pydot = "==4.0.1"
 networkx = "==3.6.1"
-gravis = "==0.1.0"
-imageio = "==2.37.0"
 
 # Bioinformatics / annotation utilities
 mygene = "==3.2.2"
 
 # CLI/config/runtime utilities
 tqdm = "==4.67.3"
-python-dotenv = "==1.2.2"
 typer = "==0.25.1"
-streamlit = "==1.58.0"
 jinja2 = "==3.1.6"
 tomli = "==2.4.1"
 git-cliff = "==2.13.1"
-vulture = "==2.16"
 ipykernel = "==7.2.0"
 python-libsbml = "==5.21.1"
 tabulate = "==0.10.0"
@@ -79,31 +70,16 @@ pymdown-extensions = "==10.21.3"
 mkdocstrings = "==1.0.3"
 mkdocstrings-python = "==2.0.2"
 mkdocs-autorefs = "==1.4.4"
-mkdocs-jupyter = ">=0.24.6,<0.25"
 
 [feature.docs.pypi-dependencies]
 zensical = "==0.0.42"
 
-# Regenerate the notebook pages under docs/notebooks/ from notebooks/ without executing
-# them (stored outputs are exported as they are).
+# Execute the tutorial notebooks (notebooks/NN_*.ipynb) and render them into docs/tutorials/ (generated, not tracked).
 [feature.docs.tasks]
-docs-notebooks = "jupyter nbconvert --to markdown --output-dir docs/notebooks notebooks/*.ipynb"
-
-[feature.viz.dependencies]
-optuna-dashboard = "==0.20.0"
-gravis = "==0.1.0"
-
-[feature.viz.target.linux-64.dependencies]
-pygraphviz = "==1.14"
-
-[feature.viz.target.osx-64.dependencies]
-pygraphviz = "==1.14"
-
-[feature.viz.target.osx-arm64.dependencies]
-pygraphviz = "==1.14"
+docs-tutorials = "python tools/build_tutorials.py"
 
 # Make the repository root importable in every environment and from any working
-# directory: library packages (protwise, networkmodel, config, ...) are imported by
+# directory: library packages (networkmodel, config, ...) are imported by
 # their top-level names. Applies to `pixi run`, `pixi shell` and `pixi shell-hook`.
 [activation.env]
 PYTHONPATH = "$PIXI_PROJECT_ROOT"
@@ -134,40 +110,44 @@ coverage-badge = "mkdir -p docs/assets && coverage-badge -o docs/assets/coverage
 coverage-all = "pytest --cov=. --cov-report=term-missing --cov-report=xml && mkdir -p docs/assets && coverage-badge -o docs/assets/coverage.svg -f"
 
 # Smoke-test core package imports.
-check-import = "python -c \"import protwise, networkmodel, networkpruning, common, config, processing; print('project imports ok')\""
+check-import = "python -c \"import networkmodel, networkpruning, common, config, processing; print('project imports ok')\""
 
 # Run preprocessing cleanup.
 prep = "python -m processing.cleanup"
 
-# Run protein-wise model workflow.
-model = "python -m protwise.runner.main"
-
-# Run global network model workflow.
+# Run the network model: pixi run run --conf config.toml (or: pixi run phoskintime run ...).
+run = "python -m config.cli run"
+# Former name of `run`.
 networkmodel = "python -m networkmodel.runner"
+
+# Run bundles (<run>.pkt / .pkt.zip) for phoskintime-vis: create / verify / inspect.
+bundle = "python -m config.cli bundle"
+
+# Write .zenodo.json from CITATION.cff; before tagging: pixi run check-release v0.7.0 (versions, Zenodo metadata, notes).
+build-zenodo = "python tools/build_zenodo.py"
+check-release = "python tools/check_release.py"
+
+# Publish the bundle contract (contracts/phoskintime/, common/bundle/schema/) and regenerate its docs table.
+build-contract = "python tools/build_contract.py"
+
+# Regenerate the brand marks in docs/assets/brand/ (SVGs; rasters with Inkscape when on PATH).
+build-brand = "python tools/build_brand.py"
 
 # Time-resolved export of a finished networkmodel run (no refit): --run-dir <dir> [--t-end] [--export-fluxes].
 time-resolved = "python -m networkmodel.time_resolved"
 
-# Run main PhosKinTime CLI.
+# The PhosKinTime command line: pixi run phoskintime --help.
 phoskintime = "python -m config.cli"
 
-# Run complete PhosKinTime CLI workflow.
-phoskintime-all = "python -m config.cli all"
 
-# Run the legacy networkmodel dashboard: pixi run network-dashboard --output-dir <results folder>
-network-dashboard = "streamlit run scripts/apps/run_dashboard.py --"
+# The guided app in the browser (set up, validate, run, results and bundle): pixi run app [--port 8765].
+app = "python -m config.cli app"
 
-# Launch Streamlit dashboard.
-dashboard = "streamlit run dashboard/app.py"
+# Serve documentation locally (pixi run -e docs docs-serve): executes the tutorials first.
+docs-serve = "python tools/build_tutorials.py && zensical serve"
 
-# Launch dashboard with live reload.
-dashboard-dev = "streamlit run dashboard/app.py --server.runOnSave=true"
-
-# Serve documentation locally.
-docs-serve = "zensical serve"
-
-# Build static documentation.
-docs-build = "zensical build"
+# Build static documentation (pixi run -e docs docs-build): executes the tutorials first.
+docs-build = "python tools/build_tutorials.py && zensical build"
 
 # Print a clean repository tree.
 tree-clean = "tree -a -I '.git|.pixi|.venv|venv|env|ENV|__pycache__|.pytest_cache|.mypy_cache|.ruff_cache|.tox|dist|build|*.egg-info|results_*|result_*|logs|.ipynb_checkpoints'"
@@ -176,8 +156,7 @@ tree-clean = "tree -a -I '.git|.pixi|.venv|venv|env|ENV|__pycache__|.pytest_cach
 default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
 docs = { features = ["docs"], solve-group = "default" }
-viz = { features = ["viz"], solve-group = "default" }
-full = { features = ["dev", "docs", "viz"], solve-group = "default" }
+full = { features = ["dev", "docs"], solve-group = "default" }
 
 
 # Dedicated Linux environment for dynestyx inference

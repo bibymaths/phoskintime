@@ -1,9 +1,9 @@
 """Declarative prior architecture for networkmodel (PRIOR-A, Phase MX M0.3).
 
 Three roles are kept apart:
-- the objective prior: this module, specified in a priors file ([networkmodel] prior_file) and resolved at run time
-  into one row per fitted parameter (priors_resolved.csv);
-- initialisation: the existing log-uniform multistart inside the bounds, recorded as the file's [initialization]
+- the objective prior: this module, specified in a priors file (``[networkmodel] prior_file``) and resolved at run
+  time into one row per fitted parameter (priors_resolved.csv);
+- initialisation: the existing log-uniform multistart inside the bounds, recorded as the file's ``[initialization]``
   section (descriptive; it does not drive the starts);
 - bounds: unchanged (networkmodel.utils / config); the prior is validated against them.
 
@@ -12,8 +12,11 @@ Priors file schema (TOML):
     [global]
     mode = "penalty" | "likelihood" | "none"
     strength = <number> | "regularization_lambda"     # the config's lambda_prior
-    aggregation = "mean" | "sum"                       # penalty mode: mean or sum over the fitted parameters
+             | "pseudo_observation"                    # pseudo_observations × pseudo_observation_weight (DECISIONS_S2)
+    aggregation = "mean" | "sum"                       # penalty mode: mean or sum (default) over the fitted parameters
     source = "..."                                     # required
+    pseudo_observations = <number>                     # strength "pseudo_observation" only (default 1)
+    noise_var = "design_delta" | "pilot" | {protein, mrna, phospho}   # see resolve_noise_var
 
     [initialization]                                   # recorded only
     family = "log_uniform"; within = "bounds"; source = "..."
@@ -49,6 +52,10 @@ Objective term:
     none:        no term (the data-only objective).
 The legacy prior (priors_legacy.toml) is family "normal", scale "linear", width 1, aggregation "mean",
 strength = regularization_lambda: strength · mean((θ − default)²), exactly the objective before PRIOR-A.
+
+Main entry points: ``load_spec`` (read and validate a priors file), ``resolve`` (the per-parameter ``Prior``),
+``Prior.term`` (the objective's prior term), ``Prior.to_csv`` / ``Prior.from_csv`` (priors_resolved.csv) and
+``resolve_prior_path``.
 """
 from __future__ import annotations
 
@@ -61,7 +68,10 @@ from pathlib import Path
 
 import numpy as np
 
-GROUPS = ("c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale")
+GROUPS = ("c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale", "lambda_kin", "lambda_tf")
+# Groups a priors file need not name: without an entry they get a flat prior (the weight-smoothing λ when fitted).
+IMPLICIT_FLAT = {"lambda_kin": "weight smoothing λ_kin (fitted, LK-1): flat in its box [1e-6, 1]",
+                 "lambda_tf": "weight smoothing λ_tf (fitted, LK-1): flat in its box [1e-6, 1]"}
 FAMILIES = ("normal", "lognormal", "halfnormal", "flat", "hierarchical_lognormal")
 MODES = ("penalty", "likelihood", "none")
 GLOBAL_KEYS = {"mode", "strength", "aggregation", "source", "pseudo_observations", "noise_var"}
@@ -86,7 +96,16 @@ class PriorSpecError(ValueError):
 
 
 def parse_parameter_name(name: str) -> tuple[str, str]:
-    """'A_i[ABL2]' -> ('A_i', 'ABL2'); 'tf_scale' -> ('tf_scale', '')."""
+    """Split a parameter name into (group, entity).
+
+    ``'A_i[ABL2]' -> ('A_i', 'ABL2')``; ``'tf_scale' -> ('tf_scale', '')``.
+
+    Args:
+        name (str): The parameter name.
+
+    Returns:
+        tuple[str, str]: The group and the entity ("" for a scalar parameter).
+    """
     if "[" in name and name.endswith("]"):
         g, e = name[:-1].split("[", 1)
         return g, e
@@ -94,6 +113,22 @@ def parse_parameter_name(name: str) -> tuple[str, str]:
 
 
 def load_spec(path) -> dict:
+    """Read and validate a priors file (TOML; schema in the module docstring).
+
+    Checks the top-level tables, the ``[global]`` keys, mode, source and aggregation, the ``[initialization]`` keys,
+    and every group and entity entry (known keys, family, scale). Centres, widths and bounds are checked later, by
+    ``resolve``.
+
+    Args:
+        path (str | Path): The priors file.
+
+    Returns:
+        dict: The parsed spec.
+
+    Raises:
+        FileNotFoundError: If the file does not exist.
+        PriorSpecError: If the spec does not validate.
+    """
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"Priors file {p} not found ([networkmodel] prior_file).")
@@ -127,6 +162,7 @@ def load_spec(path) -> dict:
 
 
 def _check_entry(p, where, entry):
+    """Raise PriorSpecError for unknown keys, an unknown family or a scale other than linear/log in one entry."""
     bad = set(entry) - ENTRY_KEYS
     if bad:
         raise PriorSpecError(f"{p} [{where}]: unknown keys {sorted(bad)}")
@@ -137,10 +173,12 @@ def _check_entry(p, where, entry):
 
 
 def _phi(x):
+    """Standard normal cumulative distribution function."""
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
 def _mass_inside(family, scale, c, w, lo, hi):
+    """Prior probability mass inside ``[lo, hi]`` for the family, centre ``c`` and width ``w`` (1 for flat)."""
     if family == "flat":
         return 1.0
     if family == "halfnormal":
@@ -153,7 +191,35 @@ def _mass_inside(family, scale, c, w, lo, hi):
 def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_beta=None, regularization_lambda=None,
             pseudo_observation_weight=None, spec_path=None, calibration=None) -> "Prior":
     """Resolve a validated spec into a per-parameter Prior. ``lower``/``upper``: physical design bounds per parameter
-    (before any fixing); ``fixed``: boolean mask of parameters held fixed (kept in the term, not validated)."""
+    (before any fixing); ``fixed``: boolean mask of parameters held fixed (kept in the term, not validated).
+
+    Per parameter, the group entry is overlaid by its entity entry (implicit flat for the weight-smoothing λ). Mode
+    "none" makes every prior flat. The centre and width are resolved (``_resolve_center``, ``_resolve_width``) and,
+    for a free unpooled parameter, at least ``MIN_MASS`` of the prior mass must lie inside the bounds unless the entry
+    has a waiver. Pools "fixed_tau" get one hyperparameter row each; members of "empirical_bayes" pools start at
+    (mean ln design middle, width 1) with their independent values kept under "independent".
+
+    Args:
+        spec (dict): A spec from ``load_spec``.
+        parameter_names (Sequence[str]): Fitted parameter names in θ order.
+        lower (array-like): Physical lower bounds per parameter.
+        upper (array-like): Physical upper bounds per parameter.
+        fixed (array-like | None): Boolean mask of fixed parameters.
+        kinopt_beta (dict | None): {kinase: KinOpt β} for the "kinopt_beta" centre.
+        regularization_lambda (float | None): The config's lambda_prior, for strength "regularization_lambda".
+        pseudo_observation_weight (float | None): Weight of one pseudo-observation, for strength
+            "pseudo_observation".
+        spec_path (str | Path | None): The priors file (recorded; base folder of ``group_by`` files).
+        calibration (dict | None): Calibration record kept on the Prior (noise_var, kappa_1, ...).
+
+    Returns:
+        Prior: The resolved prior.
+
+    Raises:
+        PriorSpecError: If the spec cannot be resolved for these parameters (uncovered or unknown parameter, missing
+            source, invalid centre/width/pooling, centre outside the bounds, too little mass inside the bounds,
+            unused entity entries, or a missing strength input).
+    """
     g = spec["global"]
     mode = g["mode"]
     strength = g.get("strength", 1.0)
@@ -181,6 +247,8 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
             raise PriorSpecError(f"Parameter {name!r} belongs to no known group")
         key = f"{grp}:{ent}" if ent else grp
         entry = dict(groups.get(grp, {}))
+        if not entry and grp in IMPLICIT_FLAT:
+            entry = {"family": "flat", "source": IMPLICIT_FLAT[grp]}
         if key in entities:
             entry.update(entities[key])
             used_entities.add(key)
@@ -267,6 +335,7 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
 
 
 def _read_subgroups(value, spec_path) -> dict:
+    """{entity: subgroup} from a ``group_by`` CSV (columns entity, subgroup), relative to the priors file's folder."""
     p = Path(value)
     if not p.is_absolute():
         p = (Path(spec_path).parent if spec_path else Path.cwd()) / p
@@ -289,11 +358,12 @@ def _pool_members(rows, pooling) -> dict:
 
 
 def _mean_ln_middle(rows) -> float:
+    """Mean over the rows of the log of the geometric middle of their bounds."""
     return float(np.mean([0.5 * (math.log(r["lower"]) + math.log(r["upper"])) for r in rows]))
 
 
 def _pool_label(pool_id, suffix) -> str:
-    """'c_k', 'mu' -> 'c_k_<suffix>[mu]'; 'c_k:tyr' -> 'c_k_<suffix>[tyr][mu]'."""
+    """``'c_k', 'mu' -> 'c_k_{}[mu]'``; ``'c_k:tyr' -> 'c_k_{}[tyr][mu]'`` (the ``{}`` is formatted by the caller)."""
     grp, _, sub = pool_id.partition(":")
     return f"{grp}_{{}}" + (f"[{sub}]" if sub else "") + f"[{suffix}]"
 
@@ -327,11 +397,22 @@ NOISE_VAR_RULES = ("design_delta", "pilot")
 
 def resolve_noise_var(spec, delta=None) -> dict:
     """The residual-variance scale per modality behind one pseudo-observation (owner DECISIONS_S2 item 2).
-    [global] noise_var = "design_delta" (default): delta² on the fitted fold-change scale for every modality, delta =
-    the design-bound relative noise (networkmodel.utils.DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived);
+    ``[global] noise_var`` = "design_delta" (default): delta² on the fitted fold-change scale for every modality,
+    delta = the design-bound relative noise (networkmodel.utils.DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived);
     "pilot": sigma²-hat = RSS / n_eff per modality from one prior-off fit of the run (values filled in by the runner,
     see noise_var_from_pilot); a table {protein, mrna, phospho}: explicit values.
-    Returns {"rule", "values" (None for pilot until the fit), "delta" (design_delta only)}."""
+    Returns {"rule", "values" (None for pilot until the fit), "delta" (design_delta only)}.
+
+    Args:
+        spec (dict): The priors spec.
+        delta (float | None): Design delta; None uses ``utils.DESIGN_DELTA_ASSUMED``.
+
+    Returns:
+        dict: rule, values and delta as above.
+
+    Raises:
+        PriorSpecError: If noise_var is not a known rule or a valid table.
+    """
     from networkmodel.utils import DESIGN_DELTA_ASSUMED
 
     nv = (spec.get("global") or {}).get("noise_var", "design_delta")
@@ -350,7 +431,16 @@ def resolve_noise_var(spec, delta=None) -> dict:
 
 def noise_var_from_pilot(loss_terms, weight_sums, n_eff) -> dict:
     """sigma²-hat per modality from a prior-off pilot fit: RSS_m / n_eff_m with RSS_m = loss_m · Σw_m (loss_m = the
-    weighted mean squared residual of the data term); modalities with n_eff_m = 0 are left out."""
+    weighted mean squared residual of the data term); modalities with n_eff_m = 0 are left out.
+
+    Args:
+        loss_terms (dict): {modality: loss_m} of the pilot fit.
+        weight_sums (dict): {modality: Σw_m}.
+        n_eff (dict): {modality: n_eff_m}.
+
+    Returns:
+        dict: {modality: sigma²-hat}.
+    """
     out = {}
     for m in MODALITIES:
         if m in loss_terms and int(n_eff.get(m, 0)) > 0:
@@ -363,13 +453,65 @@ def pseudo_observation_weight(noise_var, n_obs, lambdas=None) -> float:
     kappa_1 = mean over modalities with data (N_m > 0) and lambda_m > 0 of lambda_m · noise_var_m / N_m.
     The data term is Σ_m lambda_m (1/N_m) Σ e²; read as a Gaussian likelihood with variance noise_var_m, one
     observation's −log-likelihood unit e²/(2 noise_var_m) weighs 2 lambda_m noise_var_m / N_m in objective units, and a
-    pseudo-observation adds r²/2, i.e. kappa_1 r²."""
+    pseudo-observation adds r²/2, i.e. kappa_1 r².
+
+    Args:
+        noise_var (dict): {modality: noise_var_m}.
+        n_obs (dict): {modality: N_m}.
+        lambdas (dict | None): {modality: lambda_m}; absent modalities weigh 1.
+
+    Returns:
+        float: kappa_1.
+
+    Raises:
+        PriorSpecError: If no modality has data, lambda > 0 and a noise_var value.
+    """
     lambdas = lambdas or {}
     terms = [float(lambdas.get(m, 1.0)) * float(noise_var[m]) / float(n) for m, n in n_obs.items()
              if n and m in noise_var and float(lambdas.get(m, 1.0)) > 0.0]
     if not terms:
         raise PriorSpecError("pseudo_observation_weight: no modality with data, lambda > 0 and a noise_var value")
     return float(sum(terms) / len(terms))
+
+
+def with_ck_centre(spec: dict, centre: str) -> dict:
+    """The priors spec with the c_k centre rule of ``[networkmodel] ck_prior_centre`` (DECISIONS_S6B 1; N38).
+
+    "kinopt_beta": the spec as written. "design": every c_k entry (the group and per-kinase overrides) whose centre is
+    the resolver "kinopt_beta" gets "design_geomean" (the geometric middle of the c_k design box) instead; numeric
+    centres and other resolvers are kept. The runner records the rule in metadata ("priors" ck_prior_centre).
+
+    Args:
+        spec (dict): The priors spec (not modified).
+        centre (str): "kinopt_beta" or "design".
+
+    Returns:
+        dict: ``spec`` itself for "kinopt_beta", else a modified deep copy.
+
+    Raises:
+        PriorSpecError: If ``centre`` is neither value.
+    """
+    import copy
+
+    if centre == "kinopt_beta":
+        return spec
+    if centre != "design":
+        raise PriorSpecError(f"ck_prior_centre must be 'kinopt_beta' or 'design', got {centre!r}")
+    out = copy.deepcopy(spec)
+
+    def _fix(entry):
+        """Switch one entry's "kinopt_beta" centre to "design_geomean" (dropping floor and fallback)."""
+        if isinstance(entry, dict) and entry.get("center") == "kinopt_beta":
+            entry["center"] = "design_geomean"
+            entry.pop("center_floor", None)
+            entry.pop("center_fallback", None)
+            entry["source"] = f"{entry.get('source', '')}; centre: design geometric middle (ck_prior_centre = design)"
+
+    _fix((out.get("group") or {}).get("c_k"))
+    for key, entry in (out.get("entity") or {}).items():
+        if str(key).startswith("c_k:"):
+            _fix(entry)
+    return out
 
 
 def _resolve_center(name, grp, ent, entry, lo, hi, kinopt_beta, fam):
@@ -405,6 +547,7 @@ def _resolve_center(name, grp, ent, entry, lo, hi, kinopt_beta, fam):
 
 
 def _resolve_width(name, entry, lo, hi, scale):
+    """Width of one entry: a number, or "design_range/4" (a quarter of the box, in ln units on the log scale)."""
     w = entry.get("width")
     if isinstance(w, (int, float)) and not isinstance(w, bool):
         return float(w)
@@ -415,7 +558,21 @@ def _resolve_width(name, entry, lo, hi, scale):
 
 @dataclass
 class Prior:
-    """Resolved prior, one row per fitted parameter (in parameter-vector order)."""
+    """Resolved prior, one row per fitted parameter (in parameter-vector order).
+
+    Attributes:
+        rows (list): One dict per fitted parameter (columns of ``RESOLVED_COLUMNS`` plus pool and, for
+            empirical_bayes members, the independent values).
+        mode (str): "penalty", "likelihood" or "none".
+        strength (float): The prior strength.
+        aggregation (str): "mean" or "sum" (penalty mode).
+        source (str): The spec's global source.
+        initialization (dict): The spec's ``[initialization]`` table (recorded only).
+        spec_path (str | None): The priors file, or the priors_resolved.csv it was read from.
+        hyper_rows (list): One row per fitted hyperparameter (pooling fixed_tau), on the tail of θ.
+        calibration (dict): noise_var rule/values, kappa_1, n_obs, lambdas (DECISIONS_S2 2).
+        pool_rows (list): empirical_bayes pools' mu and tau (recorded, not fitted coordinates).
+    """
     rows: list
     mode: str
     strength: float
@@ -429,6 +586,7 @@ class Prior:
 
     @property
     def n(self) -> int:
+        """Number of fitted parameters (rows)."""
         return len(self.rows)
 
     @property
@@ -442,6 +600,7 @@ class Prior:
                           dtype=np.float64)
 
     def hyper_bounds(self):
+        """(lower, upper) physical bounds of the hyperparameters as float64 arrays."""
         return (np.asarray([h["lower"] for h in self.hyper_rows], dtype=np.float64),
                 np.asarray([h["upper"] for h in self.hyper_rows], dtype=np.float64))
 
@@ -494,6 +653,7 @@ class Prior:
 
     @property
     def active(self) -> bool:
+        """True when the prior contributes a term: mode not "none", strength not 0 and some family not flat."""
         return self.mode != "none" and self.strength != 0.0 and any(r["family"] != "flat" for r in self.rows)
 
     def _groups(self):
@@ -508,7 +668,17 @@ class Prior:
         return out
 
     def residuals(self, theta_physical, xp=None):
-        """Standardized residuals r (one per non-flat parameter, plus one per hierarchical group)."""
+        """Standardized residuals r (one per non-flat parameter, plus one per hierarchical group).
+
+        Members of fixed_tau pools are left out (their term is ``_pooled``).
+
+        Args:
+            theta_physical (array-like): Physical parameter values in row order.
+            xp (module | None): Array namespace; None uses ``jax.numpy``.
+
+        Returns:
+            Array: The residuals (empty when every family is flat).
+        """
         import jax.numpy as jnp
 
         xp = jnp if xp is None else xp
@@ -540,7 +710,19 @@ class Prior:
 
     def neg_log_density(self, theta_physical, xp=None, strength=1.0):
         """−Σ log p(θ_i) with normalized family densities whose widths are w/sqrt(strength) (strength = precision
-        multiplier, i.e. pseudo-observations); flat: 0; lognormal and hierarchical include the 1/θ Jacobian."""
+        multiplier, i.e. pseudo-observations); flat: 0; lognormal and hierarchical include the 1/θ Jacobian.
+
+        Args:
+            theta_physical (array-like): Physical parameter values in row order.
+            xp (module | None): Array namespace; None uses ``jax.numpy``.
+            strength (float): Precision multiplier.
+
+        Returns:
+            Array: The scalar −log density.
+
+        Raises:
+            NotImplementedError: If the prior has fixed_tau hyperparameters.
+        """
         import jax.numpy as jnp
 
         xp = jnp if xp is None else xp
@@ -584,7 +766,21 @@ class Prior:
 
     def term(self, theta_physical, hyper_physical=None):
         """The objective's prior term (JAX scalar), or None when mode is 'none' / every family is flat.
-        ``hyper_physical``: the fitted hyperparameters exp(mu) when the prior has them (pooling fixed_tau)."""
+        ``hyper_physical``: the fitted hyperparameters exp(mu) when the prior has them (pooling fixed_tau).
+
+        Penalty mode: strength · Σ r² (aggregation "sum") or divided by the number of parameters ("mean"), with the
+        fixed_tau pool terms added; likelihood mode: ``neg_log_density`` at this strength.
+
+        Args:
+            theta_physical (array-like): Physical parameter values in row order.
+            hyper_physical (array-like | None): Physical hyperparameter values.
+
+        Returns:
+            jax.Array | None: The term, or None when the prior is not active.
+
+        Raises:
+            ValueError: If the prior has hyperparameters and ``hyper_physical`` is None.
+        """
         if not self.active:
             return None
         if self.n_hyper and hyper_physical is None:
@@ -605,7 +801,17 @@ class Prior:
 
     # ---- provenance ----
     def to_csv(self, path) -> str:
-        """Write priors_resolved.csv; return its sha256."""
+        """Write priors_resolved.csv; return its sha256.
+
+        Rows: the parameters, then the hyperparameters, then the pool values, with mode, strength, aggregation and
+        the calibration columns; a pool_id column only when something is pooled.
+
+        Args:
+            path (str | Path): The output file.
+
+        Returns:
+            str: The SHA-256 hex digest of the written file.
+        """
         p = Path(path)
         # pool_id only when something is pooled: without pooling the file is unchanged.
         pooled = any(r.get("pool") for r in self.rows)
@@ -626,7 +832,17 @@ class Prior:
 
     @classmethod
     def from_csv(cls, path) -> "Prior":
-        """Read a run's priors_resolved.csv (rebuilds and profiles use the run's priors, never the current files)."""
+        """Read a run's priors_resolved.csv (rebuilds and profiles use the run's priors, never the current files).
+
+        Args:
+            path (str | Path): The CSV written by ``to_csv``.
+
+        Returns:
+            Prior: The prior (calibration not restored; initialization empty).
+
+        Raises:
+            PriorSpecError: If the file has no rows.
+        """
         with Path(path).open(encoding="utf-8") as fh:
             raw = list(csv.DictReader(fh))
         if not raw:
@@ -647,6 +863,9 @@ class Prior:
                    spec_path=str(path), hyper_rows=hyper, pool_rows=pool_rows)
 
     def metadata(self, csv_sha256=None) -> dict:
+        """Provenance record for metadata.json: spec file and its SHA-256, resolved file and ``csv_sha256``, mode,
+        strength, aggregation, source, initialization, parameter count, fallback centres, calibration and the
+        hyperparameters."""
         spec_sha = None
         if self.spec_path and Path(self.spec_path).is_file():
             spec_sha = hashlib.sha256(Path(self.spec_path).read_bytes()).hexdigest()
@@ -668,7 +887,14 @@ class Prior:
     def to_petab(self):
         """PEtab v1 parameter-table rows (pandas DataFrame) with objective and initialization prior columns.
         parameterScale is 'log' (the multistart is log-uniform in the bounds: initializationPriorType
-        parameterScaleUniform). Raises for families PEtab v1 cannot express (hierarchical_lognormal)."""
+        parameterScaleUniform). Raises for families PEtab v1 cannot express (hierarchical_lognormal).
+
+        Returns:
+            pd.DataFrame: One row per parameter.
+
+        Raises:
+            ValueError: For fixed_tau hyperparameters or a hierarchical_lognormal family.
+        """
         import pandas as pd
 
         if self.n_hyper:
@@ -701,7 +927,14 @@ class Prior:
 
     def to_numpyro(self):
         """{parameter: (numpyro distribution, space)} with space 'linear' (density over θ) or 'log' (density over
-        ln θ). −Σ log_prob equals the objective term up to a constant. Raises for hierarchical_lognormal."""
+        ln θ). −Σ log_prob equals the objective term up to a constant. Raises for hierarchical_lognormal.
+
+        Returns:
+            dict: {parameter: (distribution, space)}; Uniform over the bounds for flat priors and mode "none".
+
+        Raises:
+            ValueError: For fixed_tau hyperparameters or a hierarchical_lognormal family.
+        """
         import numpyro.distributions as dist
 
         if self.n_hyper:
@@ -728,22 +961,38 @@ class Prior:
 
 
 def _fmt(v):
+    """CSV cell of a value: str of a bool, repr of a float, the value otherwise."""
     if isinstance(v, bool):
         return str(v)
     return repr(float(v)) if isinstance(v, float) else v
 
 
 def _petab_id(name: str) -> str:
+    """PEtab identifier of a parameter name: non-alphanumerics replaced by underscores, outer underscores stripped."""
     return "".join(ch if ch.isalnum() else "_" for ch in name).strip("_")
 
 
 def default_prior_file() -> Path:
-    """priors_lognormal.toml (the shipped default since PRIOR-B) next to the repository's config.toml."""
-    return Path(__file__).resolve().parents[1] / "priors_lognormal.toml"
+    """priors_lognormal.toml (the shipped default since PRIOR-B): next to the code in a clone, in share/phoskintime when
+    installed."""
+    from config_loader import shipped_file
+
+    return shipped_file("priors_lognormal.toml")
 
 
 def resolve_prior_path(value, config_path=None) -> Path:
-    """[networkmodel] prior_file: absolute, or relative to the config file's folder; empty -> priors_lognormal.toml."""
+    """``[networkmodel] prior_file``: absolute, or relative to the config file's folder; empty -> priors_lognormal.toml.
+
+    A relative path that is not a file next to the config file (or in the working directory when ``config_path`` is
+    None) resolves against the folder of the default priors file (the repository root).
+
+    Args:
+        value (str | None): The configured prior_file.
+        config_path (str | Path | None): The config file.
+
+    Returns:
+        Path: The priors file path.
+    """
     if not value:
         return default_prior_file()
     p = Path(value)

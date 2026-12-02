@@ -36,8 +36,9 @@ def test_runner_and_rebuild_pass_the_unfiltered_phospho_data():
 
     from networkmodel import PosteriorObjective, runner
 
-    for module in (runner, PosteriorObjective):
-        assert "drive_pho=df_pho_unfiltered" in inspect.getsource(module)
+    # Final phase A1: the runner builds its network through PosteriorObjective.build_run_system (one data path).
+    assert "drive_pho=df_pho_unfiltered" in inspect.getsource(PosteriorObjective.build_run_system)
+    assert "build_run_system(args" in inspect.getsource(runner)
 
 
 @pytest.mark.parametrize("settings, refused", [
@@ -48,7 +49,7 @@ def test_runner_and_rebuild_pass_the_unfiltered_phospho_data():
     ({"initial_condition_policy": "steady_state_all"}, True),
 ])
 def test_sbml_export_refuses_runs_it_cannot_rebuild(tmp_path, settings, refused):
-    from scripts.export.export_model_to_sbml import check_run_exportable
+    from networkmodel.exchange.sbml import check_run_exportable
 
     (tmp_path / "metadata.json").write_text(json.dumps({"effective_settings": settings}))
     if refused:
@@ -61,7 +62,7 @@ def test_sbml_export_refuses_runs_it_cannot_rebuild(tmp_path, settings, refused)
 def test_sbml_export_main_calls_the_check():
     import inspect
 
-    from scripts.export import export_model_to_sbml as ex
+    from networkmodel.exchange import sbml as ex
 
     assert "check_run_exportable(results)" in inspect.getsource(ex.main)
 
@@ -93,7 +94,7 @@ def test_temporal_sensitivity_uses_the_shared_rebuild(monkeypatch):
     from types import SimpleNamespace
 
     import networkmodel.PosteriorObjective as po
-    import scripts.analysis.temporal_sensitivity as ts
+    import networkmodel.analysis.temporal_sensitivity as ts
 
     assert not hasattr(ts, "redirect_orphan_tfs")
     seen = {}

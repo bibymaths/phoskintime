@@ -30,3 +30,5 @@ fides = "==0.8.2"
 
 [tasks]
 smoke = "python smoke_test.py"
+# VAL: compare a PhosKinTime PEtab export (phoskintime export petab) with AMICI / pyPESTO.
+compare = "python compare_amici.py"

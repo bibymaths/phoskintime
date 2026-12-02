@@ -1,4 +1,8 @@
-"""Write mode-aware metadata, result tables, and simple scalar-run plots; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.jax_backend."""
+"""Write data-mode metadata, the scalar-objective tables and simple per-layer prediction plots of a run.
+
+Entry points: `write_mode_metadata` (``mode_metadata.json``), `write_scalar_result_tables` (``scalar_objective.csv``
+and the legacy ``pareto_F.csv``) and `save_mode_plots`. Depends on `networkmodel.backend` (``DataMode``).
+"""
 from __future__ import annotations
 
 import json
@@ -14,15 +18,16 @@ from networkmodel.backend import DataMode
 
 def write_mode_metadata(output_dir: str | Path, mode: DataMode, *, objective_value: float | None = None,
                         objective_backend: str = "jaxopt.ProjectedGradient") -> Path:
-    """Write scalar-run mode metadata
-    
+    """Write ``mode_metadata.json``: data mode, available layers, active and skipped loss terms, backends.
+
     Args:
-        output_dir: Input value used by this routine.
-        mode: Input value used by this routine.
-        objective_value: Input value used by this routine.
-    
+        output_dir (str | Path): Folder to write into (created).
+        mode (DataMode): The run's data mode.
+        objective_value (float | None): Written as ``scalar_objective`` when given.
+        objective_backend (str): Label of the optimizer actually used.
+
     Returns:
-        Computed result from this routine.
+        Path: The written JSON file.
     """
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -43,15 +48,19 @@ def write_mode_metadata(output_dir: str | Path, mode: DataMode, *, objective_val
 
 def write_scalar_result_tables(output_dir: str | Path, mode: DataMode, objective_values,
                                objective_backend: str = "jaxopt.ProjectedGradient") -> dict[str, Path]:
-    """Write scalar objective result tables
-    
+    """Write the scalar objective tables and the mode metadata.
+
+    Writes ``scalar_objective.csv`` (objective, data mode, active layers), ``pareto_F.csv`` (the objective column only,
+    for legacy readers) and `write_mode_metadata` with the first objective value.
+
     Args:
-        output_dir: Input value used by this routine.
-        mode: Input value used by this routine.
-        objective_values: Input value used by this routine.
-    
+        output_dir (str | Path): Folder to write into (created).
+        mode (DataMode): The run's data mode.
+        objective_values (array-like): Objective value(s); flattened.
+        objective_backend (str): Label of the optimizer actually used.
+
     Returns:
-        Computed result from this routine.
+        dict[str, Path]: ``scalar_objective``, ``legacy_objective`` and ``metadata`` paths.
     """
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -71,15 +80,17 @@ def write_scalar_result_tables(output_dir: str | Path, mode: DataMode, objective
 
 
 def save_mode_plots(output_dir: str | Path, mode: DataMode, predictions: Mapping[str, pd.DataFrame]) -> dict[str, Path]:
-    """Save scalar-run mode plots
-    
+    """Save one prediction plot (``<layer>_prediction.png``, 300 dpi) per available layer that has predictions.
+
+    The x column is ``time`` (else the first column); the y column is ``pred_fc`` (else the last numeric column).
+
     Args:
-        output_dir: Input value used by this routine.
-        mode: Input value used by this routine.
-        predictions: Input value used by this routine.
-    
+        output_dir (str | Path): Folder to write into (created).
+        mode (DataMode): The run's data mode (its ``available_layers`` are plotted).
+        predictions (Mapping[str, pd.DataFrame]): Prediction table per layer; missing or empty tables are skipped.
+
     Returns:
-        Computed result from this routine.
+        dict[str, Path]: layer -> plot path.
     """
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,12 @@
-"""Load networkmodel settings from config.toml and expose typed module constants for paths, time grids, model selection, solver controls, optimization controls, regularization weights, inference options, sensitivity options, and metadata; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on no other networkmodel modules."""
+"""Load the networkmodel settings from config.toml and expose them as typed module constants.
+
+The file is ``$PHOSKINTIME_NETWORKMODEL_CONFIG`` (default ``config.toml`` in the working directory), read once at
+import with `config_loader.load_config_toml` into ``cfg``; importing this module raises ``FileNotFoundError`` if
+the file does not exist. networkmodel.runner sets the environment variable after parsing --conf and before importing
+the modules that read these constants. The constants cover input paths, time grids, model selection, solver
+controls, optimization controls, regularization weights, inference options, sensitivity options and metadata; each
+is commented where it is defined. No other networkmodel module is imported.
+"""
 import os
 from config_loader import load_config_toml
 
@@ -15,7 +23,9 @@ else:
 
 
 def _as_bool(x):
-    """Convert a value to a boolean"""
+    """Convert a config value to bool: strings "1", "true", "yes", "on" (any case) are True, other strings False, other
+    values by ``bool()``.
+    """
     if isinstance(x, bool):
         return x
     if isinstance(x, str):
@@ -31,8 +41,6 @@ TF_NET_FILE = cfg.tf_net
 MS_DATA_FILE = cfg.ms_data
 # RNA_DATA_FILE: str | Path; default cfg.rna_data from networkmodel.rna; controls RNA input path.
 RNA_DATA_FILE = cfg.rna_data
-# PHOSPHO_DATA_FILE: str | Path | None; default cfg.phospho_data from networkmodel.phospho; controls phospho input path.
-PHOSPHO_DATA_FILE = cfg.phospho_data
 
 # KINOPT_RESULTS_FILE: str | Path; default cfg.kinopt_results from networkmodel.kinopt; controls kinase prior-result input path.
 KINOPT_RESULTS_FILE = cfg.kinopt_results
@@ -143,6 +151,8 @@ TF_DATA_DRIVE_MEASUREMENT = str(getattr(cfg, "tf_data_drive_measurement", "mrna"
 DATA_DRIVE_FALLBACK = str(getattr(cfg, "data_drive_fallback", "state"))  # DECISIONS_S6 3b
 WEIGHT_SMOOTHING_KIN = float(getattr(cfg, "weight_smoothing_kin", 0.0))
 WEIGHT_SMOOTHING_TF = float(getattr(cfg, "weight_smoothing_tf", 0.0))
+# OPTIONS: every registered run option (networkmodel.options.OPTIONS), validated by the config loader.
+OPTIONS = dict(getattr(cfg, "options", {}) or {})
 # WEIGHTING_METHOD_PROTEIN: str; default "uniform"; controls protein time-point weights.
 WEIGHTING_METHOD_PROTEIN = getattr(cfg, "weighting_method_protein", "uniform")
 # WEIGHTING_METHOD_RNA: str; default "uniform"; controls RNA time-point weights.

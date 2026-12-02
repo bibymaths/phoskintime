@@ -4,14 +4,6 @@
 # Shared directory configuration used across PhosKinTime workflows.
 #
 # Update these paths for each major run mode to avoid overwriting results.
-# For example:
-#
-#   python phoskintime model
-#
-# can write to:
-#
-#   results_dir = "results_protwise_local"
-#   logs_dir    = "results_protwise_local/logs"
 #
 # Recommended:
 #   - Use one results_dir per workflow/mode/scenario.
@@ -35,244 +27,6 @@ logs_dir = ""
 
 
 # ============================================================
-# PROTWISE ODE PIPELINE CONFIGURATION
-# ============================================================
-# Configuration block used by protwise.runner.main.
-#
-# This pipeline runs the downstream ODE model once the KinOpt and TFOpt result
-# files (external tools) are available. It fits protein, RNA, and phosphosite dynamics using the
-# configured model type, parameter bounds, time grids, and input files.
-# ============================================================
-
-[ode]
-
-# ODE model variant to run.
-#
-# Supported options:
-#   distmod = distributive phosphorylation model
-#   succmod = successive / sequential phosphorylation model
-#   randmod = random / non-ordered phosphorylation model
-#
-# The selected model can be used by the runner to create model-specific
-# output folders and filenames.
-model = "distmod"
-
-
-# ------------------------------------------------------------
-# PARAMETER BOUNDS
-# ------------------------------------------------------------
-# Upper bounds for fitted ODE parameters.
-#
-# These bounds constrain the search space during parameter estimation.
-# Keep them broad enough to allow fitting, but not so broad that the
-# optimizer can produce biologically implausible rates.
-[ode.bounds]
-
-# Maximum mRNA production rate.
-mRNA_prod = 20
-
-# Maximum mRNA degradation rate.
-mRNA_deg = 20
-
-# Maximum protein production / translation rate.
-protein_prod = 20
-
-# Maximum protein degradation / turnover rate.
-protein_deg = 20
-
-# Maximum phosphorylation production / activation rate.
-phospho_prod = 20
-
-# Maximum phospho-state degradation rate D(i) (loss of the phosphorylated form).
-# Dephosphorylation itself is a fixed rate k = 1.0 per minute in the protwise
-# models, not a fitted parameter: it is not identifiable from these data
-# (KNOWN_ISSUES P9: a fitted k stayed at 1.04-1.27 without improving the fit).
-phospho_deg = 20
-
-
-# ------------------------------------------------------------
-# TIME GRIDS
-# ------------------------------------------------------------
-# Experimental sampling times in minutes.
-#
-# These must match the time points present in the input data after
-# preprocessing. Protein and phosphosite measurements usually share the
-# MS time grid. RNA can have a different time grid.
-[ode.time]
-
-# Protein / proteomics time points.
-protein = [0.0, 0.5, 0.75, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
-
-# RNA / transcriptomics time points.
-rna = [4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
-
-
-# ------------------------------------------------------------
-# FIT CONTROLS
-# ------------------------------------------------------------
-# Controls how model predictions are compared against observed data.
-[ode.fit]
-
-# Model predictions are compared directly with the processed input values.
-# (The former normalize_model_output option was removed; KNOWN_ISSUES P3.)
-
-# Use custom time-point or modality weights during fitting.
-#
-# false:
-#   Use default/uniform weighting.
-#
-# true:
-#   Use custom weights if implemented by the protwise fitting routine.
-use_custom_weights = false
-
-# Apply regularization during parameter fitting.
-#
-# true:
-#   Penalize unstable or implausible parameter solutions.
-#
-# false:
-#   Fit only to data without regularization penalty.
-use_regularization = true
-
-# Initial conditions per species: a value measured at t = 0 is used as is; otherwise
-#   "steady_state" (default): the model's own steady state under the t = 0 inputs, computed
-#                 from the current parameters inside the objective (exact linear solve; e.g.
-#                 R(0) = A/B, since there is no RNA datum at t = 0);
-#   "estimate":   the initial value is a bounded free parameter (ic_estimate_bounds); opt-in.
-# The first observation is never shifted to t = 0. The rule used per species is recorded in
-# metadata.json (initial_conditions).
-ic_policy = "steady_state"
-ic_estimate_bounds = [0.001, 10.0]
-
-
-# ------------------------------------------------------------
-# COMPOSITE LOSS WEIGHTS
-# ------------------------------------------------------------
-# Weights for different error summaries used in the composite objective.
-#
-# Increase a weight to make that error metric contribute more strongly.
-# Set a weight to 0.0 to disable that component.
-[ode.fit.composite_weights]
-
-# Root mean squared error weight.
-rmse = 1.0
-
-# Mean absolute error weight.
-mae = 1.0
-
-# Variance-based error weight.
-var = 1.0
-
-# Mean squared error weight.
-mse = 1.0
-
-# L2 norm error weight.
-l2 = 1.0
-
-
-# ------------------------------------------------------------
-# SENSITIVITY ANALYSIS
-# ------------------------------------------------------------
-# Optional post-fit sensitivity analysis.
-[ode.sensitivity]
-
-# Enable or disable sensitivity analysis.
-#
-# false:
-#   Skip sensitivity analysis.
-#
-# true:
-#   Run sensitivity analysis after fitting.
-enabled = false
-
-# Relative parameter perturbation used for sensitivity calculations.
-#
-# Example:
-#   0.5 = 50% perturbation.
-#
-# Use smaller values for local sensitivity and larger values for broader
-# robustness checks.
-perturbation = 0.5
-
-
-# ------------------------------------------------------------
-# MORRIS SENSITIVITY SETTINGS
-# ------------------------------------------------------------
-# Settings for Morris-style global sensitivity analysis.
-[ode.sensitivity.morris]
-
-# Number of Morris trajectories.
-#
-# Higher values improve sampling coverage but increase runtime.
-num_trajectories = 1000
-
-# Number of grid levels used for parameter perturbation.
-#
-# Higher values provide finer perturbation resolution but increase cost.
-num_levels = 400
-
-
-# ------------------------------------------------------------
-# PLOTTING SETTINGS
-# ------------------------------------------------------------
-# Controls visualization of sensitivity or perturbation traces.
-[ode.plot]
-
-# Opacity for individual perturbed trajectories in plots.
-#
-# Low values reduce overplotting when many trajectories are drawn.
-perturb_trace_opacity = 0.02
-
-
-# ------------------------------------------------------------
-# INPUT FILES
-# ------------------------------------------------------------
-# Input paths consumed by the protwise ODE pipeline.
-#
-# Paths are relative to the project root unless the runner resolves them
-# relative to another configured base directory.
-#
-# Keep these paths explicit. Do not rely on imports from unrelated modules.
-[ode.inputs]
-
-# Protein / proteomics input table.
-#
-# This should contain protein-level time-course observations used by the
-# ODE fitting routine.
-protein_excel = ""
-
-# KinOpt output file.
-#
-# Expected to contain phosphosite-level kinase-substrate optimization results,
-# priors, or interaction weights used by the ODE model.
-psite_excel = ""
-
-# TFOpt output file.
-#
-# Expected to contain TF-target optimization results, priors, or regulatory
-# weights used by the ODE model.
-rna_excel = ""
-
-
-# ------------------------------------------------------------
-# OUTPUT FILE NAMING
-# ------------------------------------------------------------
-# Optional output directory and result file names.
-#
-# Leave empty only if protwise.runner.main has fallback naming logic,
-# such as "<model>_results" and "<model>_results.xlsx".
-[ode.output]
-
-# Directory name for this protwise run.
-#
-# Use model- and scenario-specific names to avoid overwriting previous runs.
-out_dir_name = ""
-
-# Main Excel output filename for fitted parameters, predictions,
-# diagnostics, and summary tables.
-out_xlsx_name = ""
-
-# ============================================================
 # NETWORK MODEL
 # Used by: networkmodel.runner
 # ============================================================
@@ -291,22 +45,10 @@ docs_url = "https://bibymaths.github.io/phoskintime/"
 # ------------------------------------------------------------
 # Paths are relative to the project root.
 #
-# Modality convention used by networkmodel.io.load_data():
-#
-#   - Rows with empty Psite      -> protein-level MS observations
-#   - Rows with non-empty Psite  -> phosphosite-level MS observations
-#   - Empty string ""            -> modality intentionally absent
-#
-# Therefore:
-#   - A mixed MS file can contain both protein rows and phospho rows.
-#   - A protein-only file should contain only rows where Psite is empty.
-#   - A phospho-only file should contain only rows where Psite is non-empty.
-#   - RNA can be left as "" if transcriptomics data are not available.
-#
-# Current implementation note:
-#   In the current load_data() shown earlier, `phospho` is not read separately.
-#   Phospho data are extracted from `ms` by checking non-empty Psite values.
-#   Keep `phospho = ""` unless you add explicit separate phospho-file loading.
+# The inputs are read by networkmodel.io.load_data() (one loader per input; documented there and on the docs page
+# "Inputs"). Rows of the MS file with an empty Psite are protein observations, rows with a Psite phosphosite
+# observations; RNA may be "" when transcriptomics are not available. Counts of what was read, dropped or defaulted
+# are written to metadata.json "inputs_report".
 # ------------------------------------------------------------
 
 # Kinase-substrate network.
@@ -360,22 +102,6 @@ ms = "data/input1.csv"
 # Requires the missing-RNA guard in load_data(); otherwise pandas will try to read "" as a filename.
 rna = "data/input3.csv"
 
-# Separate phospho input table.
-#
-# Current behavior:
-#   This option is currently unused by the shown load_data().
-#   Phospho observations are taken from `ms` using non-empty Psite rows.
-#
-# Recommended current setting:
-#   phospho = ""
-#
-# Future behavior, only if separate loading is implemented:
-#   phospho = "data/input1_phospho_only.csv"
-#   ms      = "data/input1_protein_only.csv"
-#
-# Do not set this expecting it to work unless load_data() explicitly reads args.phospho.
-phospho = "data/input1.csv"
-
 # ------------------------------------------------------------
 # PRIOR OPTIMIZATION RESULTS
 # ------------------------------------------------------------
@@ -395,12 +121,41 @@ phospho = "data/input1.csv"
 kinopt = "data/kinopt_results.xlsx"
 tfopt  = "data/tfopt_results.xlsx"
 
+# Edges of the networks that the KinOpt/TFOpt "Alpha Values" sheet does not list (KNOWN_ISSUES N35):
+#   "one" (default until the v0.7.0 freeze decision): alpha = 1.0, above any estimated weight;
+#   "row_mean": the mean alpha of the row's covered edges (a site's kinase edges, a target's TF edges);
+#   "drop": the edge is removed.
+missing_alpha_policy = "one"
+
+# KinOpt alpha/beta: "workbook" (default: the selected start) | "ensemble_mean" (mean over the accepted KinOpt starts
+# with an objective within kinopt_ensemble_tol of the best) | "ensemble_member" (start kinopt_ensemble_member; the
+# analysis `phoskintime analyze kinopt-ensemble` fits every member). KinOpt's alpha are not uniquely determined
+# (KNOWN_ISSUES N32); the per-start results are read from the KinOpt run folder (General/multistart_params.npz).
+kinopt_alpha_source = "workbook"
+kinopt_run_dir = ""
+kinopt_ensemble_tol = 0.01
+kinopt_ensemble_member = -1
+
+# Sign of a TF edge (KNOWN_ISSUES N31; DECISIONS_S6B 2):
+#   "beta" (default): the sign of TFOpt's TF-level beta (weight alpha * beta);
+#   "network": CollecTRI's mode of regulation (is_stimulation / is_inhibition) from the file `collectri`
+#              (weight sign * alpha * |beta|; sha256 recorded);
+#   "none": every edge activating (alpha * |beta|).
+# tf_sign_policy_missing: an edge without a CollecTRI sign is "activating" (default) | "drop" | "error".
+tf_sign_source = "beta"
+tf_sign_policy_missing = "activating"
+collectri = "processing/raw/CollecTRI.csv"
+
+# Centre of the c_k prior and c_k's starting value: "kinopt_beta" (default: KinOpt's kinase-level beta) | "design" (the
+# geometric middle of the c_k design box). KinOpt's beta is a share inside its activity mixture, not a scale (N38).
+ck_prior_centre = "kinopt_beta"
+
 
 # ------------------------------------------------------------
 # RUN SETTINGS
 # ------------------------------------------------------------
 # Directory where all outputs, logs, plots, fitted parameters,
-# diagnostics, and dashboard files will be written.
+# diagnostics, and the run bundle will be written.
 #
 # Use a scenario-specific name to avoid overwriting previous runs.
 output_dir = "results_ABL2_network_hybrid"
@@ -504,6 +259,13 @@ max_iter = 200
 #
 # The optimizer used and its stop reason are recorded in metadata.json.
 optimizer = "lbfgsb"
+# scipy-slsqp (as KinOpt 0.11.0 / TFOpt 0.2.0): SciPy SLSQP with the exact JAX gradient, the box as hard bounds;
+# stops on slsqp_ftol (1e-12) or slsqp_maxiter (20000). Every start records the KinOpt/TFOpt acceptance (optimizer
+# success, bound residual <= 1e-10, KKT verdict with stationarity <= kkt_stationarity_tol (1e-5, relative to
+# max(1, ||grad||_inf))); with scipy-slsqp the kept start is the accepted start with the lowest objective.
+# multistart_parallel: how starts run when cores > 1: "threads" (default) | "processes" (spawned workers, one thread
+# each, bit-identical to sequential) | "sequential".
+multistart_parallel = "threads"
 
 
 # ------------------------------------------------------------
@@ -539,6 +301,22 @@ loss = 0
 #     lambda_protein = 0.0
 #     lambda_rna     = 0.0
 #     lambda_phospho = 1.0
+
+# Data term (LK-1). "linear_fc_mse" (default until the v0.7.0 freeze decision): sum over modalities of
+# lambda_m * weighted MSE of the fold changes (objective units; prior files in mode "penalty").
+# "log_fc_gaussian": the -log likelihood of the ln fold changes, z ~ N(z_hat, sigma_m^2) per modality (protein, mRNA,
+# phospho), in nats; needs a priors file in mode "likelihood" (priors_likelihood.toml) or "none". The lambdas only
+# select modalities there (0 = left out). noise_sigma: "profiled" (sigma_m in closed form, sigma_m^2 = RSS_m / n_m) or
+# "fixed" (sigma_m = noise_delta_<m>, the per-modality delta, also the LK-2 sigma prior centre).
+observation_model = "linear_fc_mse"
+noise_sigma = "profiled"
+noise_delta_protein = 0.1
+noise_delta_mrna = 0.1
+noise_delta_phospho = 0.1
+# Fold-change reference: "baseline_time" (default; data scaled to their first time, model divided by its value
+# there) | "control" (the data are fold changes against the unstimulated control as given: scaling_method = "none";
+# the model is divided by its pre-stimulus steady state: initial_condition_policy = "steady_state_all").
+observable_reference = "baseline_time"
 #
 #   Protein + phospho run:
 #     lambda_protein = 1.0
@@ -760,16 +538,24 @@ profile_indices = ""
 # Higher values give smoother profiles but increase runtime.
 # (Was 5 under the wrong table, so every run used the loader default 10; X8.)
 profile_grid_size = 10
+# Profile refits (KNOWN_ISSUES N30): "legacy" (default; each refit starts from the last usable point of its side) |
+# "continuation" (also warm starts from the fitted optimum and the data-only reference, an envelope check that refits
+# points a neighbour's solution beats, and a side stops after profile_stop_after points above the threshold).
+profile_method = "legacy"
+profile_stop_after = 2
+# Effective sample size behind the profile threshold: "rows" (default) | "autocorrelation" (n_eff from the lag-1
+# autocorrelation of the residuals at the reference; GP-smoothed MS means, KNOWN_ISSUES N36).
+n_eff_rule = "rows"
 
 
 # ------------------------------------------------------------
 # POSTERIOR SAMPLING
 # ------------------------------------------------------------
-# Enable posterior sampling after optimization.
-#
-# DISABLED (KNOWN_ISSUES N6): the sampler's likelihood is not a normalized
-# likelihood, so the draws are not a posterior. Setting this to true stops the
-# run with an explanation. A proper Gaussian likelihood is a separate, planned phase.
+# Enable posterior sampling after optimization (LK-2: NUTS with the LK-1 likelihood and the run's priors).
+# Allowed only with observation_model = "log_fc_gaussian" and a priors file in mode "likelihood"; under the legacy data
+# term the run stops at start (KNOWN_ISSUES N6). Chains run in worker processes from the fit's MAP.
+# bayes_pooling: "none" | "c_k" | "all" (full hierarchical pooling, non-centred, tau ~ HalfNormal(bayes_tau_scale)).
+# Outputs: posterior/ (samples, summary with R-hat, ESS, contraction and its identifiability band, diagnostics).
 posterior_sampling = false
 
 # Number of warmup/adaptation samples for posterior sampling.
@@ -777,6 +563,12 @@ posterior_num_warmup = 20
 
 # Number of retained posterior samples.
 posterior_num_samples = 30
+bayes_chains = 4
+bayes_pooling = "none"
+bayes_tau_scale = 1.0
+bayes_sigma_prior_sd = 1.0
+bayes_target_accept = 0.9
+bayes_max_tree_depth = 10
 
 
 # ------------------------------------------------------------

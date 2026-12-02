@@ -138,7 +138,7 @@ def _fitted_networks_equal(out, rb):
 ANALYSIS_SCRIPT = r'''
 import json, sys
 import numpy as np
-from scripts.analysis.temporal_sensitivity import setup_gsa_system
+from networkmodel.analysis.temporal_sensitivity import setup_gsa_system
 
 s, idx, df_tf = setup_gsa_system(sys.argv[1])
 json.dump({"proteins": list(idx.proteins), "kinases": list(idx.kinases),
@@ -172,11 +172,8 @@ def test_analysis_scripts_use_the_fitted_network(tmp_path, policy):
     np.testing.assert_allclose(rb["c_k"], fitted["c_k"], rtol=1e-12)
     if policy != "proxy":
         return
-    p = {k: str(v) for k, v in json.loads((out / "metadata.json").read_text())["command_arguments"].items()
-         if k in ("kinase_net", "tf_net", "ms", "rna", "phospho", "kinopt", "tfopt")}
-    cmd = [sys.executable, "scripts/analysis/mechanistic_insights.py", "--output-dir", str(out), "--cores", "1"]
-    for k, v in p.items():
-        cmd += [f"--{k.replace('_', '-')}", v]
+    # A5: the script rebuilds the run's own network (load_run_system); it takes only the run folder.
+    cmd = [sys.executable, "-m", "networkmodel.analysis.mechanistic_insights", "--output-dir", str(out), "--cores", "1"]
     proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
     assert proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
     sat = pd.read_excel(out / "Mechanistic_Discovery_Report.xlsx", sheet_name="3_Saturation")
@@ -184,5 +181,7 @@ def test_analysis_scripts_use_the_fitted_network(tmp_path, policy):
     assert np.all(np.isfinite(sat["Transcription_Gain"])) and np.all(sat["Transcription_Gain"] > 0)
     e_i = dict(zip(rb["proteins"], fitted["E_i"]))
     assert not np.allclose(sat["Transcription_Gain"], [e_i[q] for q in sat["Protein"]])  # not E_i any more
+    refr = pd.read_excel(out / "Mechanistic_Discovery_Report.xlsx", sheet_name="1_Refractory_Period")
+    assert "Protein_Degradation_D_i" in refr.columns and "Protein_Stability" not in refr.columns  # A5: D_i, not B_i
     loops = pd.read_excel(out / "Mechanistic_Discovery_Report.xlsx", sheet_name="4_Feedback_Gain")
     assert "Efficacy_Alpha" not in loops.columns and "TF_Weight" in loops.columns

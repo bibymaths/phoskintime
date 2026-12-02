@@ -1,3 +1,4 @@
+"""Export of a network-pruning result to CSV, JSON and ``.npz`` files (``export_preprocessing_result``)."""
 from __future__ import annotations
 from pathlib import Path
 import json
@@ -6,6 +7,7 @@ import pandas as pd
 
 
 def _base(output_dir, subdir="networkpruning"):
+    """``<output_dir>/tables/<subdir>`` via the result-directory contract, else ``<output_dir>/<subdir>`` (created)."""
     try:
         from common.results import ensure_result_dir
         paths = ensure_result_dir(output_dir);
@@ -18,6 +20,23 @@ def _base(output_dir, subdir="networkpruning"):
 
 def export_preprocessing_result(result, output_dir, *, labels=None, output_subdir="networkpruning", include_csv=True,
                                 include_sparse_tensor=True):
+    """Write the tables of a pruning result.
+
+    With ``include_csv``: ``discovered_hyperedges.csv``, ``retained_triplets.csv``, ``motif_table.csv`` and
+    ``identifiability_diagnostics.csv`` (when present) and ``summary_statistics.json``. With
+    ``include_sparse_tensor``: ``sparse_theta_indices_values.csv`` and ``sparse_theta.npz``.
+
+    Args:
+        result (NetworkPreprocessingResult): Pruning result.
+        output_dir (str | Path): Result directory; files go to ``<output_dir>/tables/<output_subdir>``.
+        labels: Accepted, not used.
+        output_subdir (str): Subfolder name.
+        include_csv (bool): Write the CSV tables and the summary.
+        include_sparse_tensor (bool): Write the sparse tensor.
+
+    Returns:
+        dict: Output name to written path.
+    """
     root = _base(output_dir, output_subdir);
     enc = result.encoded;
     paths = {}

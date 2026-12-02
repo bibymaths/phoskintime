@@ -11,8 +11,8 @@ from nbclient import NotebookClient
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 NOTEBOOKS = [
-    REPO_ROOT / "notebooks/03_protwise_educational_workflow.ipynb",
-    REPO_ROOT / "notebooks/04_networkmodel_educational_workflow.ipynb",
+    REPO_ROOT / "notebooks/11_networkmodel_building_blocks.ipynb",  # fast (dummy data); the tutorials 00-10
+    # run fits and are executed by the docs build (tools/build_tutorials.py) and `pixi run -e dev test-notebooks`.
 ]
 
 

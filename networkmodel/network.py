@@ -1,4 +1,9 @@
-"""Build index maps, kinase inputs, and mutable system objects for networkmodel ODE evaluation; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.buildmat, networkmodel.config, networkmodel.models, networkmodel.steadystate."""
+"""Network index, kinase input and the mutable System that holds a networkmodel's topology, parameters and state.
+
+Entry points: `Index` (proteins, sites, kinases and state-vector offsets), `KinaseInput` (kinase drive knots) and
+`System`. The state layout follows ``MODEL`` from `networkmodel.config`. Depends on `networkmodel.BuildMatrix`,
+`networkmodel.config`, `networkmodel.models` and `networkmodel.InitialConditions`.
+"""
 
 import numpy as np
 import pandas as pd
@@ -7,7 +12,7 @@ from networkmodel.BuildMatrix import site_key
 from networkmodel.config import TIME_POINTS_PROTEIN, MODEL, RESULTS_DIR
 from networkmodel.models import build_random_transitions
 from networkmodel.InitialConditions import build_y0_from_data
-from config.config import setup_logger
+from config.logconf import setup_logger
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 
@@ -16,20 +21,46 @@ COMBINATORIAL_MAX_TOTAL_STATE_DIM = 5_000_000
 
 
 class Index:
-    """Map proteins, sites, kinases, and state-vector offsets"""
+    """Map proteins, sites, kinases, and state-vector offsets.
+
+    Proteins are the sorted union of the kinase-network proteins and the TF edges' TFs and targets; each protein's sites
+    are sorted by residue number (`networkmodel.BuildMatrix.site_key`). Per protein the state block is mRNA followed by
+    total protein and one state per site (MODEL 0/1/4), or by 2^n_sites combinatorial states (MODEL 2).
+
+    Attributes:
+        proteins (list): Sorted protein names.
+        p2i (dict): Protein -> index.
+        kinases (list): Sorted kinase names.
+        k2i (dict): Kinase -> index.
+        p2k (dict): Kinase -> index (same as ``k2i``).
+        proxy_map (dict): Always empty (orphan TFs are handled before the Index is built, N31).
+        N (int): Number of proteins.
+        sites (list[list[str]]): Sites per protein.
+        n_sites (np.ndarray): Number of sites per protein.
+        n_states (np.ndarray): Protein states per protein (MODEL 2 only).
+        offset_y (np.ndarray): Start of each protein's block in the state vector.
+        offset_s (np.ndarray): Start of each protein's sites in the global site order.
+        state_dim (int): Length of the state vector.
+        total_sites (int): Number of sites.
+        kinase_indices_in_P (list): Protein indices of kinases that are also proteins.
+    """
 
     def __init__(self,
                  interactions: pd.DataFrame,
                  tf_interactions: pd.DataFrame = None,
                  kin_beta_map: dict = None,
                  tf_beta_map: dict = None):
-        """Initialize Index
-        
+        """Build the index from the kinase-site and TF edges.
+
         Args:
-            interactions: Input value used by this routine.
-            tf_interactions: Input value used by this routine.
-            kin_beta_map: Input value used by this routine.
-            tf_beta_map: Input value used by this routine.
+            interactions (pd.DataFrame): Kinase-site edges (``protein``, ``psite``, ``kinase``).
+            tf_interactions (pd.DataFrame | None): TF edges (``tf``, ``target``).
+            kin_beta_map (dict | None): Accepted for callers; unused.
+            tf_beta_map (dict | None): Accepted for callers; unused.
+
+        Raises:
+            MemoryError: MODEL 2 with more than ``COMBINATORIAL_MAX_STATES_PER_PROTEIN`` states for a protein, or a
+                total state dimension above ``COMBINATORIAL_MAX_TOTAL_STATE_DIM``.
         """
         # --- 1. Basic Protein/Target Discovery ---
         prots = set(interactions["protein"].unique())
@@ -129,13 +160,13 @@ class Index:
                     f"{len(self.kinases)} kinases, {self.state_dim} state variables.")
 
     def block(self, i: int) -> slice:
-        """Return the state-vector block for a protein index
-        
+        """Return the state-vector block for a protein index.
+
         Args:
-            i: Input value used by this routine.
-        
+            i (int): Protein index.
+
         Returns:
-            Computed result from this routine.
+            slice: mRNA and all protein states of protein ``i``.
         """
         start = self.offset_y[i]
         if MODEL == 2:
@@ -146,16 +177,25 @@ class Index:
 
 
 class KinaseInput:
-    """Interpolate kinase fold-change inputs over time"""
+    """Kinase drive knots (fold change per kinase and time) and their evaluation.
 
-    def __init__(self, kinases, df_fc):
-        """Initialize KinaseInput
-        
+    Attributes:
+        grid (np.ndarray): Knot times.
+        Kmat (np.ndarray): Values, shape (n_kinases, len(grid)).
+    """
+
+    def __init__(self, kinases, df_fc, grid=None):
+        """Build the kinase drive knots.
+
+        One row per kinase, the kinase's protein fold change at each time of ``grid`` (the protein time grid of the run;
+        default the configured one), 1.0 where the kinase has no value (logged by the caller), values clamped at 1e-6.
+
         Args:
-            kinases: Input value used by this routine.
-            df_fc: Input value used by this routine.
+            kinases (list): Kinase names, in row order.
+            df_fc (pd.DataFrame): Protein data (``protein``, ``time``, ``fc``).
+            grid (array-like | None): Knot times (default ``TIME_POINTS_PROTEIN``).
         """
-        self.grid = TIME_POINTS_PROTEIN
+        self.grid = TIME_POINTS_PROTEIN if grid is None else np.asarray(grid, dtype=float)
         self.Kmat = np.ones((len(kinases), len(self.grid)), float)
         if not df_fc.empty:
             for i, k in enumerate(kinases):
@@ -168,13 +208,16 @@ class KinaseInput:
                             self.Kmat[i, j] = max(mp_fc[t], 1e-6)
 
     def eval(self, t):
-        """Evaluate kinase inputs at a requested time
-        
+        """Evaluate the kinase inputs at a requested time.
+
+        Uses the same PCHIP drive as the fit RHS (N17): a `networkmodel.kinase_drive.KinaseDrive` with the configured
+        drive extrapolation.
+
         Args:
-            t: Input value used by this routine.
-        
+            t (float): Time.
+
         Returns:
-            Computed result from this routine.
+            np.ndarray: One value per kinase.
         """
         # Same PCHIP drive as the fit RHS (N17); held constant outside the knot range.
         from networkmodel.kinase_drive import KinaseDrive
@@ -183,18 +226,26 @@ class KinaseInput:
 
 
 class System:
-    """Store topology, parameters, and state for networkmodel ODE evaluation"""
+    """Store topology, parameters, and state for networkmodel ODE evaluation.
+
+    Holds the network matrices (``W_global``, ``tf_mat`` and their CSR buffers), the kinase input, the physical
+    parameters (``c_k``, ``A_i``, ``B_i``, ``C_i``, ``D_i``, ``Dp_i``, ``E_i``, ``tf_scale``) and the initial-state
+    policy (``ic_policy``, "data" or "steady_state_all"; ``steady_state_tol``).
+    """
 
     def __init__(self, idx, W_global, tf_mat, kin_input, defaults, tf_deg):
-        """Initialize System
-        
+        """Store the network and copy the parameters as contiguous float64 arrays.
+
+        Index offsets are cast to int32 in place; for MODEL 2 the work buffers and the transition arrays
+        (`networkmodel.models.build_random_transitions`) are set up.
+
         Args:
-            idx: Input value used by this routine.
-            W_global: Input value used by this routine.
-            tf_mat: Input value used by this routine.
-            kin_input: Input value used by this routine.
-            defaults: Input value used by this routine.
-            tf_deg: Input value used by this routine.
+            idx (Index): The network index.
+            W_global (scipy.sparse matrix): Kinase-to-site weights (sites × kinases).
+            tf_mat (scipy.sparse matrix): TF regulatory matrix (targets × TFs).
+            kin_input (KinaseInput): Kinase drive.
+            defaults (dict): Physical parameter values per group.
+            tf_deg (array-like): TF in-degree normaliser per target.
         """
         self._ic_data = None
         self.idx = idx
@@ -281,18 +332,23 @@ class System:
                 self.trans_dense_available,
             ) = build_random_transitions(idx)
 
-    def update(self, c_k, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale):
-        """Update fitted system parameters
-        
+    def update(self, c_k, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale, lambda_kin=None, lambda_tf=None):
+        """Update the fitted system parameters in place.
+
+        When the System has ``smoothing_targets`` (weight_smoothing_estimate, LK-1) and a λ is given, ``W_global`` (and
+        ``tf_mat`` with its ``tf_deg``) are rebuilt as W0 + λ (W1 − W0) and the cached export RHS is cleared.
+
         Args:
-            c_k: Input value used by this routine.
-            A_i: Input value used by this routine.
-            B_i: Input value used by this routine.
-            C_i: Input value used by this routine.
-            D_i: Input value used by this routine.
-            Dp_i: Input value used by this routine.
-            E_i: Input value used by this routine.
-            tf_scale: Input value used by this routine.
+            c_k (array-like): Kinase activity scales.
+            A_i (array-like): Per-protein ``A_i``.
+            B_i (array-like): Per-protein ``B_i``.
+            C_i (array-like): Per-protein ``C_i``.
+            D_i (array-like): Per-protein ``D_i``.
+            Dp_i (array-like): Per-site ``Dp_i``.
+            E_i (array-like): Per-protein ``E_i``.
+            tf_scale (float): TF scale.
+            lambda_kin (float | None): Fitted kinase-weight smoothing λ.
+            lambda_tf (float | None): Fitted TF-weight smoothing λ.
         """
         self.c_k[:] = c_k
         self.A_i[:] = A_i
@@ -302,18 +358,31 @@ class System:
         self.Dp_i[:] = Dp_i
         self.E_i[:] = E_i
         self.tf_scale = float(tf_scale)
+        targets = getattr(self, "smoothing_targets", None)
+        if targets is not None and (lambda_kin is not None or lambda_tf is not None):
+            self._cached_jax_rhs = None  # a cached export RHS holds the previous matrices
+            # weight_smoothing_estimate (LK-1): the network at the fitted λ, for every consumer that reads the
+            # System's matrices (exports, steady state, sensitivity); the fit's RHS blends from W0/TF0 itself.
+            if lambda_kin is not None:
+                self.W_global = (targets["W0"] + float(lambda_kin) * (targets["W1"] - targets["W0"])).tocsr()
+                self.fitted_lambda_kin = float(lambda_kin)
+            if lambda_tf is not None:
+                self.tf_mat = (targets["TF0"] + float(lambda_tf) * (targets["TF1"] - targets["TF0"])).tocsr()
+                deg = np.asarray(np.abs(self.tf_mat).sum(axis=1)).ravel().astype(np.float64)
+                deg[deg < 1e-12] = 1.0
+                self.tf_deg = deg
+                self.fitted_lambda_tf = float(lambda_tf)
 
     def attach_initial_condition_data(self, df_prot, df_rna, df_pho):
-        """Attach optional initial-condition data frames
-        
+        """Attach the data frames the initial state is built from.
+
         Args:
-            df_prot: Input value used by this routine.
-            df_rna: Input value used by this routine.
-            df_pho: Input value used by this routine.
-        
+            df_prot (pd.DataFrame | None): Protein data.
+            df_rna (pd.DataFrame | None): RNA data.
+            df_pho (pd.DataFrame | None): Phospho data.
+
         Raises:
-            ValueError: When inputs are inconsistent or unsupported.
-            RuntimeError: When optimization or simulation fails.
+            RuntimeError: Data are already attached.
         """
         if self._ic_data is not None:
             raise RuntimeError("Initial-condition data already attached to System")
@@ -325,11 +394,10 @@ class System:
         logger.info("[Model] Initial condition data attached successfully.")
 
     def set_initial_conditions(self):
-        """Set the system initial state vector
-        
+        """Set ``custom_y0`` from the attached data (`networkmodel.InitialConditions.build_y0_from_data`).
+
         Raises:
-            ValueError: When inputs are inconsistent or unsupported.
-            RuntimeError: When optimization or simulation fails.
+            RuntimeError: No initial-condition data are attached.
         """
         if self._ic_data is None:
             raise RuntimeError(
@@ -347,21 +415,40 @@ class System:
         """Retired (KNOWN_ISSUES N10): the legacy numba right-hand side differed from the fitted model
         (TF input squashed twice; MODEL 4 returned zeros). Use networkmodel.simulate.jax_rhs_value(sys, t, y),
         or networkmodel.backend.make_networkmodel_rhs for the fit RHS. The numba kernels in
-        networkmodel.models remain as test oracles only."""
+        networkmodel.models remain as test oracles only.
+
+        Raises:
+            NotImplementedError: Always.
+        """
         raise NotImplementedError("System.rhs is retired (KNOWN_ISSUES N10); use networkmodel.simulate.jax_rhs_value.")
 
     ic_policy = "data"  # [networkmodel] initial_condition_policy: "data" | "steady_state_all" (T1.2)
     steady_state_tol = 1e-8
 
     def y0(self) -> np.ndarray:
-        """Initial state under the run's policy: the data-built state, or ("steady_state_all") the rest point of the
-        current parameters under the pre-stimulus drive."""
+        """Return the initial state under the run's policy.
+
+        That is the data-built state, or ("steady_state_all") the rest point of the current parameters under the
+        pre-stimulus drive.
+
+        Returns:
+            np.ndarray: The initial state.
+        """
         if getattr(self, "ic_policy", "data") == "steady_state_all":
             return self.steady_state_y0()
         return System.data_y0(self)
 
     def steady_state_y0(self) -> np.ndarray:
-        """Rest point under the drive's first-knot value for the CURRENT parameters (T1.2)."""
+        """Return the rest point under the drive's first-knot value for the CURRENT parameters (T1.2).
+
+        Computed with `networkmodel.backend.network_steady_state` from the data-built state (the JAX RHS is cached).
+
+        Returns:
+            np.ndarray: The steady state.
+
+        Raises:
+            RuntimeError: No accepted steady state for these parameters.
+        """
         from networkmodel.backend import make_networkmodel_rhs, network_steady_state
 
         rhs = getattr(self, "_cached_jax_rhs", None)
@@ -377,10 +464,12 @@ class System:
         return rest
 
     def data_y0(self) -> np.ndarray:
-        """Return a copy of the data-built initial state vector
-        
+        """Return a copy of the data-built initial state vector.
+
+        Without ``custom_y0`` a default is used: mRNA and the first protein state 1.0, every other protein state 0.01.
+
         Returns:
-            Computed result from this routine.
+            np.ndarray: The initial state.
         """
         if getattr(self, "custom_y0", None) is not None:
             return np.array(self.custom_y0, dtype=np.float64, copy=True)
@@ -403,16 +492,20 @@ class System:
         return y
 
     def odeint_args(self, S_cache=None):
-        """Return legacy ODE argument tuple for helper kernels
-        
+        """Return the legacy ODE argument tuple for the numba helper kernels (`networkmodel.models`).
+
+        The tuple holds the parameters, kinase grid, the CSR buffers, index offsets, ``tf_deg`` and a driver map
+        (protein index -> kinase index, -1 if not a kinase); MODEL 2 adds ``S_cache``, the transition arrays and work
+        buffers in place of the kinase matrix and W.
+
         Args:
-            S_cache: Input value used by this routine.
-        
+            S_cache (np.ndarray | None): Site rate cache; required for MODEL 2.
+
         Returns:
-            Computed result from this routine.
-        
+            tuple: The argument tuple for the model's RHS kernel.
+
         Raises:
-            ValueError: When inputs are inconsistent or unsupported.
+            ValueError: MODEL 2 without ``S_cache``.
         """
         # Create Driver Map for Numba
         # Maps Protein Index -> Kinase Index in Kt.

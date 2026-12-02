@@ -11,8 +11,8 @@ Contract (sheet -> required columns), derived from what PhosKinTime actually rea
     "Beta Values":  Kinase, Psite, Beta
         networkmodel/io.py: kinase priors; rows with an empty Psite are the kinase-level values.
     "Estimated":    Gene, Psite (+ time columns x1..x14)
-        protwise/runner/main.py: phosphosite time courses (config [ode.inputs] psite_excel).
-        protwise asks this module only for the sheet's presence and checks the columns itself.
+        networkmodel/analysis/curve_similarity.py (`phoskintime analyze similarity`): fitted phosphosite time courses,
+        compared with "Observed" (not a model input since protwise was removed, v0.7.0).
 
 ``tfopt_results.xlsx`` (TFOpt)
     "Alpha Values": mRNA, TF, Value
@@ -20,10 +20,11 @@ Contract (sheet -> required columns), derived from what PhosKinTime actually rea
     "Beta Values":  TF, PSite, Value
         networkmodel/io.py: TF priors; rows with an empty PSite are the TF-level values.
     "Estimated":    mRNA (+ time columns x1..x9)
-        protwise/runner/main.py: mRNA time courses (config [ode.inputs] rna_excel); columns
-        checked by protwise itself, as above.
+        networkmodel/analysis/curve_similarity.py: fitted mRNA time courses (comparison only, as above).
 
-Each consumer validates only the sheets it reads. Extra sheets and extra columns are allowed.
+Each consumer validates only the sheets it reads. Extra sheets and extra columns are allowed. TFOpt 0.2.0's optional
+"Beta Values" column ``Source`` (protein | mrna | site) is counted, not required. The summary sheet ("Summary" in
+KinOpt, "Optimization Results" in TFOpt) is read for provenance only (networkmodel.io).
 
 Optional sheet "Metadata" (any capitalisation): two columns, key and value, e.g. rows
 ``tool``, ``version``, ``git_commit``. If present, its contents are returned and recorded
@@ -51,7 +52,13 @@ DOCS_HINT = ("See the 'External tools' page of the PhosKinTime documentation "
 
 @dataclass(frozen=True)
 class ToolContract:
-    """Required sheets and columns of one external tool's result workbook."""
+    """Required sheets and columns of one external tool's result workbook.
+
+    Attributes:
+        tool (str): Tool name (``"KinOpt"`` or ``"TFOpt"``).
+        default_filename (str): Conventional workbook name, used in error messages.
+        sheets (Mapping[str, tuple[str, ...]]): Sheet name to required columns.
+    """
 
     tool: str
     default_filename: str
@@ -89,7 +96,15 @@ class ExternalResultsError(ValueError):
 
 @dataclass
 class ExternalResults:
-    """A validated external result workbook."""
+    """A validated external result workbook.
+
+    Attributes:
+        tool (str): Tool name from the contract.
+        path (Path): Workbook path (``~`` expanded).
+        sha256 (str | None): SHA-256 of the file.
+        sheets (dict[str, pd.DataFrame]): The sheets that were read, by name.
+        metadata (dict[str, Any] | None): Content of the optional "Metadata" sheet.
+    """
 
     tool: str
     path: Path
@@ -98,6 +113,15 @@ class ExternalResults:
     metadata: dict[str, Any] | None = None
 
     def provenance(self, role: str) -> dict[str, Any]:
+        """Provenance record of the loaded workbook for ``metadata.json``.
+
+        Args:
+            role (str): What the run used the file for.
+
+        Returns:
+            dict[str, Any]: Tool, role, ``status: "loaded"``, path, resolved path, sha256, metadata and the sorted
+            names of the sheets read.
+        """
         return {
             "tool": self.tool,
             "role": role,
@@ -111,7 +135,16 @@ class ExternalResults:
 
 
 def absent_provenance(contract: ToolContract, path: Any, role: str) -> dict[str, Any]:
-    """Provenance record for a result file that was not used because it is absent."""
+    """Provenance record for a result file that was not used because it is absent.
+
+    Args:
+        contract (ToolContract): KINOPT or TFOPT.
+        path (Any): The configured path (``None`` or empty is recorded as None).
+        role (str): What the file would have been used for.
+
+    Returns:
+        dict[str, Any]: Tool, role, ``status: "absent"``, path and ``priors: "none"``.
+    """
     return {
         "tool": contract.tool,
         "role": role,
@@ -122,11 +155,23 @@ def absent_provenance(contract: ToolContract, path: Any, role: str) -> dict[str,
 
 
 def is_absent(path: Any) -> bool:
-    """True if no path is configured or the configured file does not exist."""
+    """True if no path is configured or the configured file does not exist.
+
+    Args:
+        path (Any): Configured path (``None``, empty or blank counts as not configured; ``~`` is expanded).
+
+    Returns:
+        bool: Whether the file is absent.
+    """
     return path is None or str(path).strip() == "" or not Path(str(path)).expanduser().exists()
 
 
 def _read_metadata_sheet(xls: pd.ExcelFile) -> dict[str, Any] | None:
+    """Key/value pairs of the optional "Metadata" sheet (any capitalisation), or None if there is none.
+
+    The first two columns are read without a header; rows with an empty key and a header row (key ``key``,
+    ``field`` or ``name``) are skipped.
+    """
     name = next((s for s in xls.sheet_names if str(s).strip().lower() == "metadata"), None)
     if name is None:
         return None
@@ -154,7 +199,11 @@ def read_external_results(path: Any, contract: ToolContract, sheets: Iterable[st
         required_columns: Optional per-sheet override of the contract columns (subset checks
             for callers that validate further columns themselves).
 
+    Returns:
+        ExternalResults: The requested sheets, the file's SHA-256 and the "Metadata" sheet content (if any).
+
     Raises:
+        KeyError: a requested sheet is not part of the contract.
         ExternalResultsMissing: no path configured, or the file does not exist.
         ExternalResultsError: unreadable workbook, or a missing sheet or column.
     """
@@ -197,49 +246,3 @@ def read_external_results(path: Any, contract: ToolContract, sheets: Iterable[st
     return ExternalResults(tool=contract.tool, path=p, sha256=file_sha256(p), sheets=frames, metadata=metadata)
 
 
-@dataclass
-class ExternalResultsInspection:
-    """What a viewer can show from an external result workbook, with contract problems listed."""
-
-    tool: str
-    path: Path
-    sha256: str | None
-    sheets: dict[str, pd.DataFrame]
-    metadata: dict[str, Any] | None
-    problems: list[str]
-
-
-def inspect_external_results(path: Any, contract: ToolContract, sheets: Iterable[str]) -> ExternalResultsInspection:
-    """Read whichever of *sheets* exist, and list contract violations instead of raising.
-
-    For result viewers (dashboard panels): sheets outside the contract (e.g. "Observed",
-    "Residuals") are shown if present; missing contract sheets or columns are reported in
-    ``problems``. An unreadable workbook gives no sheets and one problem.
-    """
-    p = Path(str(path)).expanduser()
-    if is_absent(path):
-        return ExternalResultsInspection(contract.tool, p, None, {}, None,
-                                         [f"{contract.tool} result file not found: {p}. {DOCS_HINT}"])
-    try:
-        xls = pd.ExcelFile(p)
-    except Exception as exc:  # unreadable or not an Excel workbook
-        return ExternalResultsInspection(contract.tool, p, file_sha256(p), {}, None,
-                                         [f"{p} could not be read as an Excel workbook: {exc}. {DOCS_HINT}"])
-    problems: list[str] = []
-    frames: dict[str, pd.DataFrame] = {}
-    with xls:
-        for sheet in sheets:
-            if sheet in xls.sheet_names:
-                frames[sheet] = pd.read_excel(xls, sheet_name=sheet)
-        for sheet, cols in contract.sheets.items():
-            if sheet not in xls.sheet_names:
-                problems.append(f"missing contract sheet '{sheet}'")
-                continue
-            df = frames[sheet] if sheet in frames else pd.read_excel(xls, sheet_name=sheet, nrows=0)
-            missing = [c for c in cols if c not in df.columns]
-            if missing:
-                problems.append(f"sheet '{sheet}': missing contract column(s) {missing}")
-        metadata = _read_metadata_sheet(xls)
-    if problems:
-        problems.append(DOCS_HINT)
-    return ExternalResultsInspection(contract.tool, p, file_sha256(p), frames, metadata, problems)

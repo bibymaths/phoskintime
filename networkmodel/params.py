@@ -1,8 +1,17 @@
-"""Create raw parameter vectors and unpack optimized vectors into named kinetic parameter arrays; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config, networkmodel.utils."""
+"""Build the raw optimizer vector with its slices and bounds, and unpack a raw vector into physical parameters.
+
+Entry points: `init_raw_params` and `unpack_params`. Raw coordinates follow `networkmodel.parameterisation` (log or
+softplus). Depends on `networkmodel.utils` (softplus) and `networkmodel.parameterisation`.
+"""
 
 import numpy as np
 
 from networkmodel.utils import inv_softplus, softplus
+
+# Optional scalar groups after Dp_i: the weight-smoothing λ of W and of the TF matrix when they are fitted
+# (weight_smoothing_estimate, LK-1), with their physical box.
+AUX_SCALAR_GROUPS = ("lambda_kin", "lambda_tf")
+LAMBDA_BOUNDS = (1e-6, 1.0)
 
 
 def _to_raw(y):
@@ -20,17 +29,23 @@ def _to_phys(x):
 
 
 def init_raw_params(defaults, custom_bounds=None):
-    """Initialize raw optimizer parameters, slices, bounds, and defaults
-    
+    """Build the raw optimizer vector, the slice of every parameter group and the raw bounds.
+
+    Groups, in order: ``A_i``, ``B_i``, ``C_i``, ``D_i``, ``E_i``, ``c_k``, ``tf_scale``, ``Dp_i``, then
+    ``lambda_kin`` / ``lambda_tf`` if present in ``defaults`` (weight_smoothing_estimate, LK-1). Physical values and
+    bounds are converted to raw coordinates; every element of a group gets the group's bounds. The lambda groups default
+    to ``LAMBDA_BOUNDS`` when ``custom_bounds`` has none.
+
     Args:
-        defaults: Input value used by this routine.
-        custom_bounds: Input value used by this routine.
-    
+        defaults (dict): Physical starting values per group.
+        custom_bounds (dict | None): Physical ``(min, max)`` per group, from calculate_bio_bounds (N2).
+
     Returns:
-        Computed result from this routine.
-    
+        tuple: (theta0, slices, xl, xu): raw start vector (np.ndarray), group -> slice (dict), raw lower and upper
+            bounds (np.ndarray).
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: A group has no bounds, the vector and bound shapes differ, or ``alpha``/``beta`` would be optimized.
     """
     if custom_bounds is None:
         custom_bounds = {}
@@ -42,7 +57,9 @@ def init_raw_params(defaults, custom_bounds=None):
 
     # 1. Iterate over array-based parameters (Genes/Proteins)
     # These are vectors of length N (number of proteins)
-    for k in ["A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i"]:
+    groups = ["A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i"]
+    groups += [k for k in AUX_SCALAR_GROUPS if k in defaults]  # weight_smoothing_estimate (LK-1): λ_kin, λ_tf
+    for k in groups:
         # Transform Physical -> Raw
         raw = _to_raw(np.atleast_1d(np.asarray(defaults[k], dtype=float)))
         vecs.append(raw)
@@ -53,6 +70,8 @@ def init_raw_params(defaults, custom_bounds=None):
         curr += length
 
         # Physical bounds come from calculate_bio_bounds (N2); there is no config fallback.
+        if k in AUX_SCALAR_GROUPS and k not in custom_bounds:
+            custom_bounds = {**custom_bounds, k: LAMBDA_BOUNDS}
         if k not in custom_bounds:
             raise ValueError(f"No bounds for parameter group {k!r}: pass calculate_bio_bounds(...) as custom_bounds "
                              "(see KNOWN_ISSUES.md N2).")
@@ -80,14 +99,15 @@ def init_raw_params(defaults, custom_bounds=None):
 
 
 def unpack_params(theta, slices):
-    """Unpack a raw optimizer vector into physical parameter arrays
-    
+    """Unpack a raw optimizer vector into physical parameter arrays.
+
     Args:
-        theta: Input value used by this routine.
-        slices: Input value used by this routine.
-    
+        theta (array): Raw optimizer vector.
+        slices (dict): Group -> slice, from `init_raw_params`.
+
     Returns:
-        Computed result from this routine.
+        dict: ``c_k``, ``A_i``, ``B_i``, ``C_i``, ``D_i``, ``Dp_i``, ``E_i`` (arrays), ``tf_scale`` and, when present,
+            ``lambda_kin`` / ``lambda_tf`` (scalars).
     """
     return {
         "c_k": _to_phys(theta[slices["c_k"]]),
@@ -97,5 +117,6 @@ def unpack_params(theta, slices):
         "D_i": _to_phys(theta[slices["D_i"]]),
         "Dp_i": _to_phys(theta[slices["Dp_i"]]),
         "E_i": _to_phys(theta[slices["E_i"]]),
-        "tf_scale": _to_phys(theta[slices["tf_scale"]])[0]
+        "tf_scale": _to_phys(theta[slices["tf_scale"]])[0],
+        **{k: _to_phys(theta[slices[k]])[0] for k in AUX_SCALAR_GROUPS if k in slices},
     }

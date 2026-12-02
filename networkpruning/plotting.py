@@ -1,9 +1,11 @@
+"""Summary plots of a network-pruning result (``plot_preprocessing_result``)."""
 from __future__ import annotations
 from pathlib import Path
 import numpy as np
 
 
 def _plot_dir(output_dir, subdir="networkpruning"):
+    """``<output_dir>/plots/<subdir>`` via the result-directory contract, else ``<output_dir>/<subdir>/plots``."""
     try:
         from common.results import ensure_result_dir
         root = ensure_result_dir(output_dir)["plots"] / subdir
@@ -14,6 +16,20 @@ def _plot_dir(output_dir, subdir="networkpruning"):
 
 
 def plot_preprocessing_result(result, output_dir, *, style="paper", output_subdir="networkpruning"):
+    """Write PNG summary plots of a pruning result (200 dpi).
+
+    Plots: score histogram of the discovered triplets, retained vs removed counts, kinase degree histogram of the
+    retained triplets, tensor nonzeros vs dense size, motif count and (if present) the redundancy histogram.
+
+    Args:
+        result (NetworkPreprocessingResult): Pruning result.
+        output_dir (str | Path): Result directory; plots go to ``<output_dir>/plots/<output_subdir>``.
+        style (str): Accepted, not used.
+        output_subdir (str): Subfolder name.
+
+    Returns:
+        dict: Plot name to written path.
+    """
     import matplotlib.pyplot as plt
     root = _plot_dir(output_dir, output_subdir);
     paths = {}

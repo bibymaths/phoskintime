@@ -1,4 +1,7 @@
-"""Convert observation data frames into compact numeric arrays for fast loss evaluation; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config."""
+"""Convert observation data frames into compact index and value arrays for fast loss evaluation.
+
+Entry point: `prepare_fast_loss_data`. Depends on `networkmodel.config` (``MODEL``, which selects the state layout).
+"""
 
 import numpy as np
 import pandas as pd
@@ -7,20 +10,28 @@ from networkmodel.config import MODEL
 
 
 def prepare_fast_loss_data(idx, df_prot, df_rna, df_pho, time_grid):
-    """Prepare numeric loss arrays from observation data frames
-    
+    """Prepare the loss data: integer indices, observations and weights per layer, plus the state-layout lookup.
+
+    Protein and RNA rows are mapped to (protein index, time index); phospho rows to (protein index, site index, time
+    index). Weights come from a ``w`` column (default 1). Missing or empty layers become empty arrays and are skipped by
+    the scalar objective. Phospho rows whose protein or site is not in the index are dropped silently.
+
     Args:
-        idx: Input value used by this routine.
-        df_prot: Input value used by this routine.
-        df_rna: Input value used by this routine.
-        df_pho: Input value used by this routine.
-        time_grid: Input value used by this routine.
-    
+        idx (Index): Network index (``p2i``, ``sites``, ``N``, ``n_sites``, ``n_states``, ``block``).
+        df_prot (pd.DataFrame | None): Protein observations (``protein``, ``time``, ``fc``, optional ``w``).
+        df_rna (pd.DataFrame | None): RNA observations (same columns).
+        df_pho (pd.DataFrame | None): Phospho observations (``protein``, ``psite``, ``time``, ``fc``, optional ``w``).
+        time_grid (array-like): Solver time grid; every observation time must be on it exactly.
+
     Returns:
-        Computed result from this routine.
-    
+        dict: ``p_prot``, ``t_prot``, ``obs_prot``, ``w_prot``, the same for ``rna`` and ``pho`` (with ``s_pho``),
+            ``prot_map`` (per protein: start of its state block and n_sites, or n_states for MODEL 2), ``n_sites``,
+            ``state_layout`` ("standard", "sequential" or "combinatorial"), ``backend_mode`` and the row counts
+            ``n_p``, ``n_r``, ``n_ph``.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: An observation time is not on ``time_grid``, or a protein/RNA row names a protein not in
+            ``idx.p2i``.
     """
 
     # Pre-compute time index map: Time Value (float) -> Grid Index (int)

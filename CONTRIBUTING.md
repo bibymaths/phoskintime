@@ -27,7 +27,7 @@ pixi install
 # Development environment (includes pytest)
 pixi install -e dev
 
-# Full environment (dev + docs + viz)
+# Full environment (dev + docs)
 pixi install -e full
 ```
 

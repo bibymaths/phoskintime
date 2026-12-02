@@ -3,9 +3,11 @@
 This module runs Morris perturbation-based sensitivity analysis on fitted
 PhosKinTime/networkmodel parameters. It perturbs fitted parameters, simulates the
 model, reduces each simulated trajectory to a scalar response metric, computes
-Morris indices, and writes diagnostic plots/tables.
+Morris indices, and writes diagnostic plots/tables. Entry point:
+`run_sensitivity_analysis`; the bounds come from `compute_bounds`.
 
 Important behavior:
+
 - c_k is allowed to be negative.
 - Rate/scale parameters are constrained non-negative.
 - The default sensitivity target is l2_norm, not raw total signal.
@@ -40,7 +42,7 @@ from networkmodel.config import (
 )
 from networkmodel.simulate import simulate_and_measure
 
-from config.config import setup_logger
+from config.logconf import setup_logger
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 
@@ -48,6 +50,7 @@ logger = setup_logger(log_dir=RESULTS_DIR)
 def _is_nonnegative_parameter(name: str) -> bool:
     """Return whether a flattened parameter must stay non-negative.
 
+    True for names starting with ``A_i_``, ``B_i_``, ``C_i_``, ``D_i_``, ``Dp_i_``, ``E_i_`` and for ``tf_scale``.
     c_k is intentionally not included because kinase multipliers/effects may be signed.
     """
     return (
@@ -70,7 +73,20 @@ def compute_bounds(params_dict, perturbation=SENSITIVITY_PERTURBATION):
     """Compute Morris perturbation bounds for fitted parameters.
 
     Parameters with biological non-negativity constraints are clipped at zero.
-    Signed parameters such as c_k are allowed to cross below zero.
+    Signed parameters such as c_k are allowed to cross below zero. Each value v gets
+    ``[v (1 − perturbation), v (1 + perturbation)]`` (ordered); a value with |v| < 1e-6 gets ``[0, 0.01]``
+    (non-negative) or ``[-0.01, 0.01]``; an empty interval is widened by 1e-12. Array parameters are flattened
+    to names ``<key>_<i>``.
+
+    Args:
+        params_dict (dict): Fitted physical parameters (scalars or arrays).
+        perturbation (float): Relative half-width.
+
+    Returns:
+        dict: SALib problem with ``num_vars``, ``names`` and ``bounds``.
+
+    Raises:
+        ValueError: A bound is not finite, or there are no parameters.
     """
     bounds = []
     names = []
@@ -144,7 +160,7 @@ def compute_bounds(params_dict, perturbation=SENSITIVITY_PERTURBATION):
 
 
 def _infer_original_shapes(fitted_params: dict) -> dict:
-    """Record original fitted parameter shapes for flat-vector reconstruction."""
+    """Record original fitted parameter shapes for flat-vector reconstruction (``()`` for scalars)."""
     original_shapes = {}
 
     for key, value in fitted_params.items():
@@ -157,7 +173,11 @@ def _infer_original_shapes(fitted_params: dict) -> dict:
 
 
 def _reconstruct_params(param_vector, original_shapes):
-    """Reconstruct fitted parameter dictionary from a flat Morris sample vector."""
+    """Reconstruct the fitted parameter dictionary from a flat Morris sample vector.
+
+    Raises:
+        ValueError: The vector length does not match the shapes.
+    """
     p_out = {}
     curr = 0
 
@@ -192,10 +212,12 @@ def _safe_pred_values(df, value_col="pred_fc") -> np.ndarray:
 
 
 def _compute_scalar_metric(df_prot, df_rna, df_phos, metric="l2_norm"):
-    """Compute scalar model response used as Morris sensitivity target.
+    """Compute the scalar model response used as Morris sensitivity target.
 
     This is output sensitivity, not loss sensitivity. If you want sensitivity of
-    model fit, pass observed data and compute a residual/RMSE objective instead.
+    model fit, pass observed data and compute a residual/RMSE objective instead. The finite ``pred_fc`` values of the
+    three frames are pooled; metrics: total_signal, absolute_total_signal, mean, absolute_mean, variance, l2_norm,
+    max_abs (unknown names fall back to l2_norm with a warning). No values give 0.0.
     """
     v_p = _safe_pred_values(df_prot)
     v_r = _safe_pred_values(df_rna)
@@ -258,7 +280,12 @@ def _subset_prediction_frames(dfp, dfr, dfph):
 
 
 def _worker_simulation(task_args):
-    """Run one Morris perturbation simulation."""
+    """Run one Morris perturbation simulation: update the System with the sample, simulate, and return
+    ``(sample_id, metric, protein, rna, phospho prediction frames or None)``.
+
+    Raises:
+        FloatingPointError: The metric is not finite.
+    """
     (
         sample_id,
         param_vector,
@@ -320,6 +347,7 @@ def _make_task(
         metric,
         keep_trajectory=True,
 ):
+    """Return the argument tuple of `_worker_simulation` for one sample (with the configured time grids)."""
     return (
         int(sample_id),
         np.asarray(param_vector, dtype=np.float64),
@@ -335,7 +363,7 @@ def _make_task(
 
 
 def _get_process_context():
-    """Use spawn on Linux/HPC when available; fall back to default elsewhere."""
+    """Return the "spawn" multiprocessing context when available, else the default."""
     try:
         return mp.get_context("spawn")
     except ValueError:
@@ -345,8 +373,27 @@ def _get_process_context():
 def run_sensitivity_analysis(sys, idx, fitted_params, output_dir, metric="l2_norm", seed=None):
     """Run Morris perturbation sensitivity analysis.
 
+    Samples ``SENSITIVITY_TRAJECTORIES`` Morris trajectories with ``SENSITIVITY_LEVELS`` levels in the bounds of
+    `compute_bounds` (``SENSITIVITY_PERTURBATION``), simulates every sample in a process pool, and analyses the
+    responses with SALib (95 % confidence). Writes to ``output_dir``: sensitivity_parameter_bounds.csv,
+    sensitivity_model_responses.csv, sensitivity_indices.csv, sensitivity_trajectories.csv (the
+    ``SENSITIVITY_TOP_CURVES`` strongest responses), sensitivity_mu_star.png and perturbation-cloud plots in
+    ``sensitivity_perturbations/``.
+
+    Args:
+        sys (System): The fitted model System (copied into each worker and updated there).
+        idx (Index): Network index.
+        fitted_params (dict): Fitted physical parameters per group.
+        output_dir (str | Path): Output folder (created).
+        metric (str): Scalar response metric (see `_compute_scalar_metric`).
+        seed (int | None): Seed for Morris sampling and the bootstrap confidence intervals (default ``SEED``).
+
     Returns:
-        DataFrame with Morris sensitivity indices sorted by mu_star.
+        pd.DataFrame: Morris sensitivity indices (Parameter, mu, mu_star, sigma, mu_star_conf) sorted by mu_star.
+
+    Raises:
+        RuntimeError: A simulation failed (listed in sensitivity_failed_simulations.csv) or gave a non-finite
+            response.
     """
     output_dir = str(output_dir)
     os.makedirs(output_dir, exist_ok=True)
@@ -582,7 +629,11 @@ def _plot_perturbation_cloud(
         draw_spaghetti=True,
         spaghetti_alpha=0.03,
 ):
-    """Plot perturbation trajectory clouds for selected proteins."""
+    """Plot perturbation trajectory clouds (quantile bands and optional spaghetti).
+
+    Plots the proteins whose predictions vary most across samples; one PNG per protein in
+    ``<out_dir>/sensitivity_perturbations/``.
+    """
     sim_dir = os.path.join(out_dir, "sensitivity_perturbations")
     os.makedirs(sim_dir, exist_ok=True)
 

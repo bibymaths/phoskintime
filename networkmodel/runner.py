@@ -1,6 +1,16 @@
 #! usr/bin/python
 
-"""Run the command-line networkmodel workflow that loads data, builds topology, optimizes parameters, and writes outputs; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.analysis, networkmodel.buildmat, networkmodel.cache, networkmodel.config, networkmodel.dashboard_bundle, networkmodel.export, networkmodel.BayesianInference, networkmodel.io, networkmodel.jax_backend, networkmodel.mode_outputs, networkmodel.network, networkmodel.optproblem, networkmodel.params, networkmodel.scan, networkmodel.sensitivity, networkmodel.simulate, networkmodel.steadystate, networkmodel.utils."""
+"""Run the command-line networkmodel workflow: load data, build topology, optimize parameters, write outputs.
+
+Entry point: ``main`` (``pixi run networkmodel``). ``parse_runtime_args`` reads ``--conf`` first, loads that config
+(``load_networkmodel_config``) and builds the full parser from its values (``build_parser``);
+``initialize_run_contract`` creates the result directory and its provenance files. ``main`` then builds the network
+and System (``PosteriorObjective.build_run_system``), the bounds, the prior and the objective
+(``GlobalODEScalarObjective``), runs the fit (single start or multistart), the optional hyperparameter scan, profile
+likelihood, posterior sampling and sensitivity analysis, and exports the picked solution. The networkmodel runtime
+modules are imported only after the config is selected (``_import_runtime_dependencies``); importing this module runs
+no workflow.
+"""
 
 import os
 
@@ -42,7 +52,7 @@ global problem
 
 @atexit.register
 def _close_log_handlers():
-    """Handle internal close log handlers"""
+    """Flush and close every handler of the root logger (registered with atexit); errors are ignored."""
     lg = logging.getLogger()
     for h in list(lg.handlers):
         try:
@@ -72,6 +82,7 @@ def _jsonable_runtime(value: Any) -> Any:
 
 
 def _as_bool(value: Any) -> bool:
+    """A bool as is; a string is True for 1/true/yes/y/on (case-insensitive); anything else by ``bool()``."""
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
@@ -80,11 +91,19 @@ def _as_bool(value: Any) -> bool:
 
 
 def _default_config_path() -> Path:
+    """The repository's config.toml (``DEFAULT_CONFIG_PATH``)."""
     return DEFAULT_CONFIG_PATH
 
 
 def parse_config_path(argv: list[str] | None = None) -> Path | None:
-    """Parse only --conf so selected config is known before defaults are resolved."""
+    """Parse only --conf so selected config is known before defaults are resolved.
+
+    Args:
+        argv (list[str] | None): Command-line arguments; None reads ``sys.argv``.
+
+    Returns:
+        Path | None: The ``--conf`` path (user-expanded), or None when not given.
+    """
     pre_parser = argparse.ArgumentParser(add_help=False)
     pre_parser.add_argument("--conf", default=None)
     known, _ = pre_parser.parse_known_args(argv)
@@ -92,11 +111,22 @@ def parse_config_path(argv: list[str] | None = None) -> Path | None:
 
 
 def _resolve_config_path(conf_path: Path | None) -> Path:
+    """The absolute config path: ``conf_path``, or the default config when None."""
     return (conf_path or _default_config_path()).expanduser().resolve()
 
 
 def load_networkmodel_config(conf_path: Path | None):
-    """Load selected networkmodel config and expose it to networkmodel.config importers."""
+    """Load selected networkmodel config and expose it to networkmodel.config importers.
+
+    Sets the ``PHOSKINTIME_NETWORKMODEL_CONFIG`` environment variable to the resolved path and reloads
+    ``networkmodel.config`` when it is already imported.
+
+    Args:
+        conf_path (Path | None): The selected config file; None uses the default config.toml.
+
+    Returns:
+        The config object of ``config_loader.load_config_toml``.
+    """
     resolved = _resolve_config_path(conf_path)
     os.environ[NETWORKMODEL_CONFIG_ENV] = str(resolved)
     if "networkmodel.config" in sys.modules:
@@ -107,6 +137,8 @@ def load_networkmodel_config(conf_path: Path | None):
 
 
 def _model_code(model: Any) -> int:
+    """Model code of a model name: distributive 0, sequential/successive 1, combinatorial 2, saturating 4 (also for
+    unknown names); an int is returned as is."""
     if isinstance(model, int):
         return model
     name = str(model).strip().lower()
@@ -116,6 +148,7 @@ def _model_code(model: Any) -> int:
 
 
 def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path: Path | None) -> dict[str, Any]:
+    """The parser defaults and config-only settings taken from the loaded config (plus config-path provenance)."""
     default_path = _default_config_path().resolve()
     return {
         "conf": str(supplied_conf_path) if supplied_conf_path is not None else None,
@@ -125,7 +158,6 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "tf_net": config.tf_net,
         "ms": config.ms_data,
         "rna": config.rna_data,
-        "phospho": config.phospho_data,
         "kinopt": config.kinopt_results,
         "tfopt": config.tfopt_results,
         "output_dir": config.results_dir,
@@ -137,11 +169,7 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "initial_condition_policy": getattr(config, "initial_condition_policy", "data"),
         "steady_state_tol": getattr(config, "steady_state_tol", 1e-8),
         "observable_scaling": getattr(config, "observable_scaling", "fold_change"),
-        "tf_orphan_policy": getattr(config, "tf_orphan_policy", "proxy"),
-        "tf_data_drive_measurement": getattr(config, "tf_data_drive_measurement", "mrna"),
-        "data_drive_fallback": getattr(config, "data_drive_fallback", "state"),
-        "weight_smoothing_kin": getattr(config, "weight_smoothing_kin", 0.0),
-        "weight_smoothing_tf": getattr(config, "weight_smoothing_tf", 0.0),
+        **dict(getattr(config, "options", {}) or {}),  # networkmodel.options registry (validated by the loader)
         "prior_file": getattr(config, "prior_file", ""),
         "lambda_protein": config.regularization_protein,
         "lambda_rna": config.regularization_rna,
@@ -204,7 +232,16 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
 
 
 def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
-    """Build the full parser after config-backed defaults are known."""
+    """Build the full parser after config-backed defaults are known.
+
+    Includes one flag per registered run option (``networkmodel.options.add_arguments``).
+
+    Args:
+        config_defaults (dict[str, Any]): Defaults from the selected config.
+
+    Returns:
+        argparse.ArgumentParser: The parser.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--conf", default=config_defaults["conf"],
                         help="Path to TOML config used for networkmodel defaults.")
@@ -212,7 +249,6 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--tf-net", default=config_defaults["tf_net"])
     parser.add_argument("--ms", default=config_defaults["ms"])
     parser.add_argument("--rna", default=config_defaults["rna"])
-    parser.add_argument("--phospho", default=config_defaults["phospho"])
     parser.add_argument("--kinopt", default=config_defaults["kinopt"])
     parser.add_argument("--tfopt", default=config_defaults["tfopt"])
     parser.add_argument("--output-dir", "--outdir", dest="output_dir", default=config_defaults["output_dir"])
@@ -235,21 +271,9 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         default=config_defaults.get("observable_scaling", "fold_change"),
                         help="Model observable: fold change against the baseline time (default), or an analytic scale "
                              "(and offset) per series, computed in closed form at every evaluation (T1.3).")
-    parser.add_argument("--tf-orphan-policy", choices=["proxy", "state", "data_drive", "drop"],
-                        default=config_defaults.get("tf_orphan_policy", "proxy"),
-                        help="TFs that are not proteins with phosphosites (KNOWN_ISSUES N31).")
-    parser.add_argument("--tf-data-drive-measurement", choices=["mrna", "protein", "phospho"],
-                        default=config_defaults.get("tf_data_drive_measurement", "mrna"),
-                        help="The TF's own data that drive it under --tf-orphan-policy data_drive.")
-    parser.add_argument("--data-drive-fallback", choices=["state", "drop"],
-                        default=config_defaults.get("data_drive_fallback", "state"),
-                        help="data_drive: a TF without the chosen data becomes its own state, or loses its edges.")
-    parser.add_argument("--weight-smoothing-kin", type=float,
-                        default=config_defaults.get("weight_smoothing_kin", 0.0),
-                        help="λ in [0, 1]: smoothing of the kinase-site weights over each site's edges (N32).")
-    parser.add_argument("--weight-smoothing-tf", type=float,
-                        default=config_defaults.get("weight_smoothing_tf", 0.0),
-                        help="λ in [0, 1]: smoothing of the TF weights over each target's edges (N32).")
+    from networkmodel.options import add_arguments as _add_option_arguments
+
+    _add_option_arguments(parser, config_defaults)  # every registered run option (networkmodel.options)
     parser.add_argument("--prior-file", default=config_defaults.get("prior_file", ""),
                         help="Priors file (PRIOR-A, networkmodel/priors.py); relative paths are resolved against the "
                              "config file's folder. Default: priors_lognormal.toml (PRIOR-B; priors_legacy.toml = v0.6.0).")
@@ -264,10 +288,12 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         default=config_defaults["scan"])
     parser.add_argument("--sensitivity", action="store_true", help="Run a sensitivity analysis after optimization.",
                         default=config_defaults["sensitivity"])
-    parser.add_argument("--optimizer", type=str, choices=["projected_gradient", "lbfgsb"],
+    parser.add_argument("--optimizer", type=lambda s: str(s).strip().lower().replace("scipy_slsqp", "scipy-slsqp"),
+                        choices=["projected_gradient", "lbfgsb", "scipy-slsqp"],
                         default=config_defaults["optimizer"],
-                        help="Bounded optimizer of the fit (networkmodel.optimizers): projected_gradient (default, "
-                             "jaxopt, maxiter = max_iter) or lbfgsb (scipy L-BFGS-B, stops on ftol/pgtol).")
+                        help="Bounded optimizer of the fit (networkmodel.optimizers): lbfgsb (default; scipy "
+                             "L-BFGS-B, stops on ftol/pgtol), projected_gradient (jaxopt, maxiter = max_iter) or "
+                             "scipy-slsqp (scipy SLSQP with the exact JAX gradient, as KinOpt/TFOpt).")
     parser.add_argument("--solver", type=str, choices=["jaxopt", "pymoo", "optuna"], default=config_defaults["solver"],
                         help="Choice of optimization solver. Legacy pymoo/optuna values map to jaxopt.")
     parser.add_argument("--enable-network-preprocessing", "--enable-hyperedge-preprocessing",
@@ -331,11 +357,22 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                              "continuous grid (networkmodel.time_resolved; off by default).")
     parser.add_argument("--export-fluxes", action="store_true", default=False,
                         help="With --export-time-resolved: also write the per-transition fluxes.")
+    parser.add_argument("--no-bundle", dest="bundle", action="store_false", default=True,
+                        help="Do not write the run bundle <run>/<run name>.pkt.zip at the end of the run "
+                             "(phoskintime-vis reads it; write it later with `phoskintime bundle create <run>`).")
     return parser
 
 
 def resolve_runtime_config(args: argparse.Namespace, config_defaults: dict[str, Any]) -> argparse.Namespace:
-    """Attach selected-config metadata and config-only defaults to parsed args."""
+    """Attach selected-config metadata and config-only defaults to parsed args.
+
+    Args:
+        args (argparse.Namespace): The parsed arguments (modified in place).
+        config_defaults (dict[str, Any]): Defaults from the selected config; keys absent from ``args`` are set.
+
+    Returns:
+        argparse.Namespace: ``args``.
+    """
     for key, value in config_defaults.items():
         if key not in vars(args):
             setattr(args, key, value)
@@ -343,7 +380,15 @@ def resolve_runtime_config(args: argparse.Namespace, config_defaults: dict[str, 
 
 
 def parse_runtime_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, dict[str, Any]]:
-    """Parse --conf first, load that config, then parse all args with selected defaults."""
+    """Parse --conf first, load that config, then parse all args with selected defaults.
+
+    Args:
+        argv (list[str] | None): Command-line arguments; None reads ``sys.argv``.
+
+    Returns:
+        tuple[argparse.Namespace, dict[str, Any]]: The arguments (with the config-only defaults attached) and the
+        config defaults.
+    """
     supplied_conf_path = parse_config_path(argv)
     resolved_config_path = _resolve_config_path(supplied_conf_path)
     config = load_networkmodel_config(supplied_conf_path)
@@ -354,6 +399,7 @@ def parse_runtime_args(argv: list[str] | None = None) -> tuple[argparse.Namespac
 
 
 def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
+    """Config provenance, effective inputs and requested settings of the run for metadata.json."""
     return {
         "supplied_config_path": args.conf,
         "resolved_config_path": args.resolved_config_path,
@@ -363,7 +409,6 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
             "tf_net": args.tf_net,
             "ms": args.ms,
             "rna": args.rna,
-            "phospho": args.phospho,
             "kinopt": args.kinopt,
             "tfopt": args.tfopt,
         },
@@ -417,7 +462,7 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) -> None:
-    """Write the settings this run actually uses into metadata.json["effective_settings"] (META).
+    """Write the settings this run actually uses into ``metadata.json["effective_settings"]`` (META).
 
     These are the values in force in the code path, not the requested config values (those are in
     config_resolved.yaml).
@@ -450,8 +495,12 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
     if _meta_path.is_file():
         _existing = dict(_json.loads(_meta_path.read_text(encoding="utf-8")).get("effective_settings") or {})
     update_metadata(args.output_dir, {"effective_settings": _existing | {
-        "loss_function": "weighted mean squared error per modality (protein, RNA, phospho) + lambda_prior * prior "
-                         "penalty (networkmodel.backend objective)",
+        "loss_function": ("weighted mean squared error per modality (protein, RNA, phospho) + lambda_prior * prior "
+                          "penalty (networkmodel.backend objective)"
+                          if getattr(args, "observation_model", "linear_fc_mse") == "linear_fc_mse" else
+                          "-log likelihood of ln fold changes, z ~ N(z_hat, sigma_m^2) per modality, sigma_m "
+                          f"{getattr(args, 'noise_sigma', 'profiled')} (networkmodel.backend.log_fc_gaussian_nll) + "
+                          "the priors file's -log density (mode 'likelihood'); LK-1"),
         "lambdas": {"protein": float(args.lambda_protein), "rna": float(args.lambda_rna),
                     "phospho": float(args.lambda_phospho), "prior": float(args.lambda_prior)},
         "solver_fit": asdict(networkmodel_solver_config()),
@@ -465,7 +514,8 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         "time_points": {layer: [float(x) for x in getattr(args, f"time_points_{layer}", default)]
                         for layer, default in (("protein", _nmc.TIME_POINTS_PROTEIN), ("rna", _nmc.TIME_POINTS_RNA),
                                                ("phospho", _nmc.TIME_POINTS_PHOSPHO))},
-        "baseline_times": {k: float(v) for k, v in __import__("networkmodel.baselines", fromlist=["x"]).BASELINE_TIMES.items()},
+        "baseline_times": {k: float(v) for k, v in (getattr(args, "baseline_times", None) or __import__(
+            "networkmodel.baselines", fromlist=["x"]).BASELINE_TIMES).items()},
         "kinase_drive": "monotone cubic Hermite (PCHIP, Fritsch-Carlson) through the kinase knots, shared by fit and "
                         "export (networkmodel.kinase_drive); first value held before the first knot; no jump_ts",
         "drive_extrapolation": str(_nmc.DRIVE_EXTRAPOLATION),
@@ -482,27 +532,37 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         "data_drive_fallback": str(getattr(args, "data_drive_fallback", "state")),
         "weight_smoothing_kin": float(getattr(args, "weight_smoothing_kin", 0.0)),
         "weight_smoothing_tf": float(getattr(args, "weight_smoothing_tf", 0.0)),
+        # every registered run option as the run uses it (networkmodel.options); rebuilds read them from here
+        "options": __import__("networkmodel.options", fromlist=["x"]).effective(args),
         "seeds": {"seed": int(args.seed), "pinn_seed": int(getattr(args, "pinn_seed", args.seed))},
         "optimizer": str(getattr(args, "optimizer", "projected_gradient")),
         "optimizer_criteria": (
-            {"optimizer": "projected_gradient", "maxiter": int(getattr(args, "max_iter", 0)), "tol": 1e-6,
-             "tol_meaning": "jaxopt ProjectedGradient error (norm of the projected-gradient step) <= tol"}
-            if getattr(args, "optimizer", "projected_gradient") == "projected_gradient" else
-            {"optimizer": "lbfgsb", **__import__("networkmodel.optimizers", fromlist=["x"]).lbfgsb_criteria()}),
+            __import__("networkmodel.optimizers", fromlist=["x"]).criteria_record(
+                str(getattr(args, "optimizer", "projected_gradient")), maxiter=int(getattr(args, "max_iter", 0)),
+                options=__import__("networkmodel.options", fromlist=["x"]).effective(args))),
         "model_code": int(args.model_code) if hasattr(args, "model_code") else None,
     }})
 
 
 POSTERIOR_DISABLED_MESSAGE = (
-    "Posterior sampling is disabled: its likelihood is not a normalized likelihood (one shared sigma, no "
-    "N*log(sigma) term; see KNOWN_ISSUES.md N6), so the samples are not a posterior. A proper per-modality "
-    "Gaussian likelihood is planned as its own phase. Set posterior_sampling = false."
+    "Posterior sampling needs observation_model = 'log_fc_gaussian' (LK-2): the legacy data term (sum of modality "
+    "MSEs) is not a normalized likelihood (one shared sigma, no N*log(sigma) term; see KNOWN_ISSUES.md N6), so its "
+    "samples would not be a posterior. Set observation_model = 'log_fc_gaussian' with a priors file in mode "
+    "'likelihood' (priors_likelihood.toml), or posterior_sampling = false."
 )
 
 
 def check_posterior_disabled(args: argparse.Namespace) -> None:
-    """N6 (option C): refuse posterior sampling before any work is done."""
-    if bool(getattr(args, "posterior_sampling", False)):
+    """N6: refuse posterior sampling before any work is done unless the run uses the LK-1 likelihood (LK-2).
+
+    Args:
+        args (argparse.Namespace): The run's arguments (posterior_sampling, observation_model).
+
+    Raises:
+        ValueError: If posterior sampling is requested with an observation model other than "log_fc_gaussian".
+    """
+    if bool(getattr(args, "posterior_sampling", False)) and \
+            str(getattr(args, "observation_model", "linear_fc_mse")) != "log_fc_gaussian":
         raise ValueError(POSTERIOR_DISABLED_MESSAGE)
 
 
@@ -520,6 +580,7 @@ def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_ma
                          "'pseudo_observation' in the priors file (the Laplace step needs likelihood units)")
 
     def _fit(problem, theta_start, label):
+        """Inner fit of the outer loop: a single solve, or the run's multistart; returns (theta, objective)."""
         if args.n_starts <= 1:
             best_x, _, best_f = problem.solve(theta_start, maxiter=args.max_iter)
             return np.asarray(best_x, float), float(best_f)
@@ -527,7 +588,9 @@ def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_ma
         ctx = InferenceContext(objective_fun=problem.objective, theta0=theta_start, lower=xl, upper=xu, mode=mode,
                                output_dir=out, parameter_names=parameter_names, maxiter=args.max_iter, tol=1e-6,
                                optimizer=args.optimizer)
-        ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores)
+        ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores,
+                            parallel="threads" if str(getattr(args, "multistart_parallel", "threads")) == "processes"
+                            else str(getattr(args, "multistart_parallel", "threads")))
         best = ms["best"].drop(columns=["start_id", "seed", "success", "selected_best"], errors="ignore").iloc[0]
         f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
         return np.asarray(best.values, float)[: len(theta_start)], f
@@ -604,10 +667,20 @@ def _record_observable_scales(output_dir, sys, idx):
 
 
 def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
-    """Create output/provenance files after config and CLI precedence are resolved."""
+    """Create output/provenance files after config and CLI precedence are resolved.
+
+    Creates the result directory, redirects module file logs to it, attaches the run logger, and writes the command,
+    the resolved config and metadata.json (inputs include the CollecTRI file when ``tf_sign_source`` is "network").
+
+    Args:
+        args (argparse.Namespace): The run's arguments; ``output_dir`` is replaced by the resolved result root.
+
+    Returns:
+        argparse.Namespace: ``args``.
+    """
     from common.results import attach_file_console_logger, ensure_result_dir, write_command, write_metadata, \
         write_resolved_config
-    from config.config import setup_logger
+    from config.logconf import setup_logger
 
     global logger
     from config.logconf import redirect_file_logs
@@ -625,7 +698,8 @@ def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
         args.output_dir,
         workflow="networkmodel.runner",
         args=args,
-        inputs=[args.kinase_net, args.tf_net, args.ms, args.rna, args.phospho, args.kinopt, args.tfopt],
+        inputs=[args.kinase_net, args.tf_net, args.ms, args.rna, args.kinopt, args.tfopt,
+                *([args.collectri] if getattr(args, "tf_sign_source", "beta") == "network" else [])],
         extra=_runtime_metadata_extra(args),
     )
     return args
@@ -633,7 +707,7 @@ def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
 
 def _import_runtime_dependencies() -> None:
     """Import networkmodel runtime modules only after --conf selected the config file."""
-    global np, pd, save_dashboard_bundle, run_hyperparameter_scan, run_sensitivity_analysis
+    global np, pd, run_hyperparameter_scan, run_sensitivity_analysis
     global _dump_y0, build_W_parallel, build_tf_matrix, prepare_fast_loss_data, load_data
     global Index, KinaseInput, System, GlobalODEScalarObjective, build_weight_functions
     global init_raw_params, unpack_params, simulate_and_measure, simulate_pinn_and_measure, simulate_pinn_diffrax, normalize_fc_to_t0, _base_idx
@@ -664,7 +738,6 @@ def _import_runtime_dependencies() -> None:
     from networkmodel.SteadyStateAnalysis import simulate_until_steady, plot_steady_state_all, steady_state_tail_report
     from networkmodel.backend import JaxoptResult, detect_data_mode, warn_deprecated_backend_options
     from networkmodel.cache import prepare_fast_loss_data
-    from networkmodel.dashboard_bundle import save_dashboard_bundle
     from networkmodel.export import (
         export_S_rates,
         export_kinase_activities,
@@ -692,13 +765,17 @@ def _import_runtime_dependencies() -> None:
     )
 
 def main():
-    """Run the networkmodel entry point
+    """Run the networkmodel entry point.
 
-    Returns:
-        Computed result from this routine.
+    Parses the command line (``parse_runtime_args``), sets the parameterisation, checks that posterior sampling is
+    allowed, creates the result directory, then loads the inputs, builds the System, bounds, prior and objective, fits
+    (single start or multistart), runs the requested scan, profile likelihood, posterior sampling and sensitivity
+    analysis, and exports the picked solution and its diagnostics to ``args.output_dir``.
 
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: When inputs are inconsistent or unsupported (e.g. an unknown model code, posterior sampling
+            without the log_fc_gaussian observation model, mismatched bound shapes).
+        RuntimeError: If ``noise_var = "pilot"`` gives no positive variance estimate.
     """
     args, config_defaults = parse_runtime_args()
     from networkmodel import parameterisation as _param_mode
@@ -746,352 +823,83 @@ def main():
     logger.info(f"[Args] Lambda phospho: {args.lambda_phospho}")
     logger.info(f"[Args] Network preprocessing enabled: {args.enable_network_preprocessing}")
 
-    # 1) Load
-    df_kin, df_tf, df_prot, df_pho, df_rna, kin_beta_map, tf_beta_map = load_data(args)
-    # Provenance of the external KinOpt/TFOpt result files (sha256, optional Metadata sheet,
-    # or "priors: none" when absent); see common/external_results.py.
+    # 1) Inputs → network → System: the one path shared with the rebuild (PosteriorObjective.build_run_system).
     from common.results import update_metadata
     import networkmodel.io as _nm_io
-    update_metadata(args.output_dir, {"external_results": list(_nm_io.EXTERNAL_RESULTS_PROVENANCE)})
-    # N7: how the observations were scaled (method, baseline time, series skipped for a bad baseline).
-    update_metadata(args.output_dir, {"scaling": {k: dict(v) for k, v in _nm_io.SCALING_REPORT.items()}})
+    from networkmodel.PosteriorObjective import build_run_system, live_settings
+    from networkmodel.tf_orphans import run_record
 
-    if args.normalize_fc_steady:
-        df_prot = normalize_fc_to_t0(df_prot)
-        df_pho = normalize_fc_to_t0(df_pho)
-        logger.info("[Data] Normalized protein and phospho FC to t=0.")
-
-    # base = df_rna[df_rna["time"] == 4.0].set_index("protein")["fc"]
-    # df_rna["fc"] = df_rna.apply(lambda r: r["fc"] / base.get(r["protein"], np.nan), axis=1)
-    # df_rna = df_rna.dropna(subset=["fc"])
-
-    df_prot_raw = df_prot.copy()
-
-    # -------------------------------------------------------------------------
-    # STRICT MECHANISTIC PHOSPHO FILTER (drop any (protein, psite) not in df_kin)
-    # -------------------------------------------------------------------------
-    for _df in (df_kin, df_pho):
-        _df["protein"] = _df["protein"].astype(str).str.strip()
-    df_kin["psite"] = df_kin["psite"].astype(str).str.strip()
-    df_pho["psite"] = df_pho["psite"].astype(str).str.strip()
-
-    kin_site_pairs = set(zip(df_kin["protein"].values, df_kin["psite"].values))
-
-    df_pho_unfiltered = df_pho.copy()  # orphan TFs' own sites, for tf_data_drive_measurement = "phospho" (N31)
-    n_before = len(df_pho)
-    pairs = list(zip(df_pho["protein"].values, df_pho["psite"].values))
-    keep = np.fromiter(((p, s) in kin_site_pairs for (p, s) in pairs), dtype=bool, count=len(pairs))
-    df_pho = df_pho.loc[keep].copy()
-
-    logger.info(f"[Phospho] Mechanistic site filter: {n_before} → {len(df_pho)} (dropped {n_before - len(df_pho)})")
-
-    if args.enable_network_preprocessing:
+    def _preprocess(df_kin, df_tf, df_prot, df_pho, df_rna):
+        """Network preprocessing (``networkpruning``) of the kinase network; returns the pruned kinase table."""
         from networkpruning import NetworkPreprocessingConfig, preprocess_networkmodel_frames
+        import dataclasses as _dc
+
         prep_config = NetworkPreprocessingConfig.from_args(args)
         if getattr(args, "network_preprocessing_keep_self_loops", False):
-            prep_config = NetworkPreprocessingConfig(
-                min_triplet_score=prep_config.min_triplet_score,
-                discovery_threshold=prep_config.discovery_threshold,
-                min_support_count=prep_config.min_support_count,
-                max_triplets=prep_config.max_triplets,
-                batch_size=prep_config.batch_size,
-                enable_motifs=prep_config.enable_motifs,
-                enable_identifiability=prep_config.enable_identifiability,
-                prune_self_loops=False,
-                prune_missing_observations=prep_config.prune_missing_observations,
-                output_subdir=prep_config.output_subdir,
-                export_sparse_tensor=prep_config.export_sparse_tensor,
-                generate_plots=prep_config.generate_plots,
-                export_csv=prep_config.export_csv,
-            )
+            prep_config = _dc.replace(prep_config, prune_self_loops=False)
         n_kin_before = len(df_kin)
-        df_kin, network_preprocessing_result = preprocess_networkmodel_frames(
-            df_kin, df_tf, df_prot, df_pho, df_rna,
-            config=prep_config, output_dir=args.output_dir, logger=logger,
-        )
+        df_kin, _ = preprocess_networkmodel_frames(df_kin, df_tf, df_prot, df_pho, df_rna, config=prep_config,
+                                                   output_dir=args.output_dir, logger=logger)
         worker_net_dir = Path(args.output_dir) / "networkpruning"
         worker_net_dir.mkdir(parents=True, exist_ok=True)
         worker_net_path = worker_net_dir / "pruned_network_for_workers.csv"
         df_kin.to_csv(worker_net_path, index=False)
         args.preprocessed_kinase_net = str(worker_net_path)
-        logger.info(
-            "[NetworkPreprocessing] Kinase triplets retained: %d → %d",
-            n_kin_before, len(df_kin),
-        )
+        logger.info("[NetworkPreprocessing] Kinase triplets retained: %d → %d", n_kin_before, len(df_kin))
+        return df_kin
 
-    # -------------------------------------------------------------------------
-    # Keep ONLY proteins that are observed in at least one modality (prot/rna/phospho)
-    # -------------------------------------------------------------------------
-    # observed_proteins = (
-    #         set(df_prot["protein"].unique())
-    #         | set(df_rna["protein"].unique())
-    #         | set(df_pho["protein"].unique())
-    # )
-    #
-    # logger.info(f"[Data] Observed proteins (union prot/rna/phospho): {len(observed_proteins)}")
+    net = build_run_system(args, {}, live_settings(args),
+                           preprocess=_preprocess if args.enable_network_preprocessing else None, log=logger)
+    # Provenance of the external KinOpt/TFOpt (and CollecTRI) files (sha256, workbook summary, per-start ensemble, or
+    # "priors: none" when absent; common/external_results.py), the input counts (N37) and the scaling (N7).
+    update_metadata(args.output_dir, {"external_results": list(_nm_io.EXTERNAL_RESULTS_PROVENANCE),
+                                      "inputs_report": {**dict(_nm_io.INPUT_REPORT), **net.report},
+                                      "scaling": {k: dict(v) for k, v in _nm_io.SCALING_REPORT.items()},
+                                      "regulators": run_record(net.tf_info)})
+    idx, df_kin, df_tf_model, tf_info = net.idx, net.df_kin, net.df_tf_model, net.tf_info
+    df_prot, df_rna, df_pho, kin_in = net.df_prot, net.df_rna, net.df_pho, net.kin_in
+    W_global, tf_mat, tf_deg, defaults, sys = net.W_global, net.tf_mat, net.tf_deg, net.defaults, net.sys
+    kin_beta_map, tf_beta_map, weight_cfg = net.kin_beta_map, net.tf_beta_map, net.weight_cfg
 
-    # -------------------------------------------------------------------------
-    # TF regulators (KNOWN_ISSUES N31) and weight smoothing (N32): networkmodel.tf_orphans, shared with the rebuild.
-    # -------------------------------------------------------------------------
-    from common.results import update_metadata as _upd_reg
-    from networkmodel.tf_orphans import drop_driven_observations, prepare_regulators, run_record
-
-    df_kin, df_tf_model, idx, tf_info = prepare_regulators(
-        df_kin, df_tf, df_prot, df_pho, df_rna, drive_pho=df_pho_unfiltered, kin_beta_map=kin_beta_map,
-        tf_beta_map=tf_beta_map,
-        policy=args.tf_orphan_policy, measurement=args.tf_data_drive_measurement,
-        fallback=getattr(args, "data_drive_fallback", "state"),
-        lambda_kin=args.weight_smoothing_kin, lambda_tf=args.weight_smoothing_tf, log=logger)
-    _upd_reg(args.output_dir, {"regulators": run_record(tf_info)})
-    df_prot, df_rna, df_pho = drop_driven_observations(tf_info, df_prot, df_rna, df_pho, log=logger)
-
-    # -------------------------------------------------------------------------
-    # Restrict observations to proteins present in the model index
-    # -------------------------------------------------------------------------
-    n_prot_before = len(df_prot)
-    n_rna_before = len(df_rna)
-    n_pho_before = len(df_pho)
-
-    df_prot = df_prot[df_prot["protein"].isin(idx.proteins)].copy()
-    df_rna = df_rna[df_rna["protein"].isin(idx.proteins)].copy()
-    df_pho = df_pho[df_pho["protein"].isin(idx.proteins)].copy()
-
-    logger.info(
-        f"[Data] Observation filtering by model index | "
-        f"Protein: {n_prot_before} → {len(df_prot)}, "
-        f"RNA: {n_rna_before} → {len(df_rna)}, "
-        f"Phospho: {n_pho_before} → {len(df_pho)}"
-    )
     # N7: the scaled observations used by the fit are saved with the run (raw input files are untouched).
     _obs_dir = os.path.join(args.output_dir, "observations_scaled")
     os.makedirs(_obs_dir, exist_ok=True)
     for _name, _df in (("protein", df_prot), ("rna", df_rna), ("phospho", df_pho)):
-        _df.to_csv(os.path.join(_obs_dir, f"{_name}.csv"), index=False)
+        _df.drop(columns=["w"], errors="ignore").to_csv(os.path.join(_obs_dir, f"{_name}.csv"), index=False)
 
-    # -------------------------------------------------------------------------
-    # Build kinase input using observed protein trajectories
-    # -------------------------------------------------------------------------
-    df_prot_kin = df_prot_raw[df_prot_raw["protein"].isin(idx.kinases)].copy()
-    kin_in = KinaseInput(idx.kinases, df_prot_kin)
-
-    # Coverage diagnostics
-    observed_kinases = set(df_prot_kin["protein"].unique())
+    observed_kinases = set(net.df_prot_raw.loc[net.df_prot_raw["protein"].isin(idx.kinases), "protein"].unique())
     missing_kinases = [k for k in idx.kinases if k not in observed_kinases]
-
-    logger.info(
-        f"[KinaseInput] Initialized with {len(idx.kinases)} kinases | "
-        f"Observed trajectories: {len(idx.kinases) - len(missing_kinases)} / {len(idx.kinases)}"
-    )
-
+    logger.info(f"[KinaseInput] Initialized with {len(idx.kinases)} kinases | "
+                f"Observed trajectories: {len(idx.kinases) - len(missing_kinases)} / {len(idx.kinases)}")
     if missing_kinases:
-        logger.warning(
-            f"[KinaseInput] {len(missing_kinases)} kinases have NO observed protein FC "
-            f"(defaulting to 1.0 driver): {missing_kinases[:25]}"
-            + (" ..." if len(missing_kinases) > 25 else "")
-        )
-
-    # -------------------------------------------------------------------------
-    # Final index summary
-    # -------------------------------------------------------------------------
-    logger.info(
-        f"[Index] Model proteins: {len(idx.proteins)} | "
-        f"Kinases: {len(idx.kinases)} | "
-        f"Total sites: {idx.total_sites}"
-    )
-
-    # -----------------------------------------------------------------------------
-    # FULL-UNIVERSE MODE (LEGACY / “args.model_code EVERYTHING” BEHAVIOR)
-    # -----------------------------------------------------------------------------
-    # Rationale
-    # ---------
-    # This pathway intentionally constructs the *largest possible* model universe by
-    # ingesting BOTH:
-    #   (i) the kinase–substrate signaling network (df_kin), and
-    #   (ii) the TF–target transcriptional network (df_tf).
-    #
-    # Consequence: idx.proteins becomes the UNION of:
-    #   - signaling targets ("protein" in df_kin)
-    #   - kinases ("kinase" in df_kin) if they also appear as proteins/TFs in unions
-    #   - TF sources ("tf" in df_tf)
-    #   - TF targets ("target" in df_tf)
-    #
-    # This is the “model everything” philosophy: every entity that appears anywhere
-    # in the regulatory or signaling topology is treated as part of the modeled state
-    # space (mRNA + protein + phospho states, where applicable).
-    #
-    # Practical implications
-    # ----------------------
-    # 1) Orphan TFs:
-    #    If a TF exists only in df_tf but does not have signaling sites in df_kin,
-    #    Index may still include it in idx.proteins. The Index class can optionally
-    #    *redirect* such orphan TFs to kinase proxies (proxy_map) to avoid creating
-    #    unsupported signaling states; however the protein name still exists as a
-    #    label in idx.proteins.
-    #
-    # 2) Kinase driving:
-    #    KinaseInput is constructed using df_prot trajectories. If a kinase has no
-    #    observed protein FC data, it defaults to a flat driver (1.0), and can still
-    #    be scaled by the optimized multiplier c_k. This preserves solvability while
-    #    implicitly assuming missing kinase dynamics.
-    #
-    # 3) Observation restriction:
-    #    After idx is built, each observation table is restricted to idx.proteins.
-    #    This ensures the optimizer scores only entities that the model explicitly
-    #    represents, and prevents “unknown proteins” from leaking into the loss.
-    #
-    # When to use
-    # -----------
-    # Use this mode when you explicitly want the ODE system to represent the full
-    # mechanistic + regulatory scope implied by the input networks, even if this
-    # increases dimensionality and introduces entities with incomplete observability.
-    # -----------------------------------------------------------------------------
-
-    # # 2) Model index to include all TFs and kinases (full topology union)
-    # idx = Index(df_kin, tf_interactions=df_tf, kin_beta_map=kin_beta_map, tf_beta_map=tf_beta_map)
-    #
-    # # Kinase activity input trajectories (data-driven when present; defaults otherwise)
-    # kin_in = KinaseInput(idx.kinases, df_prot)
-    # logger.info(f"[KinaseInput] Initialized with {len(idx.kinases)} kinases.")
-    #
-    # # Restrict observations to the modeled protein universe (TFs + kinases + targets)
-    # df_prot = df_prot[df_prot["protein"].isin(idx.proteins)].copy()
-    # df_rna = df_rna[df_rna["protein"].isin(idx.proteins)].copy()
-    # df_pho = df_pho[df_pho["protein"].isin(idx.proteins)].copy()
-    #
-    # logger.info(f"[Index] Proteins in model (full-universe): {len(idx.proteins)}")
-
-    # New: keep the config for logging, but don't treat it as a callable
-    weight_cfg = build_weight_functions(
-        method_protein=args.weighting_method_protein,
-        method_rna=args.weighting_method_rna,
-        time_grid=args.time_points_protein,
-    )
-
+        logger.warning(f"[KinaseInput] {len(missing_kinases)} kinases have NO observed protein FC "
+                       f"(defaulting to 1.0 driver): {missing_kinases[:25]}"
+                       + (" ..." if len(missing_kinases) > 25 else ""))
+    logger.info(f"[Index] Model proteins: {len(idx.proteins)} | Kinases: {len(idx.kinases)} | "
+                f"Total sites: {idx.total_sites}")
     logger.info("[Weights] Protein weighting scheme: %s", weight_cfg["protein"])
     logger.info("[Weights] RNA weighting scheme: %s", weight_cfg["rna"])
 
-    # The scalar JAX objective uses global lambdas, so use uniform per-row weights here
-    df_prot["w"] = 1.0
-    df_rna["w"] = 1.0
+    run_network_diagnostics(idx=idx, W_global=W_global, tf_mat=tf_mat, kin_input=kin_in, df_kin=df_kin,
+                            df_tf=df_tf_model, df_prot=df_prot, df_pho=df_pho, df_rna=df_rna,
+                            output_dir=args.output_dir, logger=logger)
 
-    # 3) Build W + TF
-    # -------------------------------------------------------------------------
-    # Network Matrix Construction
-    # -------------------------------------------------------------------------
-    # Build the kinase-substrate interaction matrix (W_global) and the
-    # transcription factor regulatory matrix (tf_mat) in parallel for efficiency.
-    #
-    # W_global: Sparse matrix (sites × kinases) encoding kinase-substrate relationships
-    # tf_mat:   Sparse matrix (genes × TFs) encoding TF-target regulatory relationships
-    #
-    # Both matrices form the mechanistic backbone of the ODE system and are used
-    # throughout optimization to compute phosphorylation rates and transcriptional
-    # regulation, respectively.
-    # -------------------------------------------------------------------------
-    W_global = build_W_parallel(df_kin, idx, n_cores=args.cores)
-    tf_mat = build_tf_matrix(df_tf_model, idx, tf_beta_map=tf_beta_map, kin_beta_map=kin_beta_map)
-
-    run_network_diagnostics(
-        idx=idx,
-        W_global=W_global,
-        tf_mat=tf_mat,
-        kin_input=kin_in,
-        df_kin=df_kin,
-        df_tf=df_tf_model,
-        df_prot=df_prot,
-        df_pho=df_pho,
-        df_rna=df_rna,
-        output_dir=args.output_dir,
-        logger=logger,
-    )
-
-    # Generate labels for EVERY ROW in the matrix (one for every site in the model)
-    all_site_labels = []
-    for i, p in enumerate(idx.proteins):
-        for s in idx.sites[i]:
-            all_site_labels.append(f"{p}_{s}")
-
-    # Convert to COO format to get row/col indices directly
+    # Network matrices with labels: W (site × kinase), the TF matrix (target × TF), the kinase drive knots.
+    site_labels_arr = np.array([f"{p}_{s}" for i, p in enumerate(idx.proteins) for s in idx.sites[i]])
     w_coo = W_global.tocoo()
-
-    # Create a mapping array (faster than list comprehension for large networks)
-    site_labels_arr = np.array(all_site_labels)
-    kinase_labels_arr = np.array(idx.kinases)
-
-    df_w_export = pd.DataFrame({
-        'Site': site_labels_arr[w_coo.row],
-        'Kinase': kinase_labels_arr[w_coo.col],
-        'Weight': w_coo.data
-    })
-
-    df_w_export.to_csv(os.path.join(args.output_dir, "network_W_global.csv"), index=False)
-
-    # 2. Save tf_mat (TF -> Target mRNA)
+    pd.DataFrame({"Site": site_labels_arr[w_coo.row], "Kinase": np.array(idx.kinases)[w_coo.col],
+                  "Weight": w_coo.data}).to_csv(os.path.join(args.output_dir, "network_W_global.csv"), index=False)
     tf_coo = tf_mat.tocoo()
-
-    # (Rows = Targets, Cols = Source TFs)
     protein_labels_arr = np.array(idx.proteins)
-
-    df_tf_export = pd.DataFrame({
-        'Target': protein_labels_arr[tf_coo.row],  # Row indices -> Target Gene Names
-        'Source_TF': protein_labels_arr[tf_coo.col],  # Col indices -> Source TF Names
-        'Weight': tf_coo.data
-    })
-
-    df_tf_export.to_csv(os.path.join(args.output_dir, "network_tf_mat.csv"), index=False)
-
-    # 3. Save KinaseInput (Observed Kinase Trajectories)
-    df_kin_input = pd.DataFrame(
-        kin_in.Kmat,
-        index=idx.kinases,
-        columns=[f"t_{t}" for t in kin_in.grid]
-    )
-    df_kin_input.to_csv(os.path.join(args.output_dir, "network_kinase_inputs.csv"))
-
+    pd.DataFrame({"Target": protein_labels_arr[tf_coo.row], "Source_TF": protein_labels_arr[tf_coo.col],
+                  "Weight": tf_coo.data}).to_csv(os.path.join(args.output_dir, "network_tf_mat.csv"), index=False)
+    pd.DataFrame(kin_in.Kmat, index=idx.kinases, columns=[f"t_{t}" for t in kin_in.grid]).to_csv(
+        os.path.join(args.output_dir, "network_kinase_inputs.csv"))
     logger.info("[Output] Exporting network matrices with labels.")
 
-    # Calculate TF degree normalization (using absolute sum to handle repressors)
-    # This effectively normalizes the 'regulatory input' so genes with many TFs
-    # don't have explode synthesis rates compared to genes with few TFs.
-    tf_deg = np.asarray(np.abs(tf_mat).sum(axis=1)).ravel().astype(np.float64)
-    tf_deg[tf_deg < 1e-12] = 1.0
-
-    # Initialize Kinase Activity Multipliers (c_k) from Beta Priors
-    # We use max(0.01) to prevent zero/negative activity in the log-space parameterization
-    c_k_init = np.array([max(0.01, float(kin_beta_map.get(k, 1.0))) for k in idx.kinases])
-
-    # 4) Defaults/system
-    defaults = {
-        "c_k": c_k_init,
-        "A_i": np.ones(idx.N),
-        "B_i": np.full(idx.N, 0.05),
-        "C_i": np.full(idx.N, 0.5),
-        "D_i": np.full(idx.N, 0.05),
-        "Dp_i": np.full(idx.total_sites, 0.1),
-        "E_i": np.ones(idx.N),
-        "tf_scale": 1.0
-    }
-
-    # Model system of Data IO + ODE + solver + optimization
-    # Create System object
-    # This object encapsulates the model system and provides methods for data IO, ODE integration, solver setup, and optimization
-    sys = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
-    from networkmodel.tf_orphans import attach_tf_drive
-
-    attach_tf_drive(sys, idx, tf_info)
-
     if args.use_initial_condition_from_data:
-        sys.attach_initial_condition_data(
-            df_prot=df_prot,
-            df_rna=df_rna,
-            df_pho=df_pho
-        )
-        sys.set_initial_conditions()
         _dump_y0(sys, args.output_dir)
         logger.info("[Model] Initial conditions set from data.")
-    # T1.2: set after the data-built state is written; under "steady_state_all" that state is only Newton's guess.
-    sys.ic_policy = str(getattr(args, "initial_condition_policy", "data"))
-    sys.steady_state_tol = float(getattr(args, "steady_state_tol", 1e-8))
     if sys.ic_policy != "data":
         logger.info("[Model] initial_condition_policy %s: the fit starts every solve at the steady state of its "
                     "parameters (tolerance %g).", sys.ic_policy, sys.steady_state_tol)
@@ -1102,9 +910,10 @@ def main():
     loss_data = prepare_fast_loss_data(idx, df_prot, df_rna, df_pho, solver_times)
     from networkmodel.baselines import baseline_index  # baseline times defined once (N7)
 
-    loss_data["prot_base_idx"] = baseline_index(solver_times, "protein")
-    loss_data["rna_base_idx"] = baseline_index(solver_times, "rna")
-    loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho")
+    loss_data["prot_base_idx"] = baseline_index(solver_times, "protein", sys.baseline_times)
+    loss_data["rna_base_idx"] = baseline_index(solver_times, "rna", sys.baseline_times)
+    loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho", sys.baseline_times)
+    args.baseline_times = dict(sys.baseline_times)  # recorded in effective_settings (rebuilds read the run's own)
     if str(getattr(args, "observable_scaling", "fold_change")) != "fold_change":  # T1.3
         loss_data["observable_scaling"] = str(args.observable_scaling)
         sys.observable_data = (loss_data, solver_times)  # the exports compute the same scales
@@ -1135,7 +944,10 @@ def main():
     from networkmodel.utils import (WEIGHT_SET_NOTE, ZERO_INFLUENCE_LABEL, apply_zero_influence_mask,
                                     zero_influence_parameters)
 
-    _zi = zero_influence_parameters(idx, W_global, tf_mat, edge_kinases=set(df_kin["kinase"]))
+    _st = getattr(sys, "smoothing_targets", None)  # fitted λ: an edge counts if it has weight at λ = 0 or λ = 1
+    _zi = zero_influence_parameters(idx, W_global if _st is None else (abs(_st["W0"]) + abs(_st["W1"])),
+                                    tf_mat if _st is None else (abs(_st["TF0"]) + abs(_st["TF1"])),
+                                    edge_kinases=set(df_kin["kinase"]))
     if tf_info["driven"]:
         _zi["data_driven"] = sorted(tf_info["driven"])
     _xl_design, _xu_design = np.array(xl, dtype=float, copy=True), np.array(xu, dtype=float, copy=True)
@@ -1204,8 +1016,8 @@ def main():
                 for p, sites in zip(idx.proteins, idx.sites)
                 for s in sites
             ]
-        elif name == "tf_scale":
-            labels = ["tf_scale"]
+        elif name in ("tf_scale", "lambda_kin", "lambda_tf"):
+            labels = [name]
         else:
             labels = [f"{name}[{p}]" for p in idx.proteins]
 
@@ -1293,7 +1105,9 @@ def main():
     from networkmodel import parameterisation as _param
 
     _sp_np = lambda _x: _param.to_physical_np(_x, "logaddexp")  # noqa: E731  raw -> physical (T1.1-aware)
-    _prior_spec = _load_prior_spec(_prior_path)
+    from networkmodel.priors import with_ck_centre as _with_ck_centre
+
+    _prior_spec = _with_ck_centre(_load_prior_spec(_prior_path), str(getattr(args, "ck_prior_centre", "kinopt_beta")))
     # PRIOR-B: one pseudo-observation weighs what one data point weighs (kappa_1 = mean_m noise_var_m / N_m).
     _n_obs = {"protein": int(np.sum(loss_data.get("w_prot", []))) if mode.fit_protein else 0,
               "mrna": int(np.sum(loss_data.get("w_rna", []))) if mode.fit_mrna else 0,
@@ -1349,12 +1163,14 @@ def main():
         parameter_names = list(parameter_names) + [h["parameter"] for h in nm_prior.hyper_rows]
     _prior_sha = nm_prior.to_csv(os.path.join(args.output_dir, "priors_resolved.csv"))
     _upd_meta(args.output_dir, {"priors": {**nm_prior.metadata(_prior_sha), "n_obs": _n_obs,
-                                           "pseudo_observation_weight": _pow}})
+                                           "pseudo_observation_weight": _pow,
+                                           "ck_prior_centre": str(getattr(args, "ck_prior_centre", "kinopt_beta"))}})
     logger.info("[Prior] %s: mode %s, strength %g, aggregation %s, %d parameters + %d hyperparameters "
                 "(priors_resolved.csv); design-middle c_k centres: %s", _prior_path, nm_prior.mode,
                 nm_prior.strength, nm_prior.aggregation, nm_prior.n, nm_prior.n_hyper,
                 ", ".join(nm_prior.fallback_entities()) or "none")
     def _make_problem(_prior):
+        """The run's ``GlobalODEScalarObjective`` with the given prior."""
         return GlobalODEScalarObjective(
             prior=_prior,
             sys=sys,
@@ -1374,6 +1190,7 @@ def main():
     problem = _make_problem(nm_prior)
 
     def _is_pinn_runtime() -> bool:
+        """True when an enabled hybrid/neuralode PINN with neural parameters is in use."""
         return (
                 pinn_config is not None
                 and getattr(pinn_config, "enabled", False)
@@ -1383,6 +1200,7 @@ def main():
         )
 
     def _simulate_current(theta):
+        """Measured output tables at the current parameters (PINN simulation when in use)."""
         if _is_pinn_runtime():
             return simulate_pinn_and_measure(
                 sys=sys,
@@ -1472,12 +1290,20 @@ def main():
     _ms_solutions = None  # DECISIONS_C1_FINAL item 2: kept multistart solutions for the profile reference
     if args.n_starts > 1:
         try:
-            ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores)
+            _parallel = str(getattr(args, "multistart_parallel", "threads"))
+            _payload = None
+            if _parallel == "processes" and int(args.cores) > 1:  # A4: workers rebuild the objective from the payload
+                _payload = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas,
+                                                   output_dir=args.output_dir)
+            ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores,
+                                parallel=_parallel, payload=_payload)
             # P3 decision 6: the status of every start and the start kept (lowest objective) in metadata.json.
             from common.results import update_metadata as _upd_ms
 
             _ms_cols = ["start_id", "convergence_status", "final_objective", "kkt_residual",
-                        "number_of_iterations", "stop_reason", "selected_best", "restarts", "status_before_restart"]
+                        "number_of_iterations", "stop_reason", "selected_best", "restarts", "status_before_restart",
+                        "optimizer_success", "max_residual", "kkt_stationarity", "kkt_passed", "accepted",
+                        "runtime_seconds"]
             _ms_rows = ms["summary"].reindex(columns=_ms_cols).to_dict(orient="records")
             _upd_ms(args.output_dir, {"multistart": {
                 "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
@@ -1487,6 +1313,10 @@ def main():
                               "numpy.random.default_rng(seed) (one stream; the per-start 'seed' column of "
                               "multistart_summary.csv is a label, not the stream seed)",
                 "best_start_id": int(ms["best_start_id"]), "starts": _ms_rows,
+                "selection_rule": ms.get("selection_rule", "lowest objective"), "parallel": ms.get("parallel"),
+                "accepted_starts": int(ms["summary"].get("accepted", pd.Series(dtype=bool)).fillna(False).sum()),
+                "acceptance_rule": "optimizer success, bound residual <= 1e-10, KKT verdict passed "
+                                   "(networkmodel.optimizers.kkt_box)",
                 "status_counts": ms["summary"]["convergence_status"].value_counts().to_dict()}})
             for _r in _ms_rows:
                 logger.info("[Multistart] start %s: %s, objective %.10g, KKT %.3g%s", _r["start_id"],
@@ -1557,6 +1387,11 @@ def main():
         optimizer=args.optimizer,
     )
 
+    # Final phase: every run keeps its rebuild payload (θ̂, the raw box incl. masks, names, inputs), so later analyses
+    # (milestone profiles, experiment design T1.6, posterior, PEtab export) can rebuild its objective.
+    _run_payload = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas, output_dir=args.output_dir)
+    logger.info("[Output] Rebuild payload: %s", _run_payload)
+
     profile_summary = None  # pre-merge item 5: profile results feed the identifiability labels
     profile_reference = None  # DECISIONS_C1 item 1: data-only reference optimum and threshold
     profile_refinement = None  # DECISIONS_C1_REFINE A: reference refinement rounds
@@ -1597,37 +1432,27 @@ def main():
         except Exception:
             logger.exception("[Profile] Profile likelihood failed.")
 
-    if args.posterior_sampling:
+    if args.posterior_sampling:  # LK-2 (checked at start: observation_model log_fc_gaussian)
         try:
-            logger.info(
-                "[Posterior] Requested standalone posterior sampling "
-                "with warmup=%s, samples=%s.",
-                args.posterior_num_warmup,
-                args.posterior_num_samples,
-            )
+            from networkmodel.bayes_run import run_posterior
+            from networkmodel.options import noise_delta as _noise_delta
 
-            run_config_path = write_posterior_payload(
-                ctx=ctx,
-                runner_args=args,
-                lambdas=lambdas,
-                output_dir=args.output_dir,
-            )
-
-            posterior_result = run_numpyro_posterior_standalone_processes(
-                run_config_path=run_config_path,
-                output_dir=args.output_dir,
-                num_warmup=args.posterior_num_warmup,
-                num_samples=args.posterior_num_samples,
-                seed=args.seed,
-                num_processes=4,
-            )
-
-            logger.info(
-                "[Posterior] Complete | samples=%d | output_dir=%s",
-                len(posterior_result["samples"]),
-                posterior_result["output_dir"],
-            )
-
+            logger.info("[Posterior] LK-2 NUTS: %d chains, warmup %d, samples %d, pooling %s.", args.bayes_chains,
+                        args.posterior_num_warmup, args.posterior_num_samples, args.bayes_pooling)
+            run_config_path = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas,
+                                                      output_dir=args.output_dir)
+            _brk = dict(problem.final_loss_breakdown)
+            posterior_result = run_posterior(
+                run_config_path, Path(args.output_dir) / "posterior", chains=int(args.bayes_chains),
+                warmup=int(args.posterior_num_warmup), samples=int(args.posterior_num_samples), seed=int(args.seed),
+                pooling=str(args.bayes_pooling), tau_scale=float(args.bayes_tau_scale),
+                sigma_prior_sd=float(args.bayes_sigma_prior_sd), noise_delta=_noise_delta(vars(args)),
+                target_accept=float(args.bayes_target_accept), max_tree_depth=int(args.bayes_max_tree_depth),
+                sigma_map={m: _brk[f"sigma_{m}"] for m in ("protein", "mrna", "phospho") if f"sigma_{m}" in _brk})
+            _update_metadata(args.output_dir, {"posterior": posterior_result["diagnostics"]})
+            logger.info("[Posterior] max R-hat %.4f, min ESS %.0f, divergences %s, clean %s",
+                        posterior_result["diagnostics"]["max_rhat"], posterior_result["diagnostics"]["min_ess"],
+                        posterior_result["diagnostics"]["divergences"], posterior_result["diagnostics"]["clean"])
         except Exception:
             logger.exception("[Posterior] Posterior sampling failed.")
 
@@ -2150,23 +1975,18 @@ def main():
         val = float(params['tf_scale'])
         logger.info(f"  {'TF Saturation Scale':<40} = {val:>12.6g}")
 
-    bundle_path = save_dashboard_bundle(
-        output_dir=args.output_dir,
-        args=args,
-        res=res,
-        slices=slices,
-        xl=xl,
-        xu=xu,
-        defaults=defaults,
-        lambdas=lambdas,
-        solver_times=solver_times,
-        df_prot=df_prot,
-        df_rna=df_rna,
-        df_pho=df_pho,
-        frechet_scores=frechet_scores,
-        picked_index=int(I),
-    )
-    logger.info(f"[Dashboard] Saved dashboard bundle: {bundle_path}")
+    # The candidate selection (formerly only inside the dashboard pickle): Fréchet distance per candidate solution,
+    # by layer (weighted by the lambdas into the total), the candidate's objective, and the selected one.
+    _sel = pd.DataFrame({
+        "candidate": np.arange(len(frechet_scores), dtype=int),
+        "frechet_total": np.asarray(frechet_scores, dtype=float),
+        **{f"frechet_{name}": [float(sum(b.get(key, {}).values())) for b in solution_breakdowns]
+           for name, key in (("protein", "prot"), ("rna", "rna"), ("phospho", "phospho"))},
+        "objective": np.asarray(F, dtype=float).reshape(len(frechet_scores), -1)[:, 0],
+        "selected": np.arange(len(frechet_scores)) == int(I)})
+    os.makedirs(os.path.join(args.output_dir, "optimization"), exist_ok=True)
+    _sel.to_csv(os.path.join(args.output_dir, "optimization", "frechet_selection.csv"), index=False)
+    logger.info("[Output] Saved candidate selection: optimization/frechet_selection.csv")
 
     if getattr(args, "export_fluxes", False) and not getattr(args, "export_time_resolved", False):
         logger.warning("[Output] --export-fluxes has no effect without --export-time-resolved.")
@@ -2179,6 +1999,18 @@ def main():
 
     # Finalize logging
     populate_standard_subdirs(args.output_dir)
+    if getattr(args, "bundle", True):
+        # The run bundle (contracts/phoskintime/1.0) for phoskintime-vis; a failure here never fails the run.
+        try:
+            from common.bundle import check_bundle, default_output, make_bundle
+
+            _bundle = make_bundle(args.output_dir, default_output(args.output_dir, zip=True), zip=True)
+            _check = check_bundle(_bundle)
+            logger.info(f"[Bundle] Saved run bundle: {_bundle} ({'ok' if _check.ok else 'INVALID'})")
+            for _e in _check.errors:
+                logger.warning(f"[Bundle] {_e}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[Bundle] Run bundle not written: {exc}")
     logger.info(f"[Complete] All results saved to: {args.output_dir}")
 
 

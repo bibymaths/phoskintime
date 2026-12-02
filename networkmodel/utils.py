@@ -1,4 +1,12 @@
-"""Normalize input data, transform positive parameters, and compute optimization bounds; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config."""
+"""Normalize input data, transform positive parameters, and compute optimization bounds.
+
+Helpers of the networkmodel fit: input scaling (``process_and_scale_raw_data``, ``normalize_fc_to_t0``), the softplus
+transform (``softplus``, ``inv_softplus``), the physical optimizer bounds (``design_rate_bounds``,
+``calculate_bio_bounds``), the zero-influence mask (``zero_influence_parameters``, ``apply_zero_influence_mask``), the
+data-only profile-likelihood rules (``profile_threshold``, ``n_eff_*``, ``profile_grid_physical``,
+``identifiability_from_profile``, ``parameter_status``) and ``get_optimized_sets``. Importing the module runs no
+optimization; it depends on ``networkmodel.config``.
+"""
 
 from __future__ import annotations
 
@@ -6,26 +14,26 @@ import re
 import numpy as np
 import pandas as pd
 from numba import njit
-from config.config import setup_logger
+from config.logconf import setup_logger
 from networkmodel.config import MODEL, RESULTS_DIR
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 
 
 def _normcols(df):
-    """Handle internal normcols"""
+    """A copy of ``df`` with column labels stripped, lower-cased and spaces replaced by underscores."""
     df = df.copy()
     df.columns = [c.strip().lower().replace(" ", "_") for c in df.columns]
     return df
 
 
 def _base_idx(times, t0):
-    """Handle internal base idx"""
+    """Index (int32) of the entry of ``times`` nearest ``t0``."""
     return np.int32(int(np.argmin(np.abs(times - float(t0)))))
 
 
 def _find_col(df, cands):
-    """Handle internal find col"""
+    """The first of ``cands`` that is a column of ``df``, or None."""
     for c in cands:
         if c in df.columns:
             return c
@@ -33,38 +41,42 @@ def _find_col(df, cands):
 
 
 def normcols(df):
-    """Normalize column labels
-    
+    """Normalize column labels.
+
     Args:
-        df: Input value used by this routine.
-    
+        df (pd.DataFrame): The table.
+
     Returns:
-        Computed result from this routine.
+        pd.DataFrame: A copy with labels stripped, lower-cased and spaces replaced by underscores.
     """
     return _normcols(df)
 
 
 def find_col(df, cands):
-    """Find the first matching column name
-    
+    """Find the first matching column name.
+
     Args:
-        df: Input value used by this routine.
-        cands: Input value used by this routine.
-    
+        df (pd.DataFrame): The table.
+        cands (Iterable[str]): Candidate column names, in order of preference.
+
     Returns:
-        Computed result from this routine.
+        str | None: The first candidate that is a column of ``df``, or None.
     """
     return _find_col(df, cands)
 
 
 def normalize_fc_to_t0(df):
-    """Normalize fold-change values to the baseline time
-    
+    """Normalize fold-change values to the value at time 0.
+
+    Each series (protein, or (protein, psite) when the table has a psite column) is divided by its fc at time exactly
+    0.0 (the last such row when duplicated). Rows with a non-numeric time or fc, and rows of series without a finite,
+    non-zero value at time 0, are dropped.
+
     Args:
-        df: Input value used by this routine.
-    
+        df (pd.DataFrame): Tidy table with columns protein, time, fc and optionally psite.
+
     Returns:
-        Computed result from this routine.
+        pd.DataFrame: The normalized table.
     """
     df = df.copy()
 
@@ -91,6 +103,7 @@ def normalize_fc_to_t0(df):
     )
 
     def _norm_row(r):
+        """fc of row ``r`` divided by its series' fc at time 0 (NaN without a finite non-zero base)."""
         k = (r["protein"], r["psite"]) if has_psite else r["protein"]
         base = t0.get(k, np.nan)
         if not np.isfinite(base) or base == 0.0:
@@ -102,17 +115,26 @@ def normalize_fc_to_t0(df):
 
 
 def process_and_scale_raw_data(df, time_points, id_cols, scale_method='fc_start', epsilon=1e-3, report=None):
-    """Convert wide raw data into scaled tidy time-series data
-    
+    """Convert wide raw data into scaled tidy time-series data.
+
+    The columns x1, x2, ... are mapped in order to ``time_points`` (surplus columns are ignored), scaled per row, and
+    melted to one row per value. Scale methods: "raw"/"none" (unchanged); "fc_start" (divided by the value at the first
+    time; series with a zero, near-zero or non-finite first value are skipped and counted, N7); "robust_fc" (divided by
+    the first value + ``epsilon``); "max_scale", "mean_scale", "l2_norm" (divided by the row's maximum, mean or L2 norm,
+    ``epsilon`` where that is 0). Rows with a missing value or time are dropped; protein identifiers are upper-cased
+    and stripped, psite stripped.
+
     Args:
-        df: Input value used by this routine.
-        time_points: Input value used by this routine.
-        id_cols: Input value used by this routine.
-        scale_method: Input value used by this routine.
-        epsilon: Input value used by this routine.
-    
+        df (pd.DataFrame): Wide table with ``id_cols`` and x1..xn.
+        time_points (array-like): Time of each x column, in order.
+        id_cols (list[str]): Identifier columns kept (those present in ``df``).
+        scale_method (str): One of the methods above.
+        epsilon (float): Offset or replacement for a zero denominator (see above).
+        report (dict | None): For "fc_start", filled with the scale method, baseline time and series counts.
+
     Returns:
-        Computed result from this routine.
+        pd.DataFrame: Columns ``id_cols`` (present ones), time, fc. An empty frame with these columns for an empty
+        input, and an empty frame without columns when there are no x columns.
     """
     if df is None or df.empty:
         return pd.DataFrame(columns=id_cols + ['time', 'fc'])
@@ -209,13 +231,15 @@ def process_and_scale_raw_data(df, time_points, id_cols, scale_method='fc_start'
 
 @njit(cache=True, fastmath=True, nogil=True)
 def softplus(x):
-    """Apply a numerically stable softplus transform
-    
+    """Apply a numerically stable softplus transform.
+
+    log1p(exp(x)) elementwise; x itself where x > 20. Compiled with numba.
+
     Args:
-        x: Input value used by this routine.
-    
+        x (np.ndarray): 1-D array of raw values.
+
     Returns:
-        Computed result from this routine.
+        np.ndarray: The physical values.
     """
     out = np.empty_like(x)
     for i in range(x.size):
@@ -229,13 +253,15 @@ def softplus(x):
 
 @njit(cache=True, fastmath=True, nogil=True)
 def inv_softplus(y):
-    """Apply the inverse softplus transform
-    
+    """Apply the inverse softplus transform.
+
+    log(expm1(y)) elementwise, with y floored at 1e-12. Compiled with numba.
+
     Args:
-        y: Input value used by this routine.
-    
+        y (np.ndarray): 1-D array of physical (positive) values.
+
     Returns:
-        Computed result from this routine.
+        np.ndarray: The raw values.
     """
     out = np.empty_like(y)
     for i in range(y.size):
@@ -448,7 +474,7 @@ WEIGHT_SET_NOTE = "set by the KinOpt weight (N32)"
 def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_THRESHOLD, edge_kinases=None):
     """Detect parameters without data influence at network construction (N24, P3 decision 4).
 
-    c_k[k] enters the model only through S = W @ (c_k * K) and, when kinase k drives a model protein (driver map:
+    ``c_k[k]`` enters the model only through S = W @ (c_k * K) and, when kinase k drives a model protein (driver map:
     the protein itself or an orphan proxied by k), through that protein's TF output. It has no data influence if every
     edge of k is absent (|W| <= threshold * max(1, max |W|)) and no protein it drives has a TF edge.
     A site whose edges are all absent has no kinase inflow (KinOpt alpha = 0); it is reported, not masked: its Dp_i
@@ -456,6 +482,13 @@ def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_TH
 
     ``edge_kinases``: the kinases with at least one edge in the model's kinase network; a zero-influence c_k among
     them has edges whose KinOpt weights are all ~0, so its label says so (c_k_weight_set; DECISIONS_S6 3e, N32).
+
+    Args:
+        idx (Index): The network index (proteins, sites, kinases and their positions).
+        W_global: Kinase-site weight matrix (sites x kinases; dense or scipy sparse).
+        tf_mat: TF weight matrix (targets x TF proteins; dense or scipy sparse).
+        threshold (float): Relative size below which an edge counts as absent (default ZERO_INFLUENCE_THRESHOLD).
+        edge_kinases: Kinases with at least one edge in the model's kinase network, or None.
 
     Returns:
         dict: threshold, c_k (kinase names, in idx.kinases order), c_k_weight_set, E_i, sites_without_kinase_inflow
@@ -490,6 +523,15 @@ def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_TH
 
 def apply_zero_influence_mask(zero_influence, idx, slices, theta0, xl, xu):
     """Fix the zero-influence c_k and E_i at their start values (lower = upper = theta0; N24, P3 decision 4).
+
+    Args:
+        zero_influence (dict): The result of `zero_influence_parameters` (plus ``data_driven``: proteins whose own
+            states are replaced by data, N31).
+        idx (Index): The network index.
+        slices (dict): Parameter group -> slice of theta.
+        theta0 (array): Start values (raw coordinates).
+        xl (array): Lower bounds (raw coordinates).
+        xu (array): Upper bounds (raw coordinates).
 
     Returns:
         (xl, xu, mask, names): new bound arrays (inputs untouched), the boolean mask over theta and parameter names.
@@ -548,28 +590,119 @@ PROFILE_RULE = (
     "(baseline rows with residual 0 by construction excluded); approximate; no proper likelihood yet (N6)")
 
 
-def profile_threshold(f_ref, n_eff):
-    """Profile threshold on the data-only objective (DECISIONS_C1 item 1): chi2(1, 0.95) x f_ref / n_eff.
+PROFILE_RULE_LIKELIHOOD = (
+    "data-only profiles of the -log likelihood (observation_model log_fc_gaussian, LK-1; sigma_m profiled at every "
+    "point; prior off for the reference and every refit); exact likelihood-ratio threshold chi2(1, 0.95) / 2 = 1.9207 "
+    "nats; with n_eff_rule 'autocorrelation' multiplied by n / n_eff (residuals correlated in time, e.g. GP-smoothed "
+    "MS means, N36: n_eff from the lag-1 autocorrelation of the residuals at the reference)")
 
-    Gaussian approximation (see PROFILE_RULE): approximate; no proper likelihood yet (N6). NaN propagates.
+
+def profile_threshold(f_ref, n_eff, *, observation_model: str = "linear_fc_mse", inflation: float = 1.0):
+    """Profile threshold on the data-only objective.
+
+    observation_model "linear_fc_mse" (DECISIONS_C1 item 1): chi2(1, 0.95) x f_ref / n_eff, a Gaussian approximation
+    (PROFILE_RULE); with n_eff_rule "autocorrelation" ``n_eff`` is the autocorrelation-adjusted count.
+    "log_fc_gaussian" (LK-1): the exact likelihood-ratio threshold chi2(1, 0.95)/2 nats, times ``inflation`` = n / n_eff
+    under n_eff_rule "autocorrelation" (1 otherwise). NaN propagates.
+
+    Args:
+        f_ref (float): Data-only reference objective (the data-only optimum).
+        n_eff (float): Effective number of residuals (used by "linear_fc_mse").
+        observation_model (str): "linear_fc_mse" or "log_fc_gaussian".
+        inflation (float): n / n_eff under n_eff_rule "autocorrelation" (used by "log_fc_gaussian").
+
+    Returns:
+        float: The threshold on the data-only objective (NaN for a non-finite ``f_ref``).
     """
     f_ref = float(f_ref)
     if not np.isfinite(f_ref):
         return float("nan")
-    return PROFILE_CHI2_95 * max(f_ref, 0.0) / max(int(n_eff), 1)
+    if observation_model == "log_fc_gaussian":
+        return 0.5 * PROFILE_CHI2_95 * float(inflation)
+    return PROFILE_CHI2_95 * max(f_ref, 0.0) / max(float(n_eff), 1.0)
+
+
+def lag1_autocorrelation(series) -> float:
+    """Pooled lag-1 autocorrelation of residual series (each a 1-D array in time order):
+    ρ = Σ_s Σ_t e_t e_(t+1) / Σ_s Σ_t e_t² (residuals not demeaned: they are deviations from the model). NaN when there
+    is no pair. The time grids are irregular; ρ is per step of the grid, an approximation (AR(1) on the index).
+
+    Args:
+        series: Iterable of 1-D residual arrays, each in time order (non-finite entries are dropped).
+
+    Returns:
+        float: The pooled lag-1 autocorrelation, or NaN.
+    """
+    num = den = 0.0
+    pairs = 0
+    for e in series:
+        e = np.asarray(e, dtype=float)
+        e = e[np.isfinite(e)]
+        if e.size >= 2:
+            num += float(np.sum(e[:-1] * e[1:]))
+            den += float(np.sum(e * e))
+            pairs += e.size - 1
+    return float(num / den) if pairs and den > 0 else float("nan")
+
+
+def n_eff_autocorrelation(residuals_by_modality: dict) -> dict:
+    """N36: effective sample size per modality from the residual autocorrelation (AR(1) rule).
+
+    ``residuals_by_modality``: {modality: list of residual series in time order, one per observed series}. Per
+    modality n = number of residuals, ρ = lag1_autocorrelation, n_eff = n (1 − ρ)/(1 + ρ) for ρ > 0, clipped to
+    ``[1, n]``; ρ <= 0 or undefined gives n_eff = n (never more information than rows). Returns
+    {modality: {"n", "rho", "n_eff"}} and "total": {"n", "n_eff", "inflation" = n / n_eff}.
+
+    Args:
+        residuals_by_modality (dict): Modality -> list of residual series in time order.
+
+    Returns:
+        dict: Per modality {"n", "rho", "n_eff"}, and "total": {"n", "n_eff", "inflation"}.
+    """
+    out, n_all, ne_all = {}, 0, 0.0
+    for m, series in residuals_by_modality.items():
+        n = int(sum(np.isfinite(np.asarray(e, dtype=float)).sum() for e in series))
+        if n == 0:
+            continue
+        rho = lag1_autocorrelation(series)
+        ne = n * (1.0 - rho) / (1.0 + rho) if np.isfinite(rho) and rho > 0.0 else float(n)
+        ne = float(min(max(ne, 1.0), n))
+        out[m] = {"n": n, "rho": rho, "n_eff": ne}
+        n_all += n
+        ne_all += ne
+    out["total"] = {"n": n_all, "n_eff": ne_all, "inflation": (n_all / ne_all) if ne_all > 0 else 1.0}
+    return out
 
 
 def n_eff_from_loss_data(loss_data, mode, weights=None):
     """Number of residuals that enter the active data terms (positive weight), without baseline rows whose observed
     fold change is exactly 1 (the model observable is 1 there by construction, so the residual is identically 0).
     ``weights``: the objective's modality weights (lambda_protein / lambda_rna / lambda_phospho); a modality with
-    weight 0 does not enter the objective, so its residuals are not counted (C1 review MJ-1)."""
+    weight 0 does not enter the objective, so its residuals are not counted (C1 review MJ-1).
+
+    Args:
+        loss_data (dict): The prepared loss data (times, observations, weights and baseline indices per modality).
+        mode (DataMode): Which modalities are fitted.
+        weights (dict | None): Modality weights (``protein``, ``rna``, ``phospho``); a missing key counts as 1.
+
+    Returns:
+        int: The number of residuals that enter the active data terms.
+    """
     return int(sum(n_eff_per_modality(loss_data, mode, weights).values()))
 
 
 def n_eff_per_modality(loss_data, mode, weights=None):
     """n_eff per modality ("protein", "mrna", "phospho"); 0 for an inactive modality or one with weight 0
-    (same rule as n_eff_from_loss_data, which is their sum)."""
+    (same rule as n_eff_from_loss_data, which is their sum).
+
+    Args:
+        loss_data (dict): The prepared loss data (see `n_eff_from_loss_data`).
+        mode (DataMode): Which modalities are fitted.
+        weights (dict | None): Modality weights; a modality with weight 0 counts 0.
+
+    Returns:
+        dict: "protein", "mrna", "phospho" -> number of counted residuals.
+    """
     weights = weights or {}
     out = {}
     for flag, key, base, wkey, name in (("fit_protein", "prot", "prot_base_idx", "protein", "protein"),
@@ -592,6 +725,13 @@ def profile_grid_physical(v, lo, hi, n_per_side, decade_points=3):
     decade gets ``decade_points`` points within the first decade (log steps of 1/decade_points decade) and the rest
     evenly log-spaced from one decade out to the bound; a side within one decade is evenly log-spaced. A side is empty
     when ``v`` sits at that bound.
+
+    Args:
+        v (float): Centre of the grid (the data-only optimum, physical).
+        lo (float): Lower bound (physical).
+        hi (float): Upper bound (physical).
+        n_per_side (int): Points per side (at least ``decade_points + 1``).
+        decade_points (int): Points within the first decade of a side that spans more than one decade.
 
     Returns:
         (below, above): two float arrays, physical values.
@@ -623,7 +763,16 @@ UNSTABLE_REFERENCE_LABEL = "not assessed (reference unstable)"
 
 
 def points_beating_reference(summary, f_ref, tol=REFERENCE_BEAT_TOL):
-    """Finite profile points with objective < f_ref - tol (any status), lowest objective first."""
+    """Finite profile points with objective < f_ref - tol (any status), lowest objective first.
+
+    Args:
+        summary (DataFrame): Profile points with an ``objective_value`` column.
+        f_ref (float): Data-only reference objective.
+        tol (float): Margin a point must beat ``f_ref`` by (default REFERENCE_BEAT_TOL).
+
+    Returns:
+        DataFrame: The rows of ``summary`` below ``f_ref - tol``, lowest objective first.
+    """
     obj = summary["objective_value"].astype(float)
     m = np.isfinite(obj) & (obj < float(f_ref) - float(tol))
     return summary[m].sort_values("objective_value", kind="stable")
@@ -661,6 +810,15 @@ def identifiability_from_profile(profile, f_ref, threshold, min_points=2, *, ref
     points; a flat side extends to its bound (``bounds_physical``, else the outermost usable point); a side not
     assessed gives NaN.
     Finite points below f_ref (any status) are reported in ``better_points``; they are not refitted.
+
+    Args:
+        profile (DataFrame): The profile points of one parameter (columns above).
+        f_ref (float): Data-only reference objective.
+        threshold (float): Profile threshold (`profile_threshold`).
+        min_points (int): Usable points a side needs to be assessed.
+        reference_status (str): Convergence status of the reference ("near_converged" marks labels approximate).
+        center_physical (float | None): Centre of the interval (the data-only value, physical); None: no interval.
+        bounds_physical (tuple | None): (lower, upper) bounds (physical) a flat side extends to.
 
     Returns:
         dict: label, sides, n_usable, n_converged, approximate {below, above}, interval (lower, upper),
@@ -757,6 +915,20 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
     "; fitted value set by the prior" in status and label and is not a point estimate. An "estimate (two-sided)
     (approximate: near-converged)" label counts as a point estimate.
 
+    Args:
+        parameter_names (list[str]): Names of the parameters, in theta order.
+        theta_raw (array): Fitted values (raw coordinates).
+        xl (array): Lower bounds (raw coordinates).
+        xu (array): Upper bounds (raw coordinates).
+        slices (dict): Parameter group -> slice of theta.
+        design_info (dict | None): Sampling-design bounds per group (``groups``), from the bounds of the run.
+        fixed_names (Iterable[str]): Parameters fixed for lack of data influence (N24).
+        rel (float): Relative distance to a bound that counts as "at" the bound (default BOUND_PROXIMITY_REL).
+        identifiability (dict | None): Parameter name -> profile label.
+        profile_info (dict | None): Parameter name -> value_data_only, lower, upper (physical).
+        fit_gap (dict | None): {data_fit, f_ref, threshold} for fit_inside_interval.
+        fixed_notes (dict | None): Parameter name -> note appended to the label of a fixed parameter.
+
     Returns:
         DataFrame: parameter, group, value, lower, upper, status, label, identifiability, is_estimate, value_fit,
         value_data_only, profile_lower, profile_upper, fit_inside_interval.
@@ -824,25 +996,29 @@ def parameter_status(parameter_names, theta_raw, xl, xu, slices, design_info, fi
 
 
 def _nondegenerate(mask_xl, mask_xu, eps=1e-14):
-    """Handle internal nondegenerate"""
+    """True where the box is wider than ``eps`` (the coordinate is free)."""
     return (mask_xu - mask_xl) > eps
 
 
 def get_optimized_sets(idx, slices, xl, xu, eps=1e-14):
-    """Report which parameter groups are optimized
-    
+    """Report which proteins, sites and kinases have free (non-degenerate) parameters.
+
+    A protein is optimized when any of its A_i, B_i, C_i, D_i, E_i has a box wider than ``eps``; a site when its Dp_i
+    does; a kinase when its c_k does. Groups absent from ``slices`` are skipped.
+
     Args:
-        idx: Input value used by this routine.
-        slices: Input value used by this routine.
-        xl: Input value used by this routine.
-        xu: Input value used by this routine.
-        eps: Input value used by this routine.
-    
+        idx: The network index (N, proteins, sites, kinases).
+        slices (dict): {parameter group: slice of θ}.
+        xl (array-like): Lower bounds of θ.
+        xu (array-like): Upper bounds of θ.
+        eps (float): Minimum box width of a free coordinate.
+
     Returns:
-        Computed result from this routine.
-    
+        tuple[set, set, set]: (proteins, sites as "protein_site", kinases) with free parameters.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: If a protein-level slice does not have ``idx.N`` entries or the Dp_i slice does not match the
+            number of sites.
     """
     xl = np.asarray(xl, dtype=float)
     xu = np.asarray(xu, dtype=float)

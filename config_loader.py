@@ -1,6 +1,12 @@
+"""Loader of ``config.toml``, the single configuration file of all PhosKinTime workflows.
+
+``load`` returns one table (with its ``modes`` overrides merged) plus the ``[paths]`` table and the project root;
+``config.constants`` uses it. ``load_config_toml`` parses and validates the `[networkmodel]` table into a
+``PhosKinConfig``; ``networkmodel.config`` uses it.
+"""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -15,9 +21,10 @@ except ModuleNotFoundError:  # pragma: no cover
 
 def _project_root() -> Path:
     """
-    Find repo root robustly by walking upwards until config.toml is found.
-    This avoids 'root = folder containing config_loader.py' which is wrong
-    when config/ is a subdir.
+    Find the project root: the folder with ``config.toml``.
+
+    Order: the folders above this file (a clone: the config.toml next to the code is the project's); else the working
+    directory and its parents (an installed wheel has no config.toml next to the code); else the working directory.
 
     Returns:
         The root directory of the project.
@@ -26,7 +33,39 @@ def _project_root() -> Path:
     for p in [start, *start.parents]:
         if (p / "config.toml").is_file():
             return p
-    return start
+    cwd = Path.cwd().resolve()
+    for p in [cwd, *cwd.parents]:
+        if (p / "config.toml").is_file():
+            return p
+    return cwd
+
+
+def _code_root() -> Path:
+    """The folder of this file: the repository root in a clone, site-packages in an installed wheel."""
+    return Path(__file__).resolve().parent
+
+
+def shipped_file(name: str) -> Path:
+    """A default file shipped with PhosKinTime: ``config.toml`` and the ``priors_*.toml`` files.
+
+    In a clone they sit next to the code; an installed wheel carries them in ``<prefix>/share/phoskintime/``
+    (``[tool.setuptools.data-files]`` in pyproject.toml).
+
+    Args:
+        name (str): The file name.
+
+    Returns:
+        Path: The file.
+
+    Raises:
+        FileNotFoundError: Neither place has it.
+    """
+    import sysconfig
+
+    for folder in (_code_root(), Path(sysconfig.get_path("data")) / "share" / "phoskintime"):
+        if (folder / name).is_file():
+            return folder / name
+    raise FileNotFoundError(f"{name} is neither next to the code nor in the installed share/phoskintime folder")
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -54,6 +93,10 @@ def load(mode: str, section: str) -> dict[str, Any]:
     """
     Load configuration for a specific mode and section.
 
+    Reads ``config.toml`` from the project root (``_project_root``; none: empty tables), takes the table ``section``, merges
+    ``<section>.modes.<mode>`` over it (recursively) and adds ``_paths`` (the ``[paths]`` table) and ``_root`` (the
+    project root as a string). Results are cached per (mode, section).
+
     Args:
         mode (str): The mode to load configuration for.
         section (str): The section to load configuration for.
@@ -62,8 +105,11 @@ def load(mode: str, section: str) -> dict[str, Any]:
         dict[str, Any]: The loaded configuration.
     """
     root = _project_root()
-    with (root / "config.toml").open("rb") as f:
-        raw = tomllib.load(f)
+    config = root / "config.toml"
+    raw = {}
+    if config.is_file():  # an installed package without a project (phoskintime example, --help) has none
+        with config.open("rb") as f:
+            raw = tomllib.load(f)
 
     base = raw.get(section, {}) or {}
     modes = (base.get("modes", {}) or {})
@@ -84,11 +130,47 @@ def load(mode: str, section: str) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class PhosKinConfig:
+    """Parsed and validated `[networkmodel]` table of config.toml (built by ``load_config_toml``).
+
+    Field names mostly follow the TOML keys; the exceptions are listed here. Paths are kept as given (not resolved).
+
+    Attributes:
+        kinase_net (str | Path): Kinase network file (key ``kinase_net``).
+        tf_net (str | Path): TF network file (key ``tf_net``).
+        ms_data (str | Path): Protein/phosphosite data file (key ``ms``).
+        rna_data (str | Path): mRNA data file (key ``rna``).
+        kinopt_results (str | Path): KinOpt result workbook (key ``kinopt``).
+        tfopt_results (str | Path): TFOpt result workbook (key ``tfopt``).
+        time_points_prot (np.ndarray): Protein times (``[networkmodel.timepoints] protein``).
+        time_points_rna (np.ndarray): mRNA times (``timepoints.rna``).
+        time_points_phospho (np.ndarray): Phosphosite times (``timepoints.phospho_protein``; the protein times if
+            empty).
+        bounds_config (dict[str, tuple[float, float]]): Always empty (the table ``[networkmodel.bounds]`` is refused;
+            KNOWN_ISSUES N2).
+        model (str): ``[networkmodel.models] default_model``, else key ``model``.
+        ode_abs_tol (float): ``[networkmodel.solver] absolute_tolerance``.
+        ode_rel_tol (float): ``solver.relative_tolerance``.
+        ode_max_steps (int): ``solver.max_timesteps``.
+        loss_mode (int): Key ``loss`` (only 0 is accepted; KNOWN_ISSUES N3).
+        maximum_iterations (int): Key ``max_iter`` (former name ``n_gen``).
+        regularization_lambda (float): Key ``lambda_prior`` (or ``regularization.lambda``).
+        regularization_protein (float): Key ``lambda_protein`` (or ``regularization.protein``).
+        regularization_rna (float): Key ``lambda_rna`` (or ``regularization.rna``).
+        regularization_phospho (float): Key ``lambda_phospho`` (or ``regularization.phospho``).
+        results_dir (str | Path): Key ``output_dir`` (or ``output_directory``).
+        options (dict): Registered run options (``networkmodel.options.parse_config``); ``tf_orphan_policy``,
+            ``tf_data_drive_measurement``, ``data_drive_fallback``, ``weight_smoothing_kin`` and
+            ``weight_smoothing_tf`` are copies of its entries.
+        sensitvity_top_curves (int): Key ``sensitivity_top_curves`` (the field name is spelled without the "i").
+        available_models (tuple[str, ...]): ``[networkmodel.models] available_models``.
+        enable_hyperedge_preprocessing (bool): The ``hyperedge_*`` fields come from
+            ``[networkmodel.hyperedge_preprocessing]`` (see ``_parse_hyperedge_preprocessing_config``).
+        pinn_seed (int): Key ``pinn_seed``, default the run's ``seed``.
+    """
     kinase_net: str | Path
     tf_net: str | Path
     ms_data: str | Path
     rna_data: str | Path
-    phospho_data: str | Path | None
     kinopt_results: str | Path
     tfopt_results: str | Path
 
@@ -160,6 +242,9 @@ class PhosKinConfig:
     data_drive_fallback: str = "state"  # DECISIONS_S6 3b: TFs without the chosen data: "state" | "drop"
     weight_smoothing_kin: float = 0.0  # N32: λ of the kinase-site weights
     weight_smoothing_tf: float = 0.0  # N32: λ of the TF-target weights
+    # Registered run options (networkmodel.options.OPTIONS), validated; the five fields above are copies kept for
+    # networkmodel.config constants.
+    options: dict = field(default_factory=dict)
     weighting_method_protein: str = "uniform"
     weighting_method_rna: str = "uniform"
     weighting_method_phospho: str = "uniform"
@@ -202,7 +287,21 @@ class PhosKinConfig:
 
 
 def _parse_hyperedge_preprocessing_config(cfg: dict[str, Any]) -> dict[str, Any]:
-    """Parse and validate optional pure-JAX hyperedge preprocessing settings."""
+    """Parse and validate optional pure-JAX hyperedge preprocessing settings.
+
+    Reads ``[networkmodel.hyperedge_preprocessing]``. Booleans may be given as strings (``1``, ``true``, ``yes``,
+    ``y``, ``on``); ``max_triplets`` 0 or missing means no limit.
+
+    Args:
+        cfg (dict[str, Any]): The `[networkmodel]` table.
+
+    Returns:
+        dict[str, Any]: The ``enable_hyperedge_preprocessing`` and ``hyperedge_*`` fields of ``PhosKinConfig``.
+
+    Raises:
+        ValueError: On negative thresholds or ``max_triplets``, a non-positive ``batch_size`` or an empty
+            ``output_subdir``.
+    """
     prep = cfg.get("hyperedge_preprocessing", {}) or {}
 
     def _bool(name: str, default: bool) -> bool:
@@ -256,7 +355,7 @@ def _parse_hyperedge_preprocessing_config(cfg: dict[str, Any]) -> dict[str, Any]
 # Keys load_config_toml reads directly from the [networkmodel] table (X8).
 _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "app_name", "version", "parent_package", "citation", "doi", "github_url", "docs_url", "cores", "seed",
-    "kinase_net", "tf_net", "ms", "rna", "phospho", "kinopt", "tfopt", "output_dir", "output_directory",
+    "kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "output_dir", "output_directory",
     "normalize_fc_steady", "use_initial_condition_from_data", "hyperparam_scan", "max_iter", "n_gen", "loss", "n_starts",
     "optimizer", "lbfgsb_maxiter", "lbfgsb_maxfun", "lbfgsb_ftol", "lbfgsb_pgtol", "lbfgsb_maxcor", "lbfgsb_maxls",
     "profile_likelihood", "profile_indices", "profile_grid_size", "posterior_sampling", "posterior_num_warmup",
@@ -265,13 +364,15 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories", "enable_pinn",
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
     "initial_condition_policy", "steady_state_tol", "observable_scaling",
-    "tf_orphan_policy", "tf_data_drive_measurement", "weight_smoothing_kin", "weight_smoothing_tf",
-    "data_drive_fallback",
-})
+}) | frozenset(__import__("networkmodel.options", fromlist=["OPTIONS"]).BY_KEY)
 
 
 def _warn_misplaced_networkmodel_keys(cfg: dict) -> None:
-    """Warn when a known [networkmodel] key sits in a sub-table, where the loader never reads it (X8)."""
+    """Warn when a known `[networkmodel]` key sits in a sub-table, where the loader never reads it (X8).
+
+    Args:
+        cfg (dict): The `[networkmodel]` table; one ``UserWarning`` is issued per sub-table with misplaced keys.
+    """
     import warnings
 
     for sub_name, sub in cfg.items():
@@ -289,6 +390,23 @@ def _warn_misplaced_networkmodel_keys(cfg: dict) -> None:
 
 
 def load_config_toml(path: str | Path) -> PhosKinConfig:
+    """Parse and validate the `[networkmodel]` table of a config.toml.
+
+    Missing keys take the defaults of the code (e.g. inputs ``data/input1.csv`` to ``data/input4.csv``). Deprecated
+    keys (``phospho``, ``n_gen``) give a ``FutureWarning``; known keys in a sub-table give a ``UserWarning``.
+
+    Args:
+        path (str | Path): The config.toml file.
+
+    Returns:
+        PhosKinConfig: The parsed configuration.
+
+    Raises:
+        ValueError: On unsupported or invalid settings (both ``max_iter`` and ``n_gen``; ``loss`` other than 0; an
+            unknown optimizer; non-positive L-BFGS-B settings; a ``[networkmodel.bounds]`` table; invalid
+            parameterisation, initial-condition policy, observable scaling, run options, ``steady_state_tol``,
+            drive extrapolation or ``fc_baseline_near_zero``; non-uniform weighting; invalid hyperedge settings).
+    """
     path = Path(path)
 
     with path.open("rb") as f:
@@ -316,9 +434,12 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     ms_data = cfg.get("ms", "data/input1.csv")
     rna_data = cfg.get("rna", "data/input3.csv")
 
-    phospho_data = cfg.get("phospho", None)
-    if not phospho_data:
-        phospho_data = cfg.get("ms", "data/input1.csv")
+    if "phospho" in cfg:
+        import warnings
+
+        # A1 (final phase): the separate phospho input was never read (phospho rows come from the MS file, `ms`).
+        warnings.warn("[networkmodel] phospho is not an input any more and is ignored: phosphosite rows are read from "
+                      "the MS file (ms); remove the key.", FutureWarning, stacklevel=2)
 
     kinopt_res = cfg.get("kinopt", "data/kinopt_results.xlsx")
     tfopt_res = cfg.get("tfopt", "data/tfopt_results.xlsx")
@@ -385,9 +506,10 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
 
     # Inference / post-optimization analyses
     n_starts = int(cfg.get("n_starts", 5))
-    optimizer = str(cfg.get("optimizer", "lbfgsb")).strip().lower()
-    if optimizer not in ("projected_gradient", "lbfgsb"):
-        raise ValueError(f"[networkmodel] optimizer must be 'projected_gradient' or 'lbfgsb', got {optimizer!r}.")
+    optimizer = str(cfg.get("optimizer", "lbfgsb")).strip().lower().replace("scipy_slsqp", "scipy-slsqp")
+    if optimizer not in ("projected_gradient", "lbfgsb", "scipy-slsqp"):
+        raise ValueError("[networkmodel] optimizer must be 'projected_gradient', 'lbfgsb' or 'scipy-slsqp', got "
+                         f"{optimizer!r}.")
     lbfgsb = {}
     for _k, _cast in (("maxiter", int), ("maxfun", int), ("ftol", float), ("pgtol", float), ("maxcor", int),
                       ("maxls", int)):
@@ -450,22 +572,18 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     if observable_scaling not in ("fold_change", "analytic_scale", "analytic_scale_offset"):
         raise ValueError("[networkmodel] observable_scaling must be 'fold_change', 'analytic_scale' or "
                          f"'analytic_scale_offset', got {observable_scaling!r}.")
-    tf_orphan_policy = str(cfg.get("tf_orphan_policy", "proxy"))
-    if tf_orphan_policy not in ("proxy", "state", "data_drive", "drop"):
-        raise ValueError("[networkmodel] tf_orphan_policy must be 'proxy', 'state', 'data_drive' or 'drop', got "
-                         f"{tf_orphan_policy!r}.")
-    tf_data_drive_measurement = str(cfg.get("tf_data_drive_measurement", "mrna"))
-    if tf_data_drive_measurement not in ("mrna", "protein", "phospho"):
-        raise ValueError("[networkmodel] tf_data_drive_measurement must be 'mrna', 'protein' or 'phospho', got "
-                         f"{tf_data_drive_measurement!r}.")
-    data_drive_fallback = str(cfg.get("data_drive_fallback", "state"))
-    if data_drive_fallback not in ("state", "drop"):
-        raise ValueError(f"[networkmodel] data_drive_fallback must be 'state' or 'drop', got {data_drive_fallback!r}.")
-    weight_smoothing_kin = float(cfg.get("weight_smoothing_kin", 0.0))
-    weight_smoothing_tf = float(cfg.get("weight_smoothing_tf", 0.0))
-    for _name, _value in (("weight_smoothing_kin", weight_smoothing_kin), ("weight_smoothing_tf", weight_smoothing_tf)):
-        if not 0.0 <= _value <= 1.0:
-            raise ValueError(f"[networkmodel] {_name} must be in [0, 1], got {_value!r}.")
+    from networkmodel.options import OptionError, check_combinations, parse_config
+
+    try:
+        options = parse_config(cfg)
+        check_combinations(options, scaling_method=scaling_method, initial_condition_policy=initial_condition_policy)
+    except OptionError as exc:
+        raise ValueError(str(exc)) from exc
+    tf_orphan_policy = options["tf_orphan_policy"]
+    tf_data_drive_measurement = options["tf_data_drive_measurement"]
+    data_drive_fallback = options["data_drive_fallback"]
+    weight_smoothing_kin = options["weight_smoothing_kin"]
+    weight_smoothing_tf = options["weight_smoothing_tf"]
     steady_state_tol = float(cfg.get("steady_state_tol", 1e-8))
     if not steady_state_tol > 0.0:
         raise ValueError(f"[networkmodel] steady_state_tol must be > 0, got {steady_state_tol!r}.")
@@ -523,7 +641,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
 
         ms_data=ms_data,
         rna_data=rna_data,
-        phospho_data=phospho_data,
 
         kinopt_results=kinopt_res,
         tfopt_results=tfopt_res,
@@ -595,6 +712,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         data_drive_fallback=data_drive_fallback,
         weight_smoothing_kin=weight_smoothing_kin,
         weight_smoothing_tf=weight_smoothing_tf,
+        options=options,
 
         weighting_method_protein=weighting_method_protein,
         weighting_method_rna=weighting_method_rna,

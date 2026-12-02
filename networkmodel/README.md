@@ -532,9 +532,9 @@ Practical requirements:
 
 Numerical integration:
 
-- Inputs \(u_k(t)\) are typically available at discrete experimental times. The solver therefore treats kinase inputs as
-  piecewise-constant (or bucketed) in time, which avoids interpolation-induced artifacts when dynamics are fast relative
-  to sampling.
+- Inputs \(u_k(t)\) are available at discrete experimental times. The fit and every export use one monotone cubic
+  Hermite (PCHIP) drive through these knots, held at the end values outside them (`networkmodel/kinase_drive.py`,
+  KNOWN_ISSUES N17); the solver integrates through the knots.
 - Diffrax Kvaerno (implicit, stiff) controls local error using absolute/relative tolerances (see KNOWN_ISSUES N5 for the values actually used).
 
 Performance:

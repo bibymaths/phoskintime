@@ -1,6 +1,14 @@
 #! /usr/bin/env python3
 
-"""Write scalar optimization outputs, diagnostic plots, residuals, parameter summaries, and fitted activity tables; it does not describe planned backends or execute unrelated optimization workflows on import, and it depends on networkmodel.config, networkmodel.jacspeedup, networkmodel.params, networkmodel.simulate."""
+"""Write a run's fitted outputs: trajectories, parameter tables, rate exports, diagnostic plots and residuals.
+
+Main entry points: `export_results` (model_trajectories.csv and the model_parameters_*.csv tables),
+`annotate_parameter_tables`, `export_S_rates` / `plot_s_rates_report`, `export_kinase_activities`,
+`export_dense_diagnostics`, `export_residuals`, `plot_goodness_of_fit`, `save_gene_timeseries_plots`,
+`export_pareto_front_to_excel` / `plot_gof_from_pareto_excel`, `export_param_correlations`,
+`export_parameter_distributions` and `process_convergence_history`. Depends on `networkmodel.config`,
+`networkmodel.params`, `networkmodel.simulate` and `networkmodel.TimeBucket`.
+"""
 
 import json
 import math
@@ -20,19 +28,19 @@ from networkmodel.config import TIME_POINTS_PROTEIN, TIME_POINTS_RNA, TIME_POINT
 from networkmodel.params import unpack_params
 from networkmodel.simulate import simulate_and_measure
 from networkmodel.TimeBucket import build_S_cache_into
-from config.config import setup_logger
+from config.logconf import setup_logger
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 
 
 def build_site_meta(idx):
-    """Build phosphosite metadata rows from an index map
-    
+    """Build per-site metadata arrays in the global site order (``offset_s``).
+
     Args:
-        idx: Input value used by this routine.
-    
+        idx (Index): Network index (``total_sites``, ``proteins``, ``offset_s``, ``sites``).
+
     Returns:
-        Computed result from this routine.
+        tuple: (site_protein, site_psite, site_local): protein name, site label and local site index per site.
     """
     total = int(idx.total_sites)
     site_protein = np.empty(total, dtype=object)
@@ -65,25 +73,30 @@ def export_pareto_front_to_excel(
         atol=1e-7,
         mxstep=5000,
 ):
-    """Export scalar optimization trajectories and summaries to Excel
-    
+    """Export the solutions of an optimizer result (parameters, per-site Dp and trajectories) to an Excel workbook.
+
+    Every row of ``res.X`` is unpacked (`networkmodel.params.unpack_params`) and set on ``sys``; trajectories are
+    simulated for the ``top_k_trajectories`` best solutions (all if None). ``res.F`` is either one scalar score per
+    solution or the legacy three objectives (protein, RNA, phospho MSE), combined with ``weights`` into
+    ``scalar_score``. Sheets: summary, params_genes, deg_sites, params_kinases, traj_protein, traj_rna, traj_phospho.
+
     Args:
-        res: Input value used by this routine.
-        sys: Input value used by this routine.
-        idx: Input value used by this routine.
-        slices: Input value used by this routine.
-        output_path: Input value used by this routine.
-        weights: Input value used by this routine.
-        top_k_trajectories: Input value used by this routine.
-        t_points_p: Input value used by this routine.
-        t_points_r: Input value used by this routine.
-        t_points_ph: Input value used by this routine.
-        rtol: Input value used by this routine.
-        atol: Input value used by this routine.
-        mxstep: Input value used by this routine.
-    
+        res (object): Optimizer result with ``X`` (raw vectors) and ``F`` (objective values).
+        sys (System): The model System (updated in place).
+        idx (Index): Network index.
+        slices (dict): Group -> slice of the raw vector.
+        output_path (str | Path): Workbook path.
+        weights (tuple): (protein, RNA, phospho) weights written to the summary.
+        top_k_trajectories (int | None): Number of best solutions to simulate.
+        t_points_p (array-like | None): Protein times (default ``TIME_POINTS_PROTEIN``).
+        t_points_r (array-like | None): RNA times (default ``TIME_POINTS_RNA``).
+        t_points_ph (array-like | None): Phospho times (default ``TIME_POINTS_PHOSPHO``).
+        rtol (float): Unused.
+        atol (float): Unused.
+        mxstep (int): Unused.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: ``res.F`` has neither shape (n,), (n, 1) nor (n, 3).
     """
     X = np.asarray(res.X)
     F = np.asarray(res.F)
@@ -253,7 +266,11 @@ def export_pareto_front_to_excel(
 
 
 def _standardize_merged_fc(df, obs_suffix="_obs", pred_suffix="_pred"):
-    """Handle internal standardize merged fc"""
+    """Rename the observed and predicted fold-change columns of a merged frame to ``fc_obs`` and ``fc_pred``.
+
+    Raises:
+        KeyError: The columns cannot be inferred.
+    """
     if {"fc_obs", "fc_pred"}.issubset(df.columns):
         return df
 
@@ -291,20 +308,21 @@ def plot_goodness_of_fit(df_prot_obs, df_prot_pred,
                          df_rna_obs, df_rna_pred,
                          df_phos_obs, df_phos_pred,
                          output_dir, file_prefix=""):
-    """Plot observed-versus-predicted goodness of fit
-    
+    """Plot observed versus predicted fold changes.
+
+    Writes ``<file_prefix>goodness_of_fit.png`` (all modalities) and ``<file_prefix>goodness_of_fit_<Type>.png`` per
+    modality (Protein, RNA, Phosphorylation) to ``output_dir``, with R², RMSE and 95 %/99 % bands from a robust
+    (MAD-based) residual sd.
+
     Args:
-        df_prot_obs: Input value used by this routine.
-        df_prot_pred: Input value used by this routine.
-        df_rna_obs: Input value used by this routine.
-        df_rna_pred: Input value used by this routine.
-        df_phos_obs: Input value used by this routine.
-        df_phos_pred: Input value used by this routine.
-        output_dir: Input value used by this routine.
-        file_prefix: Input value used by this routine.
-    
-    Returns:
-        Computed result from this routine.
+        df_prot_obs (pd.DataFrame): Observed protein data (``protein``, ``time``, fc column).
+        df_prot_pred (pd.DataFrame): Predicted protein data.
+        df_rna_obs (pd.DataFrame): Observed RNA data.
+        df_rna_pred (pd.DataFrame): Predicted RNA data.
+        df_phos_obs (pd.DataFrame): Observed phospho data (with ``psite``).
+        df_phos_pred (pd.DataFrame): Predicted phospho data.
+        output_dir (str): Output folder.
+        file_prefix (str): Prefix of the file names.
     """
 
     def _robust_sigma(residuals: np.ndarray) -> float:
@@ -520,25 +538,28 @@ def plot_gof_from_pareto_excel(
         only_solutions=None,
         score_col: str = "scalar_score",
 ):
-    """Plot goodness of fit from an exported Excel workbook
-    
+    """Plot goodness of fit per solution from a workbook written by `export_pareto_front_to_excel`.
+
+    For each selected solution the predicted trajectories are matched with the observations at the same keys and
+    passed to ``plot_goodness_of_fit_func`` with file prefix ``sol_<id>_``.
+
     Args:
-        excel_path: Input value used by this routine.
-        output_dir: Input value used by this routine.
-        plot_goodness_of_fit_func: Input value used by this routine.
-        df_prot_obs_all: Input value used by this routine.
-        df_rna_obs_all: Input value used by this routine.
-        df_phos_obs_all: Input value used by this routine.
-        traj_protein_sheet: Input value used by this routine.
-        traj_rna_sheet: Input value used by this routine.
-        traj_phospho_sheet: Input value used by this routine.
-        summary_sheet: Input value used by this routine.
-        top_k: Input value used by this routine.
-        only_solutions: Input value used by this routine.
-        score_col: Input value used by this routine.
-    
+        excel_path (str): Workbook path.
+        output_dir (str): Output folder.
+        plot_goodness_of_fit_func (Callable): Plot function with the signature of `plot_goodness_of_fit`.
+        df_prot_obs_all (pd.DataFrame): Observed protein data (``protein``, ``time``, ``fc``).
+        df_rna_obs_all (pd.DataFrame): Observed RNA data.
+        df_phos_obs_all (pd.DataFrame): Observed phospho data (with ``psite``).
+        traj_protein_sheet (str): Sheet of protein trajectories.
+        traj_rna_sheet (str): Sheet of RNA trajectories.
+        traj_phospho_sheet (str): Sheet of phospho trajectories.
+        summary_sheet (str): Summary sheet (with ``sol_id``).
+        top_k (int | None): Plot the ``top_k`` best solutions by ``score_col``.
+        only_solutions (Iterable[int] | None): Restrict to these solution ids.
+        score_col (str): Score column used for ``top_k``.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: A sheet or required column is missing, or no solution is selected.
     """
     os.makedirs(output_dir, exist_ok=True)
 
@@ -663,10 +684,16 @@ def annotate_parameter_tables(output_dir, param_status, sites_by_protein=None):
     """Add the parameter status (N22, P3 decision 5) to the exported parameter tables and write parameter_status.csv.
 
     model_parameters_genes.csv / _genes_psites.csv gain "Not_point_estimates" ("column: label; ..." for every value
-    of that row that is not a point estimate, i.e. not "estimate (two-sided)" by a profile; empty otherwise); _genes_psites.csv also "Dp_status";
-    model_parameters_kinases.csv gains "Status" and "Is_estimate". Labels come from networkmodel.utils.parameter_status.
-    sites_by_protein: {protein: [site, ...]} (idx order); without it, Dp_i names are matched by the prefix
-    "Dp_i[<protein>_", which is ambiguous when one protein name is a prefix of another (P3 review D-5).
+    of that row that is not a point estimate, i.e. not "estimate (two-sided)" by a profile; empty otherwise);
+    _genes_psites.csv also "Dp_status"; model_parameters_kinases.csv gains "Status" and "Is_estimate". Labels come
+    from networkmodel.utils.parameter_status. sites_by_protein: {protein: list of sites} (idx order); without it,
+    Dp_i names are matched by the prefix ``"Dp_i[<protein>_"``, which is ambiguous when one protein name is a prefix of
+    another (P3 review D-5).
+
+    Args:
+        output_dir (str): Run output folder (tables that do not exist are skipped).
+        param_status (pd.DataFrame): Parameter status (``parameter``, ``label``, optional ``is_estimate``).
+        sites_by_protein (dict | None): Protein -> sites.
     """
     st = param_status.set_index("parameter")
     st.reset_index().to_csv(os.path.join(output_dir, "parameter_status.csv"), index=False)
@@ -729,21 +756,23 @@ def export_results(
         output_dir,
         param_status=None,
 ):
-    """Export fitted trajectories and summary outputs
-    
+    """Export fitted trajectories and the parameter tables.
+
+    Writes to ``output_dir``: model_trajectories.csv (observed and predicted fold changes, outer-joined per type),
+    model_parameters_genes.csv, model_parameters_genes_psites.csv and model_parameters_kinases.csv (from the
+    parameters set on ``sys``); with ``param_status`` the tables are annotated (`annotate_parameter_tables`).
+
     Args:
-        sys: Input value used by this routine.
-        idx: Input value used by this routine.
-        df_prot_obs: Input value used by this routine.
-        df_rna_obs: Input value used by this routine.
-        df_phos_obs: Input value used by this routine.
-        df_pred_p: Input value used by this routine.
-        df_pred_r: Input value used by this routine.
-        df_pred_ph: Input value used by this routine.
-        output_dir: Input value used by this routine.
-    
-    Returns:
-        Computed result from this routine.
+        sys (System): The fitted model System.
+        idx (Index): Network index.
+        df_prot_obs (pd.DataFrame): Observed protein data.
+        df_rna_obs (pd.DataFrame): Observed RNA data.
+        df_phos_obs (pd.DataFrame): Observed phospho data.
+        df_pred_p (pd.DataFrame): Predicted protein data (``pred_fc``).
+        df_pred_r (pd.DataFrame): Predicted RNA data.
+        df_pred_ph (pd.DataFrame): Predicted phospho data.
+        output_dir (str): Output folder (created).
+        param_status (pd.DataFrame | None): Parameter status for the annotation.
     """
     os.makedirs(output_dir, exist_ok=True)
 
@@ -897,30 +926,30 @@ def save_gene_timeseries_plots(
         phos_mode: str = "per_psite",  # "mean" or "per_psite"
         max_psites: int = None,  # only used for per_psite
 ):
-    """Save per-gene observed and predicted time-series plots
-    
+    """Save one figure of observed and predicted time series (protein, RNA, phospho) for one gene.
+
     Args:
-        gene: Input value used by this routine.
-        df_prot_obs: Input value used by this routine.
-        df_prot_pred: Input value used by this routine.
-        df_rna_obs: Input value used by this routine.
-        df_rna_pred: Input value used by this routine.
-        df_phos_obs: Input value used by this routine.
-        df_phos_pred: Input value used by this routine.
-        output_dir: Input value used by this routine.
-        prot_times: Input value used by this routine.
-        rna_times: Input value used by this routine.
-        phos_times: Input value used by this routine.
-        filename_prefix: Input value used by this routine.
-        dpi: Input value used by this routine.
-        phos_mode: Input value used by this routine.
-        max_psites: Input value used by this routine.
-    
+        gene (str): Gene/protein name.
+        df_prot_obs (pd.DataFrame): Observed protein data.
+        df_prot_pred (pd.DataFrame): Predicted protein data (``pred_fc`` or ``fc_pred``).
+        df_rna_obs (pd.DataFrame): Observed RNA data.
+        df_rna_pred (pd.DataFrame): Predicted RNA data.
+        df_phos_obs (pd.DataFrame): Observed phospho data.
+        df_phos_pred (pd.DataFrame): Predicted phospho data.
+        output_dir (str): Output folder.
+        prot_times (array-like | None): Keep only these protein times.
+        rna_times (array-like | None): Keep only these RNA times.
+        phos_times (array-like | None): Keep only these phospho times.
+        filename_prefix (str): File name prefix.
+        dpi (int): Resolution.
+        phos_mode (str): "per_psite" (one line per site) or "mean" (mean over sites).
+        max_psites (int | None): Accepted; currently unused (the truncation is commented out).
+
     Returns:
-        Computed result from this routine.
-    
+        str: Path of the saved figure ``<output_dir>/<filename_prefix>_<gene>.png``.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: ``phos_mode`` is invalid, or a prediction frame has no prediction column.
     """
     os.makedirs(output_dir, exist_ok=True)
 
@@ -1094,21 +1123,23 @@ def save_gene_timeseries_plots(
 
 
 def export_S_rates(sys, idx, output_dir, filename="S_rates_picked.csv", long=True):
-    """Export phosphorylation-rate trajectories
-    
+    """Export the phosphorylation rates S per site at the kinase knot times.
+
+    S = W · (K · c_k) at every knot (for MODEL 2 built with `networkmodel.TimeBucket.build_S_cache_into`), rows in
+    the site order of W.
+
     Args:
-        sys: Input value used by this routine.
-        idx: Input value used by this routine.
-        output_dir: Input value used by this routine.
-        filename: Input value used by this routine.
-        long: Input value used by this routine.
-    
+        sys (System): The model System.
+        idx (Index): Network index.
+        output_dir (str): Output folder (created).
+        filename (str): CSV file name.
+        long (bool): Long table (protein, psite, time, S) instead of one column ``S_t<time>`` per time.
+
     Returns:
-        Computed result from this routine.
-    
+        pd.DataFrame: The written table.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
-        RuntimeError: When optimization or simulation fails.
+        RuntimeError: The site mapping does not match the rows of S.
     """
     os.makedirs(output_dir, exist_ok=True)
 
@@ -1184,30 +1215,33 @@ def plot_s_rates_report(
         agg_duplicates: str = "mean",  # if repeated (protein,psite,time)
         dpi: int = 300,
 ) -> Path:
-    """Plot phosphorylation-rate reports from CSV data
-    
+    """Write a PDF report of the phosphorylation rates from a CSV written by `export_S_rates` (long format).
+
+    Pages: the top sites by AUC, then per protein small multiples of its sites (ranked by AUC) and, optionally, a
+    heatmap.
+
     Args:
-        csv_path: Input value used by this routine.
-        out_pdf: Input value used by this routine.
-        time_col: Input value used by this routine.
-        value_col: Input value used by this routine.
-        protein_col: Input value used by this routine.
-        psite_col: Input value used by this routine.
-        log_x: Input value used by this routine.
-        top_k_sites_per_protein: Input value used by this routine.
-        max_sites_per_page: Input value used by this routine.
-        ncols: Input value used by this routine.
-        normalize_per_site: Input value used by this routine.
-        heatmap_per_protein: Input value used by this routine.
-        heatmap_cap_sites: Input value used by this routine.
-        agg_duplicates: Input value used by this routine.
-        dpi: Input value used by this routine.
-    
+        csv_path (str | Path): The rates CSV.
+        out_pdf (str | Path): Output PDF.
+        time_col (str): Time column.
+        value_col (str): Rate column.
+        protein_col (str): Protein column.
+        psite_col (str): Site column.
+        log_x (bool): Log time axis.
+        top_k_sites_per_protein (int | None): Sites per protein in the small multiples.
+        max_sites_per_page (int): Small multiples per page.
+        ncols (int): Grid columns.
+        normalize_per_site (bool): Plot S / max(S).
+        heatmap_per_protein (bool): Add a heatmap page per protein.
+        heatmap_cap_sites (int): Maximum heatmap rows.
+        agg_duplicates (str): Aggregation of repeated (protein, psite, time) rows.
+        dpi (int): Resolution.
+
     Returns:
-        Computed result from this routine.
-    
+        Path: The PDF.
+
     Raises:
-        ValueError: When inputs are inconsistent or unsupported.
+        ValueError: Required columns are missing.
     """
     csv_path = Path(csv_path)
     out_pdf = Path(out_pdf)
@@ -1440,14 +1474,17 @@ def plot_s_rates_report(
 
 
 def process_convergence_history(res, output_dir):
-    """Export convergence-history tables and plots
-    
+    """Export the convergence history of an optimizer result (best objective per generation) as CSV and plot.
+
+    Expects ``res.history`` entries with ``evaluator.n_eval`` and ``opt`` holding three objectives (protein, RNA,
+    phospho MSE); writes convergence_history.csv and convergence_plot.png.
+
     Args:
-        res: Input value used by this routine.
-        output_dir: Input value used by this routine.
-    
+        res (object): Optimizer result with ``history``.
+        output_dir (str): Output folder.
+
     Returns:
-        Computed result from this routine.
+        pd.DataFrame | None: The history table, or None without history.
     """
 
     if res.history is None:
@@ -1501,8 +1538,17 @@ def process_convergence_history(res, output_dir):
 
 
 def export_dense_diagnostics(sys, idx, output_dir, n_points=1001):
-    """Diagnostic only (not used in the loss; N17): kinase drive K(t)·c_k and all model states on a dense grid of
-    ``n_points`` points over the kinase knot range, plus the knots themselves, written to <output>/diagnostics/."""
+    """Write the kinase drive and all model states on a dense grid (diagnostic only, not used in the loss; N17).
+
+    Kinase drive K(t)·c_k and all model states on a dense grid of ``n_points`` points over the kinase knot range, plus
+    the knots themselves, written to ``<output>/diagnostics/`` (dense_kinase_drive.csv, dense_trajectories.csv).
+
+    Args:
+        sys (System): The model System.
+        idx (Index): Network index.
+        output_dir (str): Run output folder.
+        n_points (int): Number of evenly spaced points.
+    """
     from networkmodel.simulate import simulate_diffrax
 
     grid = np.asarray(sys.kin.grid, dtype=float)
@@ -1524,14 +1570,18 @@ def export_dense_diagnostics(sys, idx, output_dir, n_points=1001):
 
 
 def export_kinase_activities(sys, idx, output_dir, t_max=None, n_points=1001):
-    """Export kinase activity trajectories
-    
+    """Export kinase activity trajectories (drive × fitted c_k) and plot the ten with the largest sum.
+
+    The drive is the fit's PCHIP drive (`networkmodel.kinase_drive.KinaseDrive`, configured extrapolation) on
+    ``n_points`` evenly spaced times from the first knot to ``t_max`` (default the last knot). Writes
+    kinase_activities_dynamic.csv and kinase_activities_plot.png.
+
     Args:
-        sys: Input value used by this routine.
-        idx: Input value used by this routine.
-        output_dir: Input value used by this routine.
-        t_max: Input value used by this routine.
-        n_points: Input value used by this routine.
+        sys (System): The model System.
+        idx (Index): Network index.
+        output_dir (str): Output folder.
+        t_max (float | None): End time.
+        n_points (int): Number of times.
     """
     # The SAME drive as the fit (PCHIP through the knots, held after the last knot; N17), times the fitted c_k,
     # over the whole knot range by default (was: a separate linear interpolation up to 120 min).
@@ -1572,21 +1622,24 @@ def export_kinase_activities(sys, idx, output_dir, t_max=None, n_points=1001):
 
 
 def _physical_rows(X, slices, name):
-    """Physical values of parameter group ``name`` for every row of the raw optimizer matrix X (N16)."""
+    """Return the physical values of parameter group ``name`` for every row of the raw optimizer matrix X (N16)."""
     rows = [np.atleast_1d(np.asarray(unpack_params(np.asarray(x, dtype=float), slices)[name], dtype=float))
             for x in np.atleast_2d(X)]
     return np.vstack(rows) if rows else np.zeros((0, 0))
 
 
 def export_param_correlations(res, slices, idx, output_dir, best_idx=None):
-    """Export parameter-correlation diagnostics
-    
+    """Plot parameter correlations across the solutions of an optimizer result.
+
+    Writes correlation_kinases_pareto.png (correlation of physical c_k across the rows of ``res.X``),
+    correlation_gene_params.png and distribution_gene_params.png (A–E across proteins of one solution).
+
     Args:
-        res: Input value used by this routine.
-        slices: Input value used by this routine.
-        idx: Input value used by this routine.
-        output_dir: Input value used by this routine.
-        best_idx: Input value used by this routine.
+        res (object): Optimizer result with ``X`` (raw vectors).
+        slices (dict): Group -> slice of the raw vector.
+        idx (Index): Network index.
+        output_dir (str): Output folder.
+        best_idx (int | None): Solution for the gene-parameter plots (default 0).
     """
     X = res.X
 
@@ -1661,15 +1714,17 @@ def export_param_correlations(res, slices, idx, output_dir, best_idx=None):
 
 
 def export_residuals(sys, idx, df_prot, df_rna, df_phos, output_dir):
-    """Export residual tables for fitted observations
-    
+    """Simulate at the observed times and export residuals (predicted − observed).
+
+    Writes residuals_analysis.png (residuals against time with bias and RMSE per modality) and residuals_table.csv.
+
     Args:
-        sys: Input value used by this routine.
-        idx: Input value used by this routine.
-        df_prot: Input value used by this routine.
-        df_rna: Input value used by this routine.
-        df_phos: Input value used by this routine.
-        output_dir: Input value used by this routine.
+        sys (System): The fitted model System.
+        idx (Index): Network index.
+        df_prot (pd.DataFrame): Observed protein data.
+        df_rna (pd.DataFrame): Observed RNA data.
+        df_phos (pd.DataFrame): Observed phospho data.
+        output_dir (str): Output folder.
     """
     # 1. Get Predictions on data timepoints
     # We need to extract the exact timepoints from the dataframes
@@ -1726,13 +1781,15 @@ def export_residuals(sys, idx, df_prot, df_rna, df_phos, output_dir):
 
 
 def export_parameter_distributions(res, slices, idx, output_dir):
-    """Export optimized parameter distribution plots
-    
+    """Plot the distribution of physical c_k and tf_scale across the solutions of an optimizer result.
+
+    Writes dist_kinases_uncertainty.png and dist_tf_scale.png.
+
     Args:
-        res: Input value used by this routine.
-        slices: Input value used by this routine.
-        idx: Input value used by this routine.
-        output_dir: Input value used by this routine.
+        res (object): Optimizer result with ``X`` (raw vectors).
+        slices (dict): Group -> slice of the raw vector.
+        idx (Index): Network index.
+        output_dir (str): Output folder.
     """
     X = res.X
 
