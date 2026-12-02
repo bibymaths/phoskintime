@@ -1,0 +1,67 @@
+"""networkmodel.objective_np (PhosKinTime's objective on the SBML model, without JAX) equals the JAX objective it
+replaces (PHASE_FINAL_ADD6 A: "replace and reorient when the numbers are checked").
+
+The trajectories come from two integrators at the run's rtol 1e-8, so the objectives agree within integration error
+(measured on the synthetic runs: 2e-8 to 1.3e-7 relative); the prior terms are the same formulas and agree to
+rounding. Runs the runner (minutes), so it runs only with PHOSKINTIME_E2E=1.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.synthetic_network import ROOT, run_networkmodel
+
+pytestmark = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1",
+                                reason="end-to-end runner runs: set PHOSKINTIME_E2E=1")
+
+_CHECK = r"""
+import json, sys
+from pathlib import Path
+import numpy as np
+from networkmodel import parameterisation as P
+run = Path(sys.argv[1]); P.set_mode_from_run(run)
+from networkmodel.problem import load_problem
+from networkmodel.objective_np import Objective
+pb = load_problem(run, check=False)
+lo, hi = np.asarray(pb.lower, float), np.asarray(pb.upper, float)
+rng = np.random.default_rng(1)
+pts = [np.asarray(pb.theta_hat, float), np.asarray(pb.theta_start, float)] + \
+      [lo + (hi - lo) * rng.uniform(0.2, 0.8, lo.size) for _ in range(2)]
+out = {"rel": [], "prior": []}
+for off in (False, True):
+    ob = Objective(pb, prior_off=off)
+    for th in pts:
+        n = ob.terms(th)
+        if off:
+            a = pb.value(th, prior_off=True)
+        else:
+            j = pb.terms(th); a = j["objective"]
+            out["prior"].append(abs(j["prior_term"] - n["prior_term"]) / max(1.0, abs(j["prior_term"])))
+        out["rel"].append(abs(a - n["objective"]) / max(1.0, abs(a)))
+print(json.dumps({k: max(v) for k, v in out.items()}))
+"""
+
+
+def _compare(out: Path, conf: Path) -> dict:
+    import json
+
+    done = subprocess.run([sys.executable, "-c", _CHECK, str(out)], capture_output=True, text=True, timeout=3000,
+                          env={**os.environ, "PYTHONPATH": str(ROOT), "PHOSKINTIME_NETWORKMODEL_CONFIG": str(conf)})
+    assert done.returncode == 0, done.stderr[-3000:]
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+@pytest.mark.parametrize("case", ["linear", "log"])
+def test_the_numpy_objective_equals_the_jax_objective(tmp_path, case):
+    flags = [] if case == "linear" else ["--observation-model", "log_fc_gaussian",
+                                         "--prior-file", str(ROOT / "priors_likelihood.toml")]
+    out, conf, rc = run_networkmodel(tmp_path, flags=flags, max_iter=5)
+    assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
+    r = _compare(out, conf)
+    assert r["rel"] <= 1e-6, r
+    assert r["prior"] <= 1e-12, r

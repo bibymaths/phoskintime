@@ -1,0 +1,202 @@
+"""PhosKinTime's objective without JAX (owner decisions PHASE_FINAL_ADD4/ADD6: A, "replace and reorient when the numbers
+are checked").
+
+The trajectory is the System's SBML model in roadrunner (``networkmodel.simulate_sbml``) on the problem's solver grid;
+the observables, the data term and the prior term are the formulas of ``networkmodel.backend`` (predict_observables,
+multimodal_loss_from_trajectory, likelihood_rows / log_fc_gaussian_nll, prior_term_from_theta) and of
+``networkmodel.noise`` (the σ_m prior) in numpy. ``tests/test_objective_np.py`` checks them against the JAX objective.
+
+Not covered (refused, as by the PEtab export): fitted prior hyperparameters (pooling fixed_tau) and fitted weight
+smoothing; initial_condition_policy "steady_state_all" needs the SBML pre-equilibration (pending).
+
+Entry point: ``Objective`` (``Objective(problem).value(theta)``, ``.terms(theta)``).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+LOG2PI = math.log(2.0 * math.pi)
+
+
+# ---- observables (backend.predict_observables, numpy) ----
+
+def _fold(value, base):
+    from networkmodel.baselines import model_fold_change
+
+    return model_fold_change(value, base, xp=np)
+
+
+def _observable(Y, off, count, n_sites_p, t, b, *, layer, site, layout, normalise):
+    """One observable of the network layout (backend._global_networkmodel_observable for one row)."""
+    fold = _fold if normalise else (lambda value, _base: value)
+    if layer == "mrna":
+        return fold(Y[t, off], Y[b, off])
+    if layout == "combinatorial":
+        states = np.arange(count)
+        pos = off + 1 + states
+        if layer == "protein":
+            return fold(Y[t, pos].sum(), Y[b, pos].sum())
+        if site >= n_sites_p:
+            return 0.0
+        mask = ((states >> site) & 1).astype(float)
+        return fold((Y[t, pos] * mask).sum(), (Y[b, pos] * mask).sum())
+    if layer == "protein":
+        pos = off + 1 + np.arange(count + 1)
+        return fold(Y[t, pos].sum(), Y[b, pos].sum())
+    if layout == "sequential":
+        pos = off + 2 + np.arange(site, count)
+        return fold(Y[t, pos].sum(), Y[b, pos].sum())
+    return fold(Y[t, off + 2 + site], Y[b, off + 2 + site])
+
+
+def predict_observables(Y, loss_data, mode) -> dict:
+    """{modality: (pred, obs, w)} of the active modalities (backend.predict_observables with the network layout)."""
+    pm = np.asarray(loss_data["prot_map"], dtype=np.int64).reshape(-1, 2)
+    offsets, counts = pm[:, 0], pm[:, 1]
+    n_sites = np.asarray(loss_data.get("n_sites", counts), dtype=np.int64)
+    layout = str(loss_data.get("state_layout", "standard"))
+    scaling = str(loss_data.get("observable_scaling", "fold_change"))
+    Y = np.asarray(Y, dtype=float)
+
+    def rows(key, layer, base_key):
+        p = np.asarray(loss_data[f"p_{key}"], dtype=np.int64)
+        t = np.asarray(loss_data[f"t_{key}"], dtype=np.int64)
+        s = np.asarray(loss_data["s_pho"], dtype=np.int64) if layer == "phospho" else np.zeros_like(p)
+        b = int(loss_data.get(base_key, 0))
+        pred = np.array([_observable(Y, int(offsets[pi]), int(counts[pi]), int(n_sites[pi]), int(ti), b, layer=layer,
+                                     site=int(si), layout=layout, normalise=scaling == "fold_change")
+                         for pi, ti, si in zip(p, t, s)], dtype=float)
+        obs = np.asarray(loss_data[f"obs_{key}"], dtype=float)
+        w = np.asarray(loss_data[f"w_{key}"], dtype=float)
+        if scaling != "fold_change":
+            from networkmodel.observable_scaling import series_ids, series_scales
+
+            ids, keys = series_ids(loss_data, layer if layer != "mrna" else "rna")
+            s_j, b_j = series_scales(pred, obs, w, ids, len(keys), scaling, xp=np)
+            pred = np.asarray(s_j)[ids] * pred + np.asarray(b_j)[ids]
+        return pred, obs, w
+
+    out = {}
+    if mode.fit_protein:
+        out["protein"] = rows("prot", "protein", "prot_base_idx")
+    if mode.fit_mrna:
+        out["mrna"] = rows("rna", "mrna", "rna_base_idx")
+    if mode.fit_phospho:
+        out["phospho"] = rows("pho", "phospho", "pho_base_idx")
+    return out
+
+
+def _weighted_mse(pred, obs, w) -> float:
+    return float(np.sum(w * (pred - obs) ** 2) / max(float(np.sum(w)), 1.0))
+
+
+def linear_fc_mse(preds, weights) -> tuple[float, dict]:
+    """Σ_m λ_m MSE_m (backend.multimodal_loss_from_trajectory)."""
+    total, br = 0.0, {}
+    for m, (pred, obs, w) in preds.items():
+        loss = _weighted_mse(pred, obs, w)
+        lam = weights.get("protein", 1.0) if m == "protein" else (
+            weights.get("mrna", weights.get("rna", 1.0)) if m == "mrna" else weights.get("phospho", 1.0))
+        total += float(lam) * loss
+        br[m] = loss
+    return total, br
+
+
+def log_fc_gaussian(preds, rows, sigma) -> tuple[float, dict]:
+    """−log likelihood of the ln fold changes with σ_m given (backend._log_fc_gaussian)."""
+    from networkmodel.baselines import FC_FLOOR
+
+    total, br = 0.0, {}
+    for m, r in rows.items():
+        if m not in preds or r["n"] == 0:
+            continue
+        pred = preds[m][0][np.asarray(r["index"], dtype=np.int64)]
+        resid = np.asarray(r["z"], float) - np.log(np.maximum(pred, FC_FLOOR))
+        rss = float(np.sum(np.asarray(r["w"], float) * resid ** 2))
+        n = float(r["n"])
+        sig = float(sigma[m])
+        nll = n * math.log(sig) + rss / (2.0 * sig * sig) + 0.5 * n * LOG2PI - 0.5 * r["sum_log_w"]
+        total += nll
+        br[m], br[f"sigma_{m}"], br[f"rss_{m}"], br[f"n_{m}"] = nll, sig, rss, n
+    return total, br
+
+
+class Objective:
+    """PhosKinTime's objective of a ``networkmodel.problem.Problem`` without JAX (see the module docstring)."""
+
+    def __init__(self, problem, *, prior_off: bool = False):
+        from networkmodel import parameterisation as P
+        from networkmodel.backend import likelihood_rows
+        from networkmodel.config import ODE_ABS_TOL, ODE_MAX_STEPS, ODE_REL_TOL
+
+        self.p = problem
+        self.P = P
+        self.sys = problem.sys
+        self.prior_off = bool(prior_off)
+        if getattr(self.sys, "ic_policy", "data") != "data":
+            raise NotImplementedError("initial_condition_policy 'steady_state_all': the SBML pre-equilibration is "
+                                      "not wired yet")
+        prior = problem.prior
+        if prior is not None and getattr(prior, "n_hyper", 0):
+            raise NotImplementedError("fitted prior hyperparameters (pooling fixed_tau) have no numpy objective")
+        self.prior = None if prior_off or prior is None or not prior.active else prior
+        self.obs_model = str(getattr(self.sys, "observation_model", "linear_fc_mse"))
+        lam = problem.lambdas
+        self.weights = {"protein": lam.get("protein", 1.0), "rna": lam.get("rna", 1.0),
+                        "phospho": lam.get("phospho", 1.0)}
+        self.rows = likelihood_rows(problem.loss_data, problem.data_mode, self.weights) \
+            if self.obs_model == "log_fc_gaussian" else None
+        self.n_model = max(int(sl.stop) for sl in problem.slices.values())
+        self.tol = {"rtol": float(ODE_REL_TOL), "atol": float(ODE_ABS_TOL), "max_steps": int(ODE_MAX_STEPS)}
+
+    def trajectory(self, theta):
+        """The SBML trajectory on the solver grid at raw ``theta``."""
+        from networkmodel.params import unpack_params
+        from networkmodel.simulate_sbml import simulate
+
+        theta = np.asarray(theta, dtype=float)
+        self.sys.update(**unpack_params(theta[: self.n_model], self.p.slices))
+        return simulate(self.sys, np.asarray(self.p.solver_times, float), **self.tol)
+
+    def terms(self, theta) -> dict:
+        """objective, data_term, prior_term and the breakdown at raw ``theta``."""
+        theta = np.asarray(theta, dtype=float)
+        Y = self.trajectory(theta)
+        preds = predict_observables(Y, self.p.loss_data, self.p.data_mode)
+        sig = None
+        if self.rows is None:
+            data, br = linear_fc_mse(preds, self.weights)
+        else:
+            noise = self.p.noise
+            if str(getattr(self.sys, "noise_sigma", "estimated")) == "estimated":
+                sig = np.asarray(self.P.to_physical_np(theta[np.asarray(noise.index)]), float)
+                sigma = {m: sig[k] for k, m in enumerate(noise.modalities)}
+            else:
+                sigma = dict(getattr(self.sys, "noise_delta", {}) or {})
+            data, br = log_fc_gaussian(preds, self.rows, sigma)
+            for m, (pred, obs, w) in preds.items():
+                br[f"mse_{m}"] = _weighted_mse(pred, obs, w)
+        prior_term = 0.0
+        if self.prior is not None:
+            rates = np.asarray(self.P.to_physical_np(theta[: self.n_model]), float)
+            if self.prior.mode == "penalty":
+                r = np.asarray(self.prior.residuals(rates, xp=np), float)
+                ss = float(np.sum(r * r))
+                n = self.prior.n
+                prior_term = self.prior.strength * (ss / n if self.prior.aggregation == "mean" else ss)
+            else:
+                prior_term = float(self.prior.neg_log_density(rates, xp=np, strength=self.prior.strength))
+            br["prior"] = prior_term
+        if sig is not None and not self.prior_off:
+            noise_term = float(self.p.noise.neg_log_prior(sig, xp=np))
+            br["noise_prior"] = noise_term
+            prior_term += noise_term
+            br["prior"] = prior_term
+        total = data + prior_term
+        return {"objective": total, "data_term": data, "prior_term": prior_term, "breakdown": br}
+
+    def value(self, theta) -> float:
+        """The objective at raw ``theta``."""
+        return float(self.terms(theta)["objective"])
