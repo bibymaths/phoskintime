@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -41,6 +42,8 @@ def main(argv=None) -> int:
     ap.add_argument("--starts", type=int, default=0)
     ap.add_argument("--profile-parameters", default="", help="comma-separated parameterName values")
     ap.add_argument("--labels", type=Path, default=None)
+    ap.add_argument("--cores", type=int, default=0,
+                    help="processes of the multistart and the profiles (default 0: all available cores but one)")
     args = ap.parse_args(argv)
 
     import petab.v1 as petab
@@ -86,6 +89,7 @@ def main(argv=None) -> int:
     ok = out["forward"]["passed"] and out["amici_status"] == 0
     # 3. optimum
     if args.starts > 0:
+        import pypesto.engine
         import pypesto.optimize
         import pypesto.petab
 
@@ -95,7 +99,11 @@ def main(argv=None) -> int:
             optimizer = pypesto.optimize.FidesOptimizer()
         except Exception:
             optimizer = pypesto.optimize.ScipyOptimizer(method="L-BFGS-B")
-        res = pypesto.optimize.minimize(pp, n_starts=args.starts, optimizer=optimizer, progress_bar=False)
+        available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+        cores = args.cores or max(1, available - 1)
+        engine = pypesto.engine.MultiProcessEngine(n_procs=cores) if cores > 1 else pypesto.engine.SingleCoreEngine()
+        res = pypesto.optimize.minimize(pp, n_starts=args.starts, optimizer=optimizer, engine=engine,
+                                        progress_bar=False)
         best = res.optimize_result.list[0]
         x = dict(zip(pp.x_names, np.asarray(best.x, dtype=float)))
         scale = par["parameterScale"].to_dict()
@@ -130,7 +138,8 @@ def main(argv=None) -> int:
             want = [pp.x_names.index(i) for i in ids if (pname.get(i) in names or i in names) and i in pp.x_names]
             # pyPESTO >= 0.5 takes the indices themselves (a boolean mask is read as indices 0/1)
             prof = pypesto.profile.parameter_profile(problem=pp, result=res, optimizer=optimizer,
-                                                     profile_index=[int(k) for k in want])
+                                                     profile_index=[int(k) for k in want], engine=engine,
+                                                     progress_bar=False)
             labels = pd.read_csv(args.labels).set_index("parameter") if args.labels else None
             out["profiles"] = {}
             for k in want:

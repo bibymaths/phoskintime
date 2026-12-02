@@ -238,14 +238,22 @@ def _profiles(problem_def, reference: dict, indices, *, out: Path, eff: dict, rt
     return pd.DataFrame(rows), res
 
 
-def run_profiles(run_dir, parameter_indices, *, cores: int = 1, rtol: float | None = None,
+def profile_cores(cores: int | None) -> int:
+    """The threads of sbmlsim-core a post-run analysis uses: ``cores``, or all available cores but one for None or 0
+    (sbmlsim's ``resolve_n_cores``, which also caps at the available cores). The profiles do not depend on it."""
+    from sbmlsim.fit.runner import resolve_n_cores
+
+    return resolve_n_cores(None if not cores else int(cores))
+
+
+def run_profiles(run_dir, parameter_indices, *, cores: int | None = None, rtol: float | None = None,
                  atol: float | None = None, out_dir=None) -> dict:
     """Profile likelihoods of a finished fit in sbmlsim (see the module docstring).
 
     Args:
         run_dir (str | Path): The run folder (model_spec/ with θ̂).
         parameter_indices (list[int]): Parameters to profile (indices into θ).
-        cores (int): Threads of sbmlsim-core.
+        cores (int | None): Threads of sbmlsim-core (None: all available cores but one, ``profile_cores``).
         rtol (float | None): Integration tolerances (default: the run's ``[networkmodel.solver]``).
         atol (float | None): Absolute tolerance.
         out_dir (str | Path | None): Where ``profiles/`` and ``plots/profile_likelihood/`` are written: the run folder
@@ -259,6 +267,7 @@ def run_profiles(run_dir, parameter_indices, *, cores: int = 1, rtol: float | No
     from networkmodel.utils import REFERENCE_BEAT_TOL, REFINE_MAX_ROUNDS, points_beating_reference
 
     run = Path(run_dir).resolve()
+    cores = profile_cores(cores)
     root = run if out_dir is None else Path(out_dir).resolve()
     out = root / "profiles"
     out.mkdir(parents=True, exist_ok=True)

@@ -8,7 +8,8 @@ runner's own): labels with the unstable-reference override (profiles/profile_ref
 the rebuild check (data term at θ̂ from the rebuild vs the fit's, model_spec/fit.json; a mismatch -> every label
 "not assessed") and the exact fit-inside-interval verdict (DECISIONS_S3 1: data(θ̂_fit) − f_ref <= threshold holds
 for every free parameter or for none; evaluated only with a passing rebuild check and a usable reference). The profile
-settings (n_eff_rule, observation model) are the run's own (metadata.json); ``--cores`` are sbmlsim-core threads.
+settings (n_eff_rule, observation model) are the run's own (metadata.json); ``--cores`` are sbmlsim-core threads (default: all
+available cores but one).
 
 A finished run is not changed (D2 P6): the profiles of each run go to <out>/<run name>/ (profiles/ and plots/profile_likelihood/, the layout the runner uses in the run folder), with
 <out>/<run name>_labels.csv, <out>/milestone_profiles.md and <out>/record.json (common.posthoc). <out> defaults to
@@ -19,7 +20,7 @@ Entry points: ``main`` (command line), ``report`` / ``labels`` (report / label t
 Usage:
 
     pixi run phoskintime analyze profiles --runs <run1> [<run2> ...] [--out <folder>]
-             [--cores 1] [--indices 0,3,5]
+             [--cores N] [--indices 0,3,5]
 """
 from __future__ import annotations
 
@@ -158,7 +159,7 @@ def main(argv=None) -> int:
     ap.add_argument("--runs", nargs="+", required=True)
     ap.add_argument("--out", default=None,
                     help="output folder (default with one run: <run>/analysis/profiles; never inside a run otherwise)")
-    ap.add_argument("--cores", type=int, default=1, help="sbmlsim-core threads")
+    ap.add_argument("--cores", type=int, default=None, help="sbmlsim-core threads (default: all available cores but one)")
     ap.add_argument("--indices", default="")
     args = ap.parse_args(argv)
     try:
