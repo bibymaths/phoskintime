@@ -239,15 +239,17 @@ def _profiles(problem_def, reference: dict, indices, *, out: Path, eff: dict, rt
 
 
 def run_profiles(run_dir, parameter_indices, *, cores: int = 1, rtol: float | None = None,
-                 atol: float | None = None) -> dict:
+                 atol: float | None = None, out_dir=None) -> dict:
     """Profile likelihoods of a finished fit in sbmlsim (see the module docstring).
 
     Args:
-        run_dir (str | Path): The run folder (model_spec/ with θ̂; outputs go to profiles/).
+        run_dir (str | Path): The run folder (model_spec/ with θ̂).
         parameter_indices (list[int]): Parameters to profile (indices into θ).
         cores (int): Threads of sbmlsim-core.
         rtol (float | None): Integration tolerances (default: the run's ``[networkmodel.solver]``).
         atol (float | None): Absolute tolerance.
+        out_dir (str | Path | None): Where ``profiles/`` and ``plots/profile_likelihood/`` are written: the run folder
+            (None: the runner's in-run profiles) or, for a post-hoc analysis, a folder of its own.
 
     Returns:
         dict: summary (all points), output_dir, reference, refinement and sbmlsim (sbmlsim's result).
@@ -257,7 +259,8 @@ def run_profiles(run_dir, parameter_indices, *, cores: int = 1, rtol: float | No
     from networkmodel.utils import REFERENCE_BEAT_TOL, REFINE_MAX_ROUNDS, points_beating_reference
 
     run = Path(run_dir).resolve()
-    out = run / "profiles"
+    root = run if out_dir is None else Path(out_dir).resolve()
+    out = root / "profiles"
     out.mkdir(parents=True, exist_ok=True)
     if rtol is None or atol is None:
         from networkmodel.config import ODE_ABS_TOL, ODE_REL_TOL
@@ -307,7 +310,7 @@ def run_profiles(run_dir, parameter_indices, *, cores: int = 1, rtol: float | No
     try:
         from sbmlsim.fit.identifiability import plot_all
 
-        plot_all(res, run / "plots" / "profile_likelihood")
+        plot_all(res, root / "plots" / "profile_likelihood")
     except Exception as exc:  # plots are optional
         logger.warning("[Profile] sbmlsim profile plots failed: %s", exc)
     logger.info("[Profile] sbmlsim profiles complete: %d points, %d parameters, %d refinement rounds.", len(summary),

@@ -10,13 +10,15 @@ the rebuild check (data term at θ̂ from the rebuild vs the fit's, model_spec/f
 for every free parameter or for none; evaluated only with a passing rebuild check and a usable reference). The profile
 settings (n_eff_rule, observation model) are the run's own (metadata.json); ``--cores`` are sbmlsim-core threads.
 
-Writes <run>/profiles/ (as the runner does) and <out>/<run name>_labels.csv, <out>/milestone_profiles.md.
+A finished run is not changed (D2 P6): the profiles of each run go to <out>/<run name>/ (profiles/ and plots/profile_likelihood/, the layout the runner uses in the run folder), with
+<out>/<run name>_labels.csv, <out>/milestone_profiles.md and <out>/record.json (common.posthoc). <out> defaults to
+<run>/analysis/profiles/ for a single run; any other folder must lie outside every run folder.
 
 Entry points: ``main`` (command line), ``report`` / ``labels`` (report / label table of one run), ``base_label``.
 
 Usage:
 
-    pixi run phoskintime analyze profiles --runs <run1> [<run2> ...] --out <folder>
+    pixi run phoskintime analyze profiles --runs <run1> [<run2> ...] [--out <folder>]
              [--cores 1] [--indices 0,3,5]
 """
 from __future__ import annotations
@@ -150,17 +152,31 @@ def main(argv=None) -> int:
     Returns:
         int: Exit code 0.
     """
-    from networkmodel import parameterisation as P
-    from networkmodel.profiles_sbmlsim import run_profiles
+    from common.posthoc import PostHoc
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--runs", nargs="+", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", default=None,
+                    help="output folder (default with one run: <run>/analysis/profiles; never inside a run otherwise)")
     ap.add_argument("--cores", type=int, default=1, help="sbmlsim-core threads")
     ap.add_argument("--indices", default="")
     args = ap.parse_args(argv)
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
+    try:
+        ph = PostHoc("profiles", runs=args.runs, out=args.out,
+                     settings={"cores": args.cores, "indices": args.indices})
+    except ValueError as exc:
+        ap.error(str(exc))
+    with ph:
+        _profile_runs(args, ph)
+    return 0
+
+
+def _profile_runs(args, ph) -> None:
+    """Profile every run of ``args.runs`` into ``ph.dir`` (see ``main``)."""
+    from networkmodel import parameterisation as P
+    from networkmodel.profiles_sbmlsim import run_profiles
+
+    out = ph.dir
     md = ["# Milestone profiles (data-only profile likelihoods)", "",
           "| run | threshold | f_ref | reference status | two-sided | upper only | lower only | flat | not assessed | "
           "data term at θ̂ − f_ref | rebuild check | fit inside interval |",
@@ -169,11 +185,16 @@ def main(argv=None) -> int:
     for run in map(Path, args.runs):
         P.set_mode_from_run(run)
         idx = [int(i) for i in args.indices.split(",") if i.strip()] or free_indices(run)
-        res = run_profiles(run, idx, cores=args.cores)
-        ref = res.get("reference") or json.loads((run / "profiles" / "profile_reference.json").read_text())
+        run_out = ph.path(run.name)
+        res = run_profiles(run, idx, cores=args.cores, out_dir=run_out)
+        ref = res.get("reference") or json.loads((run_out / "profiles" / "profile_reference.json").read_text())
         rep = report(run, res["summary"], ref, res.get("refinement"))
         tab = rep["table"]
-        tab.to_csv(out / f"{run.name}_labels.csv", index=False)
+        tab.to_csv(ph.path(f"{run.name}_labels.csv"), index=False)
+        ph.result.setdefault("runs", {})[run.name] = {
+            "profiles": str(run_out / "profiles"), "labels": str(out / f"{run.name}_labels.csv"),
+            "rebuild_check": rep["rebuild_check"], "fit_inside_interval": rep["fit_inside_interval"],
+            "label_counts": {k: int(v) for k, v in tab["label"].map(base_label).value_counts().items()}}
         c = tab["label"].map(base_label).value_counts()
         excess = rep["rebuild_check"]["data_terms_fit"] - float(ref["f_ref"]) if rep["rebuild_check"] else np.nan
         inside = rep["fit_inside_interval"]
@@ -187,9 +208,8 @@ def main(argv=None) -> int:
             notes.append(f"- {run.name}: {rep['note']}")
     if notes:
         md += ["", "Notes:", ""] + notes
-    (out / "milestone_profiles.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    ph.path("milestone_profiles.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print(f"[milestone_profiles] wrote {out / 'milestone_profiles.md'}")
-    return 0
 
 
 if __name__ == "__main__":

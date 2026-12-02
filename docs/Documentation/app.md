@@ -45,8 +45,7 @@ and interactive views are in [PhosKinTime-Vis](https://github.com/bibymaths/phos
 **Analyses.** The run-based analyses and exports of `phoskintime analyze` / `export` run in the background with their
 own log and a stop button: `summary`, `profiles`, `design`, `insights`, `temporal`, `accumulators`, `sbml`, `petab`.
 Their options are filled from the run; an analysis is offered only when the run has the files it needs. Outputs go
-to `<run>/analysis/<name>/`; `profiles`, `insights` and `temporal` also write into the run folder (as on the command
-line). Analyses use the project's current `config.toml`: if you change settings after a run, run the analyses
+to `<run>/analysis/<name>/`; a finished run is not changed. Analyses use the project's current `config.toml`: if you change settings after a run, run the analyses
 from the command line with the config.toml the run was started with instead. The workbook and network analyses (`counts`,
 `similarity`, `kinopt-tables`, `kinopt-ensemble`, `subnetworks`) are on the command line only.
 

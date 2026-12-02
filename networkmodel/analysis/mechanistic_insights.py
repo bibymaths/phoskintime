@@ -250,7 +250,9 @@ def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, 
 # --- 2. THE MAIN LOADER: the run's own fitted System ---
 
 def main(argv=None):
-    """Command-line entry point (``--output-dir``, ``--cores``): rebuild the run's system and write the report.
+    """Command-line entry point (``--output-dir``, ``--out``, ``--cores``): rebuild the run's system and write the
+    report ``Mechanistic_Discovery_Report.xlsx`` and ``record.json`` to ``--out`` (default
+    ``<run>/analysis/insights/``; any other folder must lie outside every run folder, D2 P6: the run is not changed).
 
     Args:
         argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
@@ -261,21 +263,31 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Run Mechanistic Discovery on a fitted networkmodel run.")
     parser.add_argument("--output-dir", required=True, help="the run's result folder (metadata.json, "
                                                             "fitted_params_picked.json)")
+    parser.add_argument("--out", default=None, help="output folder (default: <run>/analysis/insights)")
     parser.add_argument("--cores", type=int, default=1)
     args = parser.parse_args(argv)
 
-    out_dir = Path(args.output_dir)
-    if not (out_dir / "fitted_params_picked.json").exists():
-        logger.error(f"Fitted parameters not found in: {out_dir}")
+    from common.posthoc import PostHoc
+
+    run_dir = Path(args.output_dir)
+    if not (run_dir / "fitted_params_picked.json").exists():
+        logger.error(f"Fitted parameters not found in: {run_dir}")
         sys.exit(1)
+    try:
+        ph = PostHoc("insights", runs=[run_dir], out=args.out, settings={"cores": args.cores},
+                     inputs=[run_dir / "fitted_params_picked.json"])
+    except ValueError as exc:
+        parser.error(str(exc))
     from networkmodel import parameterisation as P
     from networkmodel.PosteriorObjective import load_run_system
 
-    P.set_mode_from_run(out_dir)
-    net = load_run_system(out_dir, cores=args.cores)
-    logger.info("✅ System of the run rebuilt (tf_orphan_policy %s) with its fitted parameters.", net.tf_info["policy"])
-    df_tf = net.df_tf_model if net.df_tf_model is not None else pd.DataFrame(columns=["tf", "target"])
-    run_mechanistic_discovery(net.sys, net.idx, df_tf, str(out_dir))
+    with ph:
+        P.set_mode_from_run(run_dir)
+        net = load_run_system(run_dir, cores=args.cores)
+        logger.info("✅ System of the run rebuilt (tf_orphan_policy %s) with its fitted parameters.",
+                    net.tf_info["policy"])
+        df_tf = net.df_tf_model if net.df_tf_model is not None else pd.DataFrame(columns=["tf", "target"])
+        run_mechanistic_discovery(net.sys, net.idx, df_tf, str(ph.dir))
 
 
 if __name__ == "__main__":

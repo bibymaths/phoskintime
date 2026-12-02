@@ -72,9 +72,10 @@ def test_a_moved_run_is_profiled_in_place_and_a_changed_fit_record_fails_the_reb
     shutil.copytree(out, moved)
     shutil.rmtree(out)  # the original is gone: nothing may be read from or written to it
     monkeypatch.setenv("PHOSKINTIME_NETWORKMODEL_CONFIG", str(conf))
-    assert milestone_profiles.main(["--runs", str(moved), "--out", str(tmp_path / "ms"), "--indices", "0",
-                                    "--grid-size", "2"]) == 0
-    assert (moved / "profiles" / "profile_reference.json").is_file() and not out.exists()
+    assert milestone_profiles.main(["--runs", str(moved), "--out", str(tmp_path / "ms"), "--indices", "0"]) == 0
+    # P6: the profiles go to the output folder; the finished run is not changed
+    assert (tmp_path / "ms" / "moved" / "profiles" / "profile_reference.json").is_file() and not out.exists()
+    assert not (moved / "profiles").exists() and not (moved / "profile_workers").exists()
     tab = pd.read_csv(tmp_path / "ms" / "moved_labels.csv")
     assert bool(tab["rebuild_ok"].iloc[0])
     rec = json.loads((moved / "model_spec" / "fit.json").read_text())

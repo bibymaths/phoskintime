@@ -19,12 +19,12 @@ the same base sample (128), the total-order indices agree within 0.011 (stated t
 intervals are 0.16-0.18 wide) and the most influential parameter is the same at every time point
 (``tests/test_temporal_sensitivity.py``).
 
-Outputs in ``<results-dir>/global_sensitivity_analysis/``: ``gsa_<protein>.csv`` (time, parameter, S1, S1_conf, ST,
+Outputs in ``--out`` (default ``<results-dir>/analysis/temporal/``; a finished run is not changed): ``gsa_<protein>.csv`` (time, parameter, S1, S1_conf, ST,
 ST_conf), one HTML heatmap ``gsa_<protein>.html`` of the total-order indices (top 20 parameters) per protein, the
 SBML model and the design's record (``design.json``). A protein with a failed simulation among its samples is not
 analysed (logged), as is one whose total amount is constant.
 
-Usage: ``pixi run phoskintime analyze temporal --results-dir <run> [--samples 128] [--seed 0]``
+Usage: ``pixi run phoskintime analyze temporal --results-dir <run> [--out <folder>] [--samples 128] [--seed 0]``
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -156,7 +156,9 @@ def plot_temporal_heatmap(table: pd.DataFrame, target_protein, output_dir):
 
 
 def main(argv=None):
-    """Command-line entry point (``--results-dir``, ``--samples``, ``--seed``): every protein of the run.
+    """Command-line entry point (``--results-dir``, ``--out``, ``--samples``, ``--seed``): every protein of the run. The
+    tables, heatmaps and ``record.json`` go to ``--out`` (default ``<run>/analysis/temporal/``; any other folder must
+    lie outside every run folder, D2 P6: the run is not changed).
 
     Args:
         argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
@@ -168,32 +170,45 @@ def main(argv=None):
     parser.add_argument("--results-dir", required=True, help="The fitted run folder.")
     parser.add_argument("--samples", type=int, default=128, help="Base sample of the Sobol design (a power of two).")
     parser.add_argument("--seed", type=int, default=0, help="Seed of the design.")
+    parser.add_argument("--out", default=None, help="output folder (default: <run>/analysis/temporal)")
     args = parser.parse_args(argv)
     if args.samples < 1 or args.samples & (args.samples - 1):
         parser.error("--samples must be a power of two")
+
+    from common.posthoc import PostHoc
 
     results_dir = Path(args.results_dir)
     if not results_dir.exists():
         logger.error(f"Results directory does not exist: {results_dir}")
         return 1
-    gsa_dir = results_dir / "global_sensitivity_analysis"
-    gsa_dir.mkdir(exist_ok=True)
+    try:
+        ph = PostHoc("temporal", runs=[results_dir], out=args.out,
+                     settings={"samples": args.samples, "seed": args.seed})
+    except ValueError as exc:
+        parser.error(str(exc))
+    with ph:
+        return _run_all(results_dir, ph.dir, args.samples, args.seed, ph)
+
+
+def _run_all(results_dir: Path, gsa_dir: Path, samples: int, seed: int, ph) -> int:
+    """The analysis of every protein of the run in ``results_dir``, written to ``gsa_dir`` (see ``main``)."""
 
     from networkmodel.exchange import sbml_model as sm
     from networkmodel.exchange.sbml import fitted_plan
 
     try:
         plan, start, _fitted, problem = fitted_plan(results_dir)
-    except Exception as e:  # noqa: BLE001 - logged for the user
+    except Exception as e:  # noqa: BLE001 - logged for the user and recorded
         logger.error(f"Failed to rebuild the run: {e}")
+        ph.error = f"failed to rebuild the run: {e!r}"
         return 1
     xml = gsa_dir / "model.xml"
     sm.write_sbml(plan, start, xml)
     params = varied_parameters(problem, xml)
     proteins = list(map(str, problem.net.idx.proteins))
-    logger.info(f"[GSA] {len(params)} parameters, {len(proteins)} proteins, Sobol base sample {args.samples}: "
-                f"{args.samples * (len(params) + 2)} simulations")
-    tables, design, failed = run_gsa(xml, params, proteins, n_samples=args.samples, seed=args.seed)
+    logger.info(f"[GSA] {len(params)} parameters, {len(proteins)} proteins, Sobol base sample {samples}: "
+                f"{samples * (len(params) + 2)} simulations; output {gsa_dir}")
+    tables, design, failed = run_gsa(xml, params, proteins, n_samples=samples, seed=seed)
     (gsa_dir / "design.json").write_text(json.dumps(design, indent=1, default=str), encoding="utf-8")
     for p in proteins:
         if p not in tables:
@@ -201,6 +216,7 @@ def main(argv=None):
             continue
         if failed.get(p):
             logger.error(f"[GSA] {p}: {failed[p]} failed simulations among the samples; not analysed")
+            ph.result.setdefault("failed_proteins", {})[p] = int(failed[p])
             continue
         table = tables[p]
         if not np.isfinite(table.loc[table["time"] > 0, "ST"]).any():

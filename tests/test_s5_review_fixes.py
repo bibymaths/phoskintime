@@ -70,5 +70,4 @@ def test_temporal_sensitivity_uses_the_shared_rebuild(monkeypatch):
     import networkmodel.analysis.temporal_sensitivity as ts
 
     assert not hasattr(ts, "redirect_orphan_tfs")
-    src = inspect.getsource(ts.main)
-    assert "fitted_plan(results_dir)" in src and "load_run_system" not in inspect.getsource(ts)
+    assert "fitted_plan(results_dir)" in inspect.getsource(ts) and "load_run_system" not in inspect.getsource(ts)

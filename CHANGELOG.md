@@ -63,6 +63,8 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- A finished run is not changed (D2 P6): `analyze profiles`, `design`, `insights` and `temporal` write under
+  `<run>/analysis/<name>/` (or an `--out` outside every run), each with a `record.json`.
 - Fixed parameters (no data influence, e.g. a data-driven TF's own rates) are left out of the prior term; runs
   fitted before rebuild with their own convention (`priors_resolved.csv`, column `fixed_in_term`).
 - The time-resolved export evaluates the run's own SBML model (every family, mechanism file, data-driven TFs); its

@@ -135,7 +135,7 @@ def test_the_command_writes_tables_and_heatmaps(tmp_path):
     out, _conf, rc = run_networkmodel(tmp_path / "run")
     assert rc == 0
     assert ts.main(["--results-dir", str(out), "--samples", "16"]) == 0
-    gsa = out / "global_sensitivity_analysis"
+    gsa = out / "analysis" / "temporal"  # D2 P6: not in the run's own files
     tables = sorted(gsa.glob("gsa_*.csv"))
     assert tables and len(tables) == len(list(gsa.glob("gsa_*.html")))
     t = pd.read_csv(tables[0])
