@@ -98,8 +98,8 @@ def _equal(a, b) -> bool:
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_golden_fit_is_bit_identical(tmp_path, case):
     model, flags, cores, profile = CASES[case]
-    out, _conf, rc = run_networkmodel(tmp_path / case, flags=flags, model=model, optimizer=None, cores=cores,
-                                      profile=profile, profile_grid_size=3)
+    out, _conf, rc = run_networkmodel(tmp_path / case, flags=flags, model=model, cores=cores,
+                                      profile=profile)
     assert rc == 0, (tmp_path / case / "run.log").read_text()[-4000:]
     got = _collect(out)
     dest = GOLDEN / case

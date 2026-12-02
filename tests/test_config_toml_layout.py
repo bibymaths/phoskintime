@@ -13,9 +13,7 @@ NETWORKMODEL_INFERENCE_KEYS = (
     "n_starts",
     "profile_likelihood",
     "profile_indices",
-    "profile_grid_size",
     "posterior_sampling",
-    "posterior_num_warmup",
     "posterior_num_samples",
 )
 
@@ -37,7 +35,7 @@ def test_misplaced_known_key_warns(tmp_path):
     src = CONFIG_TOML.read_text()
     p = tmp_path / "c.toml"
     p.write_text(src.replace("[networkmodel.hyperedge_preprocessing]\n",
-                             "[networkmodel.hyperedge_preprocessing]\nprofile_grid_size = 3\n", 1))
+                             "[networkmodel.hyperedge_preprocessing]\nn_starts = 3\n", 1))
     with pytest.warns(UserWarning, match="X8"):
         load_config_toml(p)
 
@@ -46,5 +44,27 @@ def test_shipped_config_loads_without_misplaced_key_warning(recwarn):
     from config_loader import load_config_toml
 
     cfg = load_config_toml(CONFIG_TOML)
-    assert cfg.profile_grid_size == 10
+    assert cfg.n_starts == 5
     assert not [w for w in recwarn if "X8" in str(w.message)]
+
+
+@pytest.mark.parametrize("key, value", [("optimizer", '"lbfgsb"'), ("max_iter", "200"), ("fit_engine", '"jax"'),
+                                        ("observable_scaling", '"analytic_scale"'), ("bayes_pooling", '"none"'),
+                                        ("hyperparam_scan", "false"), ("profile_grid_size", "10")])
+def test_keys_removed_in_v070_are_refused_with_the_reason(tmp_path, key, value):
+    """A config that sets a key removed in v0.7.0 (config_loader.RETIRED_KEYS) is refused, naming the key and why."""
+    from config_loader import RETIRED_KEYS, load_config_toml
+
+    p = tmp_path / "c.toml"
+    p.write_text(CONFIG_TOML.read_text().replace("[networkmodel]\n", f"[networkmodel]\n{key} = {value}\n", 1))
+    with pytest.raises(ValueError, match="removed in v0.7.0") as exc:
+        load_config_toml(p)
+    assert key in str(exc.value) and RETIRED_KEYS[key] in str(exc.value)
+
+
+def test_the_shipped_config_sets_no_retired_key():
+    from config_loader import RETIRED_KEYS
+
+    with CONFIG_TOML.open("rb") as fh:
+        nm = tomllib.load(fh)["networkmodel"]
+    assert not set(nm) & set(RETIRED_KEYS)

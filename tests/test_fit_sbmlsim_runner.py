@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -28,7 +27,7 @@ pytestmark = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1",
 
 
 def _run(tmp_path, n, flags=(), cores=4, rerun=False):
-    return run_networkmodel(tmp_path, optimizer=None, cores=cores, settings={"n_starts": n},
+    return run_networkmodel(tmp_path, cores=cores, settings={"n_starts": n},
                             flags=["--seed", "3", *flags], rerun=rerun)
 
 
@@ -64,13 +63,15 @@ def test_the_runner_fits_with_sbmlsim_and_resumes(tmp_path):
 
 
 def test_a_setting_without_a_petab_form_stops_the_sbmlsim_fit(tmp_path):
-    _out, _conf, rc = _run(tmp_path, 2, flags=["--observable-scaling", "analytic_scale", "--observation-model",
-                                               "log_fc_gaussian", "--prior-file",
-                                               str(Path(__file__).resolve().parents[1] / "priors_likelihood.toml")],
+    """pooling fixed_tau outside mode 'penalty' (the one setting without a PEtab form) stops the run, naming it."""
+    from tests.test_objective_np import pooled_priors
+
+    priors = pooled_priors(tmp_path / "priors", "fixed_tau", source="priors_likelihood.toml")
+    _out, _conf, rc = _run(tmp_path, 2, flags=["--observation-model", "log_fc_gaussian", "--prior-file", str(priors)],
                            cores=1)
     assert rc != 0
     log = (tmp_path / "run.log").read_text() if (tmp_path / "run.log").exists() else ""
-    assert "--fit-engine jax" in log and "observable_scaling" in log, log[-3000:]
+    assert "fixed_tau" in log, log[-3000:]
 
 
 def test_the_runner_fits_a_data_drive_run_with_sbmlsim(tmp_path):
@@ -95,7 +96,7 @@ def test_the_runner_profiles_with_sbmlsim(tmp_path):
 
     from networkmodel.problem import load_problem
 
-    out, _conf, rc = run_networkmodel(tmp_path, optimizer=None, cores=4, profile=True,
+    out, _conf, rc = run_networkmodel(tmp_path, cores=4, profile=True,
                                       settings={"n_starts": 3, "profile_indices": '"0,1,5"'}, flags=["--seed", "3"])
     assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
     prof = out / "profiles"
@@ -129,7 +130,7 @@ def test_the_runner_profiles_with_sbmlsim(tmp_path):
 def _log_run(tmp_path, *, settings=None):
     from tests.synthetic_network import ROOT
 
-    return run_networkmodel(tmp_path, optimizer=None, cores=4, profile=True,
+    return run_networkmodel(tmp_path, cores=4, profile=True,
                             flags=["--seed", "3", "--observation-model", "log_fc_gaussian",
                                    "--prior-file", str(ROOT / "priors_likelihood.toml")],
                             settings={"n_starts": 3, "profile_indices": '"0,1"', "posterior_sampling": "true",
@@ -181,12 +182,6 @@ def test_log_model_fit_profiles_and_laplace_posterior_in_sbmlsim(tmp_path):
     assert "posterior_draws" in built.arrays
 
 
-def test_pooling_in_the_posterior_stops_the_sbmlsim_run(tmp_path):
-    _out, _conf, rc = _log_run(tmp_path, settings={"bayes_pooling": '"c_k"'})
-    assert rc != 0
-    assert "Laplace posterior" in (tmp_path / "run.log").read_text()
-
-
 def test_the_runner_fits_estimated_weight_smoothing_with_sbmlsim(tmp_path):
     """weight_smoothing_estimate (λ_kin, λ_tf fitted; PHASE_FINAL_ADD7 item 4): the PEtab problem has λ as SBML
     parameters in the rate laws; the fit runs and sbmlsim's cost differs from PhosKinTime's objective by one constant."""
@@ -231,19 +226,3 @@ def test_the_runner_fits_fixed_tau_pooling_with_sbmlsim(tmp_path):
     assert len(ok) >= 1
     offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
     assert np.ptp(offset) <= 1e-5 * max(1.0, float(np.abs(offset).max())), offset
-
-
-@pytest.mark.parametrize("scaling", ["analytic_scale", "analytic_scale_offset"])
-def test_the_runner_fits_observable_scaling_with_sbmlsim(tmp_path, scaling):
-    """observable_scaling (T1.3; PHASE_FINAL_ADD7 item 3): estimated per-series scales (and offsets) in the PEtab
-    problem, started at PhosKinTime's analytic values; at sbmlsim's optimum they are the analytic ones, so sbmlsim's
-    cost and PhosKinTime's objective (scales profiled out) differ by one constant."""
-    out, _conf, rc = _run(tmp_path, 3, flags=["--observable-scaling", scaling])
-    assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
-    table = pd.read_csv(out / "problem" / "petab_v1" / "parameters.tsv", sep="\t")
-    assert table["parameterId"].str.startswith("s_obs_").any()
-    assert table["parameterId"].str.startswith("b_obs_").any() == (scaling == "analytic_scale_offset")
-    ok = pd.read_csv(out / "optimization" / "multistart_summary.csv").query("success")
-    assert len(ok) >= 1
-    offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
-    assert np.ptp(offset) <= 1e-4 * max(1.0, float(np.abs(offset).max())), offset

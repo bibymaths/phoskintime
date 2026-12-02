@@ -152,7 +152,6 @@ class PhosKinConfig:
         ode_rel_tol (float): ``solver.relative_tolerance``.
         ode_max_steps (int): ``solver.max_timesteps``.
         loss_mode (int): Key ``loss`` (only 0 is accepted; KNOWN_ISSUES N3).
-        maximum_iterations (int): Key ``max_iter`` (former name ``n_gen``).
         regularization_lambda (float): Key ``lambda_prior`` (or ``regularization.lambda``).
         regularization_protein (float): Key ``lambda_protein`` (or ``regularization.protein``).
         regularization_rna (float): Key ``lambda_rna`` (or ``regularization.rna``).
@@ -188,7 +187,6 @@ class PhosKinConfig:
     ode_max_steps: int
 
     loss_mode: int
-    maximum_iterations: int
     seed: int
     cores: int
 
@@ -208,26 +206,11 @@ class PhosKinConfig:
     github_url: str = ""
     docs_url: str = ""
 
-    hyperparam_scan: bool = False
-
     # Inference / post-optimization analyses
     n_starts: int = 5
-    # Engine of the main fit (owner decision PHASE_FINAL_ADD4): "sbmlsim" (the PEtab problem in sbmlsim,
-    # networkmodel.fit_sbmlsim) or "jax" (PhosKinTime's own multistart with ``optimizer``).
-    fit_engine: str = "sbmlsim"
-    optimizer: str = "lbfgsb"
-    # Optional L-BFGS-B stopping criteria (None = networkmodel.optimizers.LBFGSB_DEFAULTS).
-    lbfgsb_maxiter: int | None = None
-    lbfgsb_maxfun: int | None = None
-    lbfgsb_ftol: float | None = None
-    lbfgsb_pgtol: float | None = None
-    lbfgsb_maxcor: int | None = None
-    lbfgsb_maxls: int | None = None
     profile_likelihood: bool = False
     profile_indices: str = ""
-    profile_grid_size: int = 10
     posterior_sampling: bool = False
-    posterior_num_warmup: int = 20
     posterior_num_samples: int = 30
 
     # Data scaling & weighting
@@ -238,7 +221,6 @@ class PhosKinConfig:
     parameterisation: str = "softplus"  # T1.1: optimizer coordinate "softplus" | "log"
     initial_condition_policy: str = "data"  # T1.2: "data" | "steady_state_all"
     steady_state_tol: float = 1e-8  # max |dy/dt| accepted for "steady_state_all"
-    observable_scaling: str = "fold_change"  # T1.3: "fold_change" | "analytic_scale" | "analytic_scale_offset"
     tf_orphan_policy: str = "proxy"  # N31: "proxy" | "state" | "data_drive" | "drop"
     tf_data_drive_measurement: str = "mrna"  # N31 data_drive: "mrna" | "protein" | "phospho"
     data_drive_fallback: str = "state"  # DECISIONS_S6 3b: TFs without the chosen data: "state" | "drop"
@@ -346,15 +328,57 @@ def _parse_hyperedge_preprocessing_config(cfg: dict[str, Any]) -> dict[str, Any]
 _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "app_name", "version", "parent_package", "citation", "doi", "github_url", "docs_url", "cores", "seed",
     "kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "output_dir", "output_directory",
-    "normalize_fc_steady", "use_initial_condition_from_data", "hyperparam_scan", "max_iter", "n_gen", "loss", "n_starts",
-    "fit_engine", "optimizer", "lbfgsb_maxiter", "lbfgsb_maxfun", "lbfgsb_ftol", "lbfgsb_pgtol", "lbfgsb_maxcor", "lbfgsb_maxls",
-    "profile_likelihood", "profile_indices", "profile_grid_size", "posterior_sampling", "posterior_num_warmup",
+    "normalize_fc_steady", "use_initial_condition_from_data", "loss", "n_starts",
+    "profile_likelihood", "profile_indices", "posterior_sampling",
     "posterior_num_samples", "scaling_method", "weighting_method_protein", "weighting_method_rna",
     "weighting_method_phospho", "sensitivity_analysis", "sensitivity_levels", "sensitivity_metric",
     "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories",
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
-    "initial_condition_policy", "steady_state_tol", "observable_scaling",
+    "initial_condition_policy", "steady_state_tol",
 }) | frozenset(__import__("networkmodel.options", fromlist=["OPTIONS"]).BY_KEY)
+
+
+# [networkmodel] keys removed in v0.7.0: a config that still sets one is refused with the reason (owner decisions
+# PHASE_FINAL_ADD5/ADD6 D: the JAX backend and its options went; 2026-12-02: observable scaling T1.3 dropped).
+_JAX_FIT = "the fit runs in sbmlsim (least squares on the run's PEtab problem; networkmodel.fit_sbmlsim)"
+_NUTS = "the posterior is sbmlsim's Laplace approximation (networkmodel.posterior_sbmlsim)"
+RETIRED_KEYS = {
+    "fit_engine": _JAX_FIT,
+    "optimizer": _JAX_FIT,
+    **{f"lbfgsb_{k}": _JAX_FIT for k in ("maxiter", "maxfun", "ftol", "pgtol", "maxcor", "maxls")},
+    "slsqp_maxiter": _JAX_FIT,
+    "slsqp_ftol": _JAX_FIT,
+    "kkt_stationarity_tol": _JAX_FIT,
+    "max_iter": _JAX_FIT + "; its iteration limit is sbmlsim's",
+    "n_gen": _JAX_FIT + "; its iteration limit is sbmlsim's",
+    "multistart_parallel": "sbmlsim runs the repeats on `cores` processes",
+    "hyperparam_scan": "the hyperparameter scan was removed (PHASE_FINAL_ADD7 item 8)",
+    "posterior_num_warmup": _NUTS + " (no warm-up)",
+    "bayes_pooling": _NUTS + "; hierarchical pooling has no Laplace form (PHASE_FINAL_ADD7 item 7)",
+    "bayes_tau_scale": _NUTS + "; hierarchical pooling has no Laplace form (PHASE_FINAL_ADD7 item 7)",
+    "bayes_target_accept": _NUTS + " (no sampler)",
+    "bayes_max_tree_depth": _NUTS + " (no sampler)",
+    "profile_method": "profiles are sbmlsim's profile likelihood (networkmodel.profiles_sbmlsim)",
+    "profile_stop_after": "profiles are sbmlsim's profile likelihood (networkmodel.profiles_sbmlsim)",
+    "profile_grid_size": "profiles are sbmlsim's profile likelihood, which chooses its own steps",
+    "observable_scaling": "observable scaling (T1.3) was dropped (owner decision 2026-12-02); the observable is the "
+                          "fold change",
+}
+
+
+def check_retired_keys(cfg: dict) -> None:
+    """Refuse a ``[networkmodel]`` table that sets a key removed in v0.7.0 (``RETIRED_KEYS``).
+
+    Args:
+        cfg (dict): The ``[networkmodel]`` table.
+
+    Raises:
+        ValueError: Naming every retired key present and why it was removed; delete them from the config file.
+    """
+    found = [k for k in cfg if k in RETIRED_KEYS]
+    if found:
+        lines = "\n".join(f"  - {k}: {RETIRED_KEYS[k]}" for k in found)
+        raise ValueError(f"[networkmodel] sets options removed in v0.7.0; delete them from the config file:\n{lines}")
 
 
 def _warn_misplaced_networkmodel_keys(cfg: dict) -> None:
@@ -382,8 +406,9 @@ def _warn_misplaced_networkmodel_keys(cfg: dict) -> None:
 def load_config_toml(path: str | Path) -> PhosKinConfig:
     """Parse and validate the `[networkmodel]` table of a config.toml.
 
-    Missing keys take the defaults of the code (e.g. inputs ``data/input1.csv`` to ``data/input4.csv``). Deprecated
-    keys (``phospho``, ``n_gen``) give a ``FutureWarning``; known keys in a sub-table give a ``UserWarning``.
+    Missing keys take the defaults of the code (e.g. inputs ``data/input1.csv`` to ``data/input4.csv``). The deprecated
+    key ``phospho`` gives a ``FutureWarning``; known keys in a sub-table give a ``UserWarning``; keys removed in v0.7.0
+    (``RETIRED_KEYS``) are refused.
 
     Args:
         path (str | Path): The config.toml file.
@@ -392,9 +417,9 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         PhosKinConfig: The parsed configuration.
 
     Raises:
-        ValueError: On unsupported or invalid settings (both ``max_iter`` and ``n_gen``; ``loss`` other than 0; an
-            unknown optimizer; non-positive L-BFGS-B settings; a ``[networkmodel.bounds]`` table; invalid
-            parameterisation, initial-condition policy, observable scaling, run options, ``steady_state_tol``,
+        ValueError: On unsupported or invalid settings (a retired key; ``loss`` other than 0; a
+            ``[networkmodel.bounds]`` table; invalid parameterisation, initial-condition policy, run options,
+            ``steady_state_tol``,
             drive extrapolation or ``fc_baseline_near_zero``; non-uniform weighting; invalid hyperedge settings).
     """
     path = Path(path)
@@ -403,6 +428,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         full_cfg = tomllib.load(f)
 
     cfg = (full_cfg or {}).get("networkmodel", {}) or {}
+    check_retired_keys(cfg)
     _warn_misplaced_networkmodel_keys(cfg)
 
     # -------------------------
@@ -471,21 +497,8 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     available_models = tuple(models_cfg.get("available_models", []) or [])
 
     # -------------------------
-    # 6) JAXopt optimizer params
+    # 6) Fit and post-fit analyses
     # -------------------------
-    hyp_scan = bool(cfg.get("hyperparam_scan", False))
-
-    # Iteration limit: max_iter (n_gen is the former name, still accepted).
-    if "max_iter" in cfg and "n_gen" in cfg:
-        raise ValueError("[networkmodel] give max_iter only (n_gen is its former name).")
-    if "n_gen" in cfg:
-        import warnings
-
-        # FutureWarning: shown by default to end users (DeprecationWarning is hidden outside __main__; review D-6)
-        warnings.warn("[networkmodel] n_gen is deprecated: use max_iter (same meaning).", FutureWarning,
-                      stacklevel=2)
-    max_iter = int(cfg.get("max_iter", cfg.get("n_gen", 200)))
-
     # Loss
     loss_mode = int(cfg.get("loss", 0))
     if loss_mode != 0:
@@ -496,25 +509,9 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
 
     # Inference / post-optimization analyses
     n_starts = int(cfg.get("n_starts", 5))
-    fit_engine = str(cfg.get("fit_engine", "sbmlsim")).strip().lower()
-    if fit_engine not in ("sbmlsim", "jax"):
-        raise ValueError(f"[networkmodel] fit_engine must be 'sbmlsim' or 'jax', got {fit_engine!r}.")
-    optimizer = str(cfg.get("optimizer", "lbfgsb")).strip().lower().replace("scipy_slsqp", "scipy-slsqp")
-    if optimizer not in ("projected_gradient", "lbfgsb", "scipy-slsqp"):
-        raise ValueError("[networkmodel] optimizer must be 'projected_gradient', 'lbfgsb' or 'scipy-slsqp', got "
-                         f"{optimizer!r}.")
-    lbfgsb = {}
-    for _k, _cast in (("maxiter", int), ("maxfun", int), ("ftol", float), ("pgtol", float), ("maxcor", int),
-                      ("maxls", int)):
-        _v = cfg.get(f"lbfgsb_{_k}")
-        lbfgsb[_k] = None if _v is None else _cast(_v)
-        if lbfgsb[_k] is not None and not lbfgsb[_k] > 0:
-            raise ValueError(f"[networkmodel] lbfgsb_{_k} must be > 0, got {_v!r}.")
     profile_likelihood = bool(cfg.get("profile_likelihood", False))
     profile_indices = str(cfg.get("profile_indices", ""))
-    profile_grid_size = int(cfg.get("profile_grid_size", 10))
     posterior_sampling = bool(cfg.get("posterior_sampling", False))
-    posterior_num_warmup = int(cfg.get("posterior_num_warmup", 20))
     posterior_num_samples = int(cfg.get("posterior_num_samples", 30))
 
     # -------------------------
@@ -561,10 +558,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     if initial_condition_policy not in ("data", "steady_state_all"):
         raise ValueError("[networkmodel] initial_condition_policy must be 'data' or 'steady_state_all', got "
                          f"{initial_condition_policy!r}.")
-    observable_scaling = str(cfg.get("observable_scaling", "fold_change"))
-    if observable_scaling not in ("fold_change", "analytic_scale", "analytic_scale_offset"):
-        raise ValueError("[networkmodel] observable_scaling must be 'fold_change', 'analytic_scale' or "
-                         f"'analytic_scale_offset', got {observable_scaling!r}.")
     from networkmodel.options import OptionError, check_combinations, parse_config
 
     try:
@@ -641,7 +634,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         ode_max_steps=ode_max_steps,
 
         loss_mode=loss_mode,
-        maximum_iterations=max_iter,
 
         seed=seed,
         cores=cores,
@@ -662,22 +654,11 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         github_url=github_url,
         docs_url=docs_url,
 
-        hyperparam_scan=hyp_scan,
 
         n_starts=n_starts,
-        fit_engine=fit_engine,
-        optimizer=optimizer,
-        lbfgsb_maxiter=lbfgsb["maxiter"],
-        lbfgsb_maxfun=lbfgsb["maxfun"],
-        lbfgsb_ftol=lbfgsb["ftol"],
-        lbfgsb_pgtol=lbfgsb["pgtol"],
-        lbfgsb_maxcor=lbfgsb["maxcor"],
-        lbfgsb_maxls=lbfgsb["maxls"],
         profile_likelihood=profile_likelihood,
         profile_indices=profile_indices,
-        profile_grid_size=profile_grid_size,
         posterior_sampling=posterior_sampling,
-        posterior_num_warmup=posterior_num_warmup,
         posterior_num_samples=posterior_num_samples,
 
         scaling_method=scaling_method,
@@ -687,7 +668,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         parameterisation=parameterisation,
         initial_condition_policy=initial_condition_policy,
         steady_state_tol=steady_state_tol,
-        observable_scaling=observable_scaling,
         tf_orphan_policy=tf_orphan_policy,
         tf_data_drive_measurement=tf_data_drive_measurement,
         data_drive_fallback=data_drive_fallback,

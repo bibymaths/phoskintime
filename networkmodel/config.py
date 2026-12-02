@@ -65,17 +65,15 @@ MODEL = 0 if cfg.model == "distributive" else (
     1 if cfg.model == "sequential" else (2 if cfg.model == "combinatorial" else 4)
 )
 
-# ODE_ABS_TOL: float; default cfg.ode_abs_tol; controls Diffrax absolute tolerance.
+# ODE_ABS_TOL: float; default cfg.ode_abs_tol; absolute tolerance of every simulation (roadrunner / sbmlsim).
 ODE_ABS_TOL = cfg.ode_abs_tol
-# ODE_REL_TOL: float; default cfg.ode_rel_tol; controls Diffrax relative tolerance.
+# ODE_REL_TOL: float; default cfg.ode_rel_tol; relative tolerance of every simulation (roadrunner / sbmlsim).
 ODE_REL_TOL = cfg.ode_rel_tol
-# ODE_MAX_STEPS: int; default cfg.ode_max_steps; controls maximum Diffrax solver steps.
+# ODE_MAX_STEPS: int; default cfg.ode_max_steps; maximum integrator steps.
 ODE_MAX_STEPS = cfg.ode_max_steps
 
 # LOSS_MODE: int; always 0 = weighted mean squared error (the only loss; config_loader rejects others, N3).
 LOSS_MODE = cfg.loss_mode
-# MAX_ITERATIONS: int; default cfg.maximum_iterations; controls maximum ProjectedGradient iterations.
-MAX_ITERATIONS = cfg.maximum_iterations
 # SEED: int; default cfg.seed; controls random initialization and inference seeds.
 SEED = cfg.seed
 # CORES: int; default cfg.cores; controls requested worker count.
@@ -108,28 +106,15 @@ GITHUB_URL = getattr(cfg, "github_url", "")
 # DOCS_URL: str; default ""; controls display metadata.
 DOCS_URL = getattr(cfg, "docs_url", "")
 
-# HYPERPARAM_SCAN: bool; default False; controls compatibility hyperparameter scan execution.
-HYPERPARAM_SCAN = _as_bool(getattr(cfg, "hyperparam_scan", False))
-
-# N_STARTS: int; default 5 (P3 decision 6); controls multistart optimization count.
+# N_STARTS: int; default 5 (P3 decision 6); repeats of the sbmlsim fit (networkmodel.fit_sbmlsim).
 N_STARTS = int(getattr(cfg, "n_starts", 5))
-# FIT_ENGINE: "sbmlsim" (default, PHASE_FINAL_ADD4: the PEtab problem fitted in sbmlsim) | "jax"; see networkmodel.fit_sbmlsim.
-FIT_ENGINE = str(getattr(cfg, "fit_engine", "sbmlsim"))
-# OPTIMIZER: "lbfgsb" (default since P3 decision 6, scipy L-BFGS-B) | "projected_gradient" (jaxopt); see networkmodel.optimizers (O01).
-OPTIMIZER = str(getattr(cfg, "optimizer", "lbfgsb"))
-# LBFGSB_CRITERIA: optional [networkmodel] lbfgsb_* overrides of networkmodel.optimizers.LBFGSB_DEFAULTS (None = default).
-LBFGSB_CRITERIA = {k: getattr(cfg, f"lbfgsb_{k}", None) for k in ("maxiter", "maxfun", "ftol", "pgtol", "maxcor", "maxls")}
 # PROFILE_LIKELIHOOD: bool; default False; controls profile-likelihood execution.
 PROFILE_LIKELIHOOD = _as_bool(getattr(cfg, "profile_likelihood", False))
 # PROFILE_INDICES: str; default ""; controls comma-separated raw parameter indices for profiling.
 PROFILE_INDICES = str(getattr(cfg, "profile_indices", ""))
-# PROFILE_GRID_SIZE: int; default 10; controls grid count per profiled parameter.
-PROFILE_GRID_SIZE = int(getattr(cfg, "profile_grid_size", 10))
-# POSTERIOR_SAMPLING: bool; default False; controls optional NumPyro posterior sampling.
+# POSTERIOR_SAMPLING: bool; default False; the Laplace posterior in sbmlsim (networkmodel.posterior_sbmlsim).
 POSTERIOR_SAMPLING = _as_bool(getattr(cfg, "posterior_sampling", False))
-# POSTERIOR_NUM_WARMUP: int; default 20; controls NumPyro warmup draw count.
-POSTERIOR_NUM_WARMUP = int(getattr(cfg, "posterior_num_warmup", 20))
-# POSTERIOR_NUM_SAMPLES: int; default 30; controls NumPyro posterior draw count.
+# POSTERIOR_NUM_SAMPLES: int; default 30; draws per group (bayes_chains groups) of the Laplace posterior.
 POSTERIOR_NUM_SAMPLES = int(getattr(cfg, "posterior_num_samples", 30))
 
 # SCALING_METHOD: str; default "none"; controls raw-data scaling before loss preparation.
@@ -145,8 +130,6 @@ PARAMETERISATION = str(getattr(cfg, "parameterisation", "softplus"))
 # INITIAL_CONDITION_POLICY: "data" (default) | "steady_state_all" (T1.2); STEADY_STATE_TOL: accepted max |dy/dt|.
 INITIAL_CONDITION_POLICY = str(getattr(cfg, "initial_condition_policy", "data"))
 STEADY_STATE_TOL = float(getattr(cfg, "steady_state_tol", 1e-8))
-# OBSERVABLE_SCALING: "fold_change" (default) | "analytic_scale" | "analytic_scale_offset" (T1.3).
-OBSERVABLE_SCALING = str(getattr(cfg, "observable_scaling", "fold_change"))
 # TF regulators (N31) and weight smoothing (N32).
 TF_ORPHAN_POLICY = str(getattr(cfg, "tf_orphan_policy", "proxy"))
 TF_DATA_DRIVE_MEASUREMENT = str(getattr(cfg, "tf_data_drive_measurement", "mrna"))
@@ -178,7 +161,7 @@ SENSITIVITY_METRIC = getattr(cfg, "sensitivity_metric", "total_signal")
 # AVAILABLE_MODELS: tuple[str, ...]; default empty tuple; controls logged model metadata.
 AVAILABLE_MODELS = getattr(cfg, "available_models", ())
 
-# ENABLE_HYPEREDGE_PREPROCESSING: bool; default False; enables optional pure-JAX hyperedge/network preprocessing before model construction.
+# ENABLE_HYPEREDGE_PREPROCESSING: bool; default False; enables optional hyperedge/network preprocessing (numpy) before model construction.
 ENABLE_HYPEREDGE_PREPROCESSING = _as_bool(getattr(cfg, "enable_hyperedge_preprocessing", False))
 # HYPEREDGE_PREPROCESSING_OUTPUT_SUBDIR: str; output subdirectory for preprocessing tables/plots under standard result folders.
 HYPEREDGE_PREPROCESSING_OUTPUT_SUBDIR = str(getattr(cfg, "hyperedge_preprocessing_output_subdir", "networkpruning"))

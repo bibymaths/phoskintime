@@ -164,7 +164,7 @@ output_dir = "results_ABL2_network_hybrid"
 #
 # Recommended:
 #   - Use a positive integer for controlled runs.
-#   - Avoid using all system cores if JAX/XLA, BLAS, or multiprocessing
+#   - Avoid using all system cores if BLAS threads or other processes
 #     are also active, because oversubscription can slow the run down.
 #
 # Example:
@@ -181,32 +181,9 @@ seed = 42
 # ------------------------------------------------------------
 # OPTIMIZATION SETTINGS
 # ------------------------------------------------------------
-# Iteration limit of the ProjectedGradient optimizer (its maxiter).
-# Former name: n_gen (still accepted, with a deprecation warning).
-max_iter = 200
-
-# Bounded optimizer of the fit, multistart and profiles (KNOWN_ISSUES O01).
-#
-# "lbfgsb" (default; owner decision, N22 P3 decision 6):
-#   scipy L-BFGS-B on the same raw box bounds with the jax gradient; stops on
-#   pgtol 1e-6 (max projected-gradient component) or ftol 1e-15 (maxiter 15000,
-#   maxfun 30000; see networkmodel/optimizers.py LBFGSB_DEFAULTS). max_iter does
-#   not apply. Status: converged (KKT residual <= 1e-6), near_converged
-#   (1e-6 < KKT <= 1e-5), not_converged.
-#
-# "projected_gradient":
-#   jaxopt.ProjectedGradient; stops after max_iter iterations or when its error
-#   (norm of the projected-gradient step) is <= 1e-6.
-#
-# The optimizer used and its stop reason are recorded in metadata.json.
-optimizer = "lbfgsb"
-# scipy-slsqp (as KinOpt 0.11.0 / TFOpt 0.2.0): SciPy SLSQP with the exact JAX gradient, the box as hard bounds;
-# stops on slsqp_ftol (1e-12) or slsqp_maxiter (20000). Every start records the KinOpt/TFOpt acceptance (optimizer
-# success, bound residual <= 1e-10, KKT verdict with stationarity <= kkt_stationarity_tol (1e-5, relative to
-# max(1, ||grad||_inf))); with scipy-slsqp the kept start is the accepted start with the lowest objective.
-# multistart_parallel: how starts run when cores > 1: "threads" (default) | "processes" (spawned workers, one thread
-# each, bit-identical to sequential) | "sequential".
-multistart_parallel = "threads"
+# The fit: the run's PEtab problem in sbmlsim (trust-region reflective least squares, networkmodel.fit_sbmlsim),
+# n_starts repeats run on `cores` processes. sbmlsim's own stopping rules apply. Keys of the former JAX optimizers
+# (optimizer, max_iter, lbfgsb_*, slsqp_*, multistart_parallel, fit_engine) were removed in v0.7.0 and are refused.
 
 
 # ------------------------------------------------------------
@@ -226,7 +203,7 @@ loss = 0
 # LOSS WEIGHTS
 # ------------------------------------------------------------
 # These weights control how strongly each loss component contributes
-# to the final scalar objective optimized by JAXopt.
+# to the final scalar objective fitted in sbmlsim.
 #
 # General rule:
 #   - Set weight > 0 when the modality is present and should guide fitting.
@@ -283,21 +260,6 @@ prior_file = "priors_lognormal.toml"
 lambda_protein = 1.0
 lambda_rna     = 1.0
 lambda_phospho = 1.0
-
-
-# ------------------------------------------------------------
-# HYPERPARAMETER SCAN
-# ------------------------------------------------------------
-# Enable automatic scanning of loss weights / regularization settings.
-#
-# false:
-#   Use the manually specified lambda_* values above.
-#
-# true:
-#   Run the hyperparameter scan before final optimization.
-#   This is slower and should be used only when scanning logic is active
-#   and maintained in the current JAXopt workflow.
-hyperparam_scan = false
 
 
 # ------------------------------------------------------------
@@ -448,11 +410,8 @@ sensitivity_metric = "l2_norm"
 #   Multistart local optimization. Runs multiple initializations and keeps
 #   the best solution according to the scalar objective.
 #
-# Default 5 (owner decision, N22 P3 decision 6): start 0 is the default
-# parameter vector, starts 1-4 are successive log-uniform draws in physical units within the bounds
-# from one random stream seeded with `seed`; the start with the lowest
-# objective is kept. Each start's status
-# (converged / near_converged / not_converged) is in
+# Default 5 (owner decision, N22 P3 decision 6): repeats of the sbmlsim fit with start values drawn by sbmlsim
+# (seeded with `seed`); the repeat with the lowest objective is kept. Each repeat's result is in
 # optimization/multistart_summary.csv and metadata.json.
 n_starts = 5
 
@@ -477,15 +436,8 @@ profile_likelihood = false
 # Leave empty to disable profiling even if profile_likelihood is true.
 profile_indices = ""
 
-# Number of grid points per profiled parameter.
-# Higher values give smoother profiles but increase runtime.
-# (Was 5 under the wrong table, so every run used the loader default 10; X8.)
-profile_grid_size = 10
-# Profile refits (KNOWN_ISSUES N30): "legacy" (default; each refit starts from the last usable point of its side) |
-# "continuation" (also warm starts from the fitted optimum and the data-only reference, an envelope check that refits
-# points a neighbour's solution beats, and a side stops after profile_stop_after points above the threshold).
-profile_method = "legacy"
-profile_stop_after = 2
+# The profiles are sbmlsim's profile likelihood (networkmodel.profiles_sbmlsim): an adaptive walk that chooses its own
+# steps, with PhosKinTime's reference, threshold and refinement rules.
 # Effective sample size behind the profile threshold: "rows" (default) | "autocorrelation" (n_eff from the lag-1
 # autocorrelation of the residuals at the reference; GP-smoothed MS means, KNOWN_ISSUES N36).
 n_eff_rule = "rows"
@@ -494,30 +446,23 @@ n_eff_rule = "rows"
 # ------------------------------------------------------------
 # POSTERIOR SAMPLING
 # ------------------------------------------------------------
-# Enable posterior sampling after optimization (LK-2: NUTS with the LK-1 likelihood and the run's priors).
-# Allowed only with observation_model = "log_fc_gaussian" and a priors file in mode "likelihood"; under the legacy data
-# term the run stops at start (KNOWN_ISSUES N6). Chains run in worker processes from the fit's MAP.
-# bayes_pooling: "none" | "c_k" | "all" (full hierarchical pooling, non-centred, tau ~ HalfNormal(bayes_tau_scale)).
-# Outputs: posterior/ (samples, summary with R-hat, ESS, contraction and its identifiability band, diagnostics).
+# The posterior after the fit: sbmlsim's Laplace approximation at the MAP (networkmodel.posterior_sbmlsim; a normal of
+# ln θ, i.e. log-normal θ). Allowed only with observation_model = "log_fc_gaussian" and a priors file in mode
+# "likelihood"; under the legacy data term the run stops at start (KNOWN_ISSUES N6).
+# Outputs: posterior/ (independent draws, summary with contraction and its identifiability band, diagnostics).
 posterior_sampling = false
 
-# Number of warmup/adaptation samples for posterior sampling.
-posterior_num_warmup = 20
-
-# Number of retained posterior samples.
+# Independent draws of the Laplace posterior: bayes_chains groups of posterior_num_samples draws.
 posterior_num_samples = 30
 bayes_chains = 4
-bayes_pooling = "none"
-bayes_tau_scale = 1.0
+# sd of the prior ln σ_m ~ N(ln δ_m, bayes_sigma_prior_sd) of the noise levels (log_fc_gaussian).
 bayes_sigma_prior_sd = 1.0
-bayes_target_accept = 0.9
-bayes_max_tree_depth = 10
 
 
 # ------------------------------------------------------------
 # HYPEREDGE / NETWORK PREPROCESSING
 # ------------------------------------------------------------
-# Optional pure-JAX preprocessing that discovers, scores, prunes, annotates,
+# Optional preprocessing (numpy) that discovers, scores, prunes, annotates,
 # and exports kinase-site-substrate triplets before networkmodel ODE construction.
 #
 # Default behavior is disabled so existing PhosKinTime workflows remain unchanged.
@@ -525,7 +470,7 @@ bayes_max_tree_depth = 10
 
 # Enable optional preprocessing before Index/model construction.
 # false: keep existing networkmodel behavior exactly unchanged.
-# true : run the independent pure-JAX preprocessing module and pass its pruned
+# true : run the independent preprocessing module (numpy) and pass its pruned
 #        kinase network to downstream model construction.
 enable_hyperedge_preprocessing = false
 
@@ -553,7 +498,7 @@ identifiability_preprocessing = true
 # Use 0 for no explicit cap. Negative values are invalid.
 max_triplets = 0
 
-# Batch size for JAX kernels and chunked preprocessing. Must be positive.
+# Batch size of the chunked preprocessing kernels. Must be positive.
 batch_size = 65536
 
 # Save diagnostic plots for score distributions, motifs, sparsity, and

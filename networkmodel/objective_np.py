@@ -71,40 +71,14 @@ def _rows(Y, loss_data, key, layer, base_key, *, normalise: bool):
     return pred, np.asarray(loss_data[f"obs_{key}"], dtype=float), np.asarray(loss_data[f"w_{key}"], dtype=float)
 
 
-def scale_values(Y, loss_data, mode) -> dict:
-    """{(modality, series key): (s, b)}: the analytic scale and offset of every series (T1.3,
-    ``observable_scaling.series_scales``) at the trajectory ``Y``; b = 0 under "analytic_scale"."""
-    from networkmodel.observable_scaling import series_ids, series_scales
-
-    scaling = str(loss_data.get("observable_scaling", "fold_change"))
-    out = {}
-    for m, key, layer, base_key in _LAYERS:
-        if not getattr(mode, f"fit_{m}", False):
-            continue
-        h, obs, w = _rows(np.asarray(Y, float), loss_data, key, layer, base_key, normalise=False)
-        ids, keys = series_ids(loss_data, "rna" if m == "mrna" else m)
-        s_j, b_j = series_scales(h, obs, w, ids, len(keys), scaling, xp=np)
-        for k, sk in enumerate(keys):
-            out[(m, sk)] = (float(np.asarray(s_j)[k]), float(np.asarray(b_j)[k]))
-    return out
-
-
 def predict_observables(Y, loss_data, mode) -> dict:
     """{modality: (pred, obs, w)} of the active modalities (backend.predict_observables with the network layout)."""
-    from networkmodel.observable_scaling import series_ids, series_scales
-
-    scaling = str(loss_data.get("observable_scaling", "fold_change"))
     Y = np.asarray(Y, dtype=float)
     out = {}
     for m, key, layer, base_key in _LAYERS:
         if not getattr(mode, f"fit_{m}", False):
             continue
-        pred, obs, w = _rows(Y, loss_data, key, layer, base_key, normalise=scaling == "fold_change")
-        if scaling != "fold_change":
-            ids, keys = series_ids(loss_data, "rna" if m == "mrna" else m)
-            s_j, b_j = series_scales(pred, obs, w, ids, len(keys), scaling, xp=np)
-            pred = np.asarray(s_j)[ids] * pred + np.asarray(b_j)[ids]
-        out[m] = (pred, obs, w)
+        out[m] = _rows(Y, loss_data, key, layer, base_key, normalise=True)
     return out
 
 

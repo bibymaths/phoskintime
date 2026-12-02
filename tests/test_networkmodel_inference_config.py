@@ -21,9 +21,7 @@ def test_loader_reads_inference_keys_from_given_toml():
 
     assert cfg.n_starts == 1
     assert cfg.profile_likelihood is False
-    assert cfg.profile_grid_size == 5
     assert cfg.posterior_sampling is False
-    assert cfg.posterior_num_warmup == 20
     assert cfg.posterior_num_samples == 30
 
 
@@ -35,8 +33,7 @@ def test_networkmodel_config_module_reads_inference_keys_from_given_toml(tmp_pat
     """
     probe = (
         "import json, networkmodel.config as c; print(json.dumps({k: getattr(c, k) for k in ("
-        "'N_STARTS', 'PROFILE_LIKELIHOOD', 'PROFILE_GRID_SIZE', 'POSTERIOR_SAMPLING', "
-        "'SENSITIVITY_ANALYSIS', 'HYPERPARAM_SCAN', 'POSTERIOR_NUM_WARMUP', 'POSTERIOR_NUM_SAMPLES')}))"
+        "'N_STARTS', 'PROFILE_LIKELIHOOD', 'POSTERIOR_SAMPLING', 'SENSITIVITY_ANALYSIS', 'POSTERIOR_NUM_SAMPLES')}))"
     )
     env = dict(os.environ, PYTHONPATH=str(REPO_ROOT), PHOSKINTIME_NETWORKMODEL_CONFIG=str(INFERENCE_KEYS_TOML))
     out = subprocess.run([sys.executable, "-c", probe], cwd=tmp_path, env=env,
@@ -45,11 +42,8 @@ def test_networkmodel_config_module_reads_inference_keys_from_given_toml(tmp_pat
 
     assert values["N_STARTS"] == 1
     assert values["PROFILE_LIKELIHOOD"] is False
-    assert values["PROFILE_GRID_SIZE"] == 5
     assert values["POSTERIOR_SAMPLING"] is False
     assert values["SENSITIVITY_ANALYSIS"] is False
-    assert values["HYPERPARAM_SCAN"] is False
-    assert values["POSTERIOR_NUM_WARMUP"] == 20
     assert values["POSTERIOR_NUM_SAMPLES"] == 30
 
 
@@ -94,18 +88,3 @@ def test_runner_fits_profiles_and_samples_in_sbmlsim():
     assert "parser.add_argument(\"--refine\"" not in source
 
 
-def test_optimizer_key_is_the_bounded_optimizer_choice(tmp_path):
-    """[networkmodel] optimizer (O01) selects the bounded optimizer; the legacy pymoo/optuna values are rejected."""
-    import pytest
-
-    cfg = load_config_toml("config.toml")
-    assert cfg.optimizer == "lbfgsb"  # default L-BFGS-B since N22 P3 decision 6 (owner decision)
-    text = open("config.toml").read()
-    for value in ("projected_gradient", "pymoo"):
-        p = tmp_path / f"c_{value}.toml"
-        p.write_text(text.replace('optimizer = "lbfgsb"', f'optimizer = "{value}"', 1))
-        if value == "projected_gradient":
-            assert load_config_toml(p).optimizer == "projected_gradient"
-        else:
-            with pytest.raises(ValueError, match="optimizer must be"):
-                load_config_toml(p)

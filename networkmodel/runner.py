@@ -153,13 +153,11 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "tfopt": config.tfopt_results,
         "output_dir": config.results_dir,
         "cores": config.cores,
-        "max_iter": config.maximum_iterations,
         "seed": config.seed,
         "lambda_prior": config.regularization_lambda,
         "parameterisation": getattr(config, "parameterisation", "softplus"),
         "initial_condition_policy": getattr(config, "initial_condition_policy", "data"),
         "steady_state_tol": getattr(config, "steady_state_tol", 1e-8),
-        "observable_scaling": getattr(config, "observable_scaling", "fold_change"),
         **dict(getattr(config, "options", {}) or {}),  # networkmodel.options registry (validated by the loader)
         "prior_file": getattr(config, "prior_file", ""),
         "lambda_protein": config.regularization_protein,
@@ -185,12 +183,9 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "weighting_method_rna": getattr(config, "weighting_method_rna", "uniform"),
         "sensitivity_metric": getattr(config, "sensitivity_metric", "total_signal"),
         "n_starts": int(getattr(config, "n_starts", 1)),
-        "optimizer": str(getattr(config, "optimizer", "projected_gradient")),
         "profile_likelihood": _as_bool(getattr(config, "profile_likelihood", False)),
         "profile_indices": str(getattr(config, "profile_indices", "")),
-        "profile_grid_size": int(getattr(config, "profile_grid_size", 10)),
         "posterior_sampling": _as_bool(getattr(config, "posterior_sampling", False)),
-        "posterior_num_warmup": int(getattr(config, "posterior_num_warmup", 20)),
         "posterior_num_samples": int(getattr(config, "posterior_num_samples", 30)),
         "enable_hyperedge_preprocessing": _as_bool(getattr(config, "enable_hyperedge_preprocessing", False)),
         "hyperedge_preprocessing_output_subdir": str(
@@ -231,8 +226,6 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--tfopt", default=config_defaults["tfopt"])
     parser.add_argument("--output-dir", "--outdir", dest="output_dir", default=config_defaults["output_dir"])
     parser.add_argument("--cores", type=int, default=config_defaults["cores"])
-    parser.add_argument("--max-iter", "--n-gen", dest="max_iter", type=int, default=config_defaults["max_iter"],
-                        help="Iteration limit of the ProjectedGradient optimizer (--n-gen: former name).")
     parser.add_argument("--seed", type=int, default=config_defaults["seed"])
     parser.add_argument("--lambda-prior", type=float, default=config_defaults["lambda_prior"])
     parser.add_argument("--parameterisation", choices=["softplus", "log"],
@@ -245,10 +238,6 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--steady-state-tol", type=float,
                         default=config_defaults.get("steady_state_tol", 1e-8),
                         help="Accepted max |dy/dt| of the steady state (steady_state_all).")
-    parser.add_argument("--observable-scaling", choices=["fold_change", "analytic_scale", "analytic_scale_offset"],
-                        default=config_defaults.get("observable_scaling", "fold_change"),
-                        help="Model observable: fold change against the baseline time (default), or an analytic scale "
-                             "(and offset) per series, computed in closed form at every evaluation (T1.3).")
     from networkmodel.options import add_arguments as _add_option_arguments
 
     _add_option_arguments(parser, config_defaults)  # every registered run option (networkmodel.options)
@@ -263,16 +252,10 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         default=config_defaults["use_initial_condition_from_data"])
     parser.add_argument("--sensitivity", action="store_true", help="Run a sensitivity analysis after optimization.",
                         default=config_defaults["sensitivity"])
-    parser.add_argument("--optimizer", type=lambda s: str(s).strip().lower().replace("scipy_slsqp", "scipy-slsqp"),
-                        choices=["projected_gradient", "lbfgsb", "scipy-slsqp"],
-                        default=config_defaults["optimizer"],
-                        help="Bounded optimizer of the fit (networkmodel.optimizers): lbfgsb (default; scipy "
-                             "L-BFGS-B, stops on ftol/pgtol), projected_gradient (jaxopt, maxiter = max_iter) or "
-                             "scipy-slsqp (scipy SLSQP with the exact JAX gradient, as KinOpt/TFOpt).")
     parser.add_argument("--enable-network-preprocessing", "--enable-hyperedge-preprocessing",
                         dest="enable_network_preprocessing", action="store_true",
                         default=config_defaults["enable_hyperedge_preprocessing"],
-                        help="Enable optional pure-JAX hyperedge/network preprocessing before model construction.")
+                        help="Enable optional hyperedge/network preprocessing (numpy) before model construction.")
     parser.add_argument("--network-preprocessing-output-subdir",
                         default=config_defaults["hyperedge_preprocessing_output_subdir"],
                         help="Output subdirectory for optional network preprocessing tables and plots.")
@@ -374,7 +357,6 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
         "effective_settings": {
             "output_dir": args.output_dir,
             "cores": args.cores,
-            "max_iter": args.max_iter,
             "seed": args.seed,
             "lambda_prior": args.lambda_prior,
             "lambda_protein": args.lambda_protein,
@@ -390,7 +372,7 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
             "time_points_phospho": args.time_points_phospho,
             "n_starts": args.n_starts,
             "fit_engine": "sbmlsim",
-            "optimizer": args.optimizer,
+            "optimizer": "sbmlsim least_squares (networkmodel.fit_sbmlsim)",
             "profile_likelihood": args.profile_likelihood,
             "posterior_sampling": args.posterior_sampling,
             "enable_hyperedge_preprocessing": args.enable_network_preprocessing,
@@ -472,8 +454,6 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         **({} if getattr(args, "initial_condition_policy", "data") == "data" else
            {"initial_condition_policy": str(args.initial_condition_policy),
             "steady_state_tol": float(args.steady_state_tol)}),
-        **({} if getattr(args, "observable_scaling", "fold_change") == "fold_change" else
-           {"observable_scaling": str(args.observable_scaling)}),
         "tf_orphan_policy": str(getattr(args, "tf_orphan_policy", "proxy")),
         "tf_data_drive_measurement": str(getattr(args, "tf_data_drive_measurement", "mrna")),
         "data_drive_fallback": str(getattr(args, "data_drive_fallback", "state")),
@@ -507,9 +487,6 @@ def check_posterior_disabled(args: argparse.Namespace) -> None:
     if bool(getattr(args, "posterior_sampling", False)) and \
             str(getattr(args, "observation_model", "linear_fc_mse")) != "log_fc_gaussian":
         raise ValueError(POSTERIOR_DISABLED_MESSAGE)
-    if bool(getattr(args, "posterior_sampling", False)) and str(getattr(args, "bayes_pooling", "none")) != "none":
-        raise ValueError(f"bayes_pooling '{args.bayes_pooling}' (hierarchical pooling of the former NUTS posterior) has no "
-                         "form in the Laplace posterior. Set bayes_pooling = 'none'.")
 
 
 def _empirical_bayes_pooling_sbmlsim(args, problem_def, theta0):
@@ -562,29 +539,6 @@ def _record_pre_equilibration(output_dir, sys, idx):
     logger.info("[Model] Pre-equilibration at the fitted parameters: max |dy/dt| %.3g (data-built state: %.3g), "
                 "largest real eigenvalue %.3g.", at_rest["max_abs_rate"], at_data["max_abs_rate"],
                 at_rest["max_real_eigenvalue"])
-
-
-def _record_observable_scales(output_dir, sys, idx):
-    """T1.3: the fitted scales and offsets (observable_scales.csv, metadata "observable_scaling")."""
-    from common.results import update_metadata
-    from networkmodel.simulate import observable_scales
-
-    scales = observable_scales(sys, idx)
-    rows = [{"modality": k[0], "protein": k[1], "psite": k[2] if len(k) > 2 else "", "scale": s, "offset": b}
-            for k, (s, b) in scales.items()]
-    pd.DataFrame(rows).to_csv(os.path.join(output_dir, "observable_scales.csv"), index=False)
-    from networkmodel.observable_scaling import S_MIN
-
-    s_all = [s for s, _ in scales.values()]
-    at_bound = [list(k) for k, (s, _) in scales.items() if s <= S_MIN * (1.0 + 1e-12)]
-    update_metadata(output_dir, {"observable_scaling": {
-        "mode": sys.observable_data[0]["observable_scaling"], "n_series": len(s_all),
-        "scale_min": min(s_all), "scale_max": max(s_all), "n_scale_not_positive": sum(s <= 0.0 for s in s_all),
-        "scale_lower_bound": S_MIN, "n_scale_at_lower_bound": len(at_bound), "series_at_lower_bound": at_bound}})
-    logger.info("[Observables] %d series; scales %.4g to %.4g; %d at the lower bound %g (predicted by the offset "
-                "alone).", len(s_all), min(s_all), max(s_all), len(at_bound), S_MIN)
-    for k in at_bound:
-        logger.warning("[Observables] series %s: scale at the lower bound %g (DECISIONS_S6 3a).", k, S_MIN)
 
 
 def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
@@ -792,7 +746,6 @@ def main():
 
     logger.info(f"[Args] Output directory: {args.output_dir}")
     logger.info(f"[Args] Number of cores: {args.cores}")
-    logger.info(f"[Args] Iteration limit (max_iter): {args.max_iter}")
     logger.info(f"[Args] Seed: {args.seed}")
     logger.info(f"[Args] Lambda prior: {args.lambda_prior}")
     logger.info(f"[Args] Lambda protein: {args.lambda_protein}")
@@ -892,14 +845,11 @@ def main():
         "prior": args.lambda_prior
     }
     logger.info(f"[Scan] Using lambdas: {lambdas}")
-    problem_def = _pm.build_problem(net, live_settings(args), lambdas=lambdas, optimizer=args.optimizer,
-                                    max_iter=args.max_iter, tol=1e-6, seed=args.seed, log=logger)
+    problem_def = _pm.build_problem(net, live_settings(args), lambdas=lambdas,
+                                    optimizer="sbmlsim least_squares", max_iter=0, tol=1e-6, seed=args.seed, log=logger)
     loss_data, mode = problem_def.loss_data, problem_def.data_mode
     slices, custom_bounds = problem_def.slices, problem_def.custom_bounds
     args.baseline_times = dict(sys.baseline_times)  # recorded in effective_settings (rebuilds read the run's own)
-    if str(getattr(args, "observable_scaling", "fold_change")) != "fold_change":  # T1.3
-        logger.info("[Observables] %s: scales are computed in closed form at every evaluation.",
-                    args.observable_scaling)
     logger.info(
         "[GlobalObjective] Loss data mapped with %s state layout; phospho rows=%d; lambda_phospho=%g",
         loss_data.get("state_layout", "standard"),
@@ -1030,8 +980,6 @@ def main():
     # and check the objective at θ_start.
     from networkmodel.run_settings import load_run_settings as _load_run_settings
 
-    _parallel = str(getattr(args, "multistart_parallel", "threads"))
-    _processes = args.n_starts > 1 and _parallel == "processes" and int(args.cores) > 1
     _inputs = {k: getattr(args, k, "") for k in _pm.INPUT_KEYS
                if k != "collectri" or getattr(args, "tf_sign_source", "beta") == "network"}
     _spec_dir = _pm.write_model_spec(
@@ -1040,7 +988,7 @@ def main():
                   "use_initial_condition_from_data": args.use_initial_condition_from_data},
         preprocessed_kinase_net=getattr(args, "preprocessed_kinase_net", "") or None,
         prior_file=problem_def.prior_file, cores=int(args.cores),
-        objective_at_start=problem_def.value(theta_start) if _processes else None)
+        objective_at_start=None)
     logger.info("[Output] Model specification: %s", _spec_dir)
 
     # The fit (PHASE_FINAL_ADD4/ADD6): the run's PEtab problem fitted in sbmlsim (networkmodel.fit_sbmlsim).
@@ -1079,8 +1027,7 @@ def main():
             profile_indices = [int(x) for x in args.profile_indices.split(",") if x.strip()]
 
             # PHASE_FINAL_ADD4: the profiles in sbmlsim (adaptive walk, PhosKinTime's reference, threshold and
-            # refinement rules; networkmodel.profiles_sbmlsim). profile_grid_size is not used: sbmlsim's walk
-            # chooses its own steps.
+            # refinement rules; networkmodel.profiles_sbmlsim); sbmlsim's walk chooses its own steps.
             from networkmodel.profiles_sbmlsim import run_profiles as _run_profiles_sbmlsim
 
             profile_result = _run_profiles_sbmlsim(args.output_dir, profile_indices, cores=int(args.cores))
@@ -1246,8 +1193,6 @@ def main():
 
     if getattr(sys, "ic_policy", "data") == "steady_state_all":
         _record_pre_equilibration(args.output_dir, sys, idx)
-    if getattr(sys, "observable_data", None) is not None:
-        _record_observable_scales(args.output_dir, sys, idx)
 
     if args.sensitivity:
         run_sensitivity_analysis(

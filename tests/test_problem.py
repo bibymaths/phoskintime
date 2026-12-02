@@ -96,7 +96,7 @@ def build_synthetic(tmp_path, monkeypatch, *, extra=(), prior_file="priors_logno
     prob = pm.build_problem(net, live_settings(args), lambdas={"protein": args.lambda_protein, "rna": args.lambda_rna,
                                                                "phospho": args.lambda_phospho,
                                                                "prior": args.lambda_prior},
-                            optimizer=args.optimizer, max_iter=args.max_iter, seed=args.seed, log=log)
+                            optimizer="sbmlsim least_squares", max_iter=0, seed=args.seed, log=log)
     args.baseline_times = dict(net.sys.baseline_times)
     _record_effective_settings(args, prob.custom_bounds, prob.slices, prob.lower, prob.upper, net.weight_cfg)
     pm.fit_prior(prob, args, output_dir=run, log=log)

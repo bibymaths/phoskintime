@@ -24,9 +24,7 @@ prediction of that row (relative 1e-10). Outputs in --out: model.xml, observable
 conditions.tsv, parameters.tsv, problem.yaml, phoskintime_reference.tsv (PhosKinTime's prediction per measurement row),
 phoskintime_reference.json (objective at θ̂ term by term, the run's settings, the predicted constant offset).
 
-Refused (no PEtab v1 form here): observable_scaling with observation_model log_fc_gaussian; fixed_tau pooling outside
-mode 'penalty'. observable_scaling (T1.3) exports as estimated per-series scales s_<obs> (and offsets b_<obs>), the
-observable s · h (+ b) with the baseline rows kept.
+Refused (no PEtab v1 form here): fixed_tau pooling outside mode 'penalty'.
 initial_condition_policy steady_state_all exports as pre-equilibration with the drive held at t0
 (_pre_equilibration). weight_smoothing_estimate exports: the fitted λ_kin, λ_tf are SBML parameters in the site-drive
 and TF-input rules (exchange.sbml.smoothing_expressions).
@@ -75,9 +73,6 @@ def name_map(idx) -> dict[str, str]:
 def refused_settings(eff: dict, opts: dict, prior) -> list[str]:
     """The run settings that have no PEtab v1 form here (see the module docstring); empty if the run exports."""
     why = []
-    obs_model = opts.get("observation_model", eff.get("observation_model", "linear_fc_mse"))
-    if eff.get("observable_scaling", "fold_change") != "fold_change" and obs_model == "log_fc_gaussian":
-        why.append(f"observable_scaling {eff.get('observable_scaling')} with observation_model log_fc_gaussian")
     if prior is not None and prior.n_hyper and prior.mode != "penalty":
         why.append("prior hyperparameters (pooling fixed_tau) outside mode 'penalty'")
     return why
@@ -241,10 +236,6 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
         trigger = f"and({trigger}, lt(preeq_flag, 0.5))"  # not during the pre-equilibration
     plan.events.append(("ev_rna_reference", trigger, [(sid("R4", g), sid("R", g)) for g in idx.proteins]))
     ref_exprs = {}
-    # T1.3 observable scaling (PHASE_FINAL_ADD7 item 3): s_<obs> · h (+ b_<obs>) with s, b estimated per series; every
-    # weighted row is in the data term (the baseline row too: s h(0) + b is not 1 by construction)
-    scaling = str(eff.get("observable_scaling", "fold_change"))
-    scale_rows = {}
 
     log_model = str(getattr(sys_obj, "observation_model", "linear_fc_mse")) == "log_fc_gaussian"
     tab = problem.residual_table(theta)
@@ -258,17 +249,11 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
     for m, df in tab.items():
         key = OBS_KEYS[m]
         n_m = float(np.sum(np.asarray(ld[f"w_{key}"], dtype=float)))  # rows of the modality's MSE (legacy σ)
-        if scaling != "fold_change":
-            df = df.assign(in_likelihood=np.asarray(ld[f"w_{key}"], float) > 0)
         for r in df[df["in_likelihood"]].itertuples():
             p = int(ld[f"p_{key}"][r.Index])
             s = int(ld["s_pho"][r.Index]) if m == "phospho" else -1
             oid, formula = series_formula(plan, idx, y0, m, p, s)
-            if scaling != "fold_change":  # the unnormalised observable h, scaled
-                formula = f"s_{oid} * ({formula.rsplit(' / ', 1)[0]})" + (
-                    f" + b_{oid}" if scaling == "analytic_scale_offset" else "")
-                scale_rows.setdefault(oid, (m, (p,) if m != "phospho" else (p, s)))
-            elif steady and m != "mrna":  # the fold-change denominator: the sum at the rest point (a reference value)
+            if steady and m != "mrna":  # the fold-change denominator: the sum at the rest point (a reference value)
                 numerator = formula.rsplit(" / ", 1)[0]
                 ref = f"ref_{oid}"
                 if ref not in plan.parameters:
@@ -298,16 +283,6 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
     # Self-check: the observable formulas on the fit's trajectory equal PhosKinTime's predictions.
     _, Y = problem.trajectory(theta)
     rna_idx = int(np.argmin(np.abs(times - t_rna)))
-    sb = {}
-    if scale_rows:  # s, b of every series: PhosKinTime's analytic values at θ (the nominal values)
-        from networkmodel.objective_np import scale_values
-
-        values = scale_values(Y, ld, problem_def.data_mode)
-        for oid, (m, sk) in scale_rows.items():
-            s_val, b_val = values[(m, sk)]
-            sb[f"s_{oid}"] = s_val
-            if scaling == "analytic_scale_offset":
-                sb[f"b_{oid}"] = b_val
     worst = 0.0
     import ast as _ast
 
@@ -315,7 +290,6 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
         k = int(np.argmin(np.abs(times - row["time"])))
         env = {name: float(Y[k, j]) for j, name in enumerate(plan.state_map)}
         env.update({sid("R4", g): float(Y[rna_idx, int(idx.offset_y[i])]) for i, g in enumerate(idx.proteins)})
-        env.update(sb)
         if ref_exprs:  # the reference values: the sums at the rest point (the trajectory's first row)
             env0 = {name: float(Y[0, j]) for j, name in enumerate(plan.state_map)}
             env.update({ref: _eval(expr, env0, _ast) for ref, expr in ref_exprs.items()})
@@ -357,14 +331,6 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
                   "objectivePriorType": "parameterScaleNormal",
                   "objectivePriorParameters": f"{math.log(nz.delta[m])!r};{float(nz.prior_sd)!r}"}
                  for k, m in enumerate(nz.modalities)]
-        par = pd.concat([par, pd.DataFrame(extra)], ignore_index=True)
-    if sb:  # observable scales and offsets: estimated, no prior; finite table bounds (PEtab's linter needs them), the
-        # analytic values' bounds (s >= S_MIN, b free) are set on the sbmlsim problem (load_sbmlsim)
-        from networkmodel.observable_scaling import S_MIN
-
-        extra = [{"parameterId": k, "parameterName": k, "parameterScale": "lin",
-                  "lowerBound": S_MIN if k.startswith("s_") else -SCALE_BOUND, "upperBound": SCALE_BOUND,
-                  "nominalValue": v, "estimate": 1} for k, v in sb.items()]
         par = pd.concat([par, pd.DataFrame(extra)], ignore_index=True)
     renamed = {}
     if log_parameters:
@@ -418,7 +384,6 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
 
 
 CORRELATION_FILE = "prior_correlation.json"
-SCALE_BOUND = 1e6  # the PEtab table's bound of the observable scales and offsets (T1.3)
 
 
 def convert(v1_dir, v2_dir) -> Path:
@@ -453,14 +418,6 @@ def load_sbmlsim(yaml_file):
 
         pairs = json.loads(path.read_text(encoding="utf-8"))["prior_correlation"]
         problem.prior_correlation = Covariance.correlation({(a, b): float(rho) for a, b, rho in pairs})
-    for p in problem.parameters:  # observable scales and offsets (T1.3): PhosKinTime's bounds of the analytic values;
-        if p.pid.startswith(("s_obs_", "b_obs_")):  # an infinite bound makes every repeat start at the nominal value
-            from sbmlsim.fit.options import ParameterScaleType
-
-            p.scale = ParameterScaleType.LINEAR  # the residual is linear in s and b; a log scale needs finite bounds
-            p.upper_bound = float("inf")
-            if p.pid.startswith("b_obs_"):
-                p.lower_bound = float("-inf")
     return problem, settings
 
 

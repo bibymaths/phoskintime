@@ -104,17 +104,14 @@ def rhs_value(sys, t, y):
     return simulate_sbml.rates(sys, float(t), y)
 
 
-def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=None, baseline_times=None):
+def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, baseline_times=None):
     """Extract protein, RNA, and phospho measurement tables from a solved trajectory.
-
-    ``scales`` (T1.3, networkmodel.observable_scaling.scales_from_trajectory): {series key: (s, b)}; a series listed
-    there is predicted as s·h + b, every other series as its fold change.
 
     Fold changes are taken against the trajectory at the baseline time of each modality
     (``baselines.baseline_index``). Per protein, RNA is the state at ``idx.offset_y``; protein is the sum of the
     protein states. The phospho signal of a site depends on ``config.MODEL``: 2 (combinatorial) sums the states with
     the site's bit set; 1 (sequential) sums the states from that site's position on (N20); otherwise the site's own
-    state. Series keys of ``scales`` are ("rna", protein), ("protein", protein) and ("phospho", protein, psite).
+    state.
 
     Args:
         Y (array-like): Solved trajectory, one row per entry of ``times``.
@@ -123,7 +120,6 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scal
         t_points_p (array-like): Protein observation times kept in the output.
         t_points_r (array-like): RNA observation times kept in the output.
         t_points_pho (array-like): Phospho observation times kept in the output.
-        scales (dict | None): {series key: (s, b)} or None.
         baseline_times (dict | None): The run's baseline times (``sys.baseline_times``); None uses the configured
             ones.
 
@@ -141,10 +137,7 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scal
     from networkmodel.baselines import baseline_index, model_fold_change  # baseline times defined once (N7)
 
     def _pred(key, h, base):
-        """Prediction of series ``key``: s·h + b when ``scales`` lists it, else the fold change of h against base."""
-        if scales and key in scales:
-            s_j, b_j = scales[key]
-            return s_j * h + b_j
+        """Prediction of series ``key``: the fold change of h against base."""
         return model_fold_change(h, base)
 
     # The run's baseline times (sys.baseline_times; observable_reference), default the configured ones.
@@ -244,8 +237,8 @@ def measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scal
 def simulate_and_measure(sys, idx, t_points_p, t_points_r, t_points_pho):
     """Simulate mechanistic System and return measured output tables.
 
-    Solves on the union of the observation times at ``EXPORT_SOLVER_SETTINGS`` and applies the observable scales of
-    ``observable_scales`` and the system's baseline times.
+    Solves on the union of the observation times at ``EXPORT_SOLVER_SETTINGS`` and applies the system's baseline
+    times.
 
     Args:
         sys: The network system.
@@ -261,28 +254,5 @@ def simulate_and_measure(sys, idx, t_points_p, t_points_r, t_points_pho):
     times = np.unique(np.concatenate([t_points_p, t_points_r, t_points_pho]).astype(np.float64))
     Y = simulate_trajectory(sys, times, rtol=EXPORT_SOLVER_SETTINGS["rtol"], atol=EXPORT_SOLVER_SETTINGS["atol"],
                             max_steps=EXPORT_SOLVER_SETTINGS["max_steps"])
-    return measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho, scales=observable_scales(sys, idx),
+    return measure_trajectory(Y, idx, times, t_points_p, t_points_r, t_points_pho,
                               baseline_times=getattr(sys, "baseline_times", None))
-
-
-def observable_scales(sys, idx):
-    """T1.3: the analytic (s, b) of the current parameters, from a solve on the fit's observation grid; None under
-    "fold_change". ``sys.observable_data`` = (loss_data, solver_times) is set by the runner.
-
-    Args:
-        sys: The network system.
-        idx: The state index.
-
-    Returns:
-        dict | None: {series key: (s, b)} from ``observable_scaling.scales_from_trajectory``, or None when
-        ``sys.observable_data`` is not set.
-    """
-    data = getattr(sys, "observable_data", None)
-    if data is None:
-        return None
-    from networkmodel.observable_scaling import scales_from_trajectory
-
-    loss_data, grid = data
-    Y = simulate_trajectory(sys, grid, rtol=EXPORT_SOLVER_SETTINGS["rtol"], atol=EXPORT_SOLVER_SETTINGS["atol"],
-                            max_steps=EXPORT_SOLVER_SETTINGS["max_steps"])
-    return scales_from_trajectory(Y, loss_data, idx)

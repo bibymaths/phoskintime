@@ -63,7 +63,6 @@ def live_settings(args) -> dict:
             "model_code": int(getattr(args, "model_code", MODEL)),
             "initial_condition_policy": str(getattr(args, "initial_condition_policy", "data")),
             "steady_state_tol": float(getattr(args, "steady_state_tol", 1e-8)),
-            "observable_scaling": str(getattr(args, "observable_scaling", "fold_change")),
             "options": _options.effective(args)}
 
 

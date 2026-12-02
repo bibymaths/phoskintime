@@ -57,7 +57,7 @@ def test_outer_loop_keeps_mu_and_tau_when_every_member_is_indefinite():
         return {"theta": theta, "objective": 1.0, "ln_members": {"g": np.array([7.0, 9.0])},
                 "V": {"g": np.full(2, np.nan)}, "indefinite_mask": {"g": np.ones(2, bool)}}
 
-    out = run_empirical_bayes({"g": (0.5, 1.0)}, inner, theta0=np.zeros(1), max_iter=2)
+    out = run_empirical_bayes({"g": (0.5, 1.0)}, inner, theta0=np.zeros(1))
     assert out["values"]["g"] == (0.5, 1.0) and out["status"] == "empirical_bayes_not_converged"
 
 

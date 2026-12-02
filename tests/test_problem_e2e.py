@@ -25,8 +25,8 @@ def test_log_model_run_fits_profiles_samples_and_exports_with_estimated_sigma(tm
     out, conf, rc = run_networkmodel(
         tmp_path / "log", flags=["--observation-model", "log_fc_gaussian",
                                  "--prior-file", str(ROOT / "priors_likelihood.toml")],
-        profile=True, profile_grid_size=2,
-        settings={"posterior_sampling": "true", "posterior_num_warmup": 5, "posterior_num_samples": 5,
+        profile=True,
+        settings={"posterior_sampling": "true", "posterior_num_samples": 5,
                   "bayes_chains": 2})
     assert rc == 0, (tmp_path / "log" / "run.log").read_text()[-4000:]
     spec = read_spec(out)

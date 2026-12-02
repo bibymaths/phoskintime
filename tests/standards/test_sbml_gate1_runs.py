@@ -45,7 +45,7 @@ TOL = {"rhs": 1e-12, "traj": 1e-8, "obs": 1e-8}  # traj/obs: relative to each sp
 @pytest.mark.parametrize("case", list(CASES))
 def test_gate1_on_a_synthetic_run(tmp_path, case):
     model, settings, flags = CASES[case]
-    out, conf, rc = run_networkmodel(tmp_path, model=model, max_iter=5, settings=settings or None, flags=flags)
+    out, conf, rc = run_networkmodel(tmp_path, model=model, settings=settings or None, flags=flags)
     assert rc == 0
     result = tmp_path / "gate1.json"
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "standards" / "gate1_case.py"), str(out),

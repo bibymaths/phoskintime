@@ -314,8 +314,8 @@ class Problem:
         parameter_names (list[str]): Names in θ order.
         zero_influence (dict): ``utils.zero_influence_parameters`` record (and ``names``: the fixed parameters).
         lambdas (dict): The weights "protein", "rna", "phospho", "prior" (floats).
-        optimizer (str): Optimizer name.
-        max_iter (int): Optimizer iteration limit.
+        optimizer (str): Label of the fit (recorded in model_spec; the fit is sbmlsim's least squares).
+        max_iter (int): Recorded in model_spec (0: sbmlsim's own iteration limit applies).
         tol (float): Optimizer tolerance.
         seed (int): Base seed.
         parameterisation (str): Raw ↔ physical transform ("softplus" or "log"), explicit from the settings.
@@ -506,8 +506,8 @@ def build_problem(net, settings: dict, *, lambdas: dict, optimizer: str, max_ite
         net (SimpleNamespace): ``PosteriorObjective.build_run_system``'s result.
         settings (dict): The run's settings (``live_settings`` or the recorded effective settings).
         lambdas (dict): The weights "protein", "rna", "phospho", "prior".
-        optimizer (str): Optimizer name.
-        max_iter (int): Optimizer iteration limit.
+        optimizer (str): Label of the fit (recorded in model_spec; the fit is sbmlsim's least squares).
+        max_iter (int): Recorded in model_spec (0: sbmlsim's own iteration limit applies).
         tol (float): Optimizer tolerance.
         seed (int): Base seed.
         log (logging.Logger | None): Logger for the data-mode detection.
@@ -529,10 +529,10 @@ def build_problem(net, settings: dict, *, lambdas: dict, optimizer: str, max_ite
     loss_data["prot_base_idx"] = baseline_index(solver_times, "protein", sys_obj.baseline_times)
     loss_data["rna_base_idx"] = baseline_index(solver_times, "rna", sys_obj.baseline_times)
     loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho", sys_obj.baseline_times)
-    scaling = str(settings.get("observable_scaling", "fold_change"))  # T1.3 (missing = "fold_change")
-    if scaling != "fold_change":
-        loss_data["observable_scaling"] = scaling
-        sys_obj.observable_data = (loss_data, solver_times)  # the exports compute the same scales
+    scaling = str(settings.get("observable_scaling", "fold_change"))
+    if scaling != "fold_change":  # runs made with T1.3 before its removal
+        raise ValueError(f"this run used observable_scaling = {scaling!r}, which was removed in v0.7.0 (owner decision "
+                         "2026-12-02); it cannot be rebuilt by this version.")
 
     custom_bounds = calculate_bio_bounds(idx, net.df_prot, net.df_rna, net.tf_mat, net.kin_in,
                                          time_points={"protein": t_prot, "rna": t_rna, "phospho": t_pho})

@@ -5,7 +5,7 @@ replaces the NUTS sampler of LK-2 when the fit ran in sbmlsim).
 PEtab problem (``problem/petab_v2``: ℓ = ln θ estimated, the priors of the run on ℓ) and objective (the negative log
 posterior with an active prior): a multivariate normal of ℓ with the precision J'J/σ² + H_prior at the MAP, i.e. a
 log-normal of θ. The observation model must be log_fc_gaussian (LK-2: the legacy data term is no likelihood; the
-runner checks it at the start), and hierarchical pooling (bayes_pooling) has no Laplace form.
+runner checks it at the start).
 
 Writes to ``out_dir`` (the files the bundle and the reports read):
 
@@ -129,8 +129,8 @@ def run_posterior(run_dir, out_dir, *, chains: int = 4, samples: int = 1000, see
     run, out = Path(run_dir), Path(out_dir)
     yaml_file = run / fs.PETAB_V2 / "problem.yaml"
     if not yaml_file.is_file():
-        raise FileNotFoundError(f"{yaml_file} not found: the Laplace posterior needs a fit in sbmlsim "
-                                "(fit_engine = 'sbmlsim').")
+        raise FileNotFoundError(f"{yaml_file} not found: the Laplace posterior needs the run's sbmlsim fit "
+                                "(runs of v0.7.0 and later).")
     out.mkdir(parents=True, exist_ok=True)
     if rtol is None or atol is None:
         from networkmodel.config import ODE_ABS_TOL, ODE_REL_TOL

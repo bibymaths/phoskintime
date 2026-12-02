@@ -8,8 +8,8 @@ so an option cannot be parsed in one place and forgotten in another.
 
 The command-line flag of an option is ``--<key with _ replaced by ->``.
 
-Options that live elsewhere (lambdas, time grids, solver tolerances, parameterisation, initial_condition_policy,
-observable_scaling, the optimizer's own criteria) keep their own parsing; they predate this registry.
+Options that live elsewhere (lambdas, time grids, solver tolerances, parameterisation, initial_condition_policy) keep
+their own parsing; they predate this registry. Keys removed in v0.7.0 are listed in config_loader.RETIRED_KEYS.
 """
 from __future__ import annotations
 
@@ -113,16 +113,6 @@ OPTIONS: tuple[Option, ...] = (
          "Relative objective window of the KinOpt ensemble: accepted starts with fun <= best·(1 + tol).", low=0.0),
     _opt("kinopt_ensemble_member", "int", -1, "KinOpt start_id used by kinopt_alpha_source = ensemble_member.",
          low=-1),
-    # --- optimizer (A4) -------------------------------------------------------------------------------------------
-    _opt("multistart_parallel", "choice", "threads",
-         "How starts run when cores > 1: threads (legacy, one process) | processes (spawned workers, each with XLA/"
-         "OpenMP/BLAS limited to one thread; bit-identical to sequential) | sequential.",
-         choices=("threads", "processes", "sequential")),
-    _opt("slsqp_maxiter", "int", 20000, "scipy-slsqp: iteration limit (as KinOpt/TFOpt).", low=1),
-    _opt("slsqp_ftol", "float", 1e-12, "scipy-slsqp: SciPy's ftol (as KinOpt).", low=0.0),
-    _opt("kkt_stationarity_tol", "float", 1e-5,
-         "KKT verdict per start: stationarity residual max|g − μ_l + μ_u| / max(1, ‖g‖∞) (KinOpt's default).",
-         low=0.0),
     # --- likelihood (LK-1) ----------------------------------------------------------------------------------------
     _opt("observation_model", "choice", "linear_fc_mse",
          "Data term: linear_fc_mse (legacy: Σ_m λ_m MSE_m on fold changes) | log_fc_gaussian (−log likelihood of ln "
@@ -144,23 +134,11 @@ OPTIONS: tuple[Option, ...] = (
          "there) | control (data are FC vs the unstimulated control as given; model divided by its pre-stimulus steady "
          "state; needs initial_condition_policy steady_state_all and scaling_method none).",
          choices=("baseline_time", "control")),
-    # --- Bayesian fitting (LK-2) --------------------------------------------------------------------------------
-    _opt("bayes_chains", "int", 4, "LK-2 NUTS: number of chains (one worker process each).", low=1),
-    _opt("bayes_pooling", "choice", "none",
-         "LK-2: hierarchical pooling (non-centred, half-normal τ): none | c_k | all (every group with >= 2 free "
-         "lognormal members).", choices=("none", "c_k", "all")),
-    _opt("bayes_tau_scale", "float", 1.0, "LK-2: scale of the half-normal prior on each pooled group's τ.", low=0.0),
+    # --- posterior (Laplace in sbmlsim) and the σ prior -------------------------------------------------------
+    _opt("bayes_chains", "int", 4, "Laplace posterior: groups of independent draws (the 'chain' column of "
+         "posterior_samples.csv).", low=1),
     _opt("bayes_sigma_prior_sd", "float", 1.0, "sd of ln σ_m ~ N(ln δ_m, sd): the σ_m prior of log_fc_gaussian (fit, "
-         "profiles, PEtab and LK-2).", low=0.0),
-    _opt("bayes_target_accept", "float", 0.9, "LK-2 NUTS target acceptance probability.", low=0.5, high=0.999),
-    _opt("bayes_max_tree_depth", "int", 10, "LK-2 NUTS maximum tree depth.", low=1),
-    # --- profiles (LK-1 profile fix) ------------------------------------------------------------------------------
-    _opt("profile_method", "choice", "legacy",
-         "Profile refits: legacy (walk out from the reference, warm start from the last usable point) | continuation "
-         "(also warm starts from θ̂_fit and both neighbours, envelope check and refit, early stop per side; N30).",
-         choices=("legacy", "continuation")),
-    _opt("profile_stop_after", "int", 2,
-         "continuation: stop a side after this many consecutive points above the threshold (0 = never).", low=0),
+         "profiles, PEtab and the posterior).", low=0.0),
 )
 
 BY_KEY = {o.key: o for o in OPTIONS}
