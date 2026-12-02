@@ -57,6 +57,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- New option `fit_tolerance` (default 1e-12): ftol/xtol/gtol of sbmlsim's least squares in every fit; sbmlsim's default 1e-8 stopped up to 2.2e-5 (relative objective) above the minimum on the real models (KNOWN_ISSUES V40; owner decision).
 - PEtab observables (the problem sbmlsim and AMICI fit) floor the fold change like PhosKinTime: `max(x, 1e-12) / max(base, 1e-12)` (KNOWN_ISSUES V39; owner decision).
 - **`phoskintime analyze temporal` runs in sbmlsim** (R7): Sobol indices of every protein's total amount over time on
   the run's SBML model, in one scan; it varies c_k and each TF's A, B, C, D and tf_scale (the A5 set, which was never

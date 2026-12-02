@@ -189,6 +189,10 @@ seed = 42
 # Both engines score every repeat with PhosKinTime's own objective. Keys of the former JAX optimizers (optimizer,
 # max_iter, lbfgsb_*, slsqp_*, multistart_parallel; fit_engine = "jax") were removed in v0.7.0 and are refused.
 fit_engine = "sbmlsim"
+# ftol, xtol and gtol of sbmlsim's least squares in every fit (main fit, profile reference refits, empirical Bayes).
+# sbmlsim's own default, max(relative_tolerance, 1e-8), stops above the minimum (Part E: up to 2.2e-5 relative in the
+# objective on B5); 1e-12 reaches it (owner decision 2026-12-02). Not used by fit_engine = "pypesto".
+fit_tolerance = 1e-12
 
 
 # ------------------------------------------------------------

@@ -97,6 +97,14 @@ def _raw_vector(problem_def, values: dict[str, float]) -> np.ndarray:
     return raw
 
 
+def lsq_options(eff: dict) -> dict:
+    """``ftol``, ``xtol`` and ``gtol`` of sbmlsim's least squares from the run's ``fit_tolerance`` option."""
+    from networkmodel.options import from_run
+
+    tol = float(from_run(eff)["fit_tolerance"])
+    return {"ftol": tol, "xtol": tol, "gtol": tol}
+
+
 def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int, seed: int, cores: int,
         rtol: float | None = None, atol: float | None = None) -> dict:
     """Fit the run's problem with sbmlsim and record it as PhosKinTime's multistart (see the module docstring).
@@ -151,7 +159,7 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
         logger.info("[Fit] sbmlsim: %d repeats (%d taken from %s), %s, %d threads.", len(missing),
                     len(done_before), runs, objective.value, cores)
         run_optimization(problem, settings, size=int(n_starts), seed=int(seed), n_cores=int(cores),
-                         show_progress=False, runs_dir=runs, indices=missing)
+                         show_progress=False, runs_dir=runs, indices=missing, **lsq_options(eff))
     result = OptimizationResult.from_directory(runs)
     df = result.df_fits.sort_values("run").reset_index(drop=True)
     runtime = time.perf_counter() - t0
@@ -273,7 +281,7 @@ def fit_once(problem_def, theta_start, folder: Path, *, eff: dict, cores: int = 
     settings = replace(settings, objective=ObjectiveType.POSTERIOR if posterior else ObjectiveType.LIKELIHOOD,
                        relative_tolerance=float(rtol), absolute_tolerance=float(atol))
     run_optimization(problem, settings, size=1, seed=0, n_cores=int(cores), show_progress=False,
-                     runs_dir=folder / "runs", sampling=SamplingType.START)
+                     runs_dir=folder / "runs", sampling=SamplingType.START, **lsq_options(eff))
     row = OptimizationResult.from_directory(folder / "runs").df_fits.iloc[0]
     theta = _raw_vector(problem_def, {c: row[c] for c in row.index})
     terms = Objective(problem_def, prior_off=not posterior).terms(theta)

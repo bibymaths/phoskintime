@@ -76,6 +76,7 @@ also resolve against the config file's folder. The run records every input with 
 | `cores` | `80` | worker processes (the multistart repeats run in parallel) |
 | `seed` | `42` | seed of the start values and other random steps |
 | `fit_engine` | `sbmlsim` | `sbmlsim`: sbmlsim's least-squares fit (trust-region reflective) \| `pypesto`: AMICI sensitivities with pyPESTO's fides optimizer; needs the `amici` environment (`pixi run -e amici ...`) |
+| `fit_tolerance` | `1e-12` | `ftol`, `xtol` and `gtol` of sbmlsim's least squares in every fit (main fit, profile reference refits, empirical Bayes); sbmlsim's own default (1e-8) stops above the minimum (KNOWN_ISSUES V40) |
 | `n_starts` | `5` | multistart repeats; the start values are drawn log-uniformly in the bounds (Latin hypercube in ln θ) |
 
 Either engine scores every repeat with PhosKinTime's own objective, and the repeat with the lowest objective among the

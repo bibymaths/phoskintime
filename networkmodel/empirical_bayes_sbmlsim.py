@@ -82,8 +82,10 @@ def _fit_and_laplace(problem_def, prior, theta_start, folder: Path, *, eff, core
     problem, settings = _problem()
     for p in problem.parameters:  # warm start: the nominal values are θ_start
         p.start_value = float(table.loc[p.pid, "nominalValue"])
+    from networkmodel.fit_sbmlsim import lsq_options
+
     run_optimization(problem, settings, size=1, seed=0, n_cores=int(cores), show_progress=False,
-                     runs_dir=folder / "runs", sampling=SamplingType.START)
+                     runs_dir=folder / "runs", sampling=SamplingType.START, **lsq_options(eff))
     row = OptimizationResult.from_directory(folder / "runs").df_fits.sort_values("cost").iloc[0]
     values = {p.pid: float(row[p.pid]) for p in problem.parameters}
     theta = _raw_vector(problem_def, values)

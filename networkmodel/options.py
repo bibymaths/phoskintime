@@ -72,6 +72,11 @@ OPTIONS: tuple[Option, ...] = (
          "Profiles, the posterior and empirical Bayes run in sbmlsim either way.", choices=("sbmlsim", "pypesto"),
          run_default="sbmlsim"),
     # --- the model's reactions (networkmodel.mechanism; PHASE_FINAL_ADD5) ---------------------------------------
+    _opt("fit_tolerance", "float", 1e-12,
+         "ftol, xtol and gtol of sbmlsim's least squares in every PhosKinTime fit (the main fit, the profiles' "
+         "reference refits, empirical Bayes); sbmlsim's own default is max(relative_tolerance, 1e-8), which stops "
+         "above the minimum (Part E, owner decision 2026-12-02). Runs made before the option used sbmlsim's default.",
+         low=0.0, run_default=1e-8),
     _opt("mechanism", "path", "",
          "Mechanism file of the model's reactions (models/*.toml format; relative to the config file's folder, then "
          "the repository); empty = PhosKinTime's own file of default_model (models/<default_model>.toml)."),

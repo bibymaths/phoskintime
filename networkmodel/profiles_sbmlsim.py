@@ -100,7 +100,7 @@ def _refit(problem_def, yaml_file, starts, *, out: Path, eff: dict, rtol, atol, 
     from sbmlsim.fit.result import OptimizationResult
     from sbmlsim.fit.runner import run_optimization
 
-    from networkmodel.fit_sbmlsim import _raw_vector
+    from networkmodel.fit_sbmlsim import _raw_vector, lsq_options
 
     records, thetas = [], {}
     for label, th0 in starts:
@@ -116,7 +116,7 @@ def _refit(problem_def, yaml_file, starts, *, out: Path, eff: dict, rtol, atol, 
         runs.mkdir(parents=True)
         try:
             run_optimization(problem, settings, size=1, seed=0, n_cores=int(cores), show_progress=False,
-                             runs_dir=runs, sampling=SamplingType.START)
+                             runs_dir=runs, sampling=SamplingType.START, **lsq_options(eff))
             r = OptimizationResult.from_directory(runs).df_fits.iloc[0]
             raw = _raw_vector(problem_def, {c: r[c] for c in r.index})
             ok = bool(r.get("success", True)) and math.isfinite(float(r["cost"]))
