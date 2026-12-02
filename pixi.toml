@@ -179,11 +179,11 @@ phoskintime = "python -m config.cli"
 # The guided app in the browser (set up, validate, run, results and bundle): pixi run app [--port 8765].
 app = "python -m config.cli app"
 
-# Serve documentation locally (pixi run -e docs docs-serve): executes the tutorials first.
-docs-serve = "python tools/build_tutorials.py && zensical serve"
+# Serve documentation locally (pixi run -e docs docs-serve): generates the equation pages and executes the tutorials first.
+docs-serve = "python tools/build_equations.py && python tools/build_tutorials.py && zensical serve"
 
-# Build static documentation (pixi run -e docs docs-build): executes the tutorials first.
-docs-build = "python tools/build_tutorials.py && zensical build"
+# Build static documentation (pixi run -e docs docs-build): generates the equation pages and executes the tutorials first.
+docs-build = "python tools/build_equations.py && python tools/build_tutorials.py && zensical build"
 
 # Print a clean repository tree.
 tree-clean = "tree -a -I '.git|.pixi|.venv|venv|env|ENV|__pycache__|.pytest_cache|.mypy_cache|.ruff_cache|.tox|dist|build|*.egg-info|results_*|result_*|logs|.ipynb_checkpoints'"

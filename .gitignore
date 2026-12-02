@@ -53,6 +53,8 @@ site/
 # Tutorials rendered from notebooks/ by tools/build_tutorials.py
 /docs/tutorials/
 /.tutorials_cache/
+# Equation pages generated from the SBML models by tools/build_equations.py
+/docs/Documentation/equations/
 # Ignore generated educational notebook outputs while preserving directory structure
 /notebooks/outputs/**
 !/notebooks/outputs/

@@ -6,7 +6,8 @@ post-translational modification (PTM) or other rate laws. From the file and the 
 SBML model. Every simulation, fit, profile, posterior and export uses that SBML model.
 
 Tutorial [01. Model creation](../tutorials/01_model_creation.md) walks through a file, the SBML model built from it, and
-a file of your own.
+a file of your own. The ODE system of each shipped family, generated from its SBML model, is on the
+[Model equations](equations/index.md) pages.
 
 ## The shipped files
 
