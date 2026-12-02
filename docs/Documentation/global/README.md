@@ -542,23 +542,11 @@ Reproducibility:
   (`initial_conditions_steady_state.csv`) and |f| at both states (`metadata.json` `pre_equilibration`); rebuilds use
   the run's own policy.
 
-## Observable scaling (`observable_scaling`)
+## Observable scaling (removed in v0.7.0)
 
-`[networkmodel] observable_scaling` (`--observable-scaling`) selects how a model observable h(t) (total protein, mRNA,
-phosphosite occupancy) is compared with a data series y:
-
-- `"fold_change"` (default): prediction h(t) / h(base), base t = 0 (protein, phosphosite) or the first mRNA time.
-- `"analytic_scale"`: prediction s·h(t) with s = Σ w y h / Σ w h², the exact minimiser of the series' weighted squared
-  residual, recomputed in closed form at every evaluation (hierarchical optimisation, Loos et al. 2018).
-- `"analytic_scale_offset"`: prediction s·h(t) + b with s = cov_w(h, y) / var_w(h) and b = ȳ − s·h̄.
-
-s and b are not fitted parameters and have no prior. Scales are bounded below by s_min = 1e-6, and offsets are signed.
-The residual is convex in s once b is profiled out, so the bounded solution is s = max(s_free, s_min) with
-b = ȳ − s·h̄. A series at s_min is predicted by its offset alone; such series are logged as warnings and recorded
-(`observable_scales.csv`, `metadata.json` `observable_scaling`: `n_scale_at_lower_bound`, `series_at_lower_bound`).
-A degenerate series (h ≡ 0, or constant h with an offset) gets s = s_min, which leaves its prediction unchanged. The data are still scaled by `scaling_method`, which also sets the kinase drive and some
-bounds. The number of effective observations used for profile thresholds is not changed by the offsets. Rebuilds use
-the run's own setting; the stand-alone analysis scripts predict fold changes only.
+The option `observable_scaling` (T1.3: per-series analytic scales and offsets) was removed in v0.7.0 (owner decision,
+2026-12-02). The model observable is the fold change h(t) / h(base), base t = 0 (protein, phosphosite) or the first
+mRNA time. A config that still sets `observable_scaling` is refused, and runs made with it are not rebuilt.
 
 ## Priors file (objective prior)
 
