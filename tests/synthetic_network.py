@@ -25,8 +25,10 @@ from networkmodel.example import write_inputs  # noqa: E402,F401  (the inputs li
 
 
 def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, profile: bool = False,
-                 profile_indices: str = "0", profile_grid_size: int = 3, extra: dict | None = None) -> Path:
-    """config.toml with small run settings (only the values below change; every other value is the repository's)."""
+                 profile_indices: str = "0", profile_grid_size: int = 3, extra: dict | None = None,
+                 settings: dict | None = None) -> Path:
+    """config.toml with small run settings (only the values below change; every other value is the repository's).
+    ``settings``: further keys of the file set to the given TOML literals (the key must exist in config.toml)."""
     text = (ROOT / "config.toml").read_text(encoding="utf-8")
 
     def _set(key, value, text):
@@ -40,6 +42,8 @@ def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, 
     text = _set("profile_grid_size", profile_grid_size, text)
     text = _set("default_model", f'"{model}"', text)
     text = _set("prior_file", f'"{(ROOT / "priors_lognormal.toml").as_posix()}"', text)
+    for key, value in (settings or {}).items():
+        text = _set(key, value, text)
     if extra:
         lines = "".join(f"{k} = {v!r}\n".replace("'", '"') for k, v in extra.items())
         text = text.replace("[networkmodel]\n", "[networkmodel]\n" + lines, 1)
@@ -48,14 +52,20 @@ def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, 
 
 
 def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", flat_kinases: bool = False,
-                     max_iter: int = 5, until_payload: bool = False, timeout: int = 3000):
+                     max_iter: int = 5, until_payload: bool = False, timeout: int = 3000,
+                     optimizer: str | None = "projected_gradient", cores: int = 1, profile: bool = False,
+                     profile_grid_size: int = 3, settings: dict | None = None):
     """Run the networkmodel runner on the synthetic inputs in a fresh process; returns (output dir, config path,
     return code). Small settings: projected gradient, ``max_iter`` iterations, 2 starts.
 
-    ``until_payload``: profiles on (parameter 0), and the run is stopped once it has written the rebuild payload
-    (posterior_payload/, written after the fit and before the profile workers start); profile refits take minutes per
-    grid point. The fit's outputs written up to then: network_*.csv, observations_scaled/, optimization/,
-    metadata.json (regulators, effective_settings)."""
+    ``until_payload``: profiles on (parameter 0), and the run is stopped once it has written its model specification
+    (model_spec/ with theta_hat.npy and fit.json, written after the fit and before the profile workers start); profile
+    refits take minutes per grid point. The fit's outputs written up to then: network_*.csv, observations_scaled/, optimization/,
+    metadata.json (regulators, effective_settings).
+
+    ``optimizer`` None keeps the config's optimizer (lbfgsb); ``cores`` > 1 runs the multistart in parallel;
+    ``profile`` runs the profiles of parameter 0 to the end (``profile_grid_size`` points); ``settings``: further
+    config.toml values (``write_config``)."""
     import os
     import signal
     import subprocess
@@ -63,12 +73,13 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
     import time
 
     p = write_inputs(folder / "in", flat_kinases=flat_kinases)
-    conf = write_config(folder / "config.toml", model=model, profile=until_payload)
+    conf = write_config(folder / "config.toml", model=model, profile=until_payload or profile,
+                        profile_grid_size=profile_grid_size, settings=settings)
     out = folder / "out"
     cmd = [sys.executable, "-m", "networkmodel.runner", "--conf", str(conf), "--kinase-net", str(p["kinase_net"]),
            "--tf-net", str(p["tf_net"]), "--ms", str(p["ms"]), "--rna", str(p["rna"]),
-           "--kinopt", str(p["kinopt"]), "--tfopt", str(p["tfopt"]), "--output-dir", str(out), "--cores", "1",
-           "--max-iter", str(max_iter), "--optimizer", "projected_gradient", *flags]
+           "--kinopt", str(p["kinopt"]), "--tfopt", str(p["tfopt"]), "--output-dir", str(out), "--cores", str(cores),
+           "--max-iter", str(max_iter), *(["--optimizer", optimizer] if optimizer else []), *flags]
     env = dict(os.environ, MPLBACKEND="Agg")
     log = open(folder / "run.log", "w", encoding="utf-8")
     proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -92,10 +103,10 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
 REBUILD_SCRIPT = r'''
 import json, sys
 import numpy as np
-from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
+from networkmodel.problem import load_problem
 
-ctx = build_networkmodel_posterior_context(sys.argv[1], sys.argv[2], prior_off=False)
-problem = ctx.objective_fun.__self__
+rebuilt = load_problem(sys.argv[1])  # checks the objective at theta-hat against model_spec/fit.json (P2)
+problem = rebuilt.objective_problem()
 s = problem.sys
 drive = getattr(s, "tf_drive", None)
 ld = problem.loss_data
@@ -107,23 +118,22 @@ json.dump({
                                             "values": np.asarray(drive.values).tolist()},
     "ic_policy": str(getattr(s, "ic_policy", "data")),
     "n_obs": {m: int(len(ld.get(f"obs_{k}", []))) for m, k in (("protein", "prot"), ("rna", "rna"), ("phospho", "pho"))},
-    "objective_at_theta0": float(ctx.objective_fun(ctx.theta0)),
-}, open(sys.argv[3], "w"))
+    "objective_at_theta0": float(problem.objective(rebuilt.theta_hat)),
+}, open(sys.argv[2], "w"))
 '''
 
 
 def rebuild(out: Path, conf: Path, dest: Path, timeout: int = 1800) -> dict:
-    """Rebuild the run's objective the way profile/posterior workers do (PosteriorObjective) and dump its network."""
+    """Rebuild the run's problem the way profile/posterior workers do (networkmodel.problem.load_problem) and dump
+    its network."""
     import json
     import os
     import subprocess
     import sys
 
     env = dict(os.environ, PHOSKINTIME_NETWORKMODEL_CONFIG=str(conf), MPLBACKEND="Agg")
-    payload = out / "posterior_payload" / "posterior_run_config.json"
-    proc = subprocess.run([sys.executable, "-c", REBUILD_SCRIPT, str(payload), str(dest / "rebuild_chain"),
-                           str(dest / "rebuild.json")], cwd=ROOT, env=env, capture_output=True, text=True,
-                          timeout=timeout)
+    proc = subprocess.run([sys.executable, "-c", REBUILD_SCRIPT, str(out), str(dest / "rebuild.json")], cwd=ROOT,
+                          env=env, capture_output=True, text=True, timeout=timeout)
     (dest / "rebuild.log").write_text(proc.stdout + proc.stderr, encoding="utf-8")
     assert proc.returncode == 0, proc.stderr[-3000:]
     return json.loads((dest / "rebuild.json").read_text())

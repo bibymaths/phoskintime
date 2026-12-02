@@ -44,7 +44,7 @@ def _setup():
     import jax.numpy as jnp
 
     jax.config.update("jax_enable_x64", True)
-    from networkmodel.backend import log_fc_gaussian_nll
+    from networkmodel.backend import profiled_log_fc_gaussian_nll
 
     t = jnp.asarray(T_RNA)
     n_series = TRUE.shape[0]
@@ -61,7 +61,7 @@ def _setup():
 
         def nll(theta):
             pred = jnp.exp(log_fc(theta)).ravel()
-            return log_fc_gaussian_nll({"mrna": (pred, None, None)}, rows, noise_sigma="profiled")[0]
+            return profiled_log_fc_gaussian_nll({"mrna": (pred, None, None)}, rows)[0]
         return nll
 
     return log_fc, make_nll

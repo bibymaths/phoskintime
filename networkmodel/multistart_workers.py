@@ -2,9 +2,9 @@
 
 Starts run in separate processes (multiprocessing "spawn"). While the pool starts, the parent sets thread limits in
 the environment, so every worker starts with XLA, OpenMP and BLAS limited to ``threads`` threads (default 1) and the
-workers do not oversubscribe the cores. Each worker rebuilds the fit's objective once from the run's payload
-(networkmodel.PosteriorObjective.build_networkmodel_posterior_context: the run's inputs, recorded settings and
-priors_resolved.csv) and solves the starting points it is given with the run's optimizer. Each start keeps its own
+workers do not oversubscribe the cores. Each worker rebuilds the fit's problem once from the run's model specification
+(networkmodel.problem.load_problem: the run's inputs, recorded settings and priors_resolved.csv; the objective at
+θ_start is checked against the fit's) and solves the starting points it is given with the run's optimizer. Each start keeps its own
 start point (fixed by the parent) and seed label, and results are returned in start order, so the selection does not
 depend on which worker finished first. This module imports nothing heavy at import time.
 """
@@ -50,15 +50,14 @@ def thread_limited_env(threads: int = 1):
                 os.environ[k] = v
 
 
-def _init(payload: str, config_path: str | None) -> None:
-    """Worker initializer: the run's config, then the objective rebuilt from the payload.
+def _init(run_dir: str, config_path: str | None) -> None:
+    """Worker initializer: the run's config, then the problem rebuilt from the run's model specification.
 
-    Sets ``PHOSKINTIME_NETWORKMODEL_CONFIG`` (if given), enables JAX float64 and stores the context built by
-    ``build_networkmodel_posterior_context`` (output folder ``<payload folder>/multistart_worker``) in the module
-    global.
+    Sets ``PHOSKINTIME_NETWORKMODEL_CONFIG`` (if given), enables JAX float64 and stores the problem's context (prior on,
+    θ0 = θ_start; output folder ``<run>/optimization/multistart_worker``) in the module global.
 
     Args:
-        payload (str): Path of the run's payload file.
+        run_dir (str): The run folder (its model_spec/).
         config_path (str | None): The run's config file.
     """
     global _CTX
@@ -67,11 +66,12 @@ def _init(payload: str, config_path: str | None) -> None:
     import jax
 
     jax.config.update("jax_enable_x64", True)
-    from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
+    from networkmodel.problem import load_problem
 
-    out = Path(payload).parent / "multistart_worker"
+    out = Path(run_dir) / "optimization" / "multistart_worker"
     out.mkdir(parents=True, exist_ok=True)
-    _CTX = build_networkmodel_posterior_context(payload, out, prior_off=False)
+    problem = load_problem(run_dir)  # checks the objective at θ_start against model_spec/spec.json
+    _CTX = problem.context(out, theta=problem.theta_start)
 
 
 def _solve(item):
@@ -82,13 +82,13 @@ def _solve(item):
     return _run_one_start(_CTX, int(start_id), int(seed), theta)
 
 
-def solve_starts_in_processes(payload, items, *, n_workers: int, threads: int = 1, on_result=None):
+def solve_starts_in_processes(run_dir, items, *, n_workers: int, threads: int = 1, on_result=None):
     """Solve every start in ``items`` in a "spawn" process pool and return the results in the order of ``items``.
 
     The pool uses ``min(n_workers, len(items))`` processes (at least 1), started under `thread_limited_env`.
 
     Args:
-        payload (str | Path): The run's payload, from which each worker rebuilds the objective.
+        run_dir (str | Path): The run folder, from whose model specification each worker rebuilds the problem.
         items (Iterable): ``(start_id, seed, theta)`` per start.
         n_workers (int): Maximum worker processes.
         threads (int): Thread limit per worker.
@@ -106,7 +106,7 @@ def solve_starts_in_processes(payload, items, *, n_workers: int, threads: int = 
     ctx = mp.get_context("spawn")
     with thread_limited_env(threads):
         pool = ctx.Pool(processes=max(1, min(int(n_workers), len(items))), initializer=_init,
-                        initargs=(str(payload), config_path))
+                        initargs=(str(run_dir), config_path))
     try:
         out = [None] * len(items)
         for k, res in pool.imap_unordered(_solve_indexed, list(enumerate(items)), chunksize=1):

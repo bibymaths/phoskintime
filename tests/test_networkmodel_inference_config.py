@@ -89,7 +89,7 @@ def test_runner_wires_inference_without_new_legacy_config_imports():
     assert "InferenceContext" in source
     assert "run_multistart" in source
     assert "run_profile_likelihood" in source
-    assert "run_numpyro_posterior" in source
+    assert "run_numpyro_posterior" not in source  # the pseudo-likelihood posterior was removed (P7); LK-2 only
     assert "configure_jax_parallelism" in source
     assert "parser.add_argument(\"--pop\"" not in source
     assert "parser.add_argument(\"--refine\"" not in source

@@ -352,7 +352,9 @@ def network_spec(problem, prior, *, noise_delta: dict, pooling=(), tau_scale: fl
     if prior is not None and prior.n_hyper:
         raise NotImplementedError("LK-2: priors with fitted hyperparameters (pooling fixed_tau) are not supported; "
                                   "pooling is set by the Bayesian model itself (bayes_pooling).")
-    n = prior.n if prior is not None else problem.xl.size
+    # the model block: prior hyperparameters and the estimated σ_m (networkmodel.noise) sit on the tail of θ; LK-2
+    # samples ln σ_m itself (same prior)
+    n = prior.n if prior is not None else max(int(sl.stop) for sl in problem.slices.values())
     lo = np.asarray(P.to_physical_np(problem.xl[:n]), dtype=float)
     hi = np.asarray(P.to_physical_np(problem.xu[:n]), dtype=float)
     rows = prior.rows if prior is not None else [{"parameter": f"p{j}", "group": "", "family": "flat",

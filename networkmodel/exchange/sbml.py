@@ -1155,43 +1155,6 @@ def metadata(plan: ExportPlan, fitting: dict, result_dir: Path, verification: di
             sum(len(r.modifiers) for r in plan.reactions if r.name.startswith("phosphorylation"))}
 
 
-def rebuild_system_without_posterior_payload():
-    """Rebuild the original topology from the selected PhosKinTime TOML inputs, through the one path the fit uses
-    (networkmodel.PosteriorObjective.build_run_system, with the configured options).
-
-    Only topology, kinase inputs and the initial states are reconstructed. Fitted
-    physical parameters are loaded separately from fitted_params_picked.json.
-    Later strict checks must pass against the fitted result exports.
-
-    Reads the input paths and settings from the already imported ``networkmodel.config``.
-
-    Returns:
-        The rebuilt networkmodel system.
-
-    Raises:
-        RuntimeError: If the configuration uses ``tf_orphan_policy = "data_drive"`` or an estimated weight smoothing.
-    """
-    from networkmodel import config as cfg
-    from networkmodel.PosteriorObjective import build_run_system
-
-    opts = dict(cfg.OPTIONS)
-    if opts.get("tf_orphan_policy", "proxy") == "data_drive" or opts.get("weight_smoothing_estimate"):
-        raise RuntimeError("This export cannot encode a data-driven TF drive or an estimated smoothing λ (KNOWN_ISSUES "
-                           "N31, N32).")
-    args = SimpleNamespace(kinase_net=cfg.KINASE_NET_FILE, tf_net=cfg.TF_NET_FILE, ms=cfg.MS_DATA_FILE,
-                           rna=cfg.RNA_DATA_FILE, kinopt=cfg.KINOPT_RESULTS_FILE, tfopt=cfg.TFOPT_RESULTS_FILE,
-                           cores=1, normalize_fc_steady=bool(cfg.NORMALIZE_FC_STEADY),
-                           use_initial_condition_from_data=bool(cfg.USE_INITIAL_CONDITION_FROM_DATA))
-    settings = {"scaling_method": cfg.SCALING_METHOD,
-                "time_points": {"protein": list(map(float, cfg.TIME_POINTS_PROTEIN)),
-                                "rna": list(map(float, cfg.TIME_POINTS_RNA)),
-                                "phospho": list(map(float, cfg.TIME_POINTS_PHOSPHO))},
-                "parameterisation": cfg.PARAMETERISATION, "model_code": int(cfg.MODEL),
-                "initial_condition_policy": cfg.INITIAL_CONDITION_POLICY, "steady_state_tol": cfg.STEADY_STATE_TOL,
-                "options": opts}
-    return build_run_system(args, {}, settings).sys
-
-
 class SavedKinaseInput:
     """Time-series boundary input reconstructed from the original matrix export.
 
@@ -1474,13 +1437,11 @@ def main(argv=None) -> int:
 
     Raises:
         RuntimeError: If the run is not exportable or the configured MODEL is not 0.
-        FileNotFoundError: If an explicit ``--run-config`` file does not exist.
     """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--results", required=True, type=Path)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--conf", type=Path, default=Path("config.toml"), help="Original TOML networkmodel configuration")
-    ap.add_argument("--run-config", type=Path, default=None, help="Optional explicit posterior_run_config.json, if retained")
     ap.add_argument("--check-only", action="store_true", help="Reconstruct, validate tables and RHS; do not write SBML")
     ap.add_argument("--overwrite", action="store_true", help="Allow replacement of existing output file")
     args = ap.parse_args(argv)
@@ -1500,17 +1461,11 @@ def main(argv=None) -> int:
     if MODEL != 0:
         raise RuntimeError(f"Only distributive MODEL=0 is implemented; loaded TOML selected MODEL={MODEL}. "
                            "Use the original distributive configuration; never silently export a different topology.")
-    cfg_path = (args.run_config.resolve() if args.run_config is not None
-                else results / "posterior_payload" / "posterior_run_config.json")
-    if args.run_config is not None and not cfg_path.is_file():
-        raise FileNotFoundError(f"Explicit --run-config file does not exist: {cfg_path}")
     # Saved run exports are authoritative for the fitted network; the current
     # config.toml may point to a different (e.g. two-gene) example network.
     # Prefer reconstruction from *saved* complete model matrices, with strict
     # param/trajectory/ODE verification below. No rerun of optimization.
     print("Rebuilding fitted topology from saved network matrices, inputs, and y0.")
-    if cfg_path.is_file():
-        print(f"Posterior manifest found ({cfg_path}); not required for SBML export.")
     sys_obj = rebuild_system_from_saved_exports(results)
     idx = sys_obj.idx
     fitted = read_fitted_params(results, idx)

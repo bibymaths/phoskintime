@@ -93,7 +93,8 @@ def split_parameter_name(name: str) -> dict:
     ``c_k[MAPK3]``, ``tf_scale``).
 
     ``c_k`` names give the kinase; ``Dp_i`` names are split at the first ``_`` of the entity into protein and psite;
-    other bracketed names give the protein. Names without brackets give all None.
+    the noise parameters ``sigma[<modality>]`` (log_fc_gaussian, networkmodel.noise) give all None; other bracketed
+    names give the protein. Names without brackets give all None.
 
     Args:
         name (str): Parameter name.
@@ -106,6 +107,8 @@ def split_parameter_name(name: str) -> dict:
     if not m:
         return out
     prefix, entity = m.group("prefix"), m.group("entity")
+    if prefix == "sigma":  # a modality's noise sd, not an entity of the network
+        return out
     if prefix.startswith("c_k"):
         out["kinase"] = entity
     elif prefix.startswith("Dp_i") and "_" in entity:

@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-import importlib
 import json
 import pathlib
-import sys
-import types
 
 import jax.numpy as jnp
 import numpy as np
@@ -15,7 +12,6 @@ from networkmodel.BayesianInference import (
     InferenceContext,
     configure_jax_parallelism,
     run_multistart,
-    run_numpyro_posterior,
     run_profile_likelihood,
 )
 from networkmodel.backend import DataMode, project_alpha_blocks, project_beta_blocks
@@ -98,22 +94,6 @@ def test_profile_likelihood_fixes_profiled_parameter_reoptimizes_and_saves(tmp_p
     assert (tmp_path / "profiles" / "profile_likelihood_k_tx.csv").exists()
     assert (tmp_path / "plots" / "profile_likelihood" / "profile_likelihood_k_tx.png").exists()
     assert set(summary["active_loss_terms"]) == {"mrna_loss,protein_loss"}
-
-
-def test_numpyro_posterior_runs_or_dependency_error_and_saves(tmp_path):
-    ctx = _ctx(tmp_path)
-    try:
-        result = run_numpyro_posterior(ctx, num_warmup=5, num_samples=6, seed=3)
-    except RuntimeError as exc:
-        assert "numpyro" in str(exc).lower()
-        return
-    assert len(result["samples"]) == 6
-    assert {"k_tx", "k_tl", "k_ph", "sigma", "data_mode"}.issubset(result["samples"].columns)
-    assert {"mean", "median", "sd", "ci_05", "ci_95", "ess", "r_hat"}.issubset(result["summary"].columns)
-    assert (tmp_path / "posterior" / "posterior_samples.csv").exists()
-    assert (tmp_path / "posterior" / "posterior_summary.csv").exists()
-    assert (tmp_path / "posterior" / "posterior_predictive.csv").exists()
-    assert (tmp_path / "plots" / "posterior" / "credible_intervals.png").exists()
 
 
 def test_forbidden_stack_not_in_inference_active_paths():

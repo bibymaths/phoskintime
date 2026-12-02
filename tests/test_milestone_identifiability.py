@@ -3,7 +3,7 @@
 The old milestone code ignored the refinement record (unstable parameters), had no rebuild check and evaluated the
 verdict whatever the reference status; the fixtures below are those three disagreements (and a plain case). The
 milestone path reads the refinement record (profiles/profile_reference_refinement.json) and the fit's data term
-(picked_objectives.json: scalar_score - prior) from the run folder.
+(model_spec/fit.json: data_term) from the run folder.
 """
 from __future__ import annotations
 
@@ -17,18 +17,22 @@ from tests.test_identifiability_report import CASES, NAMES, _inputs, _legacy_run
 
 
 def _run_folder(tmp_path, i, *, write_refinement=True, write_picked=True):
+    from networkmodel.problem import SPEC_FORMAT
+
     run = tmp_path / "run"
-    (run / "posterior_payload").mkdir(parents=True)
+    (run / "model_spec").mkdir(parents=True)
     (run / "profiles").mkdir()
-    pp = run / "posterior_payload"
-    (pp / "posterior_parameter_names.json").write_text(json.dumps(NAMES))
-    np.save(pp / "posterior_lower.npy", i["xl"])
-    np.save(pp / "posterior_upper.npy", i["xu"])
-    np.save(pp / "posterior_theta0.npy", i["theta"])
+    ms = run / "model_spec"
+    (ms / "spec.json").write_text(json.dumps({"format": SPEC_FORMAT, "parameter_names": NAMES}))
+    np.save(ms / "lower.npy", i["xl"])
+    np.save(ms / "upper.npy", i["xu"])
+    np.save(ms / "theta_hat.npy", i["theta"])
     if write_refinement:
         (run / "profiles" / "profile_reference_refinement.json").write_text(json.dumps(i["refinement"]))
     if write_picked:
-        (run / "picked_objectives.json").write_text(json.dumps({"scalar_score": i["best_f"], **i["breakdown"]}))
+        prior = float(i["breakdown"].get("prior", 0.0))
+        (ms / "fit.json").write_text(json.dumps({"objective": i["best_f"], "data_term": i["best_f"] - prior,
+                                                 "prior_term": prior}))
     return run
 
 

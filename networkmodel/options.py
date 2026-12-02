@@ -127,9 +127,10 @@ OPTIONS: tuple[Option, ...] = (
     _opt("observation_model", "choice", "linear_fc_mse",
          "Data term: linear_fc_mse (legacy: Σ_m λ_m MSE_m on fold changes) | log_fc_gaussian (−log likelihood of ln "
          "fold changes, z ~ N(ẑ, σ_m²), per-modality σ_m; LK-1).", choices=("linear_fc_mse", "log_fc_gaussian")),
-    _opt("noise_sigma", "choice", "profiled",
-         "log_fc_gaussian: σ_m profiled in closed form (σ̂_m² = RSS_m / n_m) | fixed at noise_delta_<m>.",
-         choices=("profiled", "fixed")),
+    _opt("noise_sigma", "choice", "estimated",
+         "log_fc_gaussian: estimated (σ_m a parameter of the problem with LK-2's prior ln σ_m ~ N(ln δ_m, "
+         "bayes_sigma_prior_sd), optimised with θ in the fit and the profiles; networkmodel.noise) | fixed at "
+         "noise_delta_<m>.", choices=("estimated", "fixed")),
     _opt("noise_delta_protein", "float", 0.1, "Per-modality δ (sd of ln FC) for protein: fixed σ and LK-2 σ prior.",
          low=0.0),
     _opt("noise_delta_mrna", "float", 0.1, "Per-modality δ (sd of ln FC) for mRNA.", low=0.0),
@@ -149,7 +150,8 @@ OPTIONS: tuple[Option, ...] = (
          "LK-2: hierarchical pooling (non-centred, half-normal τ): none | c_k | all (every group with >= 2 free "
          "lognormal members).", choices=("none", "c_k", "all")),
     _opt("bayes_tau_scale", "float", 1.0, "LK-2: scale of the half-normal prior on each pooled group's τ.", low=0.0),
-    _opt("bayes_sigma_prior_sd", "float", 1.0, "LK-2: sd of ln σ_m ~ N(ln δ_m, sd).", low=0.0),
+    _opt("bayes_sigma_prior_sd", "float", 1.0, "sd of ln σ_m ~ N(ln δ_m, sd): the σ_m prior of log_fc_gaussian (fit, "
+         "profiles, PEtab and LK-2).", low=0.0),
     _opt("bayes_target_accept", "float", 0.9, "LK-2 NUTS target acceptance probability.", low=0.5, high=0.999),
     _opt("bayes_max_tree_depth", "int", 10, "LK-2 NUTS maximum tree depth.", low=1),
     # --- profiles (LK-1 profile fix) ------------------------------------------------------------------------------

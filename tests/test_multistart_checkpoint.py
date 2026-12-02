@@ -187,7 +187,9 @@ def test_checkpoint_record_holds_start_seed_vector_row_and_theta(tmp_path):
 
 def test_failed_starts_are_not_checkpointed(tmp_path):
     ctx = _ctx(tmp_path)
-    ctx = bi.replace(ctx, objective_fun=lambda x: jnp.asarray(jnp.nan))
+    from dataclasses import replace
+
+    ctx = replace(ctx, objective_fun=lambda x: jnp.asarray(jnp.nan))
     with pytest.raises(RuntimeError, match="All multistart optimization runs failed"):
         bi.run_multistart(ctx, n_starts=2, seed=0, checkpoint="fp")
     assert not list((tmp_path / "multistart_checkpoints").glob("*.json"))

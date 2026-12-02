@@ -3,9 +3,9 @@
 Infrastructure only: no profile mathematics. Each finished worker (the reference and every parameter) is saved to
 ``<output_dir>/profile_checkpoints/<key>.json``, written atomically (temporary file, then rename). A restarted run takes
 a finished result from there instead of launching the worker again. The key is a hash of everything the result depends
-on: the payload (fitted values, bounds, parameter names, reference starts, run configuration), the input files, the
-run's recorded settings and priors, the configuration file, the library source and the worker's own arguments. Any
-change gives another key, so a stale result is never reused.
+on: the model specification (model_spec/: fitted values, bounds, parameter names, reference starts, settings), the
+input files, the run's recorded settings and priors, the configuration file, the library source and the worker's own
+arguments. Any change gives another key, so a stale result is never reused.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from importlib import metadata as _metadata
 from pathlib import Path
 
 CHECKPOINT_DIR = "profile_checkpoints"
-INPUT_KEYS = ("kinase_net", "tf_net", "ms", "rna", "phospho", "kinopt", "tfopt", "preprocessed_kinase_net")
 
 
 def _add(h, label: str, data: bytes) -> None:
@@ -51,33 +50,39 @@ def software_versions() -> dict:
     return out
 
 
-def run_fingerprint(run_config_path: str | Path, output_dir: str | Path) -> str:
+def run_fingerprint(output_dir: str | Path) -> str:
     """Hash of everything shared by all workers of one profile run.
 
-    The SHA-256 covers the software versions, every file in the folder of ``run_config_path`` (the payload), the input
-    files named under ``INPUT_KEYS`` in the run configuration, ``priors_resolved.csv`` and the ``effective_settings``
-    of ``metadata.json`` in ``output_dir``, the networkmodel configuration file, and the source of ``config_loader.py``,
-    ``networkmodel/*.py`` and ``common/*.py``.
+    The SHA-256 covers the software versions, every file in ``<output_dir>/model_spec/`` (the model specification),
+    the input files it names (inputs and the pruned kinase network, resolved against the run folder),
+    ``priors_resolved.csv`` and the ``effective_settings`` of ``metadata.json`` in ``output_dir``, the networkmodel
+    configuration file, and the source of ``config_loader.py``, ``networkmodel/*.py`` and ``common/*.py``.
 
     Args:
-        run_config_path (str | Path): The run configuration JSON of the profile payload.
-        output_dir (str | Path): The run's output folder.
+        output_dir (str | Path): The run folder.
 
     Returns:
         str: The hexadecimal digest.
     """
     from networkmodel.config import CONFIG_PATH
+    from networkmodel.problem import SPEC_DIR, SPEC_FILE, resolve_in_run
 
     h = hashlib.sha256()
     _add(h, "software", json.dumps(software_versions(), sort_keys=True).encode())
-    run_config_path, output_dir = Path(run_config_path), Path(output_dir)
-    for p in sorted(run_config_path.parent.glob("*")):
+    output_dir = Path(output_dir)
+    spec_dir = output_dir / SPEC_DIR
+    for p in sorted(spec_dir.glob("*")):
         if p.is_file():
-            _add_file(h, f"payload/{p.name}", p)
-    cfg = json.loads(run_config_path.read_text(encoding="utf-8"))
-    for key in INPUT_KEYS:
-        if cfg.get(key):
-            _add_file(h, f"input/{key}", cfg[key])
+            _add_file(h, f"model_spec/{p.name}", p)
+    try:
+        spec = json.loads((spec_dir / SPEC_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        spec = {}
+    records = dict(spec.get("inputs") or {})
+    if spec.get("preprocessed_kinase_net"):
+        records["preprocessed_kinase_net"] = spec["preprocessed_kinase_net"]
+    for key in sorted(records):
+        _add_file(h, f"input/{key}", resolve_in_run(records[key]["path"], output_dir))
     _add_file(h, "priors_resolved", output_dir / "priors_resolved.csv")
     meta = output_dir / "metadata.json"
     if meta.is_file():

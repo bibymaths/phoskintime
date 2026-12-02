@@ -1,0 +1,3 @@
+start_id,seed,final_objective,number_of_iterations,convergence_status,success,selected_best,kkt_residual
+0,42,0.13022564043817247,537,not_converged,True,True,2.1566861776012303e-05
+1,43,2.0317396782205766,45,not_converged,True,False,0.005559326589624325

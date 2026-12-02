@@ -1,11 +1,11 @@
 """Milestone profile likelihoods of finished networkmodel runs (S8; DECISIONS_S3: profiles at milestones).
 
-For each run folder (it needs posterior_payload/, written by every run since v0.7.0): data-only profiles of every free
+For each run folder (it needs model_spec/ with fit.json, written by every fit): data-only profiles of every free
 parameter (or ``--indices``) through the runner's own machinery (BayesianInference.run_profile_likelihood_standalone_
 processes: the data-only reference with refinement rounds, one worker process per parameter, checkpointed, so an
 interrupted run resumes), then the run's identifiability report (P1: networkmodel.utils.identifiability_report, the
 runner's own): labels with the unstable-reference override (profiles/profile_reference_refinement.json), intervals,
-the rebuild check (data term at θ̂ from the rebuild vs the fit's, picked_objectives.json; a mismatch -> every label
+the rebuild check (data term at θ̂ from the rebuild vs the fit's, model_spec/fit.json; a mismatch -> every label
 "not assessed") and the exact fit-inside-interval verdict (DECISIONS_S3 1: data(θ̂_fit) − f_ref <= threshold holds
 for every free parameter or for none; evaluated only with a passing rebuild check and a usable reference). The profile
 settings (profile_method, n_eff_rule, observation model) are the run's own (metadata.json).
@@ -30,7 +30,7 @@ import pandas as pd
 
 
 def free_indices(run: Path) -> list[int]:
-    """Indices of the free parameters of a run (upper bound > lower bound in ``posterior_payload/``).
+    """Indices of the free parameters of a run (upper bound > lower bound in ``model_spec/``).
 
     Args:
         run (Path): Run folder.
@@ -38,9 +38,10 @@ def free_indices(run: Path) -> list[int]:
     Returns:
         list[int]: Parameter indices.
     """
-    payload = run / "posterior_payload"
-    lo, hi = np.load(payload / "posterior_lower.npy"), np.load(payload / "posterior_upper.npy")
-    return [int(i) for i in np.flatnonzero(hi > lo)]
+    from networkmodel.problem import read_arrays
+
+    arrays = read_arrays(run)
+    return [int(i) for i in np.flatnonzero(arrays["upper"] > arrays["lower"])]
 
 
 BASE_LABELS = ("estimate (two-sided)", "upper limit only", "lower limit only", "not identifiable (flat)", "not assessed")
@@ -62,24 +63,18 @@ def base_label(label: str) -> str:
 
 
 def fit_data_term(run: Path) -> float:
-    """Data term of the fit at θ̂ (objective minus prior term), as the runner computes it for the rebuild check.
-
-    Reads ``picked_objectives.json`` (``scalar_score`` and the loss breakdown, written by every run); the prior term
-    defaults to 0 when the breakdown has none.
+    """Data term of the fit at θ̂ (objective minus prior term), as recorded by the fit in ``model_spec/fit.json``.
 
     Args:
         run (Path): Run folder.
 
     Returns:
-        float: The data term, NaN if the file or ``scalar_score`` is missing (the rebuild check then fails).
+        float: The data term, NaN if the run has no fit.json (the rebuild check then fails).
     """
-    path = run / "picked_objectives.json"
-    if not path.is_file():
-        return float("nan")
-    rec = json.loads(path.read_text())
-    if "scalar_score" not in rec:
-        return float("nan")
-    return float(rec["scalar_score"]) - float(rec.get("prior", 0.0))
+    from networkmodel.problem import read_fit
+
+    rec = read_fit(run)
+    return float("nan") if rec is None else float(rec["data_term"])
 
 
 def read_refinement(run: Path) -> dict | None:
@@ -99,8 +94,8 @@ def report(run: Path, summary: pd.DataFrame, reference: dict, refinement: dict |
     """The identifiability report of one run (``networkmodel.utils.identifiability_report``, as the runner uses it).
 
     Args:
-        run (Path): Run folder (reads ``posterior_payload/``, ``picked_objectives.json`` and, without
-            ``refinement``, ``profiles/profile_reference_refinement.json``).
+        run (Path): Run folder (reads ``model_spec/`` and, without ``refinement``,
+            ``profiles/profile_reference_refinement.json``).
         summary (pd.DataFrame): Profile summary with a ``parameter_name`` column.
         reference (dict): Profile reference (``f_ref``, ``threshold``; optional ``theta_ref``, ``status``,
             ``usable``, ``f_at_theta_hat``).
@@ -111,10 +106,11 @@ def report(run: Path, summary: pd.DataFrame, reference: dict, refinement: dict |
     """
     from networkmodel.utils import identifiability_report
 
-    payload = run / "posterior_payload"
-    names = json.loads((payload / "posterior_parameter_names.json").read_text())
-    lo, hi = np.load(payload / "posterior_lower.npy"), np.load(payload / "posterior_upper.npy")
-    theta_hat = np.load(payload / "posterior_theta0.npy")
+    from networkmodel.problem import read_arrays, read_spec
+
+    names = list(read_spec(run)["parameter_names"])
+    arrays = read_arrays(run)
+    lo, hi, theta_hat = arrays["lower"], arrays["upper"], arrays["theta_hat"]
     if refinement is None:
         refinement = read_refinement(run)
     return identifiability_report(summary, reference, refinement, names, theta_hat, lo, hi,
@@ -127,7 +123,7 @@ def labels(run: Path, summary: pd.DataFrame, reference: dict, refinement: dict |
 
     Values are on the physical scale (``logaddexp`` mapping). Parameters still beaten after the last refinement round
     are "not assessed (reference unstable)" without an interval; if the data term at θ̂ from the rebuild
-    (``reference["f_at_theta_hat"]``) differs from the fit's (``picked_objectives.json``) every label is "not
+    (``reference["f_at_theta_hat"]``) differs from the fit's (``model_spec/fit.json``) every label is "not
     assessed"; the fit-inside-interval verdict (one per run, repeated on every row) is None unless the rebuild check
     passes and the reference is usable. Data-only values and intervals are NaN without a usable reference.
 
@@ -173,11 +169,9 @@ def main(argv=None) -> int:
     notes = []
     for run in map(Path, args.runs):
         P.set_mode_from_run(run)
-        payload = run / "posterior_payload" / "posterior_run_config.json"
         idx = [int(i) for i in args.indices.split(",") if i.strip()] or free_indices(run)
-        res = run_profile_likelihood_standalone_processes(run_config_path=payload, output_dir=run,
-                                                          parameter_indices=idx, grid_size=args.grid_size,
-                                                          max_workers=args.workers)
+        res = run_profile_likelihood_standalone_processes(run_dir=run, parameter_indices=idx,
+                                                          grid_size=args.grid_size, max_workers=args.workers)
         ref = res.get("reference") or json.loads((run / "profiles" / "profile_reference.json").read_text())
         rep = report(run, res["summary"], ref, res.get("refinement"))
         tab = rep["table"]

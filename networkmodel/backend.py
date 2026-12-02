@@ -845,8 +845,9 @@ def multimodal_loss_from_trajectory(Y, loss_data: Mapping, mode: DataMode, weigh
 
 
 OBSERVATION_MODELS = ("linear_fc_mse", "log_fc_gaussian")
-NOISE_SIGMA_MODES = ("profiled", "fixed")
-SIGMA_FLOOR = 1e-12  # log_fc_gaussian: σ̂_m >= this (RSS_m / n_m >= 1e-24), so ln RSS stays finite at a perfect fit
+from networkmodel.noise import NOISE_SIGMA_MODES  # noqa: E402  ("estimated", "fixed"; the one noise definition)
+
+SIGMA_FLOOR = 1e-12  # profiled_log_fc_gaussian_nll: σ̂_m >= this (RSS_m / n_m >= 1e-24), so ln RSS stays finite
 
 
 def likelihood_rows(loss_data: Mapping, mode: DataMode, weights: Mapping[str, float] | None = None) -> dict:
@@ -885,33 +886,55 @@ def likelihood_rows(loss_data: Mapping, mode: DataMode, weights: Mapping[str, fl
     return out
 
 
-def log_fc_gaussian_nll(preds: Mapping, rows: Mapping, *, noise_sigma: str = "profiled", noise_delta=None):
+def log_fc_gaussian_nll(preds: Mapping, rows: Mapping, *, noise_sigma: str = "fixed", noise_delta=None):
     """−log likelihood of the ln fold changes (observation_model "log_fc_gaussian"; LK-1, T1.4 memo §2).
 
-    z_r = ln obs_r, ẑ_r = ln pred_r (pred floored at baselines.FC_FLOOR), z_r ~ N(ẑ_r, σ_m² / w_r) per modality m.
-    noise_sigma "profiled": σ_m profiled in closed form, σ̂_m² = RSS_m / n_m (RSS_m = Σ_r w_r (z_r − ẑ_r)²), giving
-    NLL_m = (n_m/2)·ln(RSS_m/n_m) + (n_m/2)·(1 + ln 2π) − ½ Σ ln w_r, the exact minimum over σ_m.
-    "fixed": σ_m = ``noise_delta[m]``, NLL_m = n_m ln σ_m + RSS_m/(2σ_m²) + (n_m/2) ln 2π − ½ Σ ln w_r.
-    Returns (total, breakdown): ``breakdown[m]`` = NLL_m, sigma_<m>, rss_<m>, n_<m>.
-
-    In "profiled" mode σ̂_m² is floored at ``SIGMA_FLOOR``². Modalities without predictions or kept rows are skipped.
+    z_r = ln obs_r, ẑ_r = ln pred_r (pred floored at baselines.FC_FLOOR), z_r ~ N(ẑ_r, σ_m² / w_r) per modality m,
+    with σ_m = ``noise_delta[m]`` (a number, or a traced value: the estimated σ_m of θ, or LK-2's sample):
+    NLL_m = n_m ln σ_m + RSS_m/(2σ_m²) + (n_m/2) ln 2π − ½ Σ ln w_r, RSS_m = Σ_r w_r (z_r − ẑ_r)². Both noise
+    treatments (``networkmodel.noise``: "estimated", σ_m a parameter of θ; "fixed", σ_m = δ_m) evaluate this form.
+    Returns (total, breakdown): ``breakdown[m]`` = NLL_m, sigma_<m>, rss_<m>, n_<m>. Modalities without predictions or
+    kept rows are skipped.
 
     Args:
         preds (Mapping): Output of ``predict_observables``.
         rows (Mapping): Output of ``likelihood_rows``.
-        noise_sigma (str): "profiled" or "fixed".
-        noise_delta (Mapping | None): {modality: σ_m} for "fixed".
+        noise_sigma (str): "estimated" or "fixed" (both take σ_m from ``noise_delta``).
+        noise_delta (Mapping | None): {modality: σ_m}.
 
     Returns:
         tuple[jax.Array, dict]: The total NLL and the breakdown.
 
     Raises:
-        ValueError: If ``noise_sigma`` is unknown.
+        ValueError: If ``noise_sigma`` is unknown (the former "profiled" closed form is
+            ``profiled_log_fc_gaussian_nll``, an analysis helper, not a noise treatment of the problem).
     """
-    from networkmodel.baselines import FC_FLOOR
-
     if noise_sigma not in NOISE_SIGMA_MODES:
         raise ValueError(f"noise_sigma must be one of {NOISE_SIGMA_MODES}, got {noise_sigma!r}")
+    return _log_fc_gaussian(preds, rows, sigma=noise_delta or {})
+
+
+def profiled_log_fc_gaussian_nll(preds: Mapping, rows: Mapping):
+    """The minimum over σ_m of ``log_fc_gaussian_nll`` (no σ prior) in closed form: σ̂_m² = RSS_m / n_m (floored at
+    ``SIGMA_FLOOR``²), NLL_m = (n_m/2)·ln(RSS_m/n_m) + (n_m/2)·(1 + ln 2π) − ½ Σ ln w_r.
+
+    Analysis helper (entry checks, tests): the problem's objective estimates σ_m as parameters
+    (``networkmodel.noise``); its data-only minimum over σ_m equals this value.
+
+    Args:
+        preds (Mapping): Output of ``predict_observables``.
+        rows (Mapping): Output of ``likelihood_rows``.
+
+    Returns:
+        tuple[jax.Array, dict]: The total NLL and the breakdown (as ``log_fc_gaussian_nll``).
+    """
+    return _log_fc_gaussian(preds, rows, sigma=None)
+
+
+def _log_fc_gaussian(preds: Mapping, rows: Mapping, *, sigma):
+    """``log_fc_gaussian_nll`` with σ_m from ``sigma`` (a mapping), or profiled in closed form (``sigma`` None)."""
+    from networkmodel.baselines import FC_FLOOR
+
     total = jnp.asarray(0.0, dtype=jnp.float64)
     breakdown = {}
     log2pi = float(np.log(2.0 * np.pi))
@@ -922,16 +945,16 @@ def log_fc_gaussian_nll(preds: Mapping, rows: Mapping, *, noise_sigma: str = "pr
         resid = jnp.asarray(r["z"], dtype=jnp.float64) - jnp.log(jnp.maximum(pred, FC_FLOOR))
         rss = jnp.sum(jnp.asarray(r["w"], dtype=jnp.float64) * resid ** 2)
         n = float(r["n"])
-        if noise_sigma == "profiled":
+        if sigma is None:
             var = jnp.maximum(rss / n, SIGMA_FLOOR ** 2)
             nll = 0.5 * n * jnp.log(var) + 0.5 * n * (1.0 + log2pi) - 0.5 * r["sum_log_w"]
-            sigma = jnp.sqrt(var)
-        else:  # σ_m given (a number, or a traced value when LK-2 samples it)
-            sigma = jnp.asarray((noise_delta or {})[m], dtype=jnp.float64)
-            nll = n * jnp.log(sigma) + rss / (2.0 * sigma * sigma) + 0.5 * n * log2pi - 0.5 * r["sum_log_w"]
+            sig = jnp.sqrt(var)
+        else:  # σ_m given (a number, or a traced value: θ's estimated σ_m or LK-2's sample)
+            sig = jnp.asarray(sigma[m], dtype=jnp.float64)
+            nll = n * jnp.log(sig) + rss / (2.0 * sig * sig) + 0.5 * n * log2pi - 0.5 * r["sum_log_w"]
         total = total + nll
         breakdown[m] = nll
-        breakdown[f"sigma_{m}"] = sigma
+        breakdown[f"sigma_{m}"] = sig
         breakdown[f"rss_{m}"] = rss
         breakdown[f"n_{m}"] = jnp.asarray(n, dtype=jnp.float64)
     return total, breakdown
@@ -1194,7 +1217,8 @@ def network_steady_state(rhs, params, guess, *, t0, tol: float | None = None):
 def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequence[float], weights=None, defaults=None,
                           prior_weight=0.0, *, networkmodel_layout: bool = False, return_breakdown: bool = False,
                           y0=None, sys=None, slices=None, pinn_config=None, pinn_spec=None, solver_config=None,
-                          prior=None, adjoint: str | None = None, return_trajectory: bool = False):
+                          prior=None, adjoint: str | None = None, return_trajectory: bool = False, noise=None,
+                          noise_prior: bool = True):
     """Create the scalar trajectory objective (``return_trajectory``: the objective returns (total, Y), the solved
     trajectory on ``time_grid``, for residual tables and sensitivities)
 
@@ -1203,10 +1227,12 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
     mode "none" (or strength 0), gives the data-only objective.
 
     The data term follows ``sys.observation_model``: "linear_fc_mse" (``multimodal_loss_from_trajectory``) or
-    "log_fc_gaussian" (``log_fc_gaussian_nll`` with ``sys.noise_sigma`` / ``sys.noise_delta``; its breakdown also
-    holds the linear MSEs as mse_<m>). Under ``sys.ic_policy = "steady_state_all"`` each evaluation starts from the
-    network steady state at θ, and the objective is NaN when none is accepted. An enabled ``pinn_config`` returns the
-    experimental PINN objective instead.
+    "log_fc_gaussian" (``log_fc_gaussian_nll``; its breakdown also holds the linear MSEs as mse_<m>). The noise
+    treatment is ``sys.noise_sigma`` (``networkmodel.noise``): "estimated" takes σ_m from θ at ``noise.index`` (the
+    parameterisation's raw coordinate) and, with ``noise_prior``, adds LK-2's prior −log N(ln σ_m; ln δ_m, sd) to the
+    prior term (breakdown "noise_prior", included in "prior"); "fixed" uses σ_m = ``sys.noise_delta``. Under
+    ``sys.ic_policy = "steady_state_all"`` each evaluation starts from the network steady state at θ, and the objective
+    is NaN when none is accepted. An enabled ``pinn_config`` returns the experimental PINN objective instead.
 
     Args:
         loss_data (Mapping): The loss arrays.
@@ -1227,6 +1253,9 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
         prior (networkmodel.priors.Prior | None): The prior.
         adjoint (str | None): Passed to ``solve_diffrax``.
         return_trajectory (bool): The objective returns (total, Y).
+        noise (networkmodel.noise.NoiseModel | None): The σ_m layout ("estimated"; its modalities must be the
+            likelihood's).
+        noise_prior (bool): Add the σ_m prior (False: the data-only objective).
 
     Returns:
         Callable: ``objective(theta)`` returning the scalar total (or the tuple selected above).
@@ -1283,8 +1312,16 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
     lik_rows = None
     if obs_model == "log_fc_gaussian":
         lik_rows = likelihood_rows(loss_data, mode, weights)
-        noise_sigma = str(getattr(sys, "noise_sigma", "profiled"))
+        noise_sigma = str(getattr(sys, "noise_sigma", "estimated"))
         noise_delta = dict(getattr(sys, "noise_delta", {}) or {})
+        if noise_sigma not in NOISE_SIGMA_MODES:
+            raise ValueError(f"noise_sigma must be one of {NOISE_SIGMA_MODES}, got {noise_sigma!r} (the former "
+                             "'profiled' closed form is replaced by 'estimated', networkmodel.noise)")
+        if noise_sigma == "estimated" and (noise is None or tuple(noise.modalities) != tuple(
+                m for m in ("protein", "mrna", "phospho") if m in lik_rows)):
+            raise ValueError("noise_sigma 'estimated' needs the σ_m layout of θ (networkmodel.noise.NoiseModel) for "
+                             f"the likelihood's modalities {sorted(lik_rows)}; build the objective through "
+                             "networkmodel.problem")
         if prior_active and prior.mode == "penalty":
             raise ValueError("observation_model 'log_fc_gaussian' (nats) cannot be combined with a priors file in mode "
                              "'penalty' (objective units): use mode 'likelihood' (priors_likelihood.toml) or 'none'.")
@@ -1328,13 +1365,25 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
             )
         else:
             preds = predict_observables(Y, loss_data, mode, networkmodel_layout=networkmodel_layout)
-            total, breakdown = log_fc_gaussian_nll(preds, lik_rows, noise_sigma=noise_sigma, noise_delta=noise_delta)
+            if noise_sigma == "estimated":  # σ_m from θ (networkmodel.noise), raw -> physical as every rate
+                from networkmodel import parameterisation as _P
+
+                sig = _P.to_physical_jax(theta[jnp.asarray(noise.index, dtype=jnp.int32)])
+                sigma = {m: sig[k] for k, m in enumerate(noise.modalities)}
+            else:
+                sigma = noise_delta
+            total, breakdown = log_fc_gaussian_nll(preds, lik_rows, noise_sigma=noise_sigma, noise_delta=sigma)
             for _m, (_pred, _obs, _w) in preds.items():  # the linear MSE at the same θ, for comparison only
                 breakdown[f"mse_{_m}"] = _weighted_mse(_pred, _obs, _w)
         if prior_active:
             prior_term = prior_term_from_theta(prior, theta, slices, rates=rates)
             total = total + prior_term
             breakdown["prior"] = prior_term
+        if lik_rows is not None and noise_sigma == "estimated" and noise_prior:  # LK-2's σ prior, in the prior term
+            noise_term = noise.neg_log_prior(sig)
+            total = total + noise_term
+            breakdown["noise_prior"] = noise_term
+            breakdown["prior"] = breakdown.get("prior", 0.0) + noise_term
         if ok is not None:  # no accepted steady state: a non-finite value, handled by the optimizer's stop path
             total = jnp.where(ok, total, jnp.nan)
         if return_trajectory:
