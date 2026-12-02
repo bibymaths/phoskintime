@@ -145,7 +145,8 @@ def _kinase_drives(plan, sys_obj) -> dict[str, str]:
 
 
 def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None = None,
-                drive_formulas: dict[str, str] | None = None):
+                drive_formulas: dict[str, str] | None = None, uniprot: dict[str, str] | None = None,
+                creators: list | None = None, license: str = "CC-BY-4.0", provenance: dict | None = None):
     """The sbmlutils ``Model`` of an export plan (``networkmodel.exchange.sbml.make_plan``).
 
     Args:
@@ -154,6 +155,11 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
         model_id (str | None): SBML model id (default ``phoskintime_<family>``).
         notes (str | None): Extra notes (markdown) appended to the plan's notes.
         drive_formulas (dict | None): Kinase species id -> drive formula (default: from the plan's knots).
+        uniprot (dict | None): Gene symbol -> UniProt accession (R2); proteins without one get only their HGNC symbol.
+        creators (list | None): pymetadata ``Creator``s of the model history (default: the authors of PhosKinTime's
+            CITATION.cff, with their ORCID).
+        license (str): Licence of the model file (SPDX id), written into the notes.
+        provenance (dict | None): Extra provenance written into the notes (e.g. run, inputs and their sha256).
 
     Returns:
         sbmlutils.factory.Model: The model definition.
@@ -180,17 +186,26 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
     ]
     if notes:
         note_lines.append(notes)
+    note_lines += _provenance_notes(license, provenance)
+    the_creators = creators if creators is not None else default_creators()
+    # libSBML's ModelCreator has no ORCID field: the ORCIDs go into the notes (and the archive's metadata)
+    if the_creators:
+        note_lines.append("Creators: " + "; ".join(
+            f"{c.familyName}, {c.givenName}" + (f" (ORCID {c.orcid}, https://orcid.org/{c.orcid})"
+                                                 if getattr(c, "orcid", None) else "") for c in the_creators) + ".")
+    ann = _annotations(plan, uniprot or {})
 
     species = []
     for key, initial in plan.species.items():
         if key in kinase_species:
             species.append(Species(key, compartment="cell", initialAmount=None, hasOnlySubstanceUnits=True,
                                    substanceUnit=U.dimensionless, boundaryCondition=True, constant=False,
-                                   sboTerm=SBO["kinase_drive"], name=f"kinase drive {key[2:]}"))
+                                   sboTerm=SBO["kinase_drive"], name=f"kinase drive {key[2:]}",
+                                   annotations=ann.get(key)))
             continue
         role = {"R": "mrna", "P": "protein", "X": "phospho", "M": "protein"}[key.split("_", 1)[0]]
         species.append(Species(key, compartment="cell", initialAmount=float(initial), hasOnlySubstanceUnits=True,
-                               substanceUnit=U.dimensionless, sboTerm=SBO[role]))
+                               substanceUnit=U.dimensionless, sboTerm=SBO[role], annotations=ann.get(key)))
 
     parameters, rules = [], []
     dimensionless_derived = ("Ptotal_", "TFinput_", "q_")
@@ -230,13 +245,16 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
             formula = _replace_symbol(formula, sid("K", k), sid("Kt", k))
         reactions.append(Reaction(r.id, equation=f"{lhs} {arrow} {rhs}{mods}".strip(),
                                   formula=(_with_units(formula), U.per_min), reversible=r.reversible,
-                                  sboTerm=_REACTION_SBO.get(kind), name=r.name, compartment="cell"))
+                                  sboTerm=_REACTION_SBO.get(kind), name=r.name, compartment="cell",
+                                  annotations=_GO.get(kind)))
 
     return Model(
         sid=model_id or f"phoskintime_{family}",
         name=f"PhosKinTime network model ({family})",
         sboTerm=SBO["framework"],
         notes="\n\n".join(note_lines),
+        annotations=[(_bqb().HAS_TAXON, "taxonomy/9606")],
+        creators=the_creators,
         units=U,
         model_units=ModelUnits(time=U.min, extent=U.dimensionless, substance=U.dimensionless,
                                length=U.dimensionless, area=U.dimensionless, volume=U.dimensionless),
@@ -244,6 +262,124 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
                                   name="cell (fold-change model, unit volume)")],
         species=species, parameters=parameters, rules=rules, reactions=reactions,
     )
+
+
+def _bqb():
+    from pymetadata.core.miriam import BQB
+
+    return BQB
+
+
+# GO biological processes of the reaction kinds (BQB.IS_VERSION_OF: the reaction is one instance of the process)
+_GO = {
+    "transcription": [("BQB_IS_VERSION_OF", "go/GO:0006351")],        # DNA-templated transcription
+    "mrna_decay": [("BQB_IS_VERSION_OF", "go/GO:0006402")],           # mRNA catabolic process
+    "translation": [("BQB_IS_VERSION_OF", "go/GO:0006412")],          # translation
+    "protein_decay": [("BQB_IS_VERSION_OF", "go/GO:0030163")],        # protein catabolic process
+    "phospho_decay": [("BQB_IS_VERSION_OF", "go/GO:0030163")],
+    "decay": [("BQB_IS_VERSION_OF", "go/GO:0030163")],
+    "phosphorylation": [("BQB_IS_VERSION_OF", "go/GO:0006468")],      # protein phosphorylation
+    "dephosphorylation": [("BQB_IS_VERSION_OF", "go/GO:0006470")],    # protein dephosphorylation
+}
+
+
+def _resolve_qualifiers():
+    """Replace the qualifier names of _GO by pymetadata's BQB members (lazy import)."""
+    BQB = _bqb()
+    for kind, items in _GO.items():
+        _GO[kind] = [(BQB[q.removeprefix("BQB_")] if isinstance(q, str) else q, r) for q, r in items]
+
+
+def _annotations(plan, uniprot: dict[str, str]) -> dict[str, list]:
+    """MIRIAM annotations (identifiers.org compact resources) of the species of a plan.
+
+    mRNA R_<gene>: is encoded by the HGNC gene. Protein P_<gene>: is the UniProt entry (when known) and is encoded by
+    the HGNC gene. Phospho forms (X_<gene>_<site>, M_<gene>_<pattern>): a version of the protein, with the property
+    "phosphorylated residue" (PSI-MOD MOD:00696). Kinase drive K_<kinase>: a version of the kinase protein.
+    """
+    from networkmodel.exchange.sbml import sid
+
+    _resolve_qualifiers()
+    BQB = _bqb()
+
+    def protein(g):
+        out = [(BQB.IS_ENCODED_BY, f"hgnc.symbol/{g}")]
+        if g in uniprot:
+            out.insert(0, (BQB.IS, f"uniprot/{uniprot[g]}"))
+        return out
+
+    def version_of(g):
+        out = [(BQB.IS_VERSION_OF, f"hgnc.symbol/{g}")]
+        if g in uniprot:
+            out.insert(0, (BQB.IS_VERSION_OF, f"uniprot/{uniprot[g]}"))
+        return out
+
+    ann: dict[str, list] = {}
+    for g in plan.genes:
+        ann[sid("R", g)] = [(BQB.IS_ENCODED_BY, f"hgnc.symbol/{g}")]
+        if sid("P", g) in plan.species:
+            ann[sid("P", g)] = protein(g)
+        for s in plan.sites.get(g, []):
+            if sid("X", g, s) in plan.species:
+                ann[sid("X", g, s)] = version_of(g) + [(BQB.HAS_PROPERTY, "mod/MOD:00696")]
+        for key in plan.species:
+            if key.startswith(sid("M", g) + "_"):
+                m = int(key.rsplit("_", 1)[1])
+                ann[key] = protein(g) if m == 0 else version_of(g) + [(BQB.HAS_PROPERTY, "mod/MOD:00696")]
+    for k in plan.kinases:
+        ann[sid("K", k)] = version_of(k)
+    return ann
+
+
+def default_creators() -> list:
+    """The authors of PhosKinTime's CITATION.cff as pymetadata ``Creator``s (name and ORCID; no email or affiliation
+    is recorded there, so none is written). Empty when the file is not available (an installed package)."""
+    from pymetadata.core.creator import Creator
+
+    from config_loader import _code_root
+
+    cff = _code_root() / "CITATION.cff"
+    if not cff.is_file():
+        return []
+    import yaml
+
+    out = []
+    for a in yaml.safe_load(cff.read_text(encoding="utf-8")).get("authors", []):
+        orcid = str(a.get("orcid", "")).rsplit("/", 1)[-1] or None
+        out.append(Creator(familyName=a["family-names"], givenName=a["given-names"], email="", organization="",
+                           orcid=orcid))
+    return out
+
+
+def _provenance_notes(license: str, provenance: dict | None) -> list[str]:
+    """Licence, PhosKinTime version and commit, and the versions of the tools that built the model."""
+    import importlib.metadata as md
+
+    from common.results import git_commit
+
+    def version(name):
+        try:
+            return md.version(name)
+        except md.PackageNotFoundError:
+            return "not installed"
+
+    import libsbml
+
+    try:
+        pkt = md.version("phoskintime")
+    except md.PackageNotFoundError:
+        from config_loader import _code_root
+        import tomllib
+
+        pkt = tomllib.loads((_code_root() / "pyproject.toml").read_text()).get("project", {}).get("version", "?")
+    lines = [f"Licence of this model file: {license}.",
+             f"Generated by PhosKinTime {pkt} (commit {git_commit() or 'unknown'}).",
+             "Built with sbmlutils " + version("sbmlutils") + " (model creation, König M., "
+             "https://doi.org/10.5281/zenodo.597149), pymetadata " + version("pymetadata") + " (annotations, "
+             "https://doi.org/10.5281/zenodo.5308801) and libSBML " + libsbml.getLibSBMLDottedVersion() + "."]
+    for k, v in (provenance or {}).items():
+        lines.append(f"{k}: {v}")
+    return lines
 
 
 def _replace_symbol(formula: str, old: str, new: str) -> str:
