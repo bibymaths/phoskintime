@@ -25,6 +25,8 @@ ANALYSES = {
                  "Mechanistic discovery on a fitted run (--output-dir RUN)."),
     "temporal": ("networkmodel.analysis.temporal_sensitivity",
                  "Global sensitivity analysis over time (Saltelli/Sobol) of a fitted run (--results-dir RUN)."),
+    "ensemble": ("networkmodel.analysis.posterior_ensemble",
+                 "Dense posterior ensemble of a run: bands, phase portraits, flux, smoothing, equations (--run RUN)."),
     "kinopt-ensemble": ("networkmodel.analysis.kinopt_ensemble",
                         "One fit per accepted KinOpt start and the spread of parameters and labels."),
     "counts": ("networkmodel.analysis.analyze_tf_kin_counts",

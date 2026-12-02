@@ -6,6 +6,17 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **Mechanism files** (`models/*.toml`, format `phoskintime-mechanism/1`, `networkmodel/mechanism.py`): the reactions
+  and rate laws of PhosKinTime's four models are files; a run can name its own (`[networkmodel] mechanism`,
+  `--mechanism`), for another PTM type or other rate laws (example: `models/examples/acetylation_mm.toml`). The four
+  built-in files reproduce the v0.7.0 plans exactly.
+- **Second fit engine** `fit_engine = "pypesto"` (`networkmodel/fit_pypesto.py`): AMICI forward/adjoint sensitivities
+  with fides, in the new `amici` pixi environment; both engines score with PhosKinTime's objective.
+- **MCMC posterior** with zeus (`networkmodel/posterior_zeus.py`; `[networkmodel.posterior] method = "mcmc"`): from
+  the Laplace start, per protein or the whole network, HDF5 checkpoints and resume, MPI (`pixi run posterior-mcmc`) or
+  a multiprocessing pool, corner plots with the Laplace ellipses.
+- Config sections `[networkmodel.posterior]`, `[networkmodel.posterior.mcmc]`, `[analysis.ensemble]`,
+  `[analysis.cbc_dec_26]` (`networkmodel/sections.py`; unknown keys refused).
 - **Three ways to use PhosKinTime**, as KinOpt and TFOpt: the command line `phoskintime` (`example`, `validate`,
   `run`, `bundle create|verify|inspect`, `analyze <name>`, `export sbml|petab`, `app`, `prep`, `clean`), the guided
   app in the browser (`phoskintime app`, `networkmodel/app/`, standard library only) and the library
@@ -46,6 +57,8 @@ All notable changes to this project are documented here.
 
 ### Removed
 
+- `posterior_sampling`, `posterior_num_samples`, `bayes_chains` (use `[networkmodel.posterior]`);
+  `bayes_sigma_prior_sd` renamed `sigma_prior_sd` (same value). Old configs are refused with the replacement named.
 - The JAX backend (owner decisions PHASE_FINAL_ADD5/ADD6 D): the JAX right-hand side, the JAX optimizers
   (L-BFGS-B, projected gradient, SLSQP) and their multistart, the NUTS posterior (numpyro), the hyperparameter scan and
   the JAX profile walk. The fit, the profiles and the posterior run in sbmlsim on the run's SBML model / PEtab problem;
@@ -53,11 +66,11 @@ All notable changes to this project are documented here.
   dependencies (the separate `dynestyx` environment of the EGFR provenance scripts keeps its own).
 - Observable scaling (T1.3, `observable_scaling` = `analytic_scale` | `analytic_scale_offset`; owner decision
   2026-12-02): the observable is the fold change; runs made with it are not rebuilt.
-- Config keys of the removed parts (`config_loader.RETIRED_KEYS`): `fit_engine`, `optimizer`, `lbfgsb_*`, `slsqp_*`,
+- Config keys of the removed parts (`config_loader.RETIRED_KEYS`): `optimizer`, `lbfgsb_*`, `slsqp_*`,
   `kkt_stationarity_tol`, `max_iter` / `n_gen`, `multistart_parallel`, `hyperparam_scan`, `posterior_num_warmup`,
   `bayes_pooling`, `bayes_tau_scale`, `bayes_target_accept`, `bayes_max_tree_depth`, `profile_method`,
   `profile_stop_after`, `profile_grid_size`, `observable_scaling`, and their command-line flags. A config that sets
-  one is refused with the reason.
+  one is refused with the reason. (`fit_engine` returned with "sbmlsim" | "pypesto"; "jax" stays refused.)
 - Both Streamlit dashboards (`dashboard/`, `networkmodel/dashboard_app.py`, the `dashboard`, `dashboard-dev` and
   `network-dashboard` tasks), the dashboard pickle `artifacts/dashboard_bundle.pkl` (`networkmodel/dashboard_bundle.py`;
   PhosKinTime-Vis reads the run bundle instead), the compatibility package `global_model/`,

@@ -8,7 +8,7 @@ tools page).
     phoskintime validate --conf my-project/config.toml
     phoskintime run --conf my-project/config.toml   # one network-model run (any runner option after it)
     phoskintime bundle inspect <run>/<run>.pkt.zip  # the run bundle for phoskintime-vis (create / verify / inspect)
-    phoskintime analyze --list                      # post-run analyses: summary, profiles, design, insights, ...
+    phoskintime analyze --list                      # post-run analyses: summary, profiles, design, ensemble, ...
     phoskintime export sbml|petab ...               # exchange formats
     phoskintime app                                 # the guided app in the browser
     phoskintime prep                                # preprocessing of the raw inputs (processing.cleanup)
