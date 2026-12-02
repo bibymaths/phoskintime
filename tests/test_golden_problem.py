@@ -85,7 +85,11 @@ def _equal(a, b) -> bool:
             return False
         return all(_equal(a[k], b[k]) for k in a)
     if isinstance(a, list):
-        return np.array_equal(np.asarray(a, dtype=float), np.asarray(b, dtype=float), equal_nan=True)
+        if not isinstance(b, list) or len(a) != len(b):
+            return False
+        if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in a + b):
+            return np.array_equal(np.asarray(a, dtype=float), np.asarray(b, dtype=float), equal_nan=True)
+        return all(_equal(x, y) for x, y in zip(a, b))  # e.g. the reference's per-start records
     if isinstance(a, float) or isinstance(b, float):
         return np.array_equal(np.asarray(a, dtype=float), np.asarray(b, dtype=float), equal_nan=True)
     return a == b
