@@ -175,6 +175,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, s.job_status(q("project"), q("run"), q("name"), log_lines=max(0, min(lines, 2000))))
         elif path == "/api/results":
             self._json(200, s.results(q("project"), q("run")))
+        elif path == "/api/experiments":
+            self._json(200, s.experiments(q("project"), q("run")))
+        elif path == "/api/experiment-bundle":
+            bundle = s.experiment_bundle(q("project"), q("run"), q("name"))
+            self._headers(200, "application/zip", bundle.stat().st_size,
+                          {"Content-Disposition": f'attachment; filename="{bundle.name}"'})
+            if self.command != "HEAD":
+                with bundle.open("rb") as fh:
+                    shutil.copyfileobj(fh, self.wfile)
         elif path == "/api/bundle":
             bundle = s.bundle_path(q("project"), q("run"))
             size = bundle.stat().st_size
@@ -218,6 +227,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, s.start_run(body.get("project"), body.get("name") or None))
         elif path == "/api/stop":
             self._json(200, s.stop(body.get("project"), body.get("run"), body.get("name") or ""))
+        elif path == "/api/experiment":
+            self._json(200, s.start_experiment(body.get("project"), body.get("run"), body.get("preset"),
+                                               target=body.get("target"), fraction=body.get("fraction", 0.5),
+                                               t_off=body.get("t_off", 30.0), bands=bool(body.get("bands"))))
         elif path == "/api/analysis":
             self._json(200, s.start_analysis(body.get("project"), body.get("run"), body.get("name")))
         elif path == "/api/bundle":

@@ -29,8 +29,8 @@ example's values are invented curves, so the fit itself means nothing. Recorded 
 **Set up and validate.** A project is a folder `<workspace>/<project>/` with `config.toml`, `data/` and `runs/`.
 Create it from the synthetic example (invented curves, for trying things out) or from your own files: upload the
 kinase network, TF network, MS and RNA CSVs and the KinOpt and TFOpt workbooks into `data/`, or point at files inside
-the workspace. Edit the main settings (model, optimizer, starts, cores, seed, profiles, orphan-TF policy, observation
-model) and the v0.7.0 [options](global/options_v0_7.md); the app checks that the config stays valid before it saves
+the workspace. Edit the main settings (model family, fit engine, starts, cores, seed, profiles, the data driving TFs without
+sites, observation model) and the v0.7.0 [options](global/options_v0_7.md); the app checks that the config stays valid before it saves
 it. **Validate** runs `networkmodel.api.validate_inputs`: everything a run would read, checked without fitting.
 
 **Run and monitor.** **Run** starts `python -m networkmodel.runner` for the project's config into
@@ -49,6 +49,10 @@ to `<run>/analysis/<name>/`; `profiles`, `insights` and `temporal` also write in
 line). Analyses use the project's current `config.toml`: if you change settings after a run, run the analyses
 from the command line with the config.toml the run was started with instead. The workbook and network analyses (`counts`,
 `similarity`, `kinopt-tables`, `kinopt-ensemble`, `subnetworks`) are on the command line only.
+
+**Experiments.** On a finished run: inhibit or knock out a kinase, knock down a gene, withdraw the stimulus, a
+dose-response or design D5, with bands over the posterior when the run has draws; each runs as
+[`phoskintime simulate run`](experiments.md) and its experiment bundle can be downloaded.
 
 ## Security
 

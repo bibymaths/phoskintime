@@ -44,7 +44,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 FORMAT = "phoskintime-mechanism/1"
-MODELS_DIR = Path(__file__).resolve().parents[1] / "models"
+
+
+def _models_dir() -> Path:
+    """The folder of PhosKinTime's mechanism files: ``models/`` next to the code in a clone,
+    ``<prefix>/share/phoskintime/models/`` in an installed wheel (as ``config_loader.shipped_file``)."""
+    import sysconfig
+
+    here = Path(__file__).resolve().parents[1] / "models"
+    return here if here.is_dir() else Path(sysconfig.get_path("data")) / "share" / "phoskintime" / "models"
+
+
+MODELS_DIR = _models_dir()
 FAMILIES = {"distributive": 0, "sequential": 1, "combinatorial": 2, "saturation": 4}
 LAYOUT_SCOPES = {"distributive": ("protein", "site"), "sequential": ("protein", "site"),
                  "saturation": ("protein", "site"), "combinatorial": ("protein", "state", "state_site")}

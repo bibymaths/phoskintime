@@ -779,6 +779,55 @@ class SavedKinaseInput:
         return KinaseDrive(self.grid, self.Kmat).evaluate(float(t))
 
 
+def plan_at(problem, theta, eff: dict):
+    """The reaction plan of a problem at the raw parameter vector ``theta``.
+
+    Sets ``theta`` on the problem's System.
+
+    Args:
+        problem: The finalised ``networkmodel.problem.Problem``.
+        theta (array-like): Raw θ (θ̂ for the fitted model).
+        eff (dict): The run's effective settings.
+
+    Returns:
+        tuple: ``(plan, start, fitted)``: the plan, the System at its data start and the parameters by group.
+    """
+    from networkmodel.params import unpack_params
+    from networkmodel.simulate_sbml import _DataStart
+
+    n_model = max(int(sl.stop) for sl in problem.slices.values())
+    fitted = unpack_params(np.asarray(theta, float)[:n_model], problem.slices)
+    sys_obj = problem.sys
+    sys_obj.update(**fitted)
+    start = _DataStart(sys_obj)
+    plan = make_plan(start, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
+                     drive_baseline_tau=eff.get("drive_baseline_tau"), model_code=int(eff.get("model_code", 0)))
+    return plan, start, fitted
+
+
+def write_fitted_model(problem, theta, run_dir):
+    """Write the run's fitted model to ``<run>/model/model.xml``: the SBML at θ̂ that experiments
+    (``networkmodel.sim``) and the run bundle start from.
+
+    Returns:
+        Path: The file.
+
+    Raises:
+        ValueError: If the written model has SBML errors.
+    """
+    from networkmodel.exchange import sbml_model as sm
+    from networkmodel.run_settings import load_run_settings
+
+    run_dir = Path(run_dir)
+    plan, start, _ = plan_at(problem, theta, load_run_settings(run_dir))
+    path = run_dir / "model" / "model.xml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    result = sm.write_sbml(plan, start, path, provenance={"run": run_dir.name})
+    if result["errors"]:
+        raise ValueError(f"{path}: {result['errors']} SBML errors")
+    return path
+
+
 def fitted_plan(results):
     """The reaction plan of a finished run at its fitted θ̂ (``make_plan``), rebuilt from its model specification.
 
@@ -795,24 +844,15 @@ def fitted_plan(results):
         ModelSpecError: If the fit has not finished.
     """
     from networkmodel import parameterisation as P
-    from networkmodel.params import unpack_params
     from networkmodel.problem import ModelSpecError, load_problem
     from networkmodel.run_settings import load_run_settings
-    from networkmodel.simulate_sbml import _DataStart
 
     results = Path(results)
     P.set_mode_from_run(results)
     problem = load_problem(results)
     if problem.theta_hat is None:
         raise ModelSpecError(f"{results}: the fit has not finished (no model_spec/theta_hat.npy)")
-    eff = load_run_settings(results)
-    n_model = max(int(sl.stop) for sl in problem.slices.values())
-    fitted = unpack_params(np.asarray(problem.theta_hat, float)[:n_model], problem.slices)
-    sys_obj = problem.sys
-    sys_obj.update(**fitted)
-    start = _DataStart(sys_obj)
-    plan = make_plan(start, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
-                     drive_baseline_tau=eff.get("drive_baseline_tau"), model_code=int(eff.get("model_code", 0)))
+    plan, start, fitted = plan_at(problem, problem.theta_hat, load_run_settings(results))
     return plan, start, fitted, problem
 
 

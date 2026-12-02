@@ -28,6 +28,7 @@ check = api.check_bundle(bundle)              # the bundle against contracts/pho
 | `read_results(run_dir)` | the tables of the [run bundle](bundle.md) (`trajectories`, `parameters`, `state_index`, `metrics`, `multistart`, `profile_likelihood`, `kinase_activity`, `matrix_labels`) as DataFrames, plus `missing` |
 | `make_bundle(run_dir, out=None, zip=False, max_input_mb=50)` / `check_bundle(path)` / `bundle_path(run_dir)` | the run bundle (`common.bundle`) |
 | `write_example(folder, n_starts=4, cores=None)` | the example project's config.toml |
+| `simulate(model, experiments=None, preset=…, draws=…, out=…)` | [in-silico experiments](experiments.md) on a fitted model |
 
 The post-run analyses and exports are importable too: `networkmodel.analysis.ANALYSES` and `run_analysis(name, argv)`,
 `networkmodel.exchange.EXPORTS` and `run_export(name, argv)` (the same as `phoskintime analyze` / `export`).

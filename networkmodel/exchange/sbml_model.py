@@ -249,7 +249,12 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
         # the plan's S and TF input use K = c_k * PCHIP; here K is the drive and Kt = c_k * K the activity
         formula = expr
         for k in plan.kinases:
+            # a kinase-driven TF under tf_kinase_input "drive" is K / c_k in the plan: the drive itself. Writing the
+            # drive (not Kt / c_k) keeps the model defined when c_k = 0, i.e. in a kinase knockout experiment
+            formula = formula.replace(f"({sid('K', k)} / {sid('ck', k)})", f"__drive__{sid('K', k)}")
+        for k in plan.kinases:
             formula = _replace_symbol(formula, sid("K", k), sid("Kt", k))
+        formula = formula.replace("__drive__", "")
         if target in explicit:
             unit = getattr(U, explicit[target])
         else:

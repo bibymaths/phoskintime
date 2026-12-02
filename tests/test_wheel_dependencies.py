@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHIPPED = ["networkmodel", "networkpruning", "common", "config", "processing", "config_loader.py"]
 OWN = {"networkmodel", "networkpruning", "common", "config", "processing", "config_loader"}
 DIST = {"SALib": "salib", "libsbml": "python-libsbml", "yaml": "pyyaml", "roadrunner": "libroadrunner",
-        "zeus": "zeus-mcmc"}  # import name -> distribution
+        "zeus": "zeus-mcmc", "sbmlsim_core": "sbmlsim-core"}  # import name -> distribution
 EXTRA = {"openpyxl", "xlsxwriter", "tabulate", "jinja2"}  # read by pandas (Excel, markdown, LaTeX), not imported by name
 
 

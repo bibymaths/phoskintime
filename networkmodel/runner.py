@@ -184,7 +184,7 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "posterior_method": str(((getattr(config, "sections", {}) or {}).get("posterior") or {}).get("method", "none")),
         "enable_hyperedge_preprocessing": _as_bool(getattr(config, "enable_hyperedge_preprocessing", False)),
         "hyperedge_preprocessing_output_subdir": str(
-            getattr(config, "hyperedge_preprocessing_output_subdir", "networkpruning")),
+            getattr(config, "hyperedge_preprocessing_output_subdir", "network_preprocessing")),
         "hyperedge_discovery_threshold": float(getattr(config, "hyperedge_discovery_threshold", 0.0)),
         "hyperedge_pruning_threshold": float(getattr(config, "hyperedge_pruning_threshold", 0.0)),
         "hyperedge_motif_detection": _as_bool(getattr(config, "hyperedge_motif_detection", True)),
@@ -1421,6 +1421,15 @@ def main():
 
         _tr = export_time_resolved(args.output_dir, export_fluxes=bool(getattr(args, "export_fluxes", False)))
         logger.info(f"[Output] Saved time-resolved export: {_tr}")
+
+    # The fitted model (SBML at θ̂): what experiments (networkmodel.sim) and the run bundle start from; a failure here
+    # never fails the run.
+    try:
+        from networkmodel.exchange.sbml import write_fitted_model
+
+        logger.info(f"[Output] Saved the fitted model: {write_fitted_model(problem_def, best_x, args.output_dir)}")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"[Output] Fitted model not written: {exc}")
 
     # Finalize logging
     populate_standard_subdirs(args.output_dir)

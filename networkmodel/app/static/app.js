@@ -5,8 +5,8 @@
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
 const STEPS = ['project', 'setup', 'validation', 'run', 'results'];
 const LABELS = {
-  default_model: 'Model family', optimizer: 'Optimizer', n_starts: 'Multistart starts', cores: 'Cores',
-  seed: 'Seed', profile_likelihood: 'Profile likelihood', tf_orphan_policy: 'TFs without sites (orphans)',
+  default_model: 'Model family', fit_engine: 'Fit engine', n_starts: 'Multistart starts', cores: 'Cores',
+  seed: 'Seed', profile_likelihood: 'Profile likelihood', tf_data_drive_measurement: 'Data driving TFs without sites',
   observation_model: 'Observation model',
 };
 const TABLES = [['parameters', 'Parameters and labels'], ['multistart', 'Multistart'], ['missing', 'Not in this run']];
@@ -352,7 +352,7 @@ async function loadResults() {
   const labels = Object.entries(s.labels || {}).map(([k, v]) => `${k}: ${v}`).join(' · ');
   stats('#summary', [
     ['Objective (scalar_objective.csv)', s.objective], ['Starts', s.starts], ['Converged', s.converged],
-    ['Near converged', s.near_converged], ['Accepted', s.accepted], ['Model', s.model], ['Optimizer', s.optimizer],
+    ['Near converged', s.near_converged], ['Accepted', s.accepted], ['Model', s.model], ['Fit engine', s.fit_engine],
     ['Observation model', s.observation_model], ['Parameter labels', labels || '–'],
   ]);
   renderBundle(r.bundle);
@@ -362,6 +362,55 @@ async function loadResults() {
   const t = r.tables[state.table];
   $('#table').replaceChildren(t ? table(t.columns, t.rows, t.total) : '');
   renderAnalyses(r.analyses);
+  loadExperiments();
+}
+
+async function loadExperiments() {
+  try {
+    state.experiments = await api(`/api/experiments?${qs({ project: state.project, run: state.run })}`);
+  } catch (e) { msg('#experiment-msg', 'error', e.message); return; }
+  const x = state.experiments;
+  $('#experiment-form').hidden = !x.available;
+  if (!x.available) { msg('#experiment-msg', 'warning', x.reason); return; }
+  const preset = $('#experiment-preset');
+  const chosen = preset.value;
+  preset.replaceChildren(...x.presets.map((p) => el('option', { value: p, selected: p === chosen }, p)));
+  renderExperimentForm();
+  $('#experiment-bundles').replaceChildren(...x.bundles.map((n) => el('li', {}, el('a', {
+    href: `/api/experiment-bundle?${qs({ project: state.project, run: state.run, name: n, token: TOKEN })}`,
+    download: true }, n))));
+}
+
+function renderExperimentForm() {
+  const x = state.experiments;
+  const p = $('#experiment-preset').value;
+  const needs = { inhibit: 'kinases', knockout: 'kinases', dose_response: 'kinases', pulse: 'kinases', knockdown: 'genes' }[p];
+  $('#experiment-target-box').hidden = !needs;
+  if (needs) $('#experiment-target').replaceChildren(...x[needs].map((n) => el('option', { value: n }, n)));
+  $('#experiment-fraction-box').hidden = !['inhibit', 'knockdown'].includes(p);
+  $('#experiment-toff-box').hidden = p !== 'pulse';
+  $('#experiment-bands-box').hidden = !x.draws;
+}
+
+async function runExperiment() {
+  $('#experiment-run').disabled = true;
+  msg('#experiment-msg', '', 'running …');
+  try {
+    const p = $('#experiment-preset').value;
+    const needsTarget = !$('#experiment-target-box').hidden;
+    await api('/api/experiment', { method: 'POST', body: { project: state.project, run: state.run, preset: p,
+      target: needsTarget ? $('#experiment-target').value : null, fraction: Number($('#experiment-fraction').value),
+      t_off: Number($('#experiment-toff').value), bands: !$('#experiment-bands-box').hidden && $('#experiment-bands').checked } });
+    await pollExperiment();
+  } catch (e) { msg('#experiment-msg', 'error', e.message); $('#experiment-run').disabled = false; }
+}
+
+async function pollExperiment() {
+  const s = await api(`/api/job?${qs({ project: state.project, run: state.run, name: 'experiment', lines: 20 })}`);
+  if (s.state === 'running') { setTimeout(pollExperiment, 1000); return; }
+  $('#experiment-run').disabled = false;
+  msg('#experiment-msg', s.state === 'finished' ? 'ok' : 'error', (s.log || []).slice(-1)[0] || s.state);
+  loadExperiments();
 }
 
 function renderBundle(name) {
@@ -455,6 +504,8 @@ async function init() {
   $('#to-results').addEventListener('click', () => go('results'));
   $('#make-bundle').addEventListener('click', makeBundle);
   $('#analysis-stop').addEventListener('click', stopAnalysis);
+  $('#experiment-preset').addEventListener('change', renderExperimentForm);
+  $('#experiment-run').addEventListener('click', runExperiment);
   await loadProjects();
   if (state.meta) $('#vis-link').href = state.meta.vis_url;
   go('project');

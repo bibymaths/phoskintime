@@ -6,6 +6,12 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **In-silico experiments** on a fitted model (`networkmodel.sim`, issues #90-#92, #95, #96): kinase inhibition and
+  knockout, gene knockdown, edge removal, timed drug and washout, stimulus withdrawal, dose-response and design D5;
+  bands over posterior draws; the experiment bundle with lineage; the browser engine (SBML compiled to WebAssembly
+  with sbmlsim-core) with a go/no-go check; a conformance suite (roadrunner, sbmlsim, browser engine) on golden
+  synthetic models. Command line `phoskintime simulate`, library `api.simulate`, and an Experiments card in the app.
+- Every fit writes its fitted model to `model/model.xml`; the run bundle carries it (`provenance/model/model.xml`).
 - **Standards archive** `phoskintime export standards --run <run> --out <dir>` (R1–R6, `networkmodel/exchange/standards.py`):
   one COMBINE archive (pymetadata) with the SBML model at θ̂ (sbmlutils), its equations (sbmlode), SBGN PD and AF maps
   (libsbgnpy, `exchange/sbgn.py`), CellML (sbml2cellml, `exchange/cellml.py`), sbmlsim experiments (the timecourse and
@@ -57,6 +63,12 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- Fixed parameters (no data influence, e.g. a data-driven TF's own rates) are left out of the prior term; runs
+  fitted before rebuild with their own convention (`priors_resolved.csv`, column `fixed_in_term`).
+- The time-resolved export evaluates the run's own SBML model (every family, mechanism file, data-driven TFs); its
+  agreement with the fit is accepted within 5e-8 of the largest state (formerly 2e-7 absolute).
+- A kinase acting as a TF under `tf_kinase_input = "drive"` is written with its drive in the SBML (not Kt/c_k), so a
+  kinase knockout is defined.
 - **Defaults (owner decisions 2026-12-02, Part E evidence in .final/reports/E_FREEZE_PROPOSAL.md):** `tf_orphan_policy = "data_drive"` (was `proxy`: on B4–B7 the data term is 6.0–9.5 % lower, almost all mRNA, and the ABL2 self-feedback of N31 is gone); `tf_kinase_input = "drive"` (was `activity`); `n_starts = 20` (was 5: B5 found its best minimum with 5 starts with probability 0.66, with 20 with 0.99). Finished runs that did not record an option rebuild with its former value.
 - Profile labels: a side that reaches its box bound with every usable point below the threshold is flat (unbounded) instead of "not assessed" (sbmlsim's adaptive walk steps to the bound in one step when the profile is flat; 19 of 20 "not assessed" labels on B4–B7).
 - SBML: a TF that is a kinase enters the TF input as `K * tf_activity_time` (1 min): the units are consistent (no libSBML 10513 warning on `TFinput_*`), the numbers unchanged (KNOWN_ISSUES V33). New option `tf_kinase_input = "activity" | "drive"` (default "activity"); "drive" uses the dimensionless drive K.
@@ -82,8 +94,15 @@ All notable changes to this project are documented here.
   error. A finished multistart records `requested`, `completed` (successful starts), `failed`, `resumed` and
   `resumed_start_ids` (starts taken from checkpoints) next to the existing per-start record.
 
+### Fixed
+
+- The wheel ships the mechanism files (`share/phoskintime/models`): an installed package could not build a network.
+
 ### Removed
 
+- **Orphan-TF policies `proxy`, `state` and `drop`** (owner decision 2026-12-02): `tf_orphan_policy = "data_drive"` is the only policy (KNOWN_ISSUES N31). A TF without the chosen data still falls back to its own state or loses its edges (`data_drive_fallback`). A finished run made with `proxy` cannot be rebuilt. The data-driven TFs' own rate parameters stay fixed and are left out of the prior term.
+- **Config keys** (owner decision 2026-12-02; an old config that sets them loads and ignores them): `loss`, `weighting_method_protein/_rna/_phospho`, `[networkmodel.models] available_models`, `app_name`, `version`, `parent_package`, `citation`, `doi`, `github_url`, `docs_url` (from the package and CITATION.cff, `config_loader.project_info`), `fc_baseline_near_zero` (1e-12, a constant), `sensitivity_top_curves` (20), the `[networkmodel.hyperedge_preprocessing]` keys `output_subdir`, `batch_size`, `plot_generation`, `csv_export`, `[paths] results_dir` and `logs_dir`, and the `[analysis.cbc_dec_26]` section (now the options of `tools/cbc_dec_26.py`). `use_initial_condition_from_data` merged into `initial_condition_policy`: its `false` is the new value `"model_defaults"`.
+- `tests/test_golden_problem.py` and `tests/fixtures/golden_problem/`: bit identity with commit 5ae4d13 under the legacy defaults (proxy, L-BFGS-B, `--multistart-parallel`), none of which exists any more.
 - `posterior_sampling`, `posterior_num_samples`, `bayes_chains` (use `[networkmodel.posterior]`);
   `bayes_sigma_prior_sd` renamed `sigma_prior_sd` (same value). Old configs are refused with the replacement named.
 - The JAX backend (owner decisions PHASE_FINAL_ADD5/ADD6 D): the JAX right-hand side, the JAX optimizers

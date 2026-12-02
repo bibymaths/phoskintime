@@ -102,10 +102,14 @@ include = ["networkmodel", "networkmodel.*", "networkpruning", "networkpruning.*
 # Default config and priors: next to the code in a clone, in <prefix>/share/phoskintime/ when installed
 # (config_loader.shipped_file).
 "share/phoskintime" = ["config.toml", "priors_lognormal.toml", "priors_legacy.toml", "priors_likelihood.toml"]
+"share/phoskintime/models" = ["models/distributive.toml", "models/sequential.toml", "models/combinatorial.toml",
+                              "models/saturation.toml"]
+"share/phoskintime/models/examples" = ["models/examples/acetylation_mm.toml"]
 
 [tool.setuptools.package-data]
 "common.bundle" = ["contract/*/*.json", "schema/*.json"]
 "networkmodel.app" = ["static/*"]
+"networkmodel.sim" = ["golden/*"]
 
 [tool.ruff]
 target-version = "py312"

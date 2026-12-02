@@ -52,6 +52,7 @@ nav = [
       { "Combinatorial (model 2)" = "Documentation/equations/combinatorial.md" },
       { "Saturation (model 4)" = "Documentation/equations/saturation.md" },
     ] },
+    { "In-silico experiments" = "Documentation/experiments.md" },
     { "Standards and tools" = "Documentation/standards.md" },
     { "External tools (KinOpt, TFOpt)" = "Documentation/external_tools.md" },
     { "Global Network Model" = "Documentation/global/README.md" },

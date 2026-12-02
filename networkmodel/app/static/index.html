@@ -125,6 +125,20 @@
             <a id="download" href="#" class="badge ok" download hidden>Download</a></div>
           <div id="bundle-msg"></div></div>
         <div class="card"><h2>Tables</h2><div class="tabs" id="tabs" role="tablist"></div><div id="table"></div></div>
+        <div class="card"><h2>Experiments</h2>
+          <p class="hint">What happens if a kinase is inhibited, a gene knocked down or the stimulus withdrawn? Each
+            runs as <code>phoskintime simulate run</code> on the fitted model and writes an experiment bundle to
+            <code>experiments/</code>.</p>
+          <div id="experiment-form" class="row">
+            <label>Experiment <select id="experiment-preset"></select></label>
+            <label id="experiment-target-box">Target <select id="experiment-target"></select></label>
+            <label id="experiment-fraction-box">Fraction <input id="experiment-fraction" type="number" min="0" max="1" step="0.05" value="0.5"></label>
+            <label id="experiment-toff-box">Withdraw at (min) <input id="experiment-toff" type="number" min="1" step="1" value="30"></label>
+            <label id="experiment-bands-box"><input id="experiment-bands" type="checkbox"> Bands over the posterior</label>
+            <button type="button" class="primary" id="experiment-run">Run the experiment</button></div>
+          <div id="experiment-msg"></div>
+          <ul class="plain" id="experiment-bundles"></ul>
+        </div>
         <div class="card"><h2>Analyses and exports</h2>
           <p class="hint">Each runs in the background as <code>phoskintime analyze &lt;name&gt;</code> /
             <code>phoskintime export &lt;format&gt;</code> would, with its options filled from this run; its log is in

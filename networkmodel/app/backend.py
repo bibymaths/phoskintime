@@ -55,8 +55,8 @@ INPUT_LABELS = {"kinase_net": "Kinase-substrate network (CSV: GeneID, Psite, Kin
                 "kinopt": "KinOpt result workbook (.xlsx; optional)",
                 "tfopt": "TFOpt result workbook (.xlsx; optional)"}
 #: Settings shown first; the other registered options (networkmodel.options.OPTIONS) are folded away as advanced.
-MAIN_SETTINGS = ("default_model", "n_starts", "cores", "seed", "profile_likelihood", "tf_orphan_policy",
-                 "observation_model")
+MAIN_SETTINGS = ("default_model", "fit_engine", "n_starts", "cores", "seed", "profile_likelihood",
+                 "tf_data_drive_measurement", "observation_model")
 #: Model families of [networkmodel.models] default_model (config.toml).
 MODELS = ("distributive", "sequential", "combinatorial", "saturation")
 #: Default upload limit per file (bytes).
@@ -135,6 +135,10 @@ def validation_report(config: Path, timeout: float = 900.0) -> dict:
 #: Post-run analyses and exports the app offers: name -> (registry, files the run must hold, where it writes).
 #: Only those that take a run folder; the others (kinopt-ensemble, counts, similarity, kinopt-tables, subnetworks)
 #: take workbooks or networks and stay on the command line (``phoskintime analyze``).
+#: in-silico experiments the app offers -> the kind of target they need (None: no target)
+EXPERIMENT_PRESETS = {"timecourse": None, "d5": None, "inhibit": "kinase", "knockout": "kinase",
+                      "dose_response": "kinase", "pulse": "kinase", "knockdown": "gene"}
+EXPERIMENT_JOB = "experiment"
 RUN_ANALYSES = {
     "summary": ("analysis", ("scalar_objective.csv",), "analysis/summary/summary.md and .csv"),
     "profiles": ("analysis", ("model_spec/fit.json",),
@@ -605,6 +609,61 @@ class Session:
         self._start(job, out, subprocess_env(conf))
         return self.job_status(project, run, name)
 
+    def experiments(self, project, run) -> dict:
+        """What in-silico experiments the app can run on a finished run (``networkmodel.sim``): the model's kinases and
+        genes, whether posterior draws exist for bands, the presets, the experiment bundles written so far and the
+        state of the running or last experiment."""
+        from networkmodel import sim
+        from networkmodel.sim.model import ModelError
+
+        run_dir = self._finished(project, run)
+        try:
+            model = sim.load(run_dir)
+        except ModelError as exc:
+            return {"available": False, "reason": self._hide(str(exc)), "presets": [], "bundles": []}
+        bundles = sorted(p.name for p in (run_dir / "experiments").glob("*.pke.zip"))
+        return {"available": True, "kinases": model.kinases, "genes": model.genes, "presets": list(EXPERIMENT_PRESETS),
+                "draws": (run_dir / "posterior" / "posterior_samples.csv").is_file(), "bundles": bundles,
+                "state": self.job_status(project, run, EXPERIMENT_JOB, log_lines=0)["state"]}
+
+    def start_experiment(self, project, run, preset, target=None, fraction=0.5, t_off=30.0, bands=False) -> dict:
+        """Start ``phoskintime simulate run`` on a run; the bundle is written to ``<run>/experiments/``."""
+        info = self.experiments(project, run)
+        if not info["available"]:
+            raise ValueError(info["reason"])
+        if preset not in EXPERIMENT_PRESETS:
+            raise ValueError(f"unknown experiment {preset!r}; the app offers {', '.join(EXPERIMENT_PRESETS)}")
+        needs = EXPERIMENT_PRESETS[preset]
+        names = info["genes"] if needs == "gene" else info["kinases"]
+        if needs and target not in names:
+            raise ValueError(f"{preset} needs a target {needs} of the model: {', '.join(names)}")
+        if bands and not info["draws"]:
+            raise ValueError("bands need posterior draws (set [networkmodel.posterior] method and rerun)")
+        run_dir = self.run_dir(project, run)
+        key = f"{project}/{run}/{EXPERIMENT_JOB}"
+        if self._running(key=key):
+            raise BusyError(f"an experiment is already running for {run}")
+        label = "_".join(filter(None, [preset, str(target or "")])).replace("-", "_")
+        name = f"{label}_{datetime.now():%Y%m%d-%H%M%S}.pke.zip"
+        argv = ["run", "--model", str(run_dir), "--preset", preset, "--out", str(run_dir / "experiments" / name),
+                "--fraction", str(float(fraction)), "--t-off", str(float(t_off))]
+        if needs:
+            argv += ["--target", str(target)]
+        if bands:
+            argv += ["--draws", str(run_dir)]
+        out = run_dir / "analysis" / EXPERIMENT_JOB
+        job = _Job(key, "experiment", EXPERIMENT_JOB, project, run, out, module_command("networkmodel.sim", argv))
+        self._start(job, out, subprocess_env(self.project_dir(project) / "config.toml"))
+        return {**self.job_status(project, run, EXPERIMENT_JOB), "bundle": name}
+
+    def experiment_bundle(self, project, run, name) -> Path:
+        """An experiment bundle of a run by its file name (only names the run holds)."""
+        run_dir = self._finished(project, run)
+        files = {p.name: p for p in (run_dir / "experiments").glob("*.pke.zip")}
+        if name not in files:
+            raise KeyError(f"no experiment bundle {name!r} in this run")
+        return files[name]
+
     def stop(self, project, run, name="") -> dict:
         """Stop a running run (or analysis) and its worker processes (its process group)."""
         key = "/".join(filter(None, [str(project), str(run), str(name or "")]))
@@ -631,7 +690,7 @@ class Session:
     def job_status(self, project, run, name="", log_lines=200) -> dict:
         """State, exit code and the end of the console log of a run (``name`` empty) or of one of its analyses."""
         run_dir = self.run_dir(project, run)
-        if name and name not in RUN_ANALYSES:
+        if name and name not in RUN_ANALYSES and name != EXPERIMENT_JOB:
             raise KeyError(f"unknown analysis {name!r}")
         folder = run_dir / "analysis" / name if name else run_dir
         key = "/".join(filter(None, [str(project), str(run), str(name or "")]))
@@ -719,7 +778,7 @@ class Session:
                 "accepted": int(ms["accepted"].astype(bool).sum()) if "accepted" in ms else None})
         meta = _read_json(run_dir / "metadata.json") or {}
         eff = meta.get("effective_settings") or {}
-        summary.update({"model": eff.get("model"), "optimizer": eff.get("optimizer"),
+        summary.update({"model": eff.get("model"), "fit_engine": (eff.get("options") or {}).get("fit_engine"),
                         "observation_model": (eff.get("options") or {}).get("observation_model"),
                         "timestamp": meta.get("timestamp"), "git_commit": meta.get("git_commit")})
         tables = {}

@@ -259,6 +259,38 @@ def read_results(run_dir) -> dict:
     return {**built.tables, "missing": {m["artifact"]: m["reason"] for m in built.missing + built.skipped}}
 
 
+def simulate(model, experiments=None, *, preset: str | None = None, draws=None, out=None, **preset_options):
+    """Run in-silico experiments on a fitted model, as ``phoskintime simulate run`` does (``networkmodel.sim``).
+
+    Args:
+        model: A run folder, run bundle, COMBINE archive, SBML file or ``networkmodel.sim.FittedModel``.
+        experiments: ``networkmodel.sim.Experiment`` or a list; or give ``preset``.
+        preset (str | None): A built-in experiment (``networkmodel.sim.preset``), with ``preset_options``
+            (``target``, ``fraction``, ``times``, ``t_off``, ``tau``).
+        draws: Posterior draws for bands (``networkmodel.sim.load_draws``) or None.
+        out (str | Path | None): Also write the experiment bundle here (a folder or ``.pke.zip``).
+
+    Returns:
+        networkmodel.sim.Result: Trajectories (and bands).
+
+    Raises:
+        ValueError: Without experiments or a preset, or an experiment the model cannot run.
+    """
+    from networkmodel import sim
+
+    fitted = model if isinstance(model, sim.FittedModel) else sim.load(model)
+    if (experiments is None) == (preset is None):
+        raise ValueError("give either experiments or a preset")
+    if preset is not None:
+        experiments = sim.preset(preset, fitted, **preset_options)
+    result = sim.simulate(fitted, experiments, draws=draws)
+    if out is not None:
+        from networkmodel.sim.bundle import write_bundle
+
+        write_bundle(result, out)
+    return result
+
+
 def bundle_path(run_dir) -> Path:
     """Return where a run writes its bundle (``<run>/<run name>.pkt.zip``).
 

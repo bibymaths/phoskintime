@@ -39,3 +39,16 @@ def test_activity_with_time_scale_is_numerically_the_former_model():
     plan_old = ex.make_plan(s, s.p, model_code=0)  # activity again: deterministic
     np.testing.assert_array_equal(rhs_a, ex.evaluate_reaction_plan_rhs(plan_old, s, t, y))
     assert not np.allclose(rhs_a, rhs_d)  # the drive changes the model where c_k != 1
+
+
+def test_drive_model_stays_defined_in_a_kinase_knockout(tmp_path):
+    """The SBML model writes the drive itself (not Kt / c_k), so c_k = 0 simulates (experiments, networkmodel.sim)."""
+    import roadrunner
+
+    s, plan = _plan("drive")
+    xml = tmp_path / "m.xml"
+    assert sm.write_sbml(plan, s, xml)["errors"] == 0
+    assert "/ ck_" not in xml.read_text()
+    rr = roadrunner.RoadRunner(str(xml))
+    rr.setValue("ck_MAPK1", 0.0)
+    assert np.all(np.isfinite(np.asarray(rr.simulate(0, 60, 7))))

@@ -190,6 +190,19 @@ def analyze(ctx: typer.Context):
     raise typer.Exit(code=run_analysis(args[0], args[1:]))
 
 
+@app.command(context_settings={**PASS_THROUGH, "help_option_names": []})
+def simulate(ctx: typer.Context):
+    """In-silico experiments on a fitted model: phoskintime simulate run|show|web|conformance <options>.\f
+
+    Args:
+        ctx (typer.Context): The arguments of ``python -m networkmodel.sim``.
+
+    Raises:
+        typer.Exit: With the command's exit code.
+    """
+    raise typer.Exit(code=_run(["networkmodel.sim", *(ctx.args or ["--help"])]))
+
+
 @app.command(context_settings=PASS_THROUGH)
 def export(ctx: typer.Context):
     """Exports of a finished run: phoskintime export sbml|petab <options> (<format> --help).\f

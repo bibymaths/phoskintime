@@ -36,7 +36,7 @@ LAYER_LABELS = {"rna": "mRNA", "protein": "Protein", "phospho": "Phosphosite"}
 #: Files of the run folder copied to provenance/ when present.
 PROVENANCE_FILES = ("metadata.json", "command.txt", "console.log", "config_resolved.yaml", "priors_resolved.csv",
                     "mode_metadata.json", "fitted_params_picked.json", "parameter_status.csv",
-                    "profiles/profile_reference.json", "posterior/posterior_diagnostics.json",
+                    "profiles/profile_reference.json", "model/model.xml", "posterior/posterior_diagnostics.json",
                     "posterior/posterior_summary.csv")
 #: Files of each MCMC job (mcmc/<job>/) copied to provenance/mcmc/<job>/ (plus its corner*.png).
 MCMC_FILES = ("posterior_summary.csv", "laplace_vs_mcmc.csv", "diagnostics.json", "state.json")
