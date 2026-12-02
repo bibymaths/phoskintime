@@ -888,6 +888,137 @@ def identifiability_from_profile(profile, f_ref, threshold, min_points=2, *, ref
     return out
 
 
+REBUILD_TOLERANCE_REL = 1e-8  # Review m3: rebuild data term at theta-hat vs the fit's, relative (max(1, |fit|))
+REBUILD_TOLERANCE_TEXT = "1e-8 relative"
+NO_REFERENCE_ERROR = "no data-only reference; every label 'not assessed'"
+PROFILE_LABEL_RULE = (PROFILE_RULE + "; a side counts only with >= 2 converged refits (else 'not assessed'); a side is "
+                      "bounded if a converged refit rises >= threshold above f_ref")
+
+
+def identifiability_report(summary, reference, refinement, parameter_names, theta_fit, xl, xu, data_fit, *,
+                           data_rebuild=None, n_obs_incl_baseline=None):
+    """One identifiability report of a profiled fit (P1): used by the runner and by the milestone profiles.
+
+    Per profiled parameter the label from ``identifiability_from_profile`` against the data-only reference, centred
+    on the reference's data-only value; parameters listed in ``refinement["unstable_parameters"]`` get
+    UNSTABLE_REFERENCE_LABEL and no interval (DECISIONS_C1_REFINE A). With a usable reference (``usable``, else
+    ``converged``) every parameter gets its data-only value and the profiled ones their interval (DECISIONS_C1_FINAL
+    item 3). Rebuild check (review m3): the data term at theta-hat from the rebuild (``data_rebuild``, default
+    ``reference["f_at_theta_hat"]``) must equal the fit's (``data_fit`` = total - prior) within
+    REBUILD_TOLERANCE_REL * max(1, |data_fit|); a mismatch (or a non-finite value) sets every label to "not
+    assessed" and drops the intervals. The fit-inside-interval verdict (DECISIONS_S3 item 1, exact:
+    data_fit - f_ref <= threshold) is evaluated only with a passing rebuild check and a usable reference, else None.
+
+    Args:
+        summary (DataFrame | None): Profile points (column ``parameter_name``; see ``identifiability_from_profile``).
+        reference (dict | None): Data-only reference (``f_ref``, ``threshold``; optional ``status``, ``usable``,
+            ``converged``, ``theta_ref``, ``f_at_theta_hat``, ``n_eff``, ``reference_start``, ``starts``).
+        refinement (dict | None): Refinement record (``unstable_parameters``), as in
+            ``profiles/profile_reference_refinement.json``.
+        parameter_names (list[str]): Parameter names in theta order.
+        theta_fit (array): Fitted parameters (raw); the centre if the reference has no ``theta_ref``.
+        xl (array): Lower bounds (raw).
+        xu (array): Upper bounds (raw).
+        data_fit (float): Data term of the fit at theta-hat (objective minus prior term).
+        data_rebuild (float | None): Data term at theta-hat from the rebuilt objective; None: the reference's
+            ``f_at_theta_hat``.
+        n_obs_incl_baseline (int | None): Observation count recorded in the metadata (omitted when None).
+
+    Returns:
+        dict: labels (name -> label), profile_info (name -> value_data_only, lower, upper; for
+        ``parameter_status``), fit_gap ({data_fit, f_ref, threshold} or None), fit_inside_interval (bool | None),
+        rebuild_check, unstable (list), better (points below f_ref), note (why labels or the verdict are not
+        assessed; "" otherwise), meta (the ``identifiability`` block of metadata.json) and table (one row per profiled
+        parameter: parameter, label, value_fit, value_data_only, lower, upper, n_usable_below, n_usable_above,
+        fit_inside_interval, better_points, reference_status, reference_usable, rebuild_ok, note).
+    """
+    from networkmodel import parameterisation as _P
+
+    names = list(parameter_names)
+    out = {"labels": {}, "profile_info": {}, "fit_gap": None, "fit_inside_interval": None, "rebuild_check": None,
+           "unstable": [], "better": [], "note": "", "meta": {"profiles_run": False}}
+    cols = ["parameter", "label", "value_fit", "value_data_only", "lower", "upper", "n_usable_below",
+            "n_usable_above", "fit_inside_interval", "better_points", "reference_status", "reference_usable",
+            "rebuild_ok", "note"]
+    if summary is None or not len(summary):
+        out["table"] = pd.DataFrame(columns=cols)
+        return out
+    if reference is None:
+        out["meta"] = {"profiles_run": True, "error": NO_REFERENCE_ERROR}
+        out["note"] = NO_REFERENCE_ERROR
+        out["table"] = pd.DataFrame(columns=cols)
+        return out
+
+    sp = lambda x: _P.to_physical_np(x, "logaddexp")  # noqa: E731  raw -> physical (T1.1-aware)
+    f_ref, thr = float(reference["f_ref"]), float(reference["threshold"])
+    ref_status = str(reference.get("status", ""))
+    usable = bool(reference.get("usable", reference.get("converged", False)))
+    th_fit = np.asarray(theta_fit, dtype=float)
+    th_ref = np.asarray(reference.get("theta_ref", th_fit), dtype=float)
+    ident, details, better, n_better, profile_info = {}, {}, [], {}, {}
+    if usable:
+        profile_info = {n: {"value_data_only": float(sp(th_ref[k]))} for k, n in enumerate(names)}
+    for pname, pdf in summary.groupby("parameter_name"):
+        j = names.index(pname)
+        r = identifiability_from_profile(pdf, f_ref=f_ref, threshold=thr, reference_status=ref_status,
+                                         center_physical=float(sp(th_ref[j])),
+                                         bounds_physical=(float(sp(xl[j])), float(sp(xu[j]))))
+        ident[pname] = r["label"]
+        details[pname] = {"sides": r["sides"], "n_usable": r["n_usable"], "n_converged": r["n_converged"],
+                          "approximate": r["approximate"], "interval": list(r["interval"])}
+        if pname in profile_info:
+            profile_info[pname].update(lower=r["interval"][0], upper=r["interval"][1])
+        better += r["better_points"]
+        n_better[pname] = len(r["better_points"])
+    unstable = [p for p in (refinement or {}).get("unstable_parameters", []) if p in ident]
+    for pname in unstable:
+        ident[pname] = UNSTABLE_REFERENCE_LABEL
+        if pname in profile_info:
+            profile_info[pname].update(lower=float("nan"), upper=float("nan"))
+    data_fit = float(data_fit)
+    data_rebuild = float(reference.get("f_at_theta_hat", float("nan")) if data_rebuild is None else data_rebuild)
+    rebuild_ok = bool(np.isfinite(data_rebuild)
+                      and abs(data_rebuild - data_fit) <= REBUILD_TOLERANCE_REL * max(1.0, abs(data_fit)))
+    fit_gap, note = None, ""
+    if not rebuild_ok:
+        ident = {k: NOT_ASSESSED for k in ident}
+        profile_info = {}
+        note = (f"rebuild check failed: data term at theta-hat {data_fit:.12g} (fit) vs {data_rebuild:.12g} "
+                f"(rebuild), tolerance {REBUILD_TOLERANCE_TEXT}; every label 'not assessed'")
+    elif usable:
+        fit_gap = {"data_fit": data_fit, "f_ref": f_ref, "threshold": thr}  # DECISIONS_S3 item 1
+    else:
+        note = f"reference not usable (status {ref_status or 'unknown'}); fit inside interval not evaluated"
+    inside = None
+    if fit_gap is not None and all(np.isfinite([data_fit, f_ref, thr])):
+        inside = bool(data_fit - f_ref <= thr)
+    rebuild_check = {"data_terms_fit": data_fit, "data_terms_rebuild": data_rebuild, "ok": rebuild_ok,
+                     "tolerance": REBUILD_TOLERANCE_TEXT}
+    meta = {"profiles_run": True, "threshold": thr, "f_ref": f_ref, "reference_refinement": refinement,
+            "rebuild_check": rebuild_check,
+            "f_at_theta_hat_data_only": float(reference.get("f_at_theta_hat", float("nan"))),
+            "reference_status": reference.get("status"),
+            "reference_converged": bool(reference.get("converged", False)),
+            "reference_usable": usable,
+            "reference_start": reference.get("reference_start"),
+            "reference_starts": reference.get("starts"),
+            "n_eff": int(reference.get("n_eff", 0))}
+    if n_obs_incl_baseline is not None:
+        meta["n_obs_incl_baseline"] = int(n_obs_incl_baseline)
+    meta.update({"rule": PROFILE_LABEL_RULE, "labels": ident, "sides": details, "better_than_reference": better})
+    nan = float("nan")
+    rows = [{"parameter": p, "label": ident[p], "value_fit": float(sp(th_fit[names.index(p)])),
+             "value_data_only": profile_info.get(p, {}).get("value_data_only", nan),
+             "lower": profile_info.get(p, {}).get("lower", nan), "upper": profile_info.get(p, {}).get("upper", nan),
+             "n_usable_below": details[p]["n_usable"]["below"], "n_usable_above": details[p]["n_usable"]["above"],
+             "better_points": n_better[p], "fit_inside_interval": inside, "reference_status": reference.get("status"),
+             "reference_usable": usable, "rebuild_ok": rebuild_ok, "note": note} for p in ident]
+    out.update(labels=ident, profile_info=profile_info, fit_gap=fit_gap, fit_inside_interval=inside,
+               rebuild_check=rebuild_check, unstable=unstable, better=better, note=note, meta=meta,
+               table=pd.DataFrame(rows, columns=cols))
+    return out
+
+
 PRIOR_SET_NOTE = "fitted value set by the prior"
 
 

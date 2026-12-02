@@ -1725,73 +1725,30 @@ def main():
     _design_info = design_rate_bounds({"protein": args.time_points_protein, "rna": args.time_points_rna,
                                        "phospho": args.time_points_phospho})
     # Pre-merge item 5: identifiability from profile likelihoods when they were run, else "not assessed".
-    from networkmodel.utils import PROFILE_RULE, identifiability_from_profile
+    # P1: one report (labels with the unstable-reference override, intervals, rebuild check, fit-inside verdict),
+    # shared with the milestone profiles (networkmodel.analysis.milestone_profiles).
+    from networkmodel.utils import identifiability_report
 
-    _ident, _ident_meta, _profile_info, _fit_gap = {}, {"profiles_run": False}, {}, None
-    if profile_summary is not None and len(profile_summary) and profile_reference is not None:
-        # DECISIONS_C1 items 1-2: data-only profiles, labels against the data-only reference.
-        _f_ref, _thr = float(profile_reference["f_ref"]), float(profile_reference["threshold"])
-        _details, _better = {}, []
-        _ref_status = str(profile_reference.get("status", ""))
-        _th_ref = np.asarray(profile_reference.get("theta_ref", theta_best), dtype=float)
-        from networkmodel import parameterisation as _param2
-
-        _sp = lambda _x: _param2.to_physical_np(_x, "logaddexp")  # noqa: E731  raw -> physical (T1.1-aware)
-        # DECISIONS_C1_FINAL item 3: data-only value of every parameter; interval for the profiled ones.
-        if profile_reference.get("usable", profile_reference.get("converged", False)):
-            _profile_info = {_n: {"value_data_only": float(_sp(_th_ref[_k]))} for _k, _n in enumerate(parameter_names)}
-        for _pname, _pdf in profile_summary.groupby("parameter_name"):
-            _j = list(parameter_names).index(_pname)
-            _r = identifiability_from_profile(_pdf, f_ref=_f_ref, threshold=_thr, reference_status=_ref_status,
-                                              center_physical=float(_sp(_th_ref[_j])),
-                                              bounds_physical=(float(_sp(xl[_j])), float(_sp(xu[_j]))))
-            _ident[_pname] = _r["label"]
-            _details[_pname] = {"sides": _r["sides"], "n_usable": _r["n_usable"], "n_converged": _r["n_converged"],
-                                "approximate": _r["approximate"], "interval": list(_r["interval"])}
-            if _pname in _profile_info:
-                _profile_info[_pname].update(lower=_r["interval"][0], upper=_r["interval"][1])
-            _better += _r["better_points"]
-        # DECISIONS_C1_REFINE A: parameters whose profiles still beat the reference after the last round.
-        from networkmodel.utils import UNSTABLE_REFERENCE_LABEL
-
-        for _pname in (profile_refinement or {}).get("unstable_parameters", []):
-            if _pname in _ident:
-                _ident[_pname] = UNSTABLE_REFERENCE_LABEL
-                if _pname in _profile_info:
-                    _profile_info[_pname].update(lower=float("nan"), upper=float("nan"))
-        for _bp in _better:
-            logger.warning("[Identifiability] profile point beats the data-only reference: %s = %.6g (side %s), "
-                           "objective %.10g, delta %.3g (not refitted)", _bp["parameter"],
-                           _bp["grid_value_physical"], _bp["side"], _bp["objective"], _bp["delta"])
-        # Review m3: the worker rebuilds the objective; its data-only value at theta-hat must equal the fit's data
-        # terms (total - prior). A mismatch means the rebuild differs from the fit (then the labels are not trusted).
-        _bd = getattr(res, "loss_breakdown", {}) or {}
-        _data_fit = float(best_f) - float(_bd.get("prior", 0.0))
-        _data_rebuild = float(profile_reference.get("f_at_theta_hat", float("nan")))
-        _rebuild_ok = bool(np.isfinite(_data_rebuild) and abs(_data_rebuild - _data_fit) <= 1e-8 * max(1.0, abs(_data_fit)))
-        if not _rebuild_ok:
-            logger.warning("[Identifiability] profile rebuild mismatch: data terms at theta-hat %.12g (fit) vs %.12g "
-                           "(rebuild); every label set to 'not assessed'", _data_fit, _data_rebuild)
-            _ident = {k: "not assessed" for k in _ident}
-            _profile_info = {}
-        elif profile_reference.get("usable", profile_reference.get("converged", False)):
-            _fit_gap = {"data_fit": _data_fit, "f_ref": _f_ref, "threshold": _thr}  # DECISIONS_S3 item 1
-        _ident_meta = {"profiles_run": True, "threshold": _thr, "f_ref": _f_ref,
-                       "reference_refinement": profile_refinement,
-                       "rebuild_check": {"data_terms_fit": _data_fit, "data_terms_rebuild": _data_rebuild,
-                                         "ok": _rebuild_ok, "tolerance": "1e-8 relative"},
-                       "f_at_theta_hat_data_only": float(profile_reference.get("f_at_theta_hat", float("nan"))),
-                       "reference_status": profile_reference.get("status"),
-                       "reference_converged": bool(profile_reference.get("converged", False)),
-                       "reference_usable": bool(profile_reference.get("usable", profile_reference.get("converged", False))),
-                       "reference_start": profile_reference.get("reference_start"),
-                       "reference_starts": profile_reference.get("starts"),
-                       "n_eff": int(profile_reference.get("n_eff", 0)), "n_obs_incl_baseline": int(n_total_obs),
-                       "rule": PROFILE_RULE + "; a side counts only with >= 2 converged refits (else 'not "
-                               "assessed'); a side is bounded if a converged refit rises >= threshold above f_ref",
-                       "labels": _ident, "sides": _details, "better_than_reference": _better}
-    elif profile_summary is not None and len(profile_summary):
-        _ident_meta = {"profiles_run": True, "error": "no data-only reference; every label 'not assessed'"}
+    # Review m3: the worker rebuilds the objective; its data-only value at theta-hat must equal the fit's data
+    # terms (total - prior). A mismatch means the rebuild differs from the fit (then the labels are not trusted).
+    _bd = getattr(res, "loss_breakdown", {}) or {}
+    _ident_rep = identifiability_report(profile_summary, profile_reference, profile_refinement, parameter_names,
+                                        theta_best, xl, xu, data_fit=float(best_f) - float(_bd.get("prior", 0.0)),
+                                        n_obs_incl_baseline=n_total_obs)
+    _ident, _ident_meta = _ident_rep["labels"], _ident_rep["meta"]
+    _profile_info, _fit_gap = _ident_rep["profile_info"], _ident_rep["fit_gap"]
+    for _bp in _ident_rep["better"]:
+        logger.warning("[Identifiability] profile point beats the data-only reference: %s = %.6g (side %s), "
+                       "objective %.10g, delta %.3g (not refitted)", _bp["parameter"],
+                       _bp["grid_value_physical"], _bp["side"], _bp["objective"], _bp["delta"])
+    if _ident_rep["rebuild_check"] is not None and not _ident_rep["rebuild_check"]["ok"]:
+        logger.warning("[Identifiability] profile rebuild mismatch: data terms at theta-hat %.12g (fit) vs %.12g "
+                       "(rebuild); every label set to 'not assessed'", _ident_rep["rebuild_check"]["data_terms_fit"],
+                       _ident_rep["rebuild_check"]["data_terms_rebuild"])
+    if len(_ident_rep["table"]):  # the same table as the milestone profiles' <run>_labels.csv
+        os.makedirs(os.path.join(args.output_dir, "profiles"), exist_ok=True)
+        _ident_rep["table"].to_csv(os.path.join(args.output_dir, "profiles", "identifiability_report.csv"),
+                                   index=False)
     param_status = parameter_status(parameter_names, theta_best, xl, xu, slices, _design_info,
                                     fixed_names=_zi_names, identifiability=_ident, profile_info=_profile_info,
                                     fit_gap=_fit_gap,
