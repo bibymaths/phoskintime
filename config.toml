@@ -188,9 +188,14 @@ seed = 42
 # ------------------------------------------------------------
 # OPTIMIZATION SETTINGS
 # ------------------------------------------------------------
-# The fit: the run's PEtab problem in sbmlsim (trust-region reflective least squares, networkmodel.fit_sbmlsim),
-# n_starts repeats run on `cores` processes. sbmlsim's own stopping rules apply. Keys of the former JAX optimizers
-# (optimizer, max_iter, lbfgsb_*, slsqp_*, multistart_parallel, fit_engine) were removed in v0.7.0 and are refused.
+# The fit: the run's PEtab problem, n_starts repeats on `cores` processes.
+# fit_engine:
+#   "sbmlsim" (default): trust-region reflective least squares in sbmlsim (networkmodel.fit_sbmlsim).
+#   "pypesto": AMICI forward/adjoint sensitivities with the fides optimizer (networkmodel.fit_pypesto); needs the
+#              amici environment (pixi run -e amici ...). Profiles, the posterior and empirical Bayes run in sbmlsim.
+# Both engines score every repeat with PhosKinTime's own objective. Keys of the former JAX optimizers (optimizer,
+# max_iter, lbfgsb_*, slsqp_*, multistart_parallel; fit_engine = "jax") were removed in v0.7.0 and are refused.
+fit_engine = "sbmlsim"
 
 
 # ------------------------------------------------------------
@@ -232,7 +237,7 @@ loss = 0
 # "log_fc_gaussian": the -log likelihood of the ln fold changes, z ~ N(z_hat, sigma_m^2) per modality (protein, mRNA,
 # phospho), in nats; needs a priors file in mode "likelihood" (priors_likelihood.toml) or "none". The lambdas only
 # select modalities there (0 = left out). noise_sigma: "estimated" (sigma_m is a parameter of the problem, optimised
-# with theta in the fit and the profiles, with the prior ln sigma_m ~ N(ln noise_delta_<m>, bayes_sigma_prior_sd) that
+# with theta in the fit and the profiles, with the prior ln sigma_m ~ N(ln noise_delta_<m>, sigma_prior_sd) that
 # LK-2 samples and PEtab estimates; networkmodel/noise.py) or "fixed" (sigma_m = noise_delta_<m>). linear_fc_mse has no
 # noise parameter (fixed weights lambda_m).
 observation_model = "linear_fc_mse"
@@ -451,19 +456,68 @@ n_eff_rule = "rows"
 
 
 # ------------------------------------------------------------
-# POSTERIOR SAMPLING
+# NOISE PRIOR (log_fc_gaussian)
 # ------------------------------------------------------------
-# The posterior after the fit: sbmlsim's Laplace approximation at the MAP (networkmodel.posterior_sbmlsim; a normal of
-# ln θ, i.e. log-normal θ). Allowed only with observation_model = "log_fc_gaussian" and a priors file in mode
-# "likelihood"; under the legacy data term the run stops at start (KNOWN_ISSUES N6).
-# Outputs: posterior/ (independent draws, summary with contraction and its identifiability band, diagnostics).
-posterior_sampling = false
+# sd of the prior ln σ_m ~ N(ln δ_m, sigma_prior_sd) of the noise levels (fit, profiles, PEtab and the posterior;
+# formerly bayes_sigma_prior_sd, same value).
+sigma_prior_sd = 1.0
 
-# Independent draws of the Laplace posterior: bayes_chains groups of posterior_num_samples draws.
-posterior_num_samples = 30
-bayes_chains = 4
-# sd of the prior ln σ_m ~ N(ln δ_m, bayes_sigma_prior_sd) of the noise levels (log_fc_gaussian).
-bayes_sigma_prior_sd = 1.0
+
+# ------------------------------------------------------------
+# POSTERIOR
+# ------------------------------------------------------------
+# The posterior after the fit. Needs observation_model = "log_fc_gaussian" and a priors file in mode "likelihood" or
+# "none" (under the legacy data term the run stops at start, KNOWN_ISSUES N6). The density is the fit's objective
+# on ln θ (normal prior on ln θ, no Jacobian; KNOWN_ISSUES V28), so the MAP, Laplace and MCMC agree by construction.
+# laplace: sbmlsim's Laplace approximation at the MAP (posterior/; networkmodel.posterior_sbmlsim).
+# mcmc: Laplace, then zeus (ensemble slice sampling) from it (mcmc/<protein>/; networkmodel.posterior_zeus); for long
+# runs over MPI on a finished fit: MCMC_NP=8 pixi run posterior-mcmc --run <run folder>.
+# Every key below is refused if misspelled; the values used are recorded in metadata.json effective_settings.
+[networkmodel.posterior]
+# posterior after the fit: none | laplace (sbmlsim, normal on ln θ) | mcmc (zeus; runs Laplace first, for the
+# start)
+method = "none"
+# independent draws written from the Laplace normal
+laplace_draws = 1000
+
+
+# The zeus sampler (used only with method = "mcmc").
+[networkmodel.posterior.mcmc]
+# gene symbols, or "all" (every protein with estimated parameters)
+proteins = ["EGFR"]
+# protein: the protein's own rates, the rest fixed at the best fit (conditional posterior) | network: every
+# estimated parameter jointly
+scope = "protein"
+# walkers = max(2, this) × dimension, rounded up to even
+walkers_per_dim = 4
+# independent chains (MPI: the processes are split into this many chains)
+chains = 2
+# start ball: Laplace mean ± start_scale × Laplace sd (ln θ)
+start_scale = 0.1
+# zeus light_mode (no expansions after tuning)
+light_mode = true
+# differential | differential+global (GlobalMove after burn-in)
+moves = "differential"
+# no stop before this many steps
+min_steps = 1000
+# hard stop
+max_steps = 20000
+# stop when the chain is longer than this many autocorrelation times
+convergence_act = 50
+# ... and the autocorrelation time changes by less than this fraction
+convergence_act_change = 0.01
+# ... and |split-R̂ − 1| across chains is below this
+convergence_split_r = 0.01
+# fraction of each chain discarded in the summaries
+burn_in = 0.5
+# keep every thin-th step in the summaries and the corner plot
+thin = 1
+# steps between saves to disk
+checkpoint_every = 100
+# random seed; chain k on MPI rank r uses seed + 1000 k + r
+seed = 0
+# refuse to start if the measured cost projects past this
+max_hours = 24.0
 
 
 # ------------------------------------------------------------
@@ -605,3 +659,49 @@ relative_tolerance = 1e-8
 # Increase this if the solver stops early due to step-limit errors.
 # Decrease only if runaway trajectories should fail faster.
 max_timesteps = 200000
+
+
+# ------------------------------------------------------------
+# ANALYSES ON A FINISHED RUN
+# ------------------------------------------------------------
+# Dense posterior ensemble: bands, phase portraits, upstream flux/drive, smoothing at the observed times and the
+# fitted equations (phoskintime analyze ensemble --run <run folder>; pixi run ensemble).
+[analysis.ensemble]
+# gene symbols, or "all"
+proteins = ["EGFR"]
+# which posterior the draws come from: mcmc | laplace
+source = "mcmc"
+# hours simulated
+horizon_h = 72.0
+# dense grid points
+n_points = 10000
+# grid in time: log | linear
+spacing = "log"
+# posterior draws propagated
+n_draws = 500
+# band quantiles
+quantiles = [0.025, 0.5, 0.975]
+# sites, e.g. ["S_991", "S_1166"], or "all"
+sites = "all"
+# any subset of bands, phase, flux, smoothing, equations
+outputs = ["bands", "phase", "flux", "smoothing", "equations"]
+# points per simulation chunk (memory bound)
+chunk_points = 10000
+# seed of the draw selection
+seed = 0
+
+
+# The CBC Dec 2026 poster figures for any protein of the run (pixi run cbc-dec-26 --run <run folder>).
+[analysis.cbc_dec_26]
+# proteins of the run
+proteins = ["EGFR"]
+# sites, or "all"
+sites = "all"
+# points of the PCHIP curves
+dense_points = 10000
+# folder under the run
+output = "cbc_dec_26"
+# figure names, or "all"
+figures = "all"
+# also write PNG previews
+preview_png = false

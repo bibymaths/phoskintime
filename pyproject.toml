@@ -49,6 +49,9 @@ dependencies = [
     # libroadrunner: the develop builds of https://matthiaskoenig.github.io/roadrunner-wheels/simple/ (pip install
     # --extra-index-url ...); PyPI's 2.11.0 also satisfies this range.
     "libroadrunner>=2.11.0",
+    # MCMC posterior (zeus ensemble slice sampler, HDF5 checkpoints)
+    "zeus-mcmc==2.5.4",
+    "h5py>=3.16,<4",
 ]
 keywords = [
     "phosphorylation",
@@ -71,6 +74,12 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Operating System :: OS Independent",
 ]
+
+[project.optional-dependencies]
+# MCMC over MPI (zeus.ChainManager); needs an MPI library (e.g. openmpi)
+mpi = ["mpi4py>=4.1,<5"]
+# second fit engine: AMICI sensitivities with pyPESTO/fides (fit_engine = "pypesto"); AMICI builds with cmake/swig
+amici = ["amici==1.2.0", "pypesto==0.8.0", "fides==0.8.2", "petab==0.10.0"]
 
 [project.urls]
 Homepage = "https://bibymaths.github.io/phoskintime/"

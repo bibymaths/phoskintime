@@ -36,6 +36,13 @@ salib = "==1.6.0"
 # Graph/network tooling
 networkx = "==3.7"
 
+# MCMC posterior (owner decision, UPSTREAM_ZEUS_MCMC_PLAN: zeus ensemble slice sampler; checkpoints in HDF5; MPI
+# through zeus.ChainManager)
+zeus-mcmc = "==2.5.4"
+h5py = "==3.16.0"
+mpi4py = "==4.1.2"
+openmpi = "==5.0.11"
+
 # Bioinformatics / annotation utilities
 mygene = "==3.2.2"
 
@@ -158,6 +165,12 @@ build-brand = "python tools/build_brand.py"
 
 # Time-resolved export of a finished networkmodel run (no refit): --run-dir <dir> [--t-end] [--export-fluxes].
 time-resolved = "python -m networkmodel.time_resolved"
+# zeus MCMC on a finished fit over MPI (MCMC_NP processes; networkmodel.posterior_zeus)
+posterior-mcmc = "mpiexec -n ${MCMC_NP:-4} python -m networkmodel.posterior_zeus"
+# dense posterior ensemble, phase portraits, flux, smoothing and equations ([analysis.ensemble])
+ensemble = "python -m config.cli analyze ensemble"
+# the CBC Dec 2026 poster figures for the proteins of [analysis.cbc_dec_26]
+cbc-dec-26 = "python tools/cbc_dec_26.py"
 
 # The PhosKinTime command line: pixi run phoskintime --help.
 phoskintime = "python -m config.cli"
@@ -175,8 +188,23 @@ docs-build = "python tools/build_tutorials.py && zensical build"
 # Print a clean repository tree.
 tree-clean = "tree -a -I '.git|.pixi|.venv|venv|env|ENV|__pycache__|.pytest_cache|.mypy_cache|.ruff_cache|.tox|dist|build|*.egg-info|results_*|result_*|logs|.ipynb_checkpoints'"
 
+# Second fit engine (owner decision, AMICI_PYPESTO_WIRING): AMICI forward/adjoint sensitivities with pyPESTO/fides
+# for the main fit (fit_engine = "pypesto"). AMICI compiles each model with cmake/ninja/swig and a C++ compiler.
+[feature.amici.dependencies]
+cmake = "==4.5.1"
+ninja = "==1.13.2"
+swig = "==4.5.1"
+cxx-compiler = "==2.0.0"
+
+[feature.amici.pypi-dependencies]
+amici = "==1.2.0"
+pypesto = "==0.8.0"
+fides = "==0.8.2"
+petab = "==0.10.0"
+
 [environments]
 default = { solve-group = "default" }
+amici = { features = ["dev", "amici"], solve-group = "amici" }
 dev = { features = ["dev"], solve-group = "default" }
 docs = { features = ["docs"], solve-group = "default" }
 full = { features = ["dev", "docs"], solve-group = "default" }

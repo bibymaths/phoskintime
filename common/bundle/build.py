@@ -310,7 +310,7 @@ def _posterior(run: Path, best_names: list, out: BuiltTables):
     p = _first(run, "posterior/posterior_samples.csv")
     if p is None:
         out.missing.append({"artifact": "posterior_draws", "reason": "no posterior sampling in this run "
-                            "(posterior_sampling off)", "workflow": WORKFLOW})
+                            "([networkmodel.posterior] method none)", "workflow": WORKFLOW})
         return
     s = pd.read_csv(p)
     if "chain" not in s:

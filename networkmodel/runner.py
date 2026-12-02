@@ -185,8 +185,10 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "n_starts": int(getattr(config, "n_starts", 1)),
         "profile_likelihood": _as_bool(getattr(config, "profile_likelihood", False)),
         "profile_indices": str(getattr(config, "profile_indices", "")),
-        "posterior_sampling": _as_bool(getattr(config, "posterior_sampling", False)),
-        "posterior_num_samples": int(getattr(config, "posterior_num_samples", 30)),
+        # [networkmodel.posterior] and [networkmodel.posterior.mcmc] (networkmodel.sections)
+        "posterior": dict((getattr(config, "sections", {}) or {}).get("posterior") or {}),
+        "mcmc": dict((getattr(config, "sections", {}) or {}).get("mcmc") or {}),
+        "posterior_method": str(((getattr(config, "sections", {}) or {}).get("posterior") or {}).get("method", "none")),
         "enable_hyperedge_preprocessing": _as_bool(getattr(config, "enable_hyperedge_preprocessing", False)),
         "hyperedge_preprocessing_output_subdir": str(
             getattr(config, "hyperedge_preprocessing_output_subdir", "networkpruning")),
@@ -250,6 +252,12 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--normalize-fc-steady", action="store_true", default=config_defaults["normalize_fc_steady"])
     parser.add_argument("--use-initial-condition-from-data", action="store_true",
                         default=config_defaults["use_initial_condition_from_data"])
+    parser.add_argument("--posterior-method", choices=["none", "laplace", "mcmc"],
+                        default=config_defaults.get("posterior_method", "none"),
+                        help="Posterior after the fit ([networkmodel.posterior] method): none | laplace (sbmlsim) | "
+                             "mcmc (zeus, from the Laplace posterior; [networkmodel.posterior.mcmc]).")
+    parser.set_defaults(posterior=dict(config_defaults.get("posterior") or {}),
+                        mcmc=dict(config_defaults.get("mcmc") or {}))
     parser.add_argument("--sensitivity", action="store_true", help="Run a sensitivity analysis after optimization.",
                         default=config_defaults["sensitivity"])
     parser.add_argument("--enable-network-preprocessing", "--enable-hyperedge-preprocessing",
@@ -374,7 +382,8 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
             "fit_engine": "sbmlsim",
             "optimizer": "sbmlsim least_squares (networkmodel.fit_sbmlsim)",
             "profile_likelihood": args.profile_likelihood,
-            "posterior_sampling": args.posterior_sampling,
+            "posterior": {**dict(getattr(args, "posterior", {}) or {}), "method": args.posterior_method},
+            "mcmc": dict(getattr(args, "mcmc", {}) or {}),
             "enable_hyperedge_preprocessing": args.enable_network_preprocessing,
             "hyperedge_preprocessing_output_subdir": args.network_preprocessing_output_subdir,
             "hyperedge_discovery_threshold": args.network_preprocessing_discovery_threshold,
@@ -471,7 +480,7 @@ POSTERIOR_DISABLED_MESSAGE = (
     "Posterior sampling needs observation_model = 'log_fc_gaussian' (LK-2): the legacy data term (sum of modality "
     "MSEs) is not a normalized likelihood (one shared sigma, no N*log(sigma) term; see KNOWN_ISSUES.md N6), so its "
     "samples would not be a posterior. Set observation_model = 'log_fc_gaussian' with a priors file in mode "
-    "'likelihood' (priors_likelihood.toml), or posterior_sampling = false."
+    "'likelihood' (priors_likelihood.toml), or [networkmodel.posterior] method = \"none\"."
 )
 
 
@@ -479,12 +488,12 @@ def check_posterior_disabled(args: argparse.Namespace) -> None:
     """N6: refuse posterior sampling before any work is done unless the run uses the LK-1 likelihood (LK-2).
 
     Args:
-        args (argparse.Namespace): The run's arguments (posterior_sampling, observation_model).
+        args (argparse.Namespace): The run's arguments (posterior_method, observation_model).
 
     Raises:
         ValueError: If posterior sampling is requested with an observation model other than "log_fc_gaussian".
     """
-    if bool(getattr(args, "posterior_sampling", False)) and \
+    if str(getattr(args, "posterior_method", "none")) != "none" and \
             str(getattr(args, "observation_model", "linear_fc_mse")) != "log_fc_gaussian":
         raise ValueError(POSTERIOR_DISABLED_MESSAGE)
 
@@ -1053,21 +1062,33 @@ def main():
         except Exception:
             logger.exception("[Profile] Profile likelihood failed.")
 
-    if args.posterior_sampling:  # PHASE_FINAL_ADD4: the Laplace posterior in sbmlsim (LK-2's gate checked at start)
+    laplace_ok = False
+    if args.posterior_method in ("laplace", "mcmc"):  # the Laplace posterior in sbmlsim (gate checked at start)
         try:
             from networkmodel.posterior_sbmlsim import run_posterior as _laplace
 
-            logger.info("[Posterior] Laplace approximation in sbmlsim (%d x %d draws).", args.bayes_chains,
-                        args.posterior_num_samples)
-            posterior_result = _laplace(args.output_dir, Path(args.output_dir) / "posterior",
-                                        chains=int(args.bayes_chains), samples=int(args.posterior_num_samples),
+            _draws = int(args.posterior.get("laplace_draws", 1000))
+            logger.info("[Posterior] Laplace approximation in sbmlsim (%d draws).", _draws)
+            posterior_result = _laplace(args.output_dir, Path(args.output_dir) / "posterior", draws=_draws,
                                         seed=int(args.seed), cores=int(args.cores))
+            laplace_ok = True
             _update_metadata(args.output_dir, {"posterior": posterior_result["diagnostics"]})
             logger.info("[Posterior] Laplace: clean %s; contraction labels %s",
                         posterior_result["diagnostics"]["clean"],
                         posterior_result["summary"]["identifiability"].value_counts().to_dict())
         except Exception:
             logger.exception("[Posterior] Laplace posterior failed.")
+    if args.posterior_method == "mcmc":  # zeus from the Laplace posterior (networkmodel.posterior_zeus), in-process
+        if not laplace_ok:
+            logger.error("[Posterior] MCMC skipped: it starts from the Laplace posterior, which failed.")
+        else:
+            try:
+                from networkmodel.posterior_zeus import run_mcmc
+
+                mcmc = run_mcmc(args.output_dir, dict(args.mcmc), log=logger)
+                _update_metadata(args.output_dir, {"posterior_mcmc": mcmc})
+            except Exception:
+                logger.exception("[Posterior] MCMC failed.")
 
     # Save full result object
     with open(os.path.join(args.output_dir, "fit_result.pkl"), "wb") as f:

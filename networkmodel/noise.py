@@ -6,7 +6,7 @@
   ``noise_sigma = "estimated"`` (default): σ_m is a parameter of the problem, on the tail of θ after the model block
   and any prior hyperparameters, in the same raw coordinate as the other positive parameters (softplus, or ln under
   ``parameterisation = "log"``), with LK-2's prior ln σ_m ~ N(ln δ_m, sd) (δ_m = ``noise_delta_<m>``, sd =
-  ``bayes_sigma_prior_sd``; the normal density on ln σ_m, no Jacobian, as for every lognormal prior since V28). The
+  ``sigma_prior_sd``; the normal density on ln σ_m, no Jacobian, as for every lognormal prior since V28). The
   fit and the profiles optimise σ_m jointly with θ, PEtab estimates it with that prior, LK-2 samples it. The σ prior is
   part of the prior term: the data-only objective (profiles) has none, so its minimum over σ_m is the closed-form
   profiled likelihood (σ̂_m² = RSS_m / n_m) and the exact χ² profile threshold keeps its meaning, with σ_m as nuisance
@@ -57,7 +57,7 @@ class NoiseModel:
         """The treatment of a run's options.
 
         Args:
-            opts (dict): The run's options (observation_model, noise_sigma, noise_delta_<m>, bayes_sigma_prior_sd).
+            opts (dict): The run's options (observation_model, noise_sigma, noise_delta_<m>, sigma_prior_sd).
             modalities (Iterable[str]): The modalities with likelihood rows (``backend.likelihood_rows``).
             offset (int): θ index where the σ_m would start.
 
@@ -77,7 +77,7 @@ class NoiseModel:
         mods = tuple(m for m in NOISE_MODALITIES if m in set(modalities)) if mode == "estimated" else ()
         return cls(observation_model="log_fc_gaussian", treatment=mode, modalities=mods,
                    offset=int(offset) if mods else -1, delta=delta,
-                   prior_sd=float(opts.get("bayes_sigma_prior_sd", 1.0)))
+                   prior_sd=float(opts.get("sigma_prior_sd", 1.0)))
 
     @property
     def n(self) -> int:
@@ -133,7 +133,7 @@ class NoiseModel:
         if self.treatment == "estimated":
             lo, hi = self.bounds_physical()
             out.update(parameters=self.names, theta_index=self.index, prior_sd=self.prior_sd,
-                       prior="ln sigma_m ~ N(ln delta_m, prior_sd) (bayes_sigma_prior_sd); part of the prior term",
+                       prior="ln sigma_m ~ N(ln delta_m, prior_sd) (sigma_prior_sd); part of the prior term",
                        bounds={n: [a, b] for n, a, b in zip(self.names, lo, hi)},
                        coordinate="the parameterisation's raw coordinate of the positive parameters")
         return out

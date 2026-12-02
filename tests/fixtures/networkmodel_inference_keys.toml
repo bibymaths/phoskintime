@@ -5,6 +5,8 @@
 [networkmodel]
 n_starts = 1
 profile_likelihood = false
-posterior_sampling = false
-posterior_num_samples = 30
 sensitivity_analysis = false
+
+[networkmodel.posterior]
+method = "laplace"
+laplace_draws = 30

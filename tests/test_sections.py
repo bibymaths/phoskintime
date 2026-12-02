@@ -1,0 +1,49 @@
+"""The posterior and analysis sections (networkmodel.sections; UPSTREAM_ZEUS_MCMC_PLAN section 2): config.toml documents
+every key with the code's default, unknown keys and invalid values are refused."""
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from networkmodel import sections as S
+
+CONFIG = Path(__file__).resolve().parents[1] / "config.toml"
+
+
+def test_config_toml_holds_every_key_with_the_codes_default():
+    doc = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
+    tables = {"posterior": doc["networkmodel"]["posterior"], "mcmc": doc["networkmodel"]["posterior"]["mcmc"],
+              "ensemble": doc["analysis"]["ensemble"], "cbc_dec_26": doc["analysis"]["cbc_dec_26"]}
+    schemas = {"posterior": S.POSTERIOR, "mcmc": S.MCMC, "ensemble": S.ENSEMBLE, "cbc_dec_26": S.CBC_DEC_26}
+    for name, schema in schemas.items():
+        table = {k: v for k, v in tables[name].items() if k != "mcmc"}
+        assert set(table) == set(schema), name
+        for k, key in schema.items():
+            assert table[k] == key.default, (name, k)
+    text = CONFIG.read_text(encoding="utf-8")
+    for schema in schemas.values():  # every key has its comment
+        for key in schema.values():
+            assert key.help.split(" ")[0] in text
+
+
+@pytest.mark.parametrize("doc, message", [
+    ({"networkmodel": {"posterior": {"methd": "laplace"}}}, "unknown key"),
+    ({"networkmodel": {"posterior": {"method": "nuts"}}}, "must be one of"),
+    ({"networkmodel": {"posterior": {"mcmc": {"walkers_per_dim": 0}}}}, "must be in"),
+    ({"networkmodel": {"posterior": {"mcmc": {"proteins": []}}}}, "non-empty list"),
+    ({"analysis": {"ensemble": {"outputs": ["bands", "movie"]}}}, "non-empty list of"),
+    ({"analysis": {"posters": {}}}, "unknown section"),
+    ({"analysis": {"cbc_dec_26": {"dense_points": 2.5}}}, "integer"),
+])
+def test_invalid_sections_are_refused(doc, message):
+    with pytest.raises(S.SectionError, match=message):
+        S.from_toml(doc)
+
+
+def test_defaults_fill_missing_keys():
+    out = S.from_toml({"networkmodel": {"posterior": {"method": "mcmc", "mcmc": {"proteins": "all"}}}})
+    assert out["posterior"] == {"method": "mcmc", "laplace_draws": 1000}
+    assert out["mcmc"]["proteins"] == "all" and out["mcmc"]["chains"] == 2
+    assert out["ensemble"]["horizon_h"] == 72.0

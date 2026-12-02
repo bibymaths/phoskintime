@@ -132,9 +132,9 @@ def _log_run(tmp_path, *, settings=None):
 
     return run_networkmodel(tmp_path, cores=4, profile=True,
                             flags=["--seed", "3", "--observation-model", "log_fc_gaussian",
-                                   "--prior-file", str(ROOT / "priors_likelihood.toml")],
-                            settings={"n_starts": 3, "profile_indices": '"0,1"', "posterior_sampling": "true",
-                                      "posterior_num_samples": 50, "bayes_chains": 2, **(settings or {})})
+                                   "--prior-file", str(ROOT / "priors_likelihood.toml"), "--posterior-method", "laplace"],
+                            settings={"n_starts": 3, "profile_indices": '"0,1"', "laplace_draws": 100,
+                                      **(settings or {})})
 
 
 def test_log_model_fit_profiles_and_laplace_posterior_in_sbmlsim(tmp_path):

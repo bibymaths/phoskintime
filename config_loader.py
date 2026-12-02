@@ -210,8 +210,9 @@ class PhosKinConfig:
     n_starts: int = 5
     profile_likelihood: bool = False
     profile_indices: str = ""
-    posterior_sampling: bool = False
-    posterior_num_samples: int = 30
+    # [networkmodel.posterior], [networkmodel.posterior.mcmc], [analysis.ensemble], [analysis.cbc_dec_26]
+    # (networkmodel.sections; validated, defaults filled in)
+    sections: dict = field(default_factory=dict)
 
     # Data scaling & weighting
     scaling_method: str = "none"
@@ -329,8 +330,7 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "app_name", "version", "parent_package", "citation", "doi", "github_url", "docs_url", "cores", "seed",
     "kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "output_dir", "output_directory",
     "normalize_fc_steady", "use_initial_condition_from_data", "loss", "n_starts",
-    "profile_likelihood", "profile_indices", "posterior_sampling",
-    "posterior_num_samples", "scaling_method", "weighting_method_protein", "weighting_method_rna",
+    "profile_likelihood", "profile_indices", "scaling_method", "weighting_method_protein", "weighting_method_rna",
     "weighting_method_phospho", "sensitivity_analysis", "sensitivity_levels", "sensitivity_metric",
     "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories",
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
@@ -343,7 +343,6 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
 _JAX_FIT = "the fit runs in sbmlsim (least squares on the run's PEtab problem; networkmodel.fit_sbmlsim)"
 _NUTS = "the posterior is sbmlsim's Laplace approximation (networkmodel.posterior_sbmlsim)"
 RETIRED_KEYS = {
-    "fit_engine": _JAX_FIT,
     "optimizer": _JAX_FIT,
     **{f"lbfgsb_{k}": _JAX_FIT for k in ("maxiter", "maxfun", "ftol", "pgtol", "maxcor", "maxls")},
     "slsqp_maxiter": _JAX_FIT,
@@ -354,6 +353,11 @@ RETIRED_KEYS = {
     "multistart_parallel": "sbmlsim runs the repeats on `cores` processes",
     "hyperparam_scan": "the hyperparameter scan was removed (PHASE_FINAL_ADD7 item 8)",
     "posterior_num_warmup": _NUTS + " (no warm-up)",
+    "posterior_sampling": "use [networkmodel.posterior] method = \"laplace\" | \"mcmc\" (removed in v0.7.0)",
+    "posterior_num_samples": "use [networkmodel.posterior] laplace_draws (removed in v0.7.0)",
+    "bayes_chains": "Laplace draws are independent: [networkmodel.posterior] laplace_draws; the MCMC chains are "
+                    "[networkmodel.posterior.mcmc] chains (removed in v0.7.0)",
+    "bayes_sigma_prior_sd": "renamed sigma_prior_sd (same meaning and value) in v0.7.0",
     "bayes_pooling": _NUTS + "; hierarchical pooling has no Laplace form (PHASE_FINAL_ADD7 item 7)",
     "bayes_tau_scale": _NUTS + "; hierarchical pooling has no Laplace form (PHASE_FINAL_ADD7 item 7)",
     "bayes_target_accept": _NUTS + " (no sampler)",
@@ -375,6 +379,9 @@ def check_retired_keys(cfg: dict) -> None:
     Raises:
         ValueError: Naming every retired key present and why it was removed; delete them from the config file.
     """
+    if str(cfg.get("fit_engine", "")).strip().lower() == "jax":
+        raise ValueError("[networkmodel] fit_engine = \"jax\" was removed in v0.7.0 (the JAX backend went): use "
+                         "\"sbmlsim\" (default) or \"pypesto\" (AMICI sensitivities; the amici environment).")
     found = [k for k in cfg if k in RETIRED_KEYS]
     if found:
         lines = "\n".join(f"  - {k}: {RETIRED_KEYS[k]}" for k in found)
@@ -511,8 +518,12 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     n_starts = int(cfg.get("n_starts", 5))
     profile_likelihood = bool(cfg.get("profile_likelihood", False))
     profile_indices = str(cfg.get("profile_indices", ""))
-    posterior_sampling = bool(cfg.get("posterior_sampling", False))
-    posterior_num_samples = int(cfg.get("posterior_num_samples", 30))
+    from networkmodel.sections import SectionError, from_toml
+
+    try:
+        sections = from_toml(full_cfg)
+    except SectionError as exc:
+        raise ValueError(str(exc)) from exc
 
     # -------------------------
     # 7) Regularization (loss weights)
@@ -658,8 +669,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         n_starts=n_starts,
         profile_likelihood=profile_likelihood,
         profile_indices=profile_indices,
-        posterior_sampling=posterior_sampling,
-        posterior_num_samples=posterior_num_samples,
+        sections=sections,
 
         scaling_method=scaling_method,
         fc_baseline_near_zero=fc_baseline_near_zero,

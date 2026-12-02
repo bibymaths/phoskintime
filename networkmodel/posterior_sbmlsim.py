@@ -92,15 +92,15 @@ def rank_tolerance(table: pd.DataFrame, data_precision_max: float, default: floa
                  f"precision {data_precision_max:.4g} + largest prior precision {max(prec):.4g}))")
 
 
-def run_posterior(run_dir, out_dir, *, chains: int = 4, samples: int = 1000, seed: int = 0, cores: int = 1,
+def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: int = 1,
                   rtol: float | None = None, atol: float | None = None) -> dict:
     """Laplace posterior of the run's sbmlsim fit (see the module docstring).
 
     Args:
         run_dir (str | Path): The run folder (problem/petab_v2, optimization/sbmlsim_runs, best_fit.csv).
         out_dir (str | Path): Output folder (created).
-        chains (int): Groups of draws (the layout of the NUTS draws).
-        samples (int): Draws per group.
+        draws (int): Independent draws written to posterior_samples.csv (``[networkmodel.posterior]
+            laplace_draws``; one "chain" 0, the layout the run bundle reads).
         seed (int): Seed of the draws.
         cores (int): Threads of sbmlsim-core.
         rtol (float | None): Integration tolerances (default: the run's ``[networkmodel.solver]``).
@@ -188,15 +188,16 @@ def run_posterior(run_dir, out_dir, *, chains: int = 4, samples: int = 1000, see
     summary.to_csv(out / "posterior_summary.csv", index=False)
 
     rng = np.random.default_rng(int(seed))
-    draws = np.exp(rng.multivariate_normal(mean, np.asarray(post.covariance, float), size=int(chains) * int(samples),
-                                           method="eigh"))
-    d = pd.DataFrame(draws, columns=names)
-    d.insert(0, "chain", np.repeat(np.arange(int(chains)), int(samples)))
+    n_draws = int(draws)
+    sample = np.exp(rng.multivariate_normal(mean, np.asarray(post.covariance, float), size=n_draws, method="eigh"))
+    d = pd.DataFrame(sample, columns=names)
+    d.insert(0, "chain", np.zeros(n_draws, dtype=int))
     d.to_csv(out / "posterior_samples.csv", index=False)
 
     diag = {"method": "laplace", "engine": "sbmlsim", "objective": objective.value, "centre": f"sbmlsim run {best_id}",
-            "chains": int(chains), "samples": int(samples), "seed": int(seed),
-            "draws": "independent draws of the Laplace normal of ln θ (no Markov chain: R-hat and ESS do not apply)",
+            "draws": int(n_draws), "seed": int(seed),
+            "draws_note": "independent draws of the Laplace normal of ln θ (no Markov chain: R-hat and ESS do not "
+                          "apply)",
             "problems": list(post.problems), "clean": not post.problems,
             "max_rhat": None, "min_ess": None, "divergences": None,
             "n_parameters": int(post.k), "rank_tolerance": tol, "rank_tolerance_rule": tol_rule,

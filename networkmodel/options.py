@@ -65,6 +65,12 @@ def _opt(key, kind, default, help, *, choices=(), low=None, high=None, **kw):
 NOISE_MODALITIES = ("protein", "mrna", "phospho")
 
 OPTIONS: tuple[Option, ...] = (
+    # --- the fit engine (owner decision, AMICI_PYPESTO_WIRING) --------------------------------------------------
+    _opt("fit_engine", "choice", "sbmlsim",
+         "Engine of the main fit: sbmlsim (least squares on the run's PEtab problem; networkmodel.fit_sbmlsim) | "
+         "pypesto (AMICI forward/adjoint sensitivities with fides; networkmodel.fit_pypesto; the amici environment). "
+         "Profiles, the posterior and empirical Bayes run in sbmlsim either way.", choices=("sbmlsim", "pypesto"),
+         run_default="sbmlsim"),
     # --- the model's reactions (networkmodel.mechanism; PHASE_FINAL_ADD5) ---------------------------------------
     _opt("mechanism", "path", "",
          "Mechanism file of the model's reactions (models/*.toml format; relative to the config file's folder, then "
@@ -139,13 +145,13 @@ OPTIONS: tuple[Option, ...] = (
          "state; needs initial_condition_policy steady_state_all and scaling_method none).",
          choices=("baseline_time", "control")),
     # --- posterior (Laplace in sbmlsim) and the σ prior -------------------------------------------------------
-    _opt("bayes_chains", "int", 4, "Laplace posterior: groups of independent draws (the 'chain' column of "
-         "posterior_samples.csv).", low=1),
-    _opt("bayes_sigma_prior_sd", "float", 1.0, "sd of ln σ_m ~ N(ln δ_m, sd): the σ_m prior of log_fc_gaussian (fit, "
-         "profiles, PEtab and the posterior).", low=0.0),
+    _opt("sigma_prior_sd", "float", 1.0, "sd of ln σ_m ~ N(ln δ_m, sd): the σ_m prior of log_fc_gaussian (fit, "
+         "profiles, PEtab and the posterior; formerly bayes_sigma_prior_sd).", low=0.0),
 )
 
 BY_KEY = {o.key: o for o in OPTIONS}
+# options renamed in v0.7.0: new key -> the key older runs recorded
+RENAMED = {"sigma_prior_sd": "bayes_sigma_prior_sd"}
 
 
 class OptionError(ValueError):
@@ -295,10 +301,13 @@ def from_run(eff: dict) -> dict:
     recorded = dict(eff.get("options") or {})
     out = {}
     for o in OPTIONS:
+        old = RENAMED.get(o.key)
         if o.key in recorded:
             out[o.key] = recorded[o.key]
         elif o.key in eff:
             out[o.key] = eff[o.key]
+        elif old is not None and old in recorded:  # recorded under its former name
+            out[o.key] = recorded[old]
         else:
             out[o.key] = o.assumed_for_old_runs()
     return out

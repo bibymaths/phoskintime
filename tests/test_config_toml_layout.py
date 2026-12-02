@@ -13,8 +13,6 @@ NETWORKMODEL_INFERENCE_KEYS = (
     "n_starts",
     "profile_likelihood",
     "profile_indices",
-    "posterior_sampling",
-    "posterior_num_samples",
 )
 
 
@@ -48,7 +46,8 @@ def test_shipped_config_loads_without_misplaced_key_warning(recwarn):
     assert not [w for w in recwarn if "X8" in str(w.message)]
 
 
-@pytest.mark.parametrize("key, value", [("optimizer", '"lbfgsb"'), ("max_iter", "200"), ("fit_engine", '"jax"'),
+@pytest.mark.parametrize("key, value", [("optimizer", '"lbfgsb"'), ("max_iter", "200"), ("posterior_sampling", "true"),
+                                        ("bayes_chains", "4"), ("bayes_sigma_prior_sd", "1.0"),
                                         ("observable_scaling", '"analytic_scale"'), ("bayes_pooling", '"none"'),
                                         ("hyperparam_scan", "false"), ("profile_grid_size", "10")])
 def test_keys_removed_in_v070_are_refused_with_the_reason(tmp_path, key, value):
@@ -68,3 +67,16 @@ def test_the_shipped_config_sets_no_retired_key():
     with CONFIG_TOML.open("rb") as fh:
         nm = tomllib.load(fh)["networkmodel"]
     assert not set(nm) & set(RETIRED_KEYS)
+
+
+def test_fit_engine_jax_is_refused_and_pypesto_accepted(tmp_path):
+    from config_loader import load_config_toml
+
+    src = CONFIG_TOML.read_text()
+    assert '\nfit_engine = "sbmlsim"\n' in src
+    p = tmp_path / "c.toml"
+    p.write_text(src.replace('\nfit_engine = "sbmlsim"\n', '\nfit_engine = "jax"\n'))
+    with pytest.raises(ValueError, match="removed in v0.7.0"):
+        load_config_toml(p)
+    p.write_text(src.replace('\nfit_engine = "sbmlsim"\n', '\nfit_engine = "pypesto"\n'))
+    assert load_config_toml(p).options["fit_engine"] == "pypesto"

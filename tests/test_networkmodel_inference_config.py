@@ -21,8 +21,8 @@ def test_loader_reads_inference_keys_from_given_toml():
 
     assert cfg.n_starts == 1
     assert cfg.profile_likelihood is False
-    assert cfg.posterior_sampling is False
-    assert cfg.posterior_num_samples == 30
+    assert cfg.sections["posterior"] == {"method": "laplace", "laplace_draws": 30}
+    assert cfg.sections["mcmc"]["chains"] == 2  # defaults filled in
 
 
 def test_networkmodel_config_module_reads_inference_keys_from_given_toml(tmp_path):
@@ -33,7 +33,7 @@ def test_networkmodel_config_module_reads_inference_keys_from_given_toml(tmp_pat
     """
     probe = (
         "import json, networkmodel.config as c; print(json.dumps({k: getattr(c, k) for k in ("
-        "'N_STARTS', 'PROFILE_LIKELIHOOD', 'POSTERIOR_SAMPLING', 'SENSITIVITY_ANALYSIS', 'POSTERIOR_NUM_SAMPLES')}))"
+        "'N_STARTS', 'PROFILE_LIKELIHOOD', 'POSTERIOR_METHOD', 'SENSITIVITY_ANALYSIS')}))"
     )
     env = dict(os.environ, PYTHONPATH=str(REPO_ROOT), PHOSKINTIME_NETWORKMODEL_CONFIG=str(INFERENCE_KEYS_TOML))
     out = subprocess.run([sys.executable, "-c", probe], cwd=tmp_path, env=env,
@@ -42,9 +42,8 @@ def test_networkmodel_config_module_reads_inference_keys_from_given_toml(tmp_pat
 
     assert values["N_STARTS"] == 1
     assert values["PROFILE_LIKELIHOOD"] is False
-    assert values["POSTERIOR_SAMPLING"] is False
+    assert values["POSTERIOR_METHOD"] == "laplace"
     assert values["SENSITIVITY_ANALYSIS"] is False
-    assert values["POSTERIOR_NUM_SAMPLES"] == 30
 
 
 def test_legacy_networkmodel_config_fields_are_not_exported():

@@ -112,10 +112,10 @@ N_STARTS = int(getattr(cfg, "n_starts", 5))
 PROFILE_LIKELIHOOD = _as_bool(getattr(cfg, "profile_likelihood", False))
 # PROFILE_INDICES: str; default ""; controls comma-separated raw parameter indices for profiling.
 PROFILE_INDICES = str(getattr(cfg, "profile_indices", ""))
-# POSTERIOR_SAMPLING: bool; default False; the Laplace posterior in sbmlsim (networkmodel.posterior_sbmlsim).
-POSTERIOR_SAMPLING = _as_bool(getattr(cfg, "posterior_sampling", False))
-# POSTERIOR_NUM_SAMPLES: int; default 30; draws per group (bayes_chains groups) of the Laplace posterior.
-POSTERIOR_NUM_SAMPLES = int(getattr(cfg, "posterior_num_samples", 30))
+# SECTIONS: [networkmodel.posterior], [networkmodel.posterior.mcmc], [analysis.ensemble], [analysis.cbc_dec_26]
+# (networkmodel.sections). POSTERIOR_METHOD: "none" | "laplace" | "mcmc".
+SECTIONS = dict(getattr(cfg, "sections", {}) or {})
+POSTERIOR_METHOD = str(SECTIONS.get("posterior", {}).get("method", "none"))
 
 # SCALING_METHOD: str; default "none"; controls raw-data scaling before loss preparation.
 SCALING_METHOD = getattr(cfg, "scaling_method", "none")
