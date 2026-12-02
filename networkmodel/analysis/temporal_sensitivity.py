@@ -1,272 +1,217 @@
 #!/usr/bin/env python
+"""Temporal global sensitivity analysis of a fitted run: Sobol indices over time, computed in sbmlsim (R7, owner
+decision PHASE_FINAL_ADD4).
 
-"""
-Temporal Sensitivity Analysis Script
+The run's SBML model at θ̂ (``networkmodel.exchange.sbml.fitted_plan``) is simulated in sbmlsim with a Sobol design
+(the Saltelli matrix of ``SALib.sample.sobol`` on sbmlsim-core's scrambled Sobol sequence, ``sbmlsim.simulation.
+sampling.designs.sobol``) and the first-order and total indices with their bootstrap intervals are computed for every
+protein's total amount at 0, 5, 15, 30, 60, 90 and 120 min (``sbmlsim.sensitivity.indices.sobol``). The initial state
+is the run's, so the indices of the total amount are those of the protein fold change.
 
-This script performs global sensitivity analysis (GSA) on a mechanistic model to identify the most influential parameters.
-It uses the SALib library for Sobol' indices and Saltelli sampling to quantify parameter importance.
+Varied parameters (KNOWN_ISSUES N8, final phase A5), each uniform in 0.5 to 1.5 times its fitted value: ``ck_<kinase>``
+of every kinase and, for every TF of the model's TF edges that is a protein of the model, its ``A``, ``B``, ``C``
+and ``D`` (transcription, mRNA degradation, translation, protein degradation), plus ``tf_scale`` when the model has TF
+edges. ``E`` (dephosphorylation) is not varied as a TF efficacy.
 
-For every protein of the run, the varied parameters are ``c_k`` of every kinase and ``E_i`` of every protein listed
-as a TF in the model's TF edges, each uniform in 0.5 to 1.5 times its fitted value; the output is the protein's
-predicted fold change at 0, 5, 15, 30, 60, 90 and 120 min. One HTML heatmap of the total-order indices (top 20
-parameters) per protein is written to ``<results-dir>/global_sensitivity_analysis/gsa_<protein>.html``.
+Parity with the former implementation (SALib's Saltelli sample and estimator on PhosKinTime's own simulation, which
+varied ``ck`` and the TFs' ``E``): on the synthetic networks of models 0, 1, 2 and 4, with the former parameter set and
+the same base sample (128), the total-order indices agree within 0.011 (stated tolerance 0.02; their bootstrap 95 %
+intervals are 0.16-0.18 wide) and the most influential parameter is the same at every time point
+(``tests/test_temporal_sensitivity.py``).
 
-Entry points: ``main`` (command line), ``run_full_gsa``, ``plot_temporal_heatmap``.
+Outputs in ``<results-dir>/global_sensitivity_analysis/``: ``gsa_<protein>.csv`` (time, parameter, S1, S1_conf, ST,
+ST_conf), one HTML heatmap ``gsa_<protein>.html`` of the total-order indices (top 20 parameters) per protein, the
+SBML model and the design's record (``design.json``). A protein with a failed simulation among its samples is not
+analysed (logged), as is one whose total amount is constant.
 
-Usage: ``pixi run phoskintime analyze temporal --results-dir results --samples 128``
+Usage: ``pixi run phoskintime analyze temporal --results-dir <run> [--samples 128] [--seed 0]``
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
 """
 
 import argparse
-import os
-import numpy as np
-import pandas as pd
-import multiprocessing as mp
+import json
 from pathlib import Path
 
-from SALib.analyze import sobol
-from SALib.sample import saltelli
-import plotly.express as px
-
-from networkmodel.simulate import simulate_and_measure
+import numpy as np
+import pandas as pd
 
 from config.logconf import setup_logger
 
 logger = setup_logger()
 
+TIME_GRID = (0.0, 5.0, 15.0, 30.0, 60.0, 90.0, 120.0)
+RELATIVE = 0.5
 
-# --- 1. DATA LOADING HELPER ---
-def setup_gsa_system(results_dir):
-    """The fitted System of the run in ``results_dir``: its own network (inputs, KinOpt/TFOpt weights, data scaling,
-    tf_orphan_policy, weight smoothing) built by the same code as the fit's rebuild, with its fitted parameters
-    (networkmodel.PosteriorObjective.load_run_system; DECISIONS_S6 3c). Returns (System, Index, the model's TF edges).
+
+def varied_parameters(problem, sbml_path) -> list[str]:
+    """The SBML ids of the varied parameters (see the module docstring), in a fixed order.
 
     Args:
-        results_dir: Run folder.
+        problem: The run's rebuilt problem (``networkmodel.problem.load_problem``).
+        sbml_path: The run's SBML model.
 
     Returns:
-        tuple: The fitted system, its index and the model's TF edge table (may be ``None``).
+        list[str]: ``ck_<kinase>`` ..., then ``A_/B_/C_/D_<tf>`` per TF, then ``tf_scale``.
     """
-    from networkmodel.PosteriorObjective import load_run_system
+    from networkmodel.exchange.experiments import parameter_values
 
-    net = load_run_system(results_dir)
-    logger.info(f"[Setup] Network of the run: tf_orphan_policy {net.tf_info['policy']}, "
-                f"{len(net.df_tf_model) if net.df_tf_model is not None else 0} TF edges, {len(net.idx.proteins)} proteins")
-    return net.sys, net.idx, net.df_tf_model
+    vals = parameter_values(sbml_path)
+    idx = problem.net.idx
+    names = [f"ck_{k}" for k in map(str, idx.kinases) if f"ck_{k}" in vals]
+    df_tf = getattr(problem.net, "df_tf_model", None)
+    tfs = [] if df_tf is None or not len(df_tf) else sorted(set(map(str, df_tf["tf"])) & set(map(str, idx.proteins)))
+    for tf in tfs:
+        names += [f"{g}_{tf}" for g in ("A", "B", "C", "D") if f"{g}_{tf}" in vals]
+    if tfs and "tf_scale" in vals:
+        names.append("tf_scale")
+    return names
 
 
-# --- 2. WORKER & ANALYSIS ---
-def temporal_gsa_worker(args):
-    """
-    Runs a single simulation for a specific parameter set (Saltelli sample).
+def protein_forms(sbml_path, protein: str) -> list[str]:
+    """The species of a protein's total amount (unmodified and modified forms: ``P_``, ``X_``, ``M_``)."""
+    from networkmodel.exchange.experiments import species_ids
 
-    Sets the sampled ``ck_<kinase>`` and ``Ei_<protein>`` values on the system (in place) and simulates it.
+    return [s for s in species_ids(sbml_path) if s.split("_", 2)[0] in ("P", "X", "M")
+            and s.split("_", 2)[1] == protein]
+
+
+def run_gsa(sbml_path, parameters, proteins, *, n_samples: int = 128, seed: int = 0, times=TIME_GRID):
+    """Sobol indices of every protein's total amount over time, in one sbmlsim scan.
 
     Args:
-        args (tuple): ``(system, index, sampled values, parameter names, target protein, time grid)``.
+        sbml_path: The SBML model.
+        parameters (list[str]): Varied parameter ids.
+        proteins (list[str]): Proteins (gene symbols).
+        n_samples (int): Base sample of the Sobol design (a power of two).
+        seed (int): Seed of the design.
+        times: Output times.
 
     Returns:
-        np.ndarray: The target protein's ``pred_fc`` at the grid times, or zeros if the simulation gives no complete
-        trajectory for it.
+        tuple[dict[str, pandas.DataFrame], dict, dict[str, int]]: Per protein a long table (time, parameter, S1,
+        S1_conf, ST, ST_conf), the record of the design, and per protein the number of failed samples.
     """
-    sys, idx, x_values, param_names, target_protein, time_grid = args
+    from sbmlsim.sensitivity import indices
+    from sbmlsim.simulation import Scan
+    from sbmlsim.simulation.observables import Formula
+    from sbmlsim.simulation.sampling import designs
+    from sbmlsim.simulation.sampling.distributions import Uniform
+    from sbmlsim.simulator import Simulator
 
-    # Copy current parameters to modify them
-    new_ck = np.array(sys.c_k)
-    new_Ei = np.array(sys.E_i)
+    from networkmodel.exchange.experiments import TOLERANCES, timecourse
 
-    # Map the sampled values (x_values) back to the system parameters
-    for val, name in zip(x_values, param_names):
-        if name.startswith("ck_"):
-            new_ck[idx.k2i[name.replace("ck_", "")]] = val
-        elif name.startswith("Ei_"):
-            new_Ei[idx.p2i[name.replace("Ei_", "")]] = val
+    sbml_path = Path(sbml_path)
+    sim = timecourse(times)
+    dim = designs.sobol({p: Uniform(relative=RELATIVE) for p in parameters}, int(n_samples), seed=int(seed),
+                        model=sbml_path, simulation=sim)
+    obs, ids = [], {}
+    for p in proteins:
+        forms = protein_forms(sbml_path, p)
+        if forms:
+            ids[p] = f"tot_{len(ids)}"
+            obs.append(Formula(id=ids[p], formula=" + ".join(forms)))
+    simulator = Simulator()
+    simulator.set_integrator_settings(**TOLERANCES)
+    result = simulator.run(sbml_path, Scan(simulation=sim, dimensions=(dim,)), obs, on_error="flag")
+    si = indices.sobol(result)
+    out, failed = {}, {}
+    for p, oid in ids.items():
+        values = np.asarray(result.ds[oid].values, dtype=float)
+        bad = ~np.isfinite(values)
+        failed[p] = int(bad.reshape(bad.shape[0], -1).any(axis=1).sum()) if values.ndim > 1 else int(bad.sum())
+        frames = {name: si.to_dataframe(f"{oid}.{name}") for name in ("S1", "S1_conf", "ST", "ST_conf")}
+        rows = []
+        for param in frames["ST"].index:
+            for t in frames["ST"].columns:
+                rows.append({"time": float(t), "parameter": str(param),
+                             **{name: float(frames[name].loc[param, t]) for name in frames}})
+        out[p] = pd.DataFrame(rows)
+    design = dim.design.to_dict() if dim.design is not None else {}
+    return out, design, failed
 
-    # Update system with new perturbed parameters
-    sys.update(c_k=new_ck, E_i=new_Ei, A_i=sys.A_i, B_i=sys.B_i,
-               C_i=sys.C_i, D_i=sys.D_i, Dp_i=sys.Dp_i, tf_scale=sys.tf_scale)
 
-    # Run simulation
-    dfp, _, _ = simulate_and_measure(sys, idx, time_grid, [], [])
-
-    # Extract trajectory for the target protein
-    if dfp is not None and not dfp.empty:
-        # Ensure we get the values sorted by time
-        res = dfp[dfp['protein'] == target_protein].sort_values('time')['pred_fc'].values
-        if len(res) == len(time_grid):
-            return res
-
-    # Fallback if simulation fails or protein missing
-    return np.zeros(len(time_grid))
-
-
-def run_full_gsa(sys, idx, df_tf, target_protein, n_samples=128):
-    """
-    Performs Sobol sensitivity analysis for a single target protein.
-
-    Saltelli sampling without second-order terms; simulations run in a process pool with ``os.cpu_count() - 1``
-    workers (at least 1).
+def plot_temporal_heatmap(table: pd.DataFrame, target_protein, output_dir):
+    """Write a heatmap of the total-order indices (negative shown as 0; the 20 parameters with the largest maximum).
 
     Args:
-        sys: Fitted system.
-        idx: Model index.
-        df_tf (pd.DataFrame): TF edges with a ``tf`` column (selects the varied ``E_i``).
-        target_protein (str): Protein whose predicted fold change is the output.
-        n_samples (int): Saltelli base sample size.
-
-    Returns:
-        tuple: A list with one entry per time point (``time``, total-order indices ``ST``, parameter ``names``) and
-        the SALib problem definition.
-    """
-    time_grid = [0.0, 5.0, 15.0, 30.0, 60.0, 90.0, 120.0]
-    param_names = []
-    bounds = []
-
-    # 1. Define Problem (Parameters to vary)
-    # Vary Kinase Activities (c_k)
-    for k in idx.kinases:
-        val = sys.c_k[idx.k2i[k]]
-        param_names.append(f"ck_{k}")
-        bounds.append([val * 0.5, val * 1.5])  # +/- 50%
-
-    # Vary TF Efficacies (E_i) - Only for proteins that act as TFs
-    for p in idx.proteins:
-        if p in df_tf['tf'].values:
-            val = sys.E_i[idx.p2i[p]]
-            param_names.append(f"Ei_{p}")
-            bounds.append([val * 0.5, val * 1.5])  # +/- 50%
-
-    problem = {'num_vars': len(param_names), 'names': param_names, 'bounds': bounds}
-
-    # 2. Generate Samples
-    # Note: calc_second_order=False saves computation time (N * (D + 2))
-    param_values = saltelli.sample(problem, n_samples, calc_second_order=False)
-
-    # 3. Run Simulations in Parallel
-    tasks = [(sys, idx, x, param_names, target_protein, time_grid) for x in param_values]
-
-    # Determine safe core count
-    n_cores = max(1, os.cpu_count() - 1)
-
-    with mp.Pool(processes=n_cores) as pool:
-        Y_trajectories = np.array(pool.map(temporal_gsa_worker, tasks))
-
-    # 4. Analyze Sensitivity per Time Point
-    temporal_results = []
-    for t_idx, t in enumerate(time_grid):
-        # Y_trajectories shape: (n_samples, n_time_points)
-        # We analyze the column corresponding to the current time point
-        Si = sobol.analyze(problem, Y_trajectories[:, t_idx], calc_second_order=False)
-        temporal_results.append({'time': t, 'ST': Si['ST'], 'names': param_names})
-
-    return temporal_results, problem
-
-
-# --- 3. PLOTTING ---
-def plot_temporal_heatmap(temporal_results, target_protein, output_dir):
-    """
-    Generates and saves a heatmap of Total Sensitivity Indices (ST).
-
-    Negative indices are shown as 0; only the 20 parameters with the largest maximum index are plotted.
-
-    Args:
-        temporal_results (list): First element of the result of ``run_full_gsa``.
+        table (pandas.DataFrame): The protein's table from ``run_gsa``.
         target_protein (str): Protein name (title and file name).
         output_dir (Path): Output folder.
 
     Returns:
         Path: The written ``gsa_<protein>.html``.
     """
-    data = []
-    for entry in temporal_results:
-        t = entry['time']
-        for name, st_val in zip(entry['names'], entry['ST']):
-            data.append({'Time (min)': t, 'Parameter': name, 'ST': max(0, st_val)})
+    import plotly.express as px
 
-    df = pd.DataFrame(data)
-
-    # Filter for top 20 most influential parameters to keep plot readable
-    top_params = df.groupby('Parameter')['ST'].max().nlargest(20).index
-    df_pivot = df[df['Parameter'].isin(top_params)].pivot(index='Parameter', columns='Time (min)', values='ST')
-
-    fig = px.imshow(
-        df_pivot,
-        color_continuous_scale='Viridis',
-        aspect="auto",
-        title=f"Temporal Sensitivity (ST) Drivers for {target_protein}",
-        labels=dict(x="Time (min)", y="Parameter", color="Total Sensitivity")
-    )
-
-    filename = output_dir / f"gsa_{target_protein}.html"
+    df = table.assign(ST=table["ST"].clip(lower=0)).rename(columns={"time": "Time (min)", "parameter": "Parameter"})
+    top = df.groupby("Parameter")["ST"].max().nlargest(20).index
+    pivot = df[df["Parameter"].isin(top)].pivot(index="Parameter", columns="Time (min)", values="ST")
+    fig = px.imshow(pivot, color_continuous_scale="Viridis", aspect="auto",
+                    title=f"Temporal Sensitivity (ST) Drivers for {target_protein}",
+                    labels=dict(x="Time (min)", y="Parameter", color="Total Sensitivity"))
+    filename = Path(output_dir) / f"gsa_{target_protein}.html"
     fig.write_html(str(filename))
     return filename
 
 
 def main(argv=None):
-    """Command-line entry point (``--results-dir``, ``--samples``): run the analysis for every protein of the run.
-
-    Errors (missing folder, failed rebuild, a failed protein) are logged; the function then returns or continues
-    with the next protein.
+    """Command-line entry point (``--results-dir``, ``--samples``, ``--seed``): every protein of the run.
 
     Args:
         argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: 0, or 1 if the run cannot be rebuilt.
     """
-    parser = argparse.ArgumentParser(description="Run Global Sensitivity Analysis (GSA) for all proteins.")
-    parser.add_argument("--results-dir", required=True, help="Directory containing fitted model parameters.")
-    parser.add_argument("--samples", type=int, default=128,
-                        help="Number of samples for Saltelli sequence (default: 128).")
+    parser = argparse.ArgumentParser(description="Temporal global sensitivity analysis (Sobol, sbmlsim) of a run.")
+    parser.add_argument("--results-dir", required=True, help="The fitted run folder.")
+    parser.add_argument("--samples", type=int, default=128, help="Base sample of the Sobol design (a power of two).")
+    parser.add_argument("--seed", type=int, default=0, help="Seed of the design.")
     args = parser.parse_args(argv)
+    if args.samples < 1 or args.samples & (args.samples - 1):
+        parser.error("--samples must be a power of two")
 
     results_dir = Path(args.results_dir)
     if not results_dir.exists():
         logger.error(f"Results directory does not exist: {results_dir}")
-        return
-
-    # 1. Setup Output Directory
+        return 1
     gsa_dir = results_dir / "global_sensitivity_analysis"
     gsa_dir.mkdir(exist_ok=True)
-    logger.info(f"Output directory created at: {gsa_dir}")
 
-    # 2. Reconstruct System
-    logger.info("Reconstructing system from parameters...")
+    from networkmodel.exchange import sbml_model as sm
+    from networkmodel.exchange.sbml import fitted_plan
+
     try:
-        sys_obj, idx, df_tf_clean = setup_gsa_system(results_dir)
-    except Exception as e:
-        logger.error(f"Failed to setup system: {e}")
-        return
-
-    proteins = idx.proteins
-    total_proteins = len(proteins)
-    logger.info(f"Starting GSA for {total_proteins} proteins. Samples per protein: {args.samples}")
-
-    # 3. Run GSA Sequentially for all Proteins
-    for i, protein in enumerate(proteins):
-        logger.info(f"[{i + 1}/{total_proteins}] Running GSA for {protein}...")
-
-        try:
-            results, _ = run_full_gsa(
-                sys=sys_obj,
-                idx=idx,
-                df_tf=df_tf_clean,
-                target_protein=protein,
-                n_samples=args.samples
-            )
-
-            saved_path = plot_temporal_heatmap(results, protein, gsa_dir)
-            logger.info(f"    Saved plot to {saved_path.name}")
-
-        except Exception as e:
-            logger.error(f"    Failed GSA for {protein}: {e}")
-
-    logger.info("✅ Global Sensitivity Analysis complete for all proteins.")
+        plan, start, _fitted, problem = fitted_plan(results_dir)
+    except Exception as e:  # noqa: BLE001 - logged for the user
+        logger.error(f"Failed to rebuild the run: {e}")
+        return 1
+    xml = gsa_dir / "model.xml"
+    sm.write_sbml(plan, start, xml)
+    params = varied_parameters(problem, xml)
+    proteins = list(map(str, problem.net.idx.proteins))
+    logger.info(f"[GSA] {len(params)} parameters, {len(proteins)} proteins, Sobol base sample {args.samples}: "
+                f"{args.samples * (len(params) + 2)} simulations")
+    tables, design, failed = run_gsa(xml, params, proteins, n_samples=args.samples, seed=args.seed)
+    (gsa_dir / "design.json").write_text(json.dumps(design, indent=1, default=str), encoding="utf-8")
+    for p in proteins:
+        if p not in tables:
+            logger.warning(f"[GSA] {p}: no protein species in the model; skipped")
+            continue
+        if failed.get(p):
+            logger.error(f"[GSA] {p}: {failed[p]} failed simulations among the samples; not analysed")
+            continue
+        table = tables[p]
+        if not np.isfinite(table.loc[table["time"] > 0, "ST"]).any():
+            logger.warning(f"[GSA] {p}: the total amount does not vary; not analysed")
+            continue
+        table.to_csv(gsa_dir / f"gsa_{p}.csv", index=False)
+        saved = plot_temporal_heatmap(table, p, gsa_dir)
+        logger.info(f"[GSA] {p}: {saved.name}")
+    logger.info("Global sensitivity analysis complete.")
+    return 0
 
 
 if __name__ == "__main__":
-    # Ensure safe multiprocessing on different OSs
-    try:
-        mp.set_start_method("fork", force=True)
-    except Exception:
-        pass
-    main()
+    raise SystemExit(main())

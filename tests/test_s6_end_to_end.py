@@ -138,9 +138,10 @@ def _fitted_networks_equal(out, rb):
 ANALYSIS_SCRIPT = r'''
 import json, sys
 import numpy as np
-from networkmodel.analysis.temporal_sensitivity import setup_gsa_system
+from networkmodel.exchange.sbml import fitted_plan  # the rebuild temporal_sensitivity uses (R7)
 
-s, idx, df_tf = setup_gsa_system(sys.argv[1])
+_plan, _start, _fitted, problem = fitted_plan(sys.argv[1])
+s, idx = problem.sys, problem.net.idx
 json.dump({"proteins": list(idx.proteins), "kinases": list(idx.kinases),
            "sites": [[str(x) for x in row] for row in idx.sites],
            "W": np.asarray(s.W_global.toarray()).tolist(), "tf_mat": np.asarray(s.tf_mat.toarray()).tolist(),
@@ -150,8 +151,8 @@ json.dump({"proteins": list(idx.proteins), "kinases": list(idx.kinases),
 
 @pytest.mark.parametrize("policy", ["state", "proxy"])
 def test_analysis_scripts_use_the_fitted_network(tmp_path, policy):
-    """3c: temporal_sensitivity builds the fitted network (the run's policy, weights, scaling) with its fitted
-    parameters. 3f (proxy, the network mechanistic_insights builds): its report takes transcriptional strength from the
+    """3c: temporal_sensitivity rebuilds the fitted network (the run's policy, weights, scaling) with its fitted
+    parameters (networkmodel.exchange.sbml.fitted_plan since R7). 3f (proxy, the network mechanistic_insights builds): its report takes transcriptional strength from the
     model's TF terms, not from E_i (N8)."""
     import os
     import subprocess

@@ -62,16 +62,13 @@ def test_outer_loop_keeps_mu_and_tau_when_every_member_is_indefinite():
 
 
 def test_temporal_sensitivity_uses_the_shared_rebuild(monkeypatch):
-    """DECISIONS_S6 3c: no redirection of its own any more; the fitted network comes from load_run_system (checked end
-    to end in tests/test_s6_end_to_end.py)."""
-    from types import SimpleNamespace
+    """DECISIONS_S6 3c: no redirection of its own; since R7 the analysis rebuilds the run through the shared problem
+    rebuild (networkmodel.exchange.sbml.fitted_plan -> load_problem) and simulates its SBML model in sbmlsim
+    (end to end in tests/test_temporal_sensitivity.py)."""
+    import inspect
 
-    import networkmodel.PosteriorObjective as po
     import networkmodel.analysis.temporal_sensitivity as ts
 
     assert not hasattr(ts, "redirect_orphan_tfs")
-    seen = {}
-    fake = SimpleNamespace(sys="SYS", idx=SimpleNamespace(proteins=["A"]), df_tf_model=pd.DataFrame({"tf": ["T"]}),
-                           tf_info={"policy": "state"})
-    monkeypatch.setattr(po, "load_run_system", lambda d: seen.setdefault("dir", d) and fake)
-    assert ts.setup_gsa_system("RUN") == ("SYS", fake.idx, fake.df_tf_model) and seen["dir"] == "RUN"
+    src = inspect.getsource(ts.main)
+    assert "fitted_plan(results_dir)" in src and "load_run_system" not in inspect.getsource(ts)
