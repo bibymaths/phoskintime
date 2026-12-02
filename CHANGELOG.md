@@ -34,9 +34,13 @@ All notable changes to this project are documented here.
   the sibling layout. The release workflow gains a `pypi` job (trusted publishing from the GitHub environment `pypi`,
   gated by a smoke test of the installed wheel).
 
-- **Tutorials** 00–11 in the structure of the KinOpt and TFOpt series (`notebooks/NN_*.ipynb`, synthetic example,
-  each step cross-referenced to the matching KinOpt/TFOpt tutorial), executed and rendered into the documentation by
-  `tools/build_tutorials.py` (`docs-build`, `docs-tutorials`); the former educational notebook is tutorial 11.
+- **Tutorials** 00–11 (`notebooks/NN_*.ipynb`, synthetic example, each step cross-referenced to the matching
+  KinOpt/TFOpt tutorial), executed and rendered into the documentation by `tools/build_tutorials.py` (`docs-build`,
+  `docs-tutorials`). The series starts with the model (01: mechanism files, the SBML model, a mechanism of your own)
+  and covers the fit in sbmlsim or AMICI/pyPESTO (07), profiles, the Laplace posterior, zeus MCMC and prediction bands
+  (09) and the exports (10); the JAX building-blocks notebook was removed. Notebooks 00–06 run in the unit suite.
+- `api.problem(config)`: the estimation problem of a config (network, System with its mechanism and SBML model, θ
+  layout, resolved prior, objective) built in-process without fitting.
 - A captioned video of the app on its documentation page (`tools/record_app_video.cjs`).
 - Docstrings (Google style) for every public module, class, function and method of the library, for the API
   reference; about 20 docstrings that misdescribed the code were corrected (docstring-only changes, checked by
