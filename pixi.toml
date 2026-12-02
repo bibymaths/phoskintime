@@ -70,6 +70,11 @@ pymdown-extensions = "==10.21.3"
 mkdocstrings = "==1.0.3"
 mkdocstrings-python = "==2.0.2"
 mkdocs-autorefs = "==1.4.4"
+# Execute and render the tutorial notebooks (tools/build_tutorials.py); came with mkdocs-jupyter before its removal.
+# Lower bounds at the versions the dev feature pins: docs, dev and full share the solve group "default".
+nbformat = ">=5.10.4"
+nbclient = ">=0.6.8"
+nbconvert-core = ">=7.17.1"  # the nbconvert package without pandoc: MarkdownExporter only
 
 [feature.docs.pypi-dependencies]
 zensical = "==0.0.42"
