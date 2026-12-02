@@ -208,32 +208,3 @@ amici = { features = ["dev", "amici"], solve-group = "amici" }
 dev = { features = ["dev"], solve-group = "default" }
 docs = { features = ["docs"], solve-group = "default" }
 full = { features = ["dev", "docs"], solve-group = "default" }
-
-
-# Dedicated Linux environment for dynestyx inference
-[feature.dynestyx]
-platforms = ["linux-64"]
-
-# This environment sets no-default-feature, so it does not inherit the top-level
-# [activation.env]; repeat it here.
-[feature.dynestyx.activation.env]
-PYTHONPATH = "$PIXI_PROJECT_ROOT"
-
-[feature.dynestyx.dependencies]
-python = "3.12.*"
-pip = "*"
-
-[feature.dynestyx.pypi-dependencies]
-dynestyx = "==0.6.0"
-cd-dynamax = ">=0.4.3"
-numpy = ">=2.0"
-pandas = "*"
-scipy = "*"
-matplotlib = ">=3.10.7"
-numba = "*"
-jaxopt = "*"
-optax = "*"
-
-[environments.dynestyx]
-features = ["dynestyx"]
-no-default-feature = true

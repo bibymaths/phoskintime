@@ -20,8 +20,6 @@ Library packages live at the repository root (no `src/`).
 - `common/bundle/` – the run bundle (`phoskintime bundle`); its contract is published to `contracts/phoskintime/`
   by `pixi run build-contract` (never edit the published copies by hand).
 - `tools/` – developer tools (`build_contract.py`, `build_brand.py`, `build_tutorials.py`, `check_release.py`, `cbc_dec_26.py`).
-- `docs/provenance/egfr_cbc2026/` – EGFR inference and CBC 2026 poster scripts, kept unchanged as provenance (not
-  entry points).
 - `notebooks/` – the tutorial notebooks `NN_*.ipynb` (00–11), rendered into the docs by `tools/build_tutorials.py`.
 - `tests/` – pytest suite.
 - `docs/` – documentation sources (zensical, configured by `zensical.toml`).
