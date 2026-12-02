@@ -129,19 +129,19 @@ def _with_units(formula: str, unit: str = "dimensionless") -> str:
 
 
 def _kinase_drives(plan, sys_obj) -> dict[str, str]:
-    """Kinase species id -> unit-correct PCHIP formula of its drive (the plan's knots, the fit's extrapolation)."""
+    """Kinase species id -> unit-correct PCHIP formula of its drive (the plan's knots, slopes and extrapolation)."""
     from networkmodel.exchange.sbml import sid
     from networkmodel.kinase_drive import KinaseDrive
 
     grid = np.asarray(plan.raw_kinase_grid, dtype=float)
     Kmat = np.asarray(plan.raw_kinase_matrix, dtype=float)
-    kin = getattr(sys_obj, "kin", None)
-    extrapolation = getattr(getattr(sys_obj, "kinase_drive", None), "extrapolation", None)
-    tau = getattr(getattr(sys_obj, "kinase_drive", None), "tau", None)
-    drive = KinaseDrive(grid, Kmat, extrapolation=extrapolation, tau=tau)
-    del kin
-    return {sid("K", k): drive_formula(grid, Kmat[i], drive.slopes[i], drive.extrapolation, drive.tau)
-            for i, k in enumerate(plan.kinases)}
+    drive = KinaseDrive(grid, Kmat, extrapolation=plan.drive_extrapolation, tau=plan.drive_tau)
+    out = {sid("K", k): drive_formula(grid, Kmat[i], drive.slopes[i], drive.extrapolation, drive.tau)
+           for i, k in enumerate(plan.kinases)}
+    for key, (g, v, extrap, tau) in getattr(plan, "tf_drives", {}).items():  # data_drive TF activities (N31)
+        tdrive = KinaseDrive(np.asarray(g, float), np.atleast_2d(np.asarray(v, float)), extrapolation=extrap, tau=tau)
+        out[key] = drive_formula(g, v, tdrive.slopes[0], tdrive.extrapolation, tdrive.tau)
+    return out
 
 
 def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None = None,
@@ -164,8 +164,8 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
     Returns:
         sbmlutils.factory.Model: The model definition.
     """
-    from sbmlutils.factory import (AssignmentRule, Compartment, Model, ModelUnits, Parameter, Reaction, Species,
-                                   UnitDefinition, Units)
+    from sbmlutils.factory import (AssignmentRule, Compartment, Event, Model, ModelUnits, Parameter, Reaction,
+                                   Species, UnitDefinition, Units)
 
     from networkmodel.exchange.sbml import MODEL_NAMES, sid
 
@@ -198,10 +198,10 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
     species = []
     for key, initial in plan.species.items():
         if key in kinase_species:
+            label = f"TF data drive {key[4:]}" if key.startswith("TFD_") else f"kinase drive {key[2:]}"
             species.append(Species(key, compartment="cell", initialAmount=None, hasOnlySubstanceUnits=True,
                                    substanceUnit=U.dimensionless, boundaryCondition=True, constant=False,
-                                   sboTerm=SBO["kinase_drive"], name=f"kinase drive {key[2:]}",
-                                   annotations=ann.get(key)))
+                                   sboTerm=SBO["kinase_drive"], name=label, annotations=ann.get(key)))
             continue
         role = {"R": "mrna", "P": "protein", "X": "phospho", "M": "protein"}[key.split("_", 1)[0]]
         species.append(Species(key, compartment="cell", initialAmount=float(initial), hasOnlySubstanceUnits=True,
@@ -209,10 +209,18 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
 
     parameters, rules = [], []
     dimensionless_derived = ("Ptotal_", "TFinput_", "q_")
+    # parameters an event changes (e.g. R4_<gene>: R at the RNA reference time, written by the PEtab export) are
+    # dimensionless stored states, not constants
+    event_targets = {target for _eid, _trigger, assigns in plan.events for target, _formula in assigns}
     for key, value in plan.parameters.items():
         if value is None:  # set by an assignment rule
-            unit = U.dimensionless if key.startswith(dimensionless_derived) else U.per_min
+            unit = U.dimensionless if key.startswith(dimensionless_derived) or key == "tf_scale" else U.per_min
             parameters.append(Parameter(key, value=None, unit=unit, constant=False))
+        elif key.startswith("ln_"):  # ℓ = ln θ, the estimated coordinate of a log-scale parameter (PEtab for sbmlsim)
+            parameters.append(Parameter(key, value=float(value), unit=U.dimensionless, constant=True,
+                                        name=f"natural logarithm of {key[3:]}"))
+        elif key in event_targets:
+            parameters.append(Parameter(key, value=float(value), unit=U.dimensionless, constant=False))
         else:
             unit = U.dimensionless if key == "tf_scale" else U.per_min
             parameters.append(Parameter(key, value=float(value), unit=unit, constant=True,
@@ -248,6 +256,15 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
                                   sboTerm=_REACTION_SBO.get(kind), name=r.name, compartment="cell",
                                   annotations=_GO.get(kind)))
 
+    events = []
+    for eid, trigger, assigns in plan.events:
+        # the plan's triggers compare time with a number of minutes: write it with its unit
+        import re as _re
+
+        trig = _re.sub(r"(?<=time, )([-+0-9.eE]+)(?=\))", r"\1 min", trigger)
+        events.append(Event(eid, trigger=trig, assignments={tgt: _with_units(f) for tgt, f in assigns},
+                            trigger_persistent=True, trigger_initialValue=False, useValuesFromTriggerTime=True))
+
     return Model(
         sid=model_id or f"phoskintime_{family}",
         name=f"PhosKinTime network model ({family})",
@@ -260,7 +277,7 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
                                length=U.dimensionless, area=U.dimensionless, volume=U.dimensionless),
         compartments=[Compartment("cell", value=1.0, unit=U.dimensionless, spatialDimensions=3, constant=True,
                                   name="cell (fold-change model, unit volume)")],
-        species=species, parameters=parameters, rules=rules, reactions=reactions,
+        species=species, parameters=parameters, rules=rules, reactions=reactions, events=events,
     )
 
 
@@ -328,6 +345,8 @@ def _annotations(plan, uniprot: dict[str, str]) -> dict[str, list]:
                 ann[key] = protein(g) if m == 0 else version_of(g) + [(BQB.HAS_PROPERTY, "mod/MOD:00696")]
     for k in plan.kinases:
         ann[sid("K", k)] = version_of(k)
+    for key in getattr(plan, "tf_drives", {}):
+        ann[key] = version_of(key[4:])
     return ann
 
 

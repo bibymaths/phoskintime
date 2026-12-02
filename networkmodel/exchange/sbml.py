@@ -110,6 +110,12 @@ class ExportPlan:
     model_code: int = 0
     state_map: list[str] = field(default_factory=list)
     events: list = field(default_factory=list)
+    # the kinase drive of the plan: extrapolation after the last knot and its time constant (KinaseDrive's values)
+    drive_extrapolation: str = "hold"
+    drive_tau: float = 60.0
+    # tf_orphan_policy "data_drive" (N31): species id -> (grid, values, extrapolation, tau) of a driven protein's
+    # activity, the PCHIP drive through its own data that replaces its activity in the TF input
+    tf_drives: dict = field(default_factory=dict)
 
 
 def sid(prefix: str, *parts: object) -> str:
@@ -582,6 +588,7 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
     from networkmodel.kinase_drive import KinaseDrive
 
     drive = KinaseDrive(grid, Kmat, extrapolation=drive_extrapolation, tau=drive_baseline_tau)
+    plan.drive_extrapolation, plan.drive_tau = str(drive.extrapolation), float(drive.tau)
     plan.notes.append(f"Kinase drive: PCHIP through the measured points; after the last knot: {drive.extrapolation}"
                       + (f" (tau = {drive.tau:g} min)" if drive.extrapolation == "baseline" else "") + ".")
     for k, kinase in enumerate(kinases):
@@ -590,6 +597,23 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
         add_species(kid, None)
         add_param(ckid, float(fitted["c_k"][k]))
         add_assignment(kid, f"{ckid} * ({piecewise_pchip(grid, Kmat[k], drive.slopes[k], drive.extrapolation, drive.tau)})")
+
+    # tf_orphan_policy "data_drive" (N31): a driven protein's activity in the TF input is the PCHIP drive through its
+    # own data (backend: P_vec[tf_index] = drive), a boundary input like the kinase drives.
+    driven: dict[str, str] = {}
+    tfd = getattr(sys_obj, "tf_drive", None)
+    if tfd is not None:
+        t_grid = np.asarray(tfd.grid, dtype=float)
+        t_vals = np.atleast_2d(np.asarray(tfd.values, dtype=float))
+        t_drive = KinaseDrive(t_grid, t_vals)
+        for j, name in enumerate(tfd.names):
+            key = sid("TFD", name)
+            add_species(key, None)
+            add_assignment(key, piecewise_pchip(t_grid, t_vals[j], t_drive.slopes[j], t_drive.extrapolation,
+                                                t_drive.tau))
+            plan.tf_drives[key] = (t_grid.tolist(), t_vals[j].tolist(), str(t_drive.extrapolation),
+                                   float(t_drive.tau))
+            driven[str(name)] = key
 
     # Create all dynamic species/parameters first to make cross-references explicit.
     state_map = [None] * int(y0.size)
@@ -657,7 +681,10 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
         for pidx, w in zip(TF.getrow(i).indices, TF.getrow(i).data):
             source = genes[int(pidx)]
             kinase_proxy = source if source in kinase_set else proxies.get(source)
-            if kinase_proxy is not None:
+            if source in driven:  # data_drive overrides the kinase and the protein activity (backend order)
+                driver_expr = driven[source]
+                regulators.append(driver_expr)
+            elif kinase_proxy is not None:
                 if kinase_proxy not in kinase_set:
                     raise ValueError(f"Invalid kinase proxy {source} => {kinase_proxy}")
                 driver_expr = sid("K", kinase_proxy)

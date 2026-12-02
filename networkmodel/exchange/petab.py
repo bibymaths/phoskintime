@@ -41,7 +41,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from networkmodel.exchange.sbml import make_plan, num, sid, verify_rhs, write_sbml
+from networkmodel.exchange.sbml import make_plan, num, sid, verify_rhs
 
 
 def name_map(idx) -> dict[str, str]:
@@ -67,12 +67,8 @@ def name_map(idx) -> dict[str, str]:
     return out
 
 
-def _refuse(eff: dict, opts: dict, prior) -> None:
-    """Stop the export for run settings that have no PEtab v1 form here (see the module docstring).
-
-    Raises:
-        SystemExit: Listing every refused setting.
-    """
+def refused_settings(eff: dict, opts: dict, prior) -> list[str]:
+    """The run settings that have no PEtab v1 form here (see the module docstring); empty if the run exports."""
     why = []
     if eff.get("initial_condition_policy", "data") != "data":
         why.append("initial_condition_policy steady_state_all (θ-dependent initial state)")
@@ -84,6 +80,16 @@ def _refuse(eff: dict, opts: dict, prior) -> None:
         why.append("weight_smoothing_estimate (fitted λ)")
     if prior is not None and prior.n_hyper:
         why.append("prior hyperparameters (pooling fixed_tau)")
+    return why
+
+
+def _refuse(eff: dict, opts: dict, prior) -> None:
+    """Stop the export for run settings that have no PEtab v1 form here (``refused_settings``).
+
+    Raises:
+        SystemExit: Listing every refused setting.
+    """
+    why = refused_settings(eff, opts, prior)
     if why:
         raise SystemExit("PEtab export refused: " + "; ".join(why))
 
@@ -146,26 +152,58 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
             protein/phospho reference time is not the first time, or the observable self-check fails.
     """
     from networkmodel import parameterisation as P
-    from networkmodel.options import from_run
-    from networkmodel.params import unpack_params
     from networkmodel.problem import ModelSpecError, load_problem
     from networkmodel.run_settings import load_run_settings
 
     run, out = Path(run), Path(out)
     if (out / "problem.yaml").exists() and not overwrite:
         raise SystemExit(f"{out / 'problem.yaml'} exists; use --overwrite")
-    out.mkdir(parents=True, exist_ok=True)
     P.set_mode_from_run(run)
     eff = load_run_settings(run)
-    opts = from_run(eff)
     problem_def = load_problem(run)  # P2: the rebuilt objective at θ̂ equals the fit's
     if problem_def.theta_hat is None:
         raise ModelSpecError(f"{run}: the fit has not finished (no model_spec/theta_hat.npy)")
+    return export_problem(problem_def, np.asarray(problem_def.theta_hat, dtype=float), out, eff=eff,
+                          label=str(run))
+
+
+def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "", log_parameters: bool = False) -> dict:
+    """Write the PEtab v1 problem of a ``networkmodel.problem.Problem`` with nominal values ``theta`` (raw).
+
+    The same content as ``export`` (see the module docstring); the SBML model is written with sbmlutils
+    (``networkmodel.exchange.sbml_model``, R1/R2). Used by ``export`` for a finished run (θ̂) and by the fit
+    (``networkmodel.fit_sbmlsim``, θ_start) before the run has a θ̂.
+
+    Args:
+        problem_def: The finalised problem.
+        theta (np.ndarray): Raw parameter vector (nominal values of the parameter table, the self-check's point).
+        out (Path): Output folder (created).
+        eff (dict): The run's effective settings (``networkmodel.run_settings``).
+        label (str): The run, recorded in ``phoskintime_reference.json``.
+        log_parameters (bool): Estimate ℓ = ln θ instead of θ for every estimated parameter on the log scale (the
+            model gets ``ln_<id>`` with θ = exp(ℓ) by an assignment rule; the table has bounds, nominal values and the
+            prior on ℓ: ``normal`` for ``parameterScaleNormal``, ``uniform`` over the ln bounds otherwise). PEtab v2
+            and sbmlsim define every prior as a density on the parameter's own value (their ``log-normal`` includes
+            the 1/θ Jacobian), so this is how the fit in sbmlsim keeps PhosKinTime's prior, the normal density on
+            ln θ (V28, owner decision), and its MAP in log coordinates (networkmodel.fit_sbmlsim).
+
+    Returns:
+        dict: The content of ``phoskintime_reference.json``.
+    """
+    from networkmodel import parameterisation as P
+    from networkmodel.exchange import sbml_model as sm
+    from networkmodel.options import from_run
+    from networkmodel.params import unpack_params
+
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    run = label
+    opts = from_run(eff)
     problem = problem_def.objective_problem()
     prior = problem.prior
     _refuse(eff, opts, prior)
     sys_obj, idx, slices = problem.sys, problem.sys.idx, problem.slices
-    theta = np.asarray(problem_def.theta_hat, dtype=float)
+    theta = np.asarray(theta, dtype=float)
     n_model = max(sl.stop for sl in slices.values())
     fitted = unpack_params(theta[:n_model], slices)
     sys_obj.update(**fitted)
@@ -258,7 +296,11 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
                   "objectivePriorParameters": f"{math.log(nz.delta[m])!r};{float(nz.prior_sd)!r}"}
                  for k, m in enumerate(nz.modalities)]
         par = pd.concat([par, pd.DataFrame(extra)], ignore_index=True)
-    write_sbml(plan, out / "model.xml")
+    if log_parameters:
+        par, obs_rows = _to_log_parameters(plan, par, obs_rows)
+    sbml_check = sm.write_sbml(plan, sys_obj, out / "model.xml")
+    if sbml_check["errors"]:
+        raise SystemExit(f"PEtab export: the SBML model has {sbml_check['errors']} errors: {sbml_check['messages']}")
     pd.DataFrame(list(obs_rows.values())).to_csv(out / "observables.tsv", sep="\t", index=False)
     pd.DataFrame(meas_rows).to_csv(out / "measurements.tsv", sep="\t", index=False)
     pd.DataFrame({"conditionId": ["c0"]}).to_csv(out / "conditions.tsv", sep="\t", index=False)
@@ -284,6 +326,43 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
                                if not log_model else float(sum(math.log(r["measurement"]) for r in ref_rows)))}
     (out / "phoskintime_reference.json").write_text(json.dumps(ref, indent=2, default=float) + "\n", encoding="utf-8")
     return ref
+
+
+def _to_log_parameters(plan, par, obs_rows):
+    """The ℓ = ln θ form of the estimated log-scale parameters (see ``export_problem``'s ``log_parameters``).
+
+    Returns:
+        tuple: (the new parameter table, the observable rows with σ_m written as exp(ℓ_σ)).
+    """
+    par = par.copy()
+    obs_rows = {k: dict(v) for k, v in obs_rows.items()}
+    rows = []
+    for r in par.to_dict(orient="records"):
+        pid = r["parameterId"]
+        if int(r.get("estimate", 1)) != 1 or str(r.get("parameterScale", "lin")) != "log":
+            rows.append(r)
+            continue
+        lid = f"ln_{pid}"
+        lo, hi, nom = math.log(float(r["lowerBound"])), math.log(float(r["upperBound"])), math.log(float(r["nominalValue"]))
+        new = {**r, "parameterId": lid, "parameterName": f"ln {r.get('parameterName', pid)}", "parameterScale": "lin",
+               "lowerBound": lo, "upperBound": hi, "nominalValue": nom,
+               "initializationPriorType": "uniform", "initializationPriorParameters": f"{lo!r};{hi!r}"}
+        if str(r.get("objectivePriorType", "")) == "parameterScaleNormal":
+            new["objectivePriorType"] = "normal"            # the density on ln θ, no Jacobian (V28)
+        else:                                                # flat: no prior term in PhosKinTime, uniform over ℓ here
+            new["objectivePriorType"] = "uniform"
+            new["objectivePriorParameters"] = f"{lo!r};{hi!r}"
+        rows.append(new)
+        if pid in plan.parameters:                           # model parameter: θ = exp(ℓ) by an assignment rule
+            plan.parameters[pid] = None
+            plan.parameters[lid] = nom
+            unit = "" if pid == "tf_scale" else " * 1 per_min"
+            plan.assignments[pid] = f"exp({lid}){unit}"
+        else:                                                # a noise parameter σ_m of the observables
+            for o in obs_rows.values():
+                if str(o.get("noiseFormula", "")) == pid:
+                    o["noiseFormula"] = f"exp({lid})"
+    return pd.DataFrame(rows), obs_rows
 
 
 def _eval(formula, env, _ast):
