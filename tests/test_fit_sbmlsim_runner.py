@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -63,7 +64,10 @@ def test_the_runner_fits_with_sbmlsim_and_resumes(tmp_path):
 
 
 def test_a_setting_without_a_petab_form_stops_the_sbmlsim_fit(tmp_path):
-    _out, _conf, rc = _run(tmp_path, 2, flags=["--observable-scaling", "analytic_scale"], cores=1)
+    _out, _conf, rc = _run(tmp_path, 2, flags=["--observable-scaling", "analytic_scale", "--observation-model",
+                                               "log_fc_gaussian", "--prior-file",
+                                               str(Path(__file__).resolve().parents[1] / "priors_likelihood.toml")],
+                           cores=1)
     assert rc != 0
     log = (tmp_path / "run.log").read_text() if (tmp_path / "run.log").exists() else ""
     assert "--fit-engine jax" in log and "observable_scaling" in log, log[-3000:]
@@ -227,3 +231,19 @@ def test_the_runner_fits_fixed_tau_pooling_with_sbmlsim(tmp_path):
     assert len(ok) >= 1
     offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
     assert np.ptp(offset) <= 1e-5 * max(1.0, float(np.abs(offset).max())), offset
+
+
+@pytest.mark.parametrize("scaling", ["analytic_scale", "analytic_scale_offset"])
+def test_the_runner_fits_observable_scaling_with_sbmlsim(tmp_path, scaling):
+    """observable_scaling (T1.3; PHASE_FINAL_ADD7 item 3): estimated per-series scales (and offsets) in the PEtab
+    problem, started at PhosKinTime's analytic values; at sbmlsim's optimum they are the analytic ones, so sbmlsim's
+    cost and PhosKinTime's objective (scales profiled out) differ by one constant."""
+    out, _conf, rc = _run(tmp_path, 3, flags=["--observable-scaling", scaling])
+    assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
+    table = pd.read_csv(out / "problem" / "petab_v1" / "parameters.tsv", sep="\t")
+    assert table["parameterId"].str.startswith("s_obs_").any()
+    assert table["parameterId"].str.startswith("b_obs_").any() == (scaling == "analytic_scale_offset")
+    ok = pd.read_csv(out / "optimization" / "multistart_summary.csv").query("success")
+    assert len(ok) >= 1
+    offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
+    assert np.ptp(offset) <= 1e-4 * max(1.0, float(np.abs(offset).max())), offset

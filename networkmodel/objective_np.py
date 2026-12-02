@@ -50,40 +50,61 @@ def _observable(Y, off, count, n_sites_p, t, b, *, layer, site, layout, normalis
     return fold(Y[t, off + 2 + site], Y[b, off + 2 + site])
 
 
-def predict_observables(Y, loss_data, mode) -> dict:
-    """{modality: (pred, obs, w)} of the active modalities (backend.predict_observables with the network layout)."""
+_LAYERS = (("protein", "prot", "protein", "prot_base_idx"), ("mrna", "rna", "mrna", "rna_base_idx"),
+           ("phospho", "pho", "phospho", "pho_base_idx"))
+
+
+def _rows(Y, loss_data, key, layer, base_key, *, normalise: bool):
+    """(model observable of every row, obs, w) of one modality: the fold change against the baseline time
+    (``normalise``) or the unnormalised value h."""
     pm = np.asarray(loss_data["prot_map"], dtype=np.int64).reshape(-1, 2)
     offsets, counts = pm[:, 0], pm[:, 1]
     n_sites = np.asarray(loss_data.get("n_sites", counts), dtype=np.int64)
     layout = str(loss_data.get("state_layout", "standard"))
+    p = np.asarray(loss_data[f"p_{key}"], dtype=np.int64)
+    t = np.asarray(loss_data[f"t_{key}"], dtype=np.int64)
+    s = np.asarray(loss_data["s_pho"], dtype=np.int64) if layer == "phospho" else np.zeros_like(p)
+    b = int(loss_data.get(base_key, 0))
+    pred = np.array([_observable(Y, int(offsets[pi]), int(counts[pi]), int(n_sites[pi]), int(ti), b, layer=layer,
+                                 site=int(si), layout=layout, normalise=normalise)
+                     for pi, ti, si in zip(p, t, s)], dtype=float)
+    return pred, np.asarray(loss_data[f"obs_{key}"], dtype=float), np.asarray(loss_data[f"w_{key}"], dtype=float)
+
+
+def scale_values(Y, loss_data, mode) -> dict:
+    """{(modality, series key): (s, b)}: the analytic scale and offset of every series (T1.3,
+    ``observable_scaling.series_scales``) at the trajectory ``Y``; b = 0 under "analytic_scale"."""
+    from networkmodel.observable_scaling import series_ids, series_scales
+
+    scaling = str(loss_data.get("observable_scaling", "fold_change"))
+    out = {}
+    for m, key, layer, base_key in _LAYERS:
+        if not getattr(mode, f"fit_{m}", False):
+            continue
+        h, obs, w = _rows(np.asarray(Y, float), loss_data, key, layer, base_key, normalise=False)
+        ids, keys = series_ids(loss_data, "rna" if m == "mrna" else m)
+        s_j, b_j = series_scales(h, obs, w, ids, len(keys), scaling, xp=np)
+        for k, sk in enumerate(keys):
+            out[(m, sk)] = (float(np.asarray(s_j)[k]), float(np.asarray(b_j)[k]))
+    return out
+
+
+def predict_observables(Y, loss_data, mode) -> dict:
+    """{modality: (pred, obs, w)} of the active modalities (backend.predict_observables with the network layout)."""
+    from networkmodel.observable_scaling import series_ids, series_scales
+
     scaling = str(loss_data.get("observable_scaling", "fold_change"))
     Y = np.asarray(Y, dtype=float)
-
-    def rows(key, layer, base_key):
-        p = np.asarray(loss_data[f"p_{key}"], dtype=np.int64)
-        t = np.asarray(loss_data[f"t_{key}"], dtype=np.int64)
-        s = np.asarray(loss_data["s_pho"], dtype=np.int64) if layer == "phospho" else np.zeros_like(p)
-        b = int(loss_data.get(base_key, 0))
-        pred = np.array([_observable(Y, int(offsets[pi]), int(counts[pi]), int(n_sites[pi]), int(ti), b, layer=layer,
-                                     site=int(si), layout=layout, normalise=scaling == "fold_change")
-                         for pi, ti, si in zip(p, t, s)], dtype=float)
-        obs = np.asarray(loss_data[f"obs_{key}"], dtype=float)
-        w = np.asarray(loss_data[f"w_{key}"], dtype=float)
+    out = {}
+    for m, key, layer, base_key in _LAYERS:
+        if not getattr(mode, f"fit_{m}", False):
+            continue
+        pred, obs, w = _rows(Y, loss_data, key, layer, base_key, normalise=scaling == "fold_change")
         if scaling != "fold_change":
-            from networkmodel.observable_scaling import series_ids, series_scales
-
-            ids, keys = series_ids(loss_data, layer if layer != "mrna" else "rna")
+            ids, keys = series_ids(loss_data, "rna" if m == "mrna" else m)
             s_j, b_j = series_scales(pred, obs, w, ids, len(keys), scaling, xp=np)
             pred = np.asarray(s_j)[ids] * pred + np.asarray(b_j)[ids]
-        return pred, obs, w
-
-    out = {}
-    if mode.fit_protein:
-        out["protein"] = rows("prot", "protein", "prot_base_idx")
-    if mode.fit_mrna:
-        out["mrna"] = rows("rna", "mrna", "rna_base_idx")
-    if mode.fit_phospho:
-        out["phospho"] = rows("pho", "phospho", "pho_base_idx")
+        out[m] = (pred, obs, w)
     return out
 
 
