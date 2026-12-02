@@ -40,6 +40,8 @@ decisions (archived with the phase records).
 | Later: Tier 2 items T2.1–T2.6 (log-log drive, drive uncertainty, delays, Hill TF regulation, QSS reduction, solver engineering) | [#83](https://github.com/bibymaths/phoskintime/issues/83) |
 | Later: new data per the T1.6 experiment-design report | [#84](https://github.com/bibymaths/phoskintime/issues/84) |
 | Constrain the unobserved TF protein states so that `tf_orphan_policy = "state"` (the correct structure; the default `proxy` has a self-feedback that is not in the network) becomes the default (V29) | [#86](https://github.com/bibymaths/phoskintime/issues/86) |
+| SBML ecosystem interoperability: a validated, annotated SBML export (sbmlutils) with a round-trip check against sbmlsim/libroadrunner and the T1.6 D5 scenario, in a separate environment | [#89](https://github.com/bibymaths/phoskintime/issues/89) |
+| Extend the kinase network with kinase → TF phosphosite edges; model TFs as substrates in networkmodel | [#87](https://github.com/bibymaths/phoskintime/issues/87) |
 | Later: everything else marked "later" (SQUAREM, Hessian-free Laplace variances, A/B reparameterisation, dynestyx SDE variant, ensembles across files, β-based drives, per-start checkpointing, X9, V15) | [#85](https://github.com/bibymaths/phoskintime/issues/85) |
 
 Order (owner, ROADMAP): NATIVE and MULTI-CONDITION may run in parallel after VAL; the S7 input
