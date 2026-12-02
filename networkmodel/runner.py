@@ -571,6 +571,11 @@ def check_posterior_disabled(args: argparse.Namespace) -> None:
     if bool(getattr(args, "posterior_sampling", False)) and \
             str(getattr(args, "observation_model", "linear_fc_mse")) != "log_fc_gaussian":
         raise ValueError(POSTERIOR_DISABLED_MESSAGE)
+    if bool(getattr(args, "posterior_sampling", False)) and str(getattr(args, "fit_engine", "sbmlsim")) == "sbmlsim" \
+            and str(getattr(args, "bayes_pooling", "none")) != "none":
+        raise ValueError(f"bayes_pooling '{args.bayes_pooling}' (hierarchical pooling in the NUTS posterior) has no "
+                         "form in the Laplace posterior of fit_engine 'sbmlsim'. Set bayes_pooling = 'none', or use "
+                         "--fit-engine jax for the NUTS posterior.")
 
 
 def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_mask, mode, parameter_names):
@@ -1369,7 +1374,22 @@ def main():
         except Exception:
             logger.exception("[Profile] Profile likelihood failed.")
 
-    if args.posterior_sampling:  # LK-2 (checked at start: observation_model log_fc_gaussian)
+    if args.posterior_sampling and _engine == "sbmlsim":  # PHASE_FINAL_ADD4: the Laplace posterior in sbmlsim
+        try:
+            from networkmodel.posterior_sbmlsim import run_posterior as _laplace
+
+            logger.info("[Posterior] Laplace approximation in sbmlsim (%d x %d draws).", args.bayes_chains,
+                        args.posterior_num_samples)
+            posterior_result = _laplace(args.output_dir, Path(args.output_dir) / "posterior",
+                                        chains=int(args.bayes_chains), samples=int(args.posterior_num_samples),
+                                        seed=int(args.seed), cores=int(args.cores))
+            _update_metadata(args.output_dir, {"posterior": posterior_result["diagnostics"]})
+            logger.info("[Posterior] Laplace: clean %s; contraction labels %s",
+                        posterior_result["diagnostics"]["clean"],
+                        posterior_result["summary"]["identifiability"].value_counts().to_dict())
+        except Exception:
+            logger.exception("[Posterior] Laplace posterior failed.")
+    elif args.posterior_sampling:  # LK-2 (checked at start: observation_model log_fc_gaussian)
         try:
             from networkmodel.bayes_run import run_posterior
             from networkmodel.options import noise_delta as _noise_delta

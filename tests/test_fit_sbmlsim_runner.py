@@ -120,3 +120,64 @@ def test_the_runner_profiles_with_sbmlsim(tmp_path):
     profiled = set(s["parameter_name"])
     assert profiled <= set(table["parameter"])
     assert table[table["parameter"].isin(profiled)]["label"].notna().all()
+
+
+def _log_run(tmp_path, *, settings=None):
+    from tests.synthetic_network import ROOT
+
+    return run_networkmodel(tmp_path, fit_engine="sbmlsim", optimizer=None, cores=4, profile=True,
+                            flags=["--seed", "3", "--observation-model", "log_fc_gaussian",
+                                   "--prior-file", str(ROOT / "priors_likelihood.toml")],
+                            settings={"n_starts": 3, "profile_indices": '"0,1"', "posterior_sampling": "true",
+                                      "posterior_num_samples": 50, "bayes_chains": 2, **(settings or {})})
+
+
+def test_log_model_fit_profiles_and_laplace_posterior_in_sbmlsim(tmp_path):
+    """observation_model log_fc_gaussian (estimated σ_m) with fit_engine "sbmlsim": the fit (constant offset between
+    the objectives), the profiles (likelihood threshold χ²(1, .95)/2) and the Laplace posterior with the layout the
+    bundle reads (posterior_samples.csv with chains, posterior_summary.csv, posterior_diagnostics.json)."""
+    from common.bundle.build import BuiltTables, _posterior
+
+    out, _conf, rc = _log_run(tmp_path)
+    assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["multistart"]["engine"] == "sbmlsim" and meta["multistart"]["completed"] >= 1
+    ok = pd.read_csv(out / "optimization" / "multistart_summary.csv").query("success")
+    offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
+    # The same function up to a constant, within integration error: with estimated σ_m the fit can take a tiny σ
+    # (σ_protein ~ 7e-4 on the noiseless synthetic data), which amplifies the ODE error by 1/σ². Measured on such a
+    # run: spread 1.8e-4 nats with sbmlsim at the run's rtol 1e-8, 2.4e-5 at rtol 1e-12 (the rest is JAX at 1e-8);
+    # the prior terms differ by exactly one constant.
+    assert np.ptp(offset) <= 1e-3, offset
+
+    ref = json.loads((out / "profiles" / "profile_reference.json").read_text())
+    assert ref["observation_model"] == "log_fc_gaussian" and np.isclose(ref["threshold"], 1.920729410347062)
+
+    post = out / "posterior"
+    diag = json.loads((post / "posterior_diagnostics.json").read_text())
+    assert diag["method"] == "laplace" and meta["posterior"]["method"] == "laplace"
+    summary = pd.read_csv(post / "posterior_summary.csv")
+    names = json.loads((out / "model_spec" / "spec.json").read_text())["parameter_names"]
+    sig = [n for n in names if n.startswith("sigma[")]
+    assert sig and set(sig) <= set(summary["parameter"])
+    assert (summary["q2.5"] <= summary["median"]).all() and (summary["median"] <= summary["q97.5"]).all()
+    samples = pd.read_csv(post / "posterior_samples.csv")
+    assert sorted(samples["chain"].unique()) == [0, 1] and len(samples) == 100
+    # the median of the Laplace log-normal is the MAP (the kept repeat)
+    theta_hat = np.load(out / "model_spec" / "theta_hat.npy")
+    from networkmodel import parameterisation as P
+
+    P.set_mode_from_run(out)
+    phys = dict(zip(names, np.asarray(P.to_physical_np(theta_hat), float)))
+    med = summary.set_index("parameter")["median"]
+    for n in med.index:
+        assert np.isclose(med[n], phys[n], rtol=1e-6), (n, med[n], phys[n])
+    built = BuiltTables()
+    _posterior(out, names, built)
+    assert "posterior_draws" in built.arrays
+
+
+def test_pooling_in_the_posterior_stops_the_sbmlsim_run(tmp_path):
+    _out, _conf, rc = _log_run(tmp_path, settings={"bayes_pooling": '"c_k"'})
+    assert rc != 0
+    assert "Laplace posterior" in (tmp_path / "run.log").read_text()
