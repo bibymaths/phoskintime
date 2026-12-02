@@ -113,7 +113,7 @@ def export_pareto_front_to_excel(
     # ---- Summary + ranking ----
     F = np.asarray(F)
     if F.ndim == 1 or (F.ndim == 2 and F.shape[1] == 1):
-        # New global JAX scalar objective: F contains a single scalar score per
+        # Scalar objective: F contains a single scalar score per
         # solution. Do not create legacy prot_mse/rna_mse/phospho_mse columns.
         scalar_vals = F.reshape(-1)
         df_summary = pd.DataFrame({"scalar_score": scalar_vals})

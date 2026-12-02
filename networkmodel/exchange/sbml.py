@@ -82,7 +82,7 @@ class ExportPlan:
         counts (dict[str, int]): Summary counts (genes, kinases, sites, species, reactions, assignments,
             reaction_modifiers).
         model_code (int): networkmodel model family (0, 1, 2 or 4; see ``MODEL_NAMES``).
-        state_map (list[str]): SBML species id of every JAX state index.
+        state_map (list[str]): SBML species id of every state index of the System (``sys_obj.idx``).
         events (list): SBML events as ``(id, trigger formula, [(target, formula), ...])``.
     """
     genes: list[str]
@@ -96,7 +96,7 @@ class ExportPlan:
     raw_kinase_grid: list[float] = field(default_factory=list)
     raw_kinase_matrix: list[list[float]] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
-    # VAL (final phase): the model family, the SBML species of every state index (the JAX state layout), and events
+    # VAL (final phase): the model family, the SBML species of every state index (the System's state layout), and events
     # [(id, trigger formula, [(target, formula)])] (the PEtab export stores R(t_rna_base) with one).
     model_code: int = 0
     state_map: list[str] = field(default_factory=list)
@@ -547,7 +547,7 @@ def evaluate_reaction_plan_rhs(plan: ExportPlan, sys_obj, t: float, y: np.ndarra
         plan (ExportPlan): Plan to evaluate.
         sys_obj: System; only ``sys_obj.idx`` is used, and only when ``plan.state_map`` is empty.
         t (float): Time (bound to the SBML symbol ``time``).
-        y (np.ndarray): State vector in the JAX state layout.
+        y (np.ndarray): State vector in the System's state layout.
 
     Returns:
         np.ndarray: Net reaction flux into every state, same shape as ``y``.

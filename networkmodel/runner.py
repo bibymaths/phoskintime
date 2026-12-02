@@ -763,7 +763,7 @@ def main():
     logger.info(f"Documentation      : {args.docs_url}")
     logger.info("============================================================")
 
-    logger.info("[Solver] Using Diffrax Kvaerno Solver")
+    logger.info("[Solver] Using the SBML model with libroadrunner (CVODE)")
 
     if args.model_code == 0:
         logger.info("[Model] Using Distributive Model")
@@ -1381,7 +1381,7 @@ def main():
         logger=logger,
     )
 
-    # Write picked objective values. Global JAXopt now returns a scalar F with
+    # Write picked objective values. The fit returns a scalar F with
     # per-modality components captured from the scalar objective breakdown.
     scalar_score = float(np.asarray(F[I]).reshape(-1)[0])
     picked = {"scalar_score": scalar_score}

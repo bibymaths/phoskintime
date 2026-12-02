@@ -5,8 +5,8 @@ The run is rebuilt from its own model specification (model_spec/, networkmodel.p
 network, settings, priors and θ̂; the rebuilt objective at θ̂ is checked against the fit's), so the exported problem is
 the fit's objective, not a re-implementation of the config:
 
-- SBML (networkmodel.exchange.sbml.make_plan, every model family 0/1/2/4, checked against the JAX RHS with
-  verify_rhs) plus one event at the first RNA time that stores R_<gene> in R4_<gene> (the RNA reference: a PEtab
+- SBML (networkmodel.exchange.sbml.make_plan, every model family 0/1/2/4, the written SBML checked against
+  the plan with verify_rhs) plus one event at the first RNA time that stores R_<gene> in R4_<gene> (the RNA reference: a PEtab
   observable cannot read a state at another time);
 - observables: protein total / its initial value, phospho site occupancy / its initial value (sequential: states
   j..n; combinatorial: patterns with bit j), mRNA R / R4. The fold-change floor 1e-12 is not encoded (checked inactive

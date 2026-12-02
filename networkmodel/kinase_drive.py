@@ -1,8 +1,8 @@
 """Kinase drive K(t): monotone cubic Hermite interpolation (Fritsch–Carlson, as scipy.interpolate.PchipInterpolator)
 of the observed kinase fold-change series (KNOWN_ISSUES N17, owner decision: PCHIP).
 
-One definition is used everywhere: the JAX right-hand side of the fit and the exports evaluate the same coefficients
-with the same formula (numpy; the SBML model writes the same PCHIP as piecewise formulas). Entry points: `KinaseDrive` and `pchip_slopes`.
+One definition is used everywhere: the SBML model of the fit and the exports evaluate the same coefficients with the
+same formula (numpy; the SBML model writes the same PCHIP as piecewise formulas). Entry points: `KinaseDrive` and `pchip_slopes`.
 
 Extrapolation after the last knot (``[networkmodel] drive_extrapolation``, owner decision):
 

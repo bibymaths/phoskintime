@@ -2,7 +2,7 @@
 
 Each analysis is a module with its own argparse options (``phoskintime analyze <name> --help``); `ANALYSES` is the
 one registry the command line and the app read. They run as ``python -m <module>`` subprocesses, so each keeps its own
-process setup (multiprocessing start method, JAX state).
+process setup (multiprocessing start method, solver state).
 """
 from __future__ import annotations
 

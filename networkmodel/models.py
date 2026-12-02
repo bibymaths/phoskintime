@@ -2,7 +2,7 @@
 
 Kernels: `distributive_rhs` (MODEL 0), `sequential_rhs` (MODEL 1), `combinatorial_rhs` (MODEL 2) and
 `saturating_rhs` (MODEL 4), each writing dy for all proteins, with the TF-driven synthesis rate of
-`calculate_synthesis_rate`. The fit uses the JAX RHS (networkmodel.backend.make_networkmodel_rhs); these kernels
+`calculate_synthesis_rate`. The fit uses the run's SBML model (networkmodel.simulate_sbml); these kernels
 remain as test oracles only (KNOWN_ISSUES N10). `build_random_transitions`, `iter_random_transitions_for_sites`
 and `count_random_transitions_for_sites` enumerate the combinatorial phosphorylation edges. No other networkmodel
 module is imported.

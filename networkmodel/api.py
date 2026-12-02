@@ -209,7 +209,7 @@ def run(config=None, output_dir=None, extra_args=(), *, log=None) -> Path:
     """Run one network-model fit, as ``phoskintime run`` runs it.
 
     Runs ``python -m networkmodel.runner`` in a subprocess (with the repository root on ``PYTHONPATH``), so its worker
-    processes and JAX state stay out of the caller.
+    processes and solver state stay out of the caller.
 
     Args:
         config (str | Path | None): config.toml (default: the repository's).

@@ -245,7 +245,7 @@ class PhosKinConfig:
     # Models metadata
     available_models: tuple[str, ...] = ()
 
-    # Optional pure-JAX hyperedge/network preprocessing
+    # Optional hyperedge/network preprocessing (numpy; networkpruning)
     enable_hyperedge_preprocessing: bool = False
     hyperedge_preprocessing_output_subdir: str = "networkpruning"
     hyperedge_discovery_threshold: float = 0.0
@@ -260,7 +260,7 @@ class PhosKinConfig:
 
 
 def _parse_hyperedge_preprocessing_config(cfg: dict[str, Any]) -> dict[str, Any]:
-    """Parse and validate optional pure-JAX hyperedge preprocessing settings.
+    """Parse and validate optional hyperedge preprocessing settings (numpy; networkpruning).
 
     Reads ``[networkmodel.hyperedge_preprocessing]``. Booleans may be given as strings (``1``, ``true``, ``yes``,
     ``y``, ``on``); ``max_triplets`` 0 or missing means no limit.

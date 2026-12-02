@@ -1,6 +1,6 @@
 """Exports of a finished run to exchange formats (``phoskintime export <format> ...``).
 
-- ``sbml``: the fitted model as SBML (the reaction plan is checked against the JAX RHS). The command refuses runs
+- ``sbml``: the fitted model as SBML (the written SBML is checked against the reaction plan, verify_rhs). The command refuses runs
   with MODEL other than 0 (distributive); ``networkmodel.exchange.sbml.make_plan`` itself builds plans for every
   model family (0/1/2/4), which the PEtab export uses.
 - ``petab``: a PEtab v1 problem (SBML, observables, measurements, parameters) for AMICI / pyPESTO
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 #: name -> (module, one-line description)
 EXPORTS = {
-    "sbml": ("networkmodel.exchange.sbml", "The fitted model as SBML, checked against the JAX right-hand side."),
+    "sbml": ("networkmodel.exchange.sbml", "The fitted model as SBML, checked against its reaction plan."),
     "petab": ("networkmodel.exchange.petab", "A PEtab v1 problem for AMICI/pyPESTO (validation/petab)."),
 }
 

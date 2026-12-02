@@ -129,7 +129,7 @@ OPTIONS: tuple[Option, ...] = (
          "fold changes, z ~ N(ẑ, σ_m²), per-modality σ_m; LK-1).", choices=("linear_fc_mse", "log_fc_gaussian")),
     _opt("noise_sigma", "choice", "estimated",
          "log_fc_gaussian: estimated (σ_m a parameter of the problem with LK-2's prior ln σ_m ~ N(ln δ_m, "
-         "bayes_sigma_prior_sd), optimised with θ in the fit and the profiles; networkmodel.noise) | fixed at "
+         "sigma_prior_sd), optimised with θ in the fit and the profiles; networkmodel.noise) | fixed at "
          "noise_delta_<m>.", choices=("estimated", "fixed")),
     _opt("noise_delta_protein", "float", 0.1, "Per-modality δ (sd of ln FC) for protein: fixed σ and LK-2 σ prior.",
          low=0.0),
