@@ -72,16 +72,26 @@ def test_family_specific_structure():
                                                  (1, 1, ["X_EGFR_Y_1172"]), (2, 0, ["M_EGFR_1", "M_EGFR_3"]),
                                                  (2, 1, ["M_EGFR_2", "M_EGFR_3"])])
 def test_phospho_occupancy_observable(model, site, expected):
-    from networkmodel.exchange.petab import series_formula
+    """The occupancy observable sums the right states, floored like PhosKinTime's fold change
+    (max(numerator, FC_FLOOR) / max(base, FC_FLOOR); owner decision 2026-12-02)."""
+    import re
+
+    from networkmodel.exchange.petab import num, series_formula
+
+    floor = num(1e-12)
+
+    def terms(formula):
+        m = re.fullmatch(rf"max\(\((.+)\), {re.escape(floor)}\) / (\S+)", formula)
+        assert m, formula
+        return m.group(1).split(" + ")
 
     s = Sys(model)
     plan = ex.make_plan(s, s.p, model_code=model)
     oid, formula = series_formula(plan, s.idx, s.y0(), "phospho", 0, site)
-    terms = formula.split(" / ")[0].strip("()").split(" + ")
-    assert terms == expected and oid.startswith("obs_phospho_EGFR")
+    assert terms(formula) == expected and oid.startswith("obs_phospho_EGFR")
     pid, pform = series_formula(plan, s.idx, s.y0(), "protein", 0, -1)
-    assert len(pform.split(" / ")[0].strip("()").split(" + ")) == ((4 if model == 2 else 3))
-    assert series_formula(plan, s.idx, s.y0(), "mrna", 1, -1)[1] == "R_MAPK1 / R4_MAPK1"
+    assert len(terms(pform)) == ((4 if model == 2 else 3))
+    assert series_formula(plan, s.idx, s.y0(), "mrna", 1, -1)[1] == f"max(R_MAPK1, {floor}) / max(R4_MAPK1, {floor})"
 
 
 @pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1", reason="end-to-end runner runs: set PHOSKINTIME_E2E=1")

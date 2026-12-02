@@ -94,7 +94,9 @@ def series_formula(plan, idx, y0, modality: str, p: int, s: int) -> tuple[str, s
 
     mRNA: ``R_<gene> / R4_<gene>``. Protein: sum of the gene's protein states divided by its initial value. Phospho:
     sum of the states carrying site ``s`` (distributive/saturation: the site state; sequential: states ``s`` to the
-    last; combinatorial: patterns with bit ``s``) divided by its initial value.
+    last; combinatorial: patterns with bit ``s``) divided by its initial value. Numerator and denominator are floored
+    at ``networkmodel.baselines.FC_FLOOR`` as PhosKinTime's fold change (``max(x, 1e-12) / max(base, 1e-12)``; owner
+    decision 2026-12-02), so the PEtab observables equal PhosKinTime's predictions also where a state reaches 0.
 
     Args:
         plan: Export plan from ``make_plan`` (uses ``state_map`` and ``model_code``).
@@ -107,16 +109,23 @@ def series_formula(plan, idx, y0, modality: str, p: int, s: int) -> tuple[str, s
     Returns:
         tuple[str, str]: Observable id and observable formula.
     """
+    from networkmodel.baselines import FC_FLOOR
+
+    floor = num(FC_FLOOR)
+
+    def fc(numerator: str, base: float) -> str:
+        return f"max({numerator}, {floor}) / {num(max(float(base), FC_FLOOR))}"
+
     gene = idx.proteins[p]
     off = int(idx.offset_y[p])
     if modality == "mrna":
-        return sid("obs_mrna", gene), f"{sid('R', gene)} / {sid('R4', gene)}"
+        return sid("obs_mrna", gene), f"max({sid('R', gene)}, {floor}) / max({sid('R4', gene)}, {floor})"
     states = plan.state_map
     if modality == "protein":
         n = (1 << len(idx.sites[p])) if plan.model_code == 2 else 1 + len(idx.sites[p])
         names = states[off + 1: off + 1 + n]
         base = float(np.sum(y0[off + 1: off + 1 + n]))
-        return sid("obs_protein", gene), f"({' + '.join(names)}) / {num(base)}"
+        return sid("obs_protein", gene), fc(f"({' + '.join(names)})", base)
     site = idx.sites[p][s]
     if plan.model_code == 2:
         ks = [off + 1 + m for m in range(1 << len(idx.sites[p])) if m & (1 << s)]
@@ -125,7 +134,7 @@ def series_formula(plan, idx, y0, modality: str, p: int, s: int) -> tuple[str, s
     else:
         ks = [off + 2 + s]
     base = float(np.sum(y0[ks]))
-    return sid("obs_phospho", gene, site), f"({' + '.join(states[k] for k in ks)}) / {num(base)}"
+    return sid("obs_phospho", gene, site), fc(f"({' + '.join(states[k] for k in ks)})", base)
 
 
 def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
@@ -196,6 +205,8 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
     from networkmodel.options import from_run
     from networkmodel.params import unpack_params
 
+    from networkmodel.baselines import FC_FLOOR
+
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     run = label
@@ -261,7 +272,7 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
                     plan.parameter_units[ref] = "dimensionless"
                     plan.rate_rules[ref] = f"preeq_flag * k_ref * (({numerator}) - {ref})"
                     ref_exprs[ref] = numerator
-                formula = f"({numerator}) / {ref}"
+                formula = f"({numerator}) / max({ref}, {num(FC_FLOOR)})"
             if oid not in obs_rows:
                 if not log_model:
                     noise = num(math.sqrt(float(noise_variance) * n_m / float(lam[m])))
@@ -472,8 +483,11 @@ def _to_log_parameters(plan, par, obs_rows):
 
 
 def _eval(formula, env, _ast):
-    """Evaluate an observable formula (numbers, names, + - * /, unary minus) in ``env``; division by 0 gives inf."""
+    """Evaluate an observable formula (numbers, names, + - * /, unary minus, ``max``) in ``env``; division by 0 gives
+    inf."""
     def visit(node):
+        if isinstance(node, _ast.Call) and isinstance(node.func, _ast.Name) and node.func.id == "max" and not node.keywords:
+            return max(visit(a) for a in node.args)
         if isinstance(node, _ast.Constant):
             return float(node.value)
         if isinstance(node, _ast.Name):

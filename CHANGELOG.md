@@ -57,6 +57,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- PEtab observables (the problem sbmlsim and AMICI fit) floor the fold change like PhosKinTime: `max(x, 1e-12) / max(base, 1e-12)` (KNOWN_ISSUES V39; owner decision).
 - **`phoskintime analyze temporal` runs in sbmlsim** (R7): Sobol indices of every protein's total amount over time on
   the run's SBML model, in one scan; it varies c_k and each TF's A, B, C, D and tf_scale (the A5 set, which was never
   committed: the former script varied the TFs' E_i, KNOWN_ISSUES V36). Tables `gsa_<protein>.csv` next to the
