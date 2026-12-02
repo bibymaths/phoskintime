@@ -109,6 +109,20 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
             p = getattr(args, key, None)
             if not p or not Path(p).is_file():
                 errors.append(f"{key}: file not found ({p!r})")
+        if str(getattr(args, "fit_engine", "sbmlsim")) == "pypesto":
+            from networkmodel.fit_pypesto import available
+
+            reason = available()
+            if reason:
+                errors.append(reason)
+        if getattr(args, "mechanism", ""):
+            from networkmodel import mechanism as _mechanism
+
+            try:
+                _mechanism.for_run(_mechanism.resolve_path(args.mechanism, getattr(args, "resolved_config_path", None)),
+                                   int(args.model_code))
+            except _mechanism.MechanismError as exc:
+                errors.append(f"mechanism: {exc}")
         rna = getattr(args, "rna", None)
         if rna and not Path(rna).is_file():
             errors.append(f"rna: file not found ({rna!r})")

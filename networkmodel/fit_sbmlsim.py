@@ -156,31 +156,65 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     df = result.df_fits.sort_values("run").reset_index(drop=True)
     runtime = time.perf_counter() - t0
 
+    repeats = [{"start_id": int(r["run"]), "values": {c: r[c] for c in df.columns}, "cost": float(r["cost"]),
+                "success": bool(r.get("success", True)), "runtime_seconds": float(r.get("duration", float("nan"))),
+                "stop_reason": "sbmlsim least_squares"} for _, r in df.iterrows()]
+    scored = score_repeats(problem_def, repeats, seed=int(seed), output_dir=out, engine="sbmlsim", runs_dir=runs)
+    logger.info("[Fit] sbmlsim: %d/%d repeats succeeded in %.1f s; best start %d, objective %.10g.",
+                scored["n_ok"], len(scored["summary"]), runtime, scored["best_start_id"], scored["best_objective"])
+    return {**scored, "selection_rule": "lowest PhosKinTime objective", "parallel": f"sbmlsim-core threads ({cores})",
+            "resumed": sorted(done_before), "objective": objective.value, "petab": str(yaml_file),
+            "reference": ref, "runs_dir": str(runs), "tolerances": {"relative": float(rtol), "absolute": float(atol)},
+            "versions": _versions()}
+
+
+def score_repeats(problem_def, repeats: list[dict], *, seed: int, output_dir: Path, engine: str, runs_dir) -> dict:
+    """Score the repeats of a fit with PhosKinTime's own objective and write optimization/multistart_summary.csv,
+    multistart_parameters.csv and best_fit.csv (shared by every fit engine, so the files mean the same whichever
+    engine fitted).
+
+    Args:
+        problem_def: The run's ``networkmodel.problem.Problem``.
+        repeats (list[dict]): Per repeat: ``start_id``, ``values`` ({PEtab parameter id: fitted value}; ``ln_<id>``
+            for ℓ = ln θ), ``cost`` (the engine's objective), ``success``, ``runtime_seconds``, ``stop_reason``.
+        seed (int): The fit's seed (recorded per repeat as seed + start_id).
+        output_dir (Path): The run folder.
+        engine (str): "sbmlsim" or "pypesto": the engine's cost is written as ``<engine>_cost`` and ``engine_cost``.
+        runs_dir: The engine's folder of repeats (for the message when every repeat failed).
+
+    Returns:
+        dict: ``summary``, ``parameters``, ``best`` (DataFrames), ``best_start_id``, ``best_objective``, ``n_ok`` and
+        ``output_dir`` (the optimization folder).
+
+    Raises:
+        RuntimeError: If no repeat succeeded.
+    """
     names = list(problem_def.parameter_names)
     rows, prow = [], []
-    for _, r in df.iterrows():
-        sid_ = int(r["run"])
-        raw = _raw_vector(problem_def, {c: r[c] for c in df.columns})
-        success = bool(r.get("success", True)) and np.isfinite(float(r["cost"]))
+    for r in sorted(repeats, key=lambda x: int(x["start_id"])):
+        sid_ = int(r["start_id"])
+        raw = _raw_vector(problem_def, r["values"])
+        success = bool(r["success"]) and np.isfinite(float(r["cost"]))
         f = float(problem_def.value(raw)) if success else float("nan")
         # PhosKinTime's own check of the repeat (PHASE_FINAL_ADD7 item 11): under steady_state_all the objective is
         # NaN when the rest point fails PhosKinTime's residual, positivity or stability rule
         success = success and np.isfinite(f)
         rows.append({"start_id": sid_, "seed": int(seed) + sid_, "final_objective": f,
-                     "sbmlsim_cost": float(r["cost"]), "success": success,
+                     f"{engine}_cost": float(r["cost"]), "engine_cost": float(r["cost"]), "success": success,
                      "convergence_status": "converged" if success else "failed", "optimizer_success": success,
-                     "accepted": success, "runtime_seconds": float(r.get("duration", float("nan"))),
-                     "number_of_iterations": float("nan"), "stop_reason": "sbmlsim least_squares"})
+                     "accepted": success, "runtime_seconds": float(r.get("runtime_seconds", float("nan"))),
+                     "number_of_iterations": float(r.get("iterations", float("nan"))),
+                     "stop_reason": str(r.get("stop_reason", ""))})
         rec = {"start_id": sid_, "seed": int(seed) + sid_, "success": success}
         rec.update({name: float(raw[k]) for k, name in enumerate(names)})
         prow.append(rec)
     summary, params = pd.DataFrame(rows), pd.DataFrame(prow)
     ok = summary[summary["success"]]
-    optim = out / "optimization"
+    optim = Path(output_dir) / "optimization"
     optim.mkdir(parents=True, exist_ok=True)
     if ok.empty:
         summary.to_csv(optim / "multistart_summary.csv", index=False)
-        raise RuntimeError(f"All {len(summary)} sbmlsim repeats failed; see {runs}.")
+        raise RuntimeError(f"All {len(summary)} {engine} repeats failed; see {runs_dir}.")
     best = int(ok.sort_values("final_objective").iloc[0]["start_id"])
     summary["selected_best"] = summary["start_id"] == best
     params["selected_best"] = params["start_id"] == best
@@ -188,13 +222,9 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     summary.to_csv(optim / "multistart_summary.csv", index=False)
     params.to_csv(optim / "multistart_parameters.csv", index=False)
     best_df.to_csv(optim / "best_fit.csv", index=False)
-    logger.info("[Fit] sbmlsim: %d/%d repeats succeeded in %.1f s; best start %d, objective %.10g.", len(ok),
-                len(summary), runtime, best, float(summary.loc[summary["selected_best"], "final_objective"].iloc[0]))
     return {"summary": summary, "parameters": params, "best": best_df, "best_start_id": best, "output_dir": optim,
-            "selection_rule": "lowest PhosKinTime objective", "parallel": f"sbmlsim-core threads ({cores})",
-            "resumed": sorted(done_before), "objective": objective.value, "petab": str(yaml_file),
-            "reference": ref, "runs_dir": str(runs), "tolerances": {"relative": float(rtol), "absolute": float(atol)},
-            "versions": _versions()}
+            "best_objective": float(summary.loc[summary["selected_best"], "final_objective"].iloc[0]),
+            "n_ok": int(len(ok))}
 
 
 def _versions() -> dict:

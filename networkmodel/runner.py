@@ -379,8 +379,8 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
             "time_points_rna": args.time_points_rna,
             "time_points_phospho": args.time_points_phospho,
             "n_starts": args.n_starts,
-            "fit_engine": "sbmlsim",
-            "optimizer": "sbmlsim least_squares (networkmodel.fit_sbmlsim)",
+            "fit_engine": str(getattr(args, "fit_engine", "sbmlsim")),
+            "optimizer": ENGINE_TEXT[str(getattr(args, "fit_engine", "sbmlsim"))]["algorithm"],
             "profile_likelihood": args.profile_likelihood,
             "posterior": {**dict(getattr(args, "posterior", {}) or {}), "method": args.posterior_method},
             "mcmc": dict(getattr(args, "mcmc", {}) or {}),
@@ -662,48 +662,61 @@ class FitResult:
     optimizer: str = "sbmlsim least_squares (networkmodel.fit_sbmlsim)"
 
 
-def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
-    """The main fit in sbmlsim (``networkmodel.fit_sbmlsim``), recorded in ``metadata.json["multistart"]``.
+ENGINE_TEXT = {
+    "sbmlsim": {"algorithm": "sbmlsim least_squares (trust region reflective, sbmlsim-core Jacobian)",
+                "start_rule": "log-uniform Latin hypercube in the bounds of ln θ (sbmlsim SamplingType.LOGUNIFORM_LHS), "
+                              "seeded with seed",
+                "acceptance_rule": "sbmlsim reports success and a finite cost"},
+    "pypesto": {"algorithm": "pyPESTO fides (trust region) with AMICI forward/adjoint sensitivities",
+                "start_rule": "Latin hypercube in the bounds of ln θ (log-uniform θ), seeded with seed "
+                              "(networkmodel.fit_pypesto.starts)",
+                "acceptance_rule": "fides exit flag >= 0 and a finite cost"},
+}
 
-    The repeats are resumable (``optimization/sbmlsim_runs``); a failed fit is recorded (``status`` "failed") and
-    re-raised, without a fallback to the JAX fit.
+
+def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
+    """The main fit with the run's engine (``fit_engine``: ``networkmodel.fit_sbmlsim`` or
+    ``networkmodel.fit_pypesto``), recorded in ``metadata.json["multistart"]``.
+
+    The repeats are resumable (``optimization/<engine>_runs``); a failed fit is recorded (``status`` "failed") and
+    re-raised, without a fallback to the other engine.
 
     Returns:
-        dict: The result of ``networkmodel.fit_sbmlsim.fit``.
+        dict: The result of the engine's ``fit``.
     """
     from common.results import update_metadata
-    from networkmodel import fit_sbmlsim
+    from networkmodel import fit_pypesto, fit_sbmlsim
     from networkmodel.run_settings import load_run_settings
 
+    engine = str(getattr(args, "fit_engine", "sbmlsim"))
+    module = fit_pypesto if engine == "pypesto" else fit_sbmlsim
     eff = load_run_settings(args.output_dir)
-    base = {"engine": "sbmlsim", "n_starts": int(args.n_starts), "seed": int(args.seed),
-            "requested": int(args.n_starts), "runs_dir": fit_sbmlsim.RUNS_DIR}
+    base = {"engine": engine, "n_starts": int(args.n_starts), "seed": int(args.seed),
+            "requested": int(args.n_starts), "runs_dir": module.RUNS_DIR}
     try:
-        ms = fit_sbmlsim.fit(problem_def, theta_start, output_dir=Path(args.output_dir), eff=eff,
-                             n_starts=int(args.n_starts), seed=int(args.seed), cores=int(args.cores))
+        ms = module.fit(problem_def, theta_start, output_dir=Path(args.output_dir), eff=eff,
+                        n_starts=int(args.n_starts), seed=int(args.seed), cores=int(args.cores))
     except BaseException as exc:
         update_metadata(args.output_dir, {"multistart": {**base, "status": "failed",
                                                          "error": f"{type(exc).__name__}: {exc}"}})
-        logger.error("[Fit] sbmlsim failed (%s: %s); finished repeats are kept in %s for a rerun.",
-                     type(exc).__name__, exc, fit_sbmlsim.RUNS_DIR)
+        logger.error("[Fit] %s failed (%s: %s); finished repeats are kept in %s for a rerun.", engine,
+                     type(exc).__name__, exc, module.RUNS_DIR)
         raise
     s = ms["summary"]
     n_ok = int(s["success"].astype(bool).sum())
-    cols = ["start_id", "convergence_status", "final_objective", "sbmlsim_cost", "selected_best", "optimizer_success",
-            "accepted", "runtime_seconds", "stop_reason"]
+    cols = ["start_id", "convergence_status", "final_objective", f"{engine}_cost", "selected_best",
+            "optimizer_success", "accepted", "runtime_seconds", "stop_reason"]
     update_metadata(args.output_dir, {"multistart": {
         **base, "status": "complete", "completed": n_ok, "failed": int(len(s) - n_ok),
         "resumed": len(ms["resumed"]), "resumed_start_ids": [int(i) for i in ms["resumed"]],
         "objective": ms["objective"], "petab": f"{fit_sbmlsim.PETAB_V2}/problem.yaml",
         "tolerances": ms["tolerances"], "versions": ms["versions"],
-        "algorithm": "sbmlsim least_squares (trust region reflective, sbmlsim-core Jacobian)",
-        "start_rule": "log-uniform Latin hypercube in the bounds of ln θ (sbmlsim SamplingType.LOGUNIFORM_LHS), "
-                      "seeded with seed",
+        "algorithm": ENGINE_TEXT[engine]["algorithm"], "start_rule": ENGINE_TEXT[engine]["start_rule"],
         "best_start_id": int(ms["best_start_id"]), "starts": s.reindex(columns=cols).to_dict(orient="records"),
         "selection_rule": ms["selection_rule"], "parallel": ms["parallel"],
-        "accepted_starts": n_ok, "acceptance_rule": "sbmlsim reports success and a finite cost",
-        "constant_offset": "sbmlsim_cost - final_objective is the PEtab normalisation constant of the likelihood "
-                           "and the prior (problem/petab_v1/phoskintime_reference.json)",
+        "accepted_starts": n_ok, "acceptance_rule": ENGINE_TEXT[engine]["acceptance_rule"],
+        "constant_offset": f"{engine}_cost - final_objective is the engine's normalisation constant of the likelihood "
+                           "and the prior (for sbmlsim: problem/petab_v1/phoskintime_reference.json)",
         "status_counts": s["convergence_status"].value_counts().to_dict()}})
     return ms
 
@@ -726,6 +739,12 @@ def main():
 
     _param_mode.set_mode(str(getattr(args, "parameterisation", "softplus")))  # T1.1, before any raw-coordinate use
     check_posterior_disabled(args)
+    if str(getattr(args, "fit_engine", "sbmlsim")) == "pypesto":  # before any work: the engine must be installed
+        from networkmodel.fit_pypesto import available as _pypesto_available
+
+        _reason = _pypesto_available()
+        if _reason:
+            raise SystemExit(_reason)
     args = initialize_run_contract(args)
     _import_runtime_dependencies()
 
@@ -1008,6 +1027,8 @@ def main():
     from networkmodel import fit_sbmlsim as _fs
     from networkmodel.run_settings import load_run_settings as _lrs
 
+    if str(getattr(args, "fit_engine", "sbmlsim")) == "pypesto":
+        from networkmodel import fit_pypesto as _fs
     _why = _fs.unsupported(problem_def, _lrs(args.output_dir))
     if _why:
         raise SystemExit("This run cannot be fitted: " + "; ".join(_why) + " has no form in the run's PEtab problem.")

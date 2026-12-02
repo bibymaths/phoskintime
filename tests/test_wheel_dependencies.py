@@ -8,12 +8,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SHIPPED = ["networkmodel", "networkpruning", "common", "config", "processing", "config_loader.py"]
 OWN = {"networkmodel", "networkpruning", "common", "config", "processing", "config_loader"}
-DIST = {"SALib": "salib", "libsbml": "python-libsbml", "yaml": "pyyaml", "roadrunner": "libroadrunner"}  # import name -> distribution
+DIST = {"SALib": "salib", "libsbml": "python-libsbml", "yaml": "pyyaml", "roadrunner": "libroadrunner",
+        "zeus": "zeus-mcmc"}  # import name -> distribution
 EXTRA = {"openpyxl", "xlsxwriter", "tabulate", "jinja2"}  # read by pandas (Excel, markdown, LaTeX), not imported by name
 
 
-def _declared():
-    deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"].get("dependencies", [])
+def _declared(extras: bool = True):
+    """Distributions of pyproject's dependencies, and (``extras``) of its optional extras (mpi, amici: imported only
+    by the code paths that need them)."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    deps = list(project.get("dependencies", []))
+    if extras:
+        deps += [d for group in (project.get("optional-dependencies") or {}).values() for d in group]
     return {re.split(r"[<>=!~\[ ;]", d, maxsplit=1)[0].lower().replace("_", "-") for d in deps}
 
 
