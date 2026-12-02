@@ -542,6 +542,33 @@ def check_posterior_disabled(args: argparse.Namespace) -> None:
                          "--fit-engine jax for the NUTS posterior.")
 
 
+def _empirical_bayes_pooling_sbmlsim(args, problem_def, theta0):
+    """The empirical-Bayes outer loop with sbmlsim fits (networkmodel.empirical_bayes_sbmlsim); records metadata
+    "pooling" and returns (prior at the final mu, tau; warm start of the final fit). The problem's prior is left at
+    the final pool values."""
+    from common.results import update_metadata
+    from networkmodel.empirical_bayes import EmpiricalBayesError
+    from networkmodel.empirical_bayes_sbmlsim import fit_pools_sbmlsim
+    from networkmodel.run_settings import load_run_settings
+
+    try:
+        result = fit_pools_sbmlsim(problem_def, theta0=theta0, output_dir=args.output_dir,
+                                   eff=load_run_settings(args.output_dir), cores=int(args.cores), logger=logger,
+                                   on_iteration=lambda rec: update_metadata(args.output_dir, {"pooling": rec}))
+    except EmpiricalBayesError as exc:  # recorded, then the run fails
+        if exc.record is not None:
+            update_metadata(args.output_dir, {"pooling": exc.record})
+        raise
+    record = result["record"]
+    update_metadata(args.output_dir, {"pooling": record})
+    for flag in record["flags"]:
+        logger.warning("[EmpiricalBayes] %s", flag)
+    log = logger.info if record["converged"] else logger.warning
+    log("[EmpiricalBayes] %s after %d iterations (sbmlsim): %s", record["status"], record["iterations"],
+        "; ".join(f"{g}: mu {v['mu']:.4f}, tau {v['tau']:.4f}" for g, v in record["pools"].items()))
+    return result["prior"], result["theta"]
+
+
 def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_mask, mode, parameter_names):
     """Run the empirical-Bayes outer loop (networkmodel.empirical_bayes) with the run's usual fit as the inner step;
     records metadata "pooling" and returns (prior at the final mu, tau; warm start of the final fit)."""
@@ -1146,7 +1173,12 @@ def main():
 
     theta_start = theta0  # first start of the fit
     _pooled_start = bool(nm_prior.pools("empirical_bayes"))
-    if nm_prior.pools("empirical_bayes"):  # POOLING_GENERAL: mu, tau from the outer loop, then the usual fit
+    if nm_prior.pools("empirical_bayes") and str(getattr(args, "fit_engine", "sbmlsim")) == "sbmlsim":
+        # PHASE_FINAL_ADD7 item 6: the outer loop around sbmlsim fits and sbmlsim's Laplace variances
+        nm_prior, theta_start = _empirical_bayes_pooling_sbmlsim(args, problem_def, theta0)
+        problem = problem_def.objective_problem()
+        _pm.write_resolved_prior(problem_def, args.output_dir, with_centre=False)
+    elif nm_prior.pools("empirical_bayes"):  # POOLING_GENERAL: mu, tau from the outer loop, then the usual fit
         nm_prior, theta_start = _empirical_bayes_pooling(args, nm_prior, _make_problem, theta0, xl, xu,
                                                          zero_influence_mask, mode, parameter_names)
         problem_def.set_prior(nm_prior)
