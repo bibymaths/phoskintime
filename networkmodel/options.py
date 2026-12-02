@@ -78,17 +78,19 @@ OPTIONS: tuple[Option, ...] = (
          "above the minimum (Part E, owner decision 2026-12-02). Runs made before the option used sbmlsim's default.",
          low=0.0, run_default=1e-8),
     _opt("tf_kinase_input", "choice", "drive",
-         "How a TF that is a kinase (or proxied by one) enters its targets' TF input: drive (default since v0.7.0: "
+         "How a TF that is itself a kinase enters its targets' TF input: drive (default since v0.7.0: "
          "its dimensionless drive K, without c_k) | activity (former: its kinase activity c_k*K on a 1-min time "
          "scale, tf_activity_time); KNOWN_ISSUES V33.", choices=("activity", "drive"), run_default="activity"),
     _opt("mechanism", "path", "",
          "Mechanism file of the model's reactions (models/*.toml format; relative to the config file's folder, then "
          "the repository); empty = PhosKinTime's own file of default_model (models/<default_model>.toml)."),
     # --- regulators (N31, N32), moved here from config_loader / runner (same keys and defaults) -------------------
+    # run_default "proxy": a finished run that did not record the option used the former default, which was removed
+    # in v0.7.0; its rebuild stops with that message (networkmodel.tf_orphans) instead of silently using data_drive
     _opt("tf_orphan_policy", "choice", "data_drive",
-         "TFs that are not proteins with phosphosites: data_drive (default since v0.7.0: driven by the TF's own "
-         "measurement, tf_data_drive_measurement) | proxy (former default; a target stands in, N31) | state | drop.",
-         choices=("proxy", "state", "data_drive", "drop"), run_default="proxy"),
+         "TFs that are not proteins with phosphosites: data_drive (driven by the TF's own measurement, "
+         "tf_data_drive_measurement; the only policy since v0.7.0: proxy, state and drop were removed, N31).",
+         choices=("data_drive",), run_default="proxy"),
     _opt("tf_data_drive_measurement", "choice", "mrna",
          "data_drive: the TF's own measurement that drives it.", choices=("mrna", "protein", "phospho")),
     _opt("data_drive_fallback", "choice", "state",

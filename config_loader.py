@@ -45,6 +45,49 @@ def _code_root() -> Path:
     return Path(__file__).resolve().parent
 
 
+#: initial state of a run: from the data, the pre-stimulus steady state, or the fixed default state
+INITIAL_CONDITION_POLICIES = ("data", "steady_state_all", "model_defaults")
+
+#: the project's concept DOI (all versions, Zenodo); the same constant as the run bundle's (common.bundle.build)
+PROJECT_DOI = "10.5281/zenodo.15351017"
+
+
+@lru_cache(maxsize=1)
+def project_info() -> dict[str, str]:
+    """PhosKinTime's own metadata for run records and logs: name, version, citation, DOI and URLs.
+
+    The version is the installed package's (else ``pyproject.toml``); the citation, repository and documentation URLs
+    come from CITATION.cff. These were config keys (``app_name``, ``version``, ``citation``, ...) until v0.7.0.
+
+    Returns:
+        dict[str, str]: ``app_name``, ``version``, ``parent_package``, ``citation``, ``doi``, ``github_url``,
+        ``docs_url``.
+    """
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as _version
+
+    try:
+        ver = _version("phoskintime")
+    except PackageNotFoundError:
+        pyproject = _code_root() / "pyproject.toml"
+        ver = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {}).get("version", "") \
+            if pyproject.is_file() else ""
+    cff = {}
+    path = _code_root() / "CITATION.cff"
+    if path.is_file():
+        import yaml
+
+        cff = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    authors = ", ".join(f"{a.get('family-names', '')}, {a.get('given-names', '')}".strip(", ")
+                        for a in cff.get("authors", []))
+    year = str(cff.get("date-released", ""))[:4]
+    title = cff.get("title", "phoskintime")
+    citation = f"{authors} ({year}). {title} (version {ver}). Zenodo. https://doi.org/{PROJECT_DOI}".strip()
+    return {"app_name": "PhosKinTime", "version": str(ver), "parent_package": "phoskintime", "citation": citation,
+            "doi": f"https://doi.org/{PROJECT_DOI}", "github_url": str(cff.get("repository-code", "")),
+            "docs_url": str(cff.get("url", ""))}
+
+
 def shipped_file(name: str) -> Path:
     """A default file shipped with PhosKinTime: ``config.toml`` and the ``priors_*.toml`` files.
 
@@ -151,7 +194,6 @@ class PhosKinConfig:
         ode_abs_tol (float): ``[networkmodel.solver] absolute_tolerance``.
         ode_rel_tol (float): ``solver.relative_tolerance``.
         ode_max_steps (int): ``solver.max_timesteps``.
-        loss_mode (int): Key ``loss`` (only 0 is accepted; KNOWN_ISSUES N3).
         regularization_lambda (float): Key ``lambda_prior`` (or ``regularization.lambda``).
         regularization_protein (float): Key ``lambda_protein`` (or ``regularization.protein``).
         regularization_rna (float): Key ``lambda_rna`` (or ``regularization.rna``).
@@ -160,10 +202,11 @@ class PhosKinConfig:
         options (dict): Registered run options (``networkmodel.options.parse_config``); ``tf_orphan_policy``,
             ``tf_data_drive_measurement``, ``data_drive_fallback``, ``weight_smoothing_kin`` and
             ``weight_smoothing_tf`` are copies of its entries.
-        sensitvity_top_curves (int): Key ``sensitivity_top_curves`` (the field name is spelled without the "i").
-        available_models (tuple[str, ...]): ``[networkmodel.models] available_models``.
         enable_hyperedge_preprocessing (bool): The ``hyperedge_*`` fields come from
-            ``[networkmodel.hyperedge_preprocessing]`` (see ``_parse_hyperedge_preprocessing_config``).
+            ``[networkmodel.hyperedge_preprocessing]`` (see ``_parse_hyperedge_preprocessing_config``); its output
+            folder, batch size, plots and tables are code constants (``HYPEREDGE_CONSTANTS``).
+        use_initial_condition_from_data (bool): Derived from ``initial_condition_policy`` (False only for
+            ``"model_defaults"``); the former key of that name was merged into the policy in v0.7.0.
     """
     kinase_net: str | Path
     tf_net: str | Path
@@ -173,7 +216,6 @@ class PhosKinConfig:
     tfopt_results: str | Path
 
     normalize_fc_steady: bool
-    use_initial_condition_from_data: bool
 
     time_points_prot: np.ndarray
     time_points_rna: np.ndarray
@@ -186,7 +228,6 @@ class PhosKinConfig:
     ode_rel_tol: float
     ode_max_steps: int
 
-    loss_mode: int
     seed: int
     cores: int
 
@@ -198,13 +239,6 @@ class PhosKinConfig:
 
     results_dir: str | Path
 
-    app_name: str = "Phoskintime-Global"
-    version: str = "0.1.0"
-    parent_package: str = "phoskintime"
-    citation: str = ""
-    doi: str = ""
-    github_url: str = ""
-    docs_url: str = ""
 
     # Inference / post-optimization analyses
     n_starts: int = 5
@@ -216,13 +250,13 @@ class PhosKinConfig:
 
     # Data scaling & weighting
     scaling_method: str = "none"
-    fc_baseline_near_zero: float = 1e-12
     drive_extrapolation: str = "hold"
     drive_baseline_tau: float = 60.0
     parameterisation: str = "softplus"  # T1.1: optimizer coordinate "softplus" | "log"
-    initial_condition_policy: str = "data"  # T1.2: "data" | "steady_state_all"
+    initial_condition_policy: str = "data"  # T1.2: "data" | "steady_state_all" | "model_defaults"
+    use_initial_condition_from_data: bool = True  # derived: initial_condition_policy != "model_defaults"
     steady_state_tol: float = 1e-8  # max |dy/dt| accepted for "steady_state_all"
-    tf_orphan_policy: str = "proxy"  # N31: "proxy" | "state" | "data_drive" | "drop"
+    tf_orphan_policy: str = "data_drive"  # N31: the only policy since v0.7.0
     tf_data_drive_measurement: str = "mrna"  # N31 data_drive: "mrna" | "protein" | "phospho"
     data_drive_fallback: str = "state"  # DECISIONS_S6 3b: TFs without the chosen data: "state" | "drop"
     weight_smoothing_kin: float = 0.0  # N32: λ of the kinase-site weights
@@ -230,24 +264,17 @@ class PhosKinConfig:
     # Registered run options (networkmodel.options.OPTIONS), validated; the five fields above are copies kept for
     # networkmodel.config constants.
     options: dict = field(default_factory=dict)
-    weighting_method_protein: str = "uniform"
-    weighting_method_rna: str = "uniform"
-    weighting_method_phospho: str = "uniform"
 
     # Sensitivity analysis
     sensitivity_analysis: bool = False
     sensitivity_perturbation: float = 0.2
     sensitivity_trajectories: int = 1000
     sensitivity_levels: int = 400
-    sensitvity_top_curves: int = 50
     sensitivity_metric: str = "total_signal"
-
-    # Models metadata
-    available_models: tuple[str, ...] = ()
 
     # Optional hyperedge/network preprocessing (numpy; networkpruning)
     enable_hyperedge_preprocessing: bool = False
-    hyperedge_preprocessing_output_subdir: str = "networkpruning"
+    hyperedge_preprocessing_output_subdir: str = "network_preprocessing"
     hyperedge_discovery_threshold: float = 0.0
     hyperedge_pruning_threshold: float = 0.0
     hyperedge_motif_detection: bool = True
@@ -257,6 +284,12 @@ class PhosKinConfig:
     hyperedge_batch_size: int = 65536
     hyperedge_plot_generation: bool = True
     hyperedge_csv_export: bool = True
+
+
+#: settings of the optional network preprocessing that are not configurable (their config keys were removed in v0.7.0;
+#: the values are those config.toml set)
+HYPEREDGE_CONSTANTS = {"hyperedge_preprocessing_output_subdir": "network_preprocessing", "hyperedge_batch_size": 65536,
+                       "hyperedge_plot_generation": True, "hyperedge_csv_export": True}
 
 
 def _parse_hyperedge_preprocessing_config(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -306,33 +339,25 @@ def _parse_hyperedge_preprocessing_config(cfg: dict[str, Any]) -> dict[str, Any]
             raise ValueError(f"networkmodel.hyperedge_preprocessing.{name} must be positive, got {value}")
         return value
 
-    output_subdir = str(prep.get("output_subdir", "networkpruning")).strip()
-    if not output_subdir:
-        raise ValueError("networkmodel.hyperedge_preprocessing.output_subdir must be a non-empty string")
-
     return {
+        **HYPEREDGE_CONSTANTS,
         "enable_hyperedge_preprocessing": _bool("enable_hyperedge_preprocessing", False),
-        "hyperedge_preprocessing_output_subdir": output_subdir,
         "hyperedge_discovery_threshold": _float_nonnegative("hyperedge_discovery_threshold", 0.0),
         "hyperedge_pruning_threshold": _float_nonnegative("hyperedge_pruning_threshold", 0.0),
         "hyperedge_motif_detection": _bool("motif_detection", True),
         "hyperedge_sparse_tensor_export": _bool("sparse_tensor_export", True),
         "hyperedge_identifiability_preprocessing": _bool("identifiability_preprocessing", True),
         "hyperedge_max_triplets": _nonnegative_int_cap("max_triplets", 0),
-        "hyperedge_batch_size": _positive_int("batch_size", 65536),
-        "hyperedge_plot_generation": _bool("plot_generation", True),
-        "hyperedge_csv_export": _bool("csv_export", True),
     }
 
 
 # Keys load_config_toml reads directly from the [networkmodel] table (X8).
 _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
-    "app_name", "version", "parent_package", "citation", "doi", "github_url", "docs_url", "cores", "seed",
+    "cores", "seed",
     "kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "output_dir", "output_directory",
-    "normalize_fc_steady", "use_initial_condition_from_data", "loss", "n_starts",
-    "profile_likelihood", "profile_indices", "scaling_method", "weighting_method_protein", "weighting_method_rna",
-    "weighting_method_phospho", "sensitivity_analysis", "sensitivity_levels", "sensitivity_metric",
-    "sensitivity_perturbation", "sensitivity_top_curves", "sensitivity_trajectories",
+    "normalize_fc_steady", "n_starts",
+    "profile_likelihood", "profile_indices", "scaling_method", "sensitivity_analysis", "sensitivity_levels",
+    "sensitivity_metric", "sensitivity_perturbation", "sensitivity_trajectories",
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
     "initial_condition_policy", "steady_state_tol",
 }) | frozenset(__import__("networkmodel.options", fromlist=["OPTIONS"]).BY_KEY)
@@ -424,10 +449,9 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         PhosKinConfig: The parsed configuration.
 
     Raises:
-        ValueError: On unsupported or invalid settings (a retired key; ``loss`` other than 0; a
-            ``[networkmodel.bounds]`` table; invalid parameterisation, initial-condition policy, run options,
-            ``steady_state_tol``,
-            drive extrapolation or ``fc_baseline_near_zero``; non-uniform weighting; invalid hyperedge settings).
+        ValueError: On unsupported or invalid settings (a retired key; a ``[networkmodel.bounds]`` table; invalid
+            parameterisation, initial-condition policy, run options, ``steady_state_tol``, drive extrapolation;
+            invalid hyperedge settings).
     """
     path = Path(path)
 
@@ -441,13 +465,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     # -------------------------
     # 0) Metadata
     # -------------------------
-    app_name = cfg.get("app_name", "Phoskintime-Global")
-    version = cfg.get("version", "0.1.0")
-    parent_package = cfg.get("parent_package", "phoskintime")
-    citation = cfg.get("citation", "")
-    doi = cfg.get("doi", "")
-    github_url = cfg.get("github_url", "")
-    docs_url = cfg.get("docs_url", "")
 
     # -------------------------
     # 1) Inputs
@@ -478,7 +495,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     # 3) Data inference flags
     # -------------------------
     normalize_fc_steady = bool(cfg.get("normalize_fc_steady", False))
-    use_initial_condition_from_data = bool(cfg.get("use_initial_condition_from_data", True))
 
     # -------------------------
     # 4) Timepoints
@@ -501,19 +517,10 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     # -------------------------
     models_cfg = cfg.get("models", {}) or {}
     model = models_cfg.get("default_model", cfg.get("model", "combinatorial"))
-    available_models = tuple(models_cfg.get("available_models", []) or [])
 
     # -------------------------
     # 6) Fit and post-fit analyses
     # -------------------------
-    # Loss
-    loss_mode = int(cfg.get("loss", 0))
-    if loss_mode != 0:
-        raise ValueError(
-            f"[networkmodel] loss = {loss_mode} is not supported: the only loss is 0 (weighted mean squared "
-            "error). Robust losses were never used by the fit; see KNOWN_ISSUES.md N3."
-        )
-
     # Inference / post-optimization analyses
     n_starts = int(cfg.get("n_starts", 5))
     profile_likelihood = bool(cfg.get("profile_likelihood", False))
@@ -559,16 +566,18 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     # 10) Scaling & weighting
     # -------------------------
     scaling_method = str(cfg.get("scaling_method", "none"))
-    fc_baseline_near_zero = float(cfg.get("fc_baseline_near_zero", 1e-12))
     drive_extrapolation = str(cfg.get("drive_extrapolation", "hold"))
     drive_baseline_tau = float(cfg.get("drive_baseline_tau", 60.0))
     parameterisation = str(cfg.get("parameterisation", "softplus"))
     if parameterisation not in ("softplus", "log"):
         raise ValueError(f"[networkmodel] parameterisation must be 'softplus' or 'log', got {parameterisation!r}.")
     initial_condition_policy = str(cfg.get("initial_condition_policy", "data"))
-    if initial_condition_policy not in ("data", "steady_state_all"):
-        raise ValueError("[networkmodel] initial_condition_policy must be 'data' or 'steady_state_all', got "
+    if initial_condition_policy not in INITIAL_CONDITION_POLICIES:
+        raise ValueError(f"[networkmodel] initial_condition_policy must be one of {INITIAL_CONDITION_POLICIES}, got "
                          f"{initial_condition_policy!r}.")
+    # "model_defaults": the fixed default state (mRNA and the unmodified protein 1.0, every other state 0.01) instead
+    # of the data; formerly use_initial_condition_from_data = false
+    use_initial_condition_from_data = initial_condition_policy != "model_defaults"
     from networkmodel.options import OptionError, check_combinations, parse_config
 
     try:
@@ -588,19 +597,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         raise ValueError(f"[networkmodel] drive_extrapolation must be 'hold' or 'baseline', got {drive_extrapolation!r}.")
     if drive_extrapolation == "baseline" and not drive_baseline_tau > 0.0:
         raise ValueError(f"[networkmodel] drive_baseline_tau must be > 0, got {drive_baseline_tau}.")
-    if not fc_baseline_near_zero >= 0.0:
-        raise ValueError(f"[networkmodel] fc_baseline_near_zero must be >= 0, got {fc_baseline_near_zero}.")
-    weighting_method_protein = str(cfg.get("weighting_method_protein", "uniform"))
-    weighting_method_rna = str(cfg.get("weighting_method_rna", "uniform"))
-    weighting_method_phospho = str(cfg.get("weighting_method_phospho", "uniform"))
-    for _key, _val in (("weighting_method_protein", weighting_method_protein),
-                       ("weighting_method_rna", weighting_method_rna),
-                       ("weighting_method_phospho", weighting_method_phospho)):
-        if _val != "uniform":
-            raise ValueError(
-                f"[networkmodel] {_key} = {_val!r} is not supported: only 'uniform' weighting is implemented "
-                "(see KNOWN_ISSUES.md N4)."
-            )
 
     # -------------------------
     # 11) Sensitivity analysis
@@ -609,7 +605,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     sensitivity_perturbation = float(cfg.get("sensitivity_perturbation", 0.2))
     sensitivity_trajectories = int(cfg.get("sensitivity_trajectories", 1000))
     sensitivity_levels = int(cfg.get("sensitivity_levels", 400))
-    sensitivity_top_curves = int(cfg.get("sensitivity_top_curves", 50))  # key matches TOML
     sensitivity_metric = str(cfg.get("sensitivity_metric", "total_signal"))
 
     # -------------------------
@@ -644,7 +639,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         ode_rel_tol=ode_rel_tol,
         ode_max_steps=ode_max_steps,
 
-        loss_mode=loss_mode,
 
         seed=seed,
         cores=cores,
@@ -657,13 +651,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
 
         results_dir=res_dir,
 
-        app_name=app_name,
-        version=version,
-        parent_package=parent_package,
-        citation=citation,
-        doi=doi,
-        github_url=github_url,
-        docs_url=docs_url,
 
 
         n_starts=n_starts,
@@ -672,7 +659,6 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         sections=sections,
 
         scaling_method=scaling_method,
-        fc_baseline_near_zero=fc_baseline_near_zero,
         drive_extrapolation=drive_extrapolation,
         drive_baseline_tau=drive_baseline_tau,
         parameterisation=parameterisation,
@@ -685,18 +671,12 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         weight_smoothing_tf=weight_smoothing_tf,
         options=options,
 
-        weighting_method_protein=weighting_method_protein,
-        weighting_method_rna=weighting_method_rna,
-        weighting_method_phospho=weighting_method_phospho,
-
         sensitivity_analysis=sensitivity_analysis,
         sensitivity_perturbation=sensitivity_perturbation,
         sensitivity_trajectories=sensitivity_trajectories,
         sensitivity_levels=sensitivity_levels,
-        sensitvity_top_curves=sensitivity_top_curves,
         sensitivity_metric=sensitivity_metric,
 
-        available_models=available_models,
 
 
         **hyperedge_cfg,

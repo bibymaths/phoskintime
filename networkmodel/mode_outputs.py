@@ -34,7 +34,7 @@ def write_mode_metadata(output_dir: str | Path, mode: DataMode, *, objective_val
         "available_layers": list(mode.available_layers),
         "active_loss_terms": list(mode.active_loss_terms),
         "skipped_loss_terms": list(mode.skipped_loss_terms),
-        "objective_backend": str(objective_backend),  # the optimizer actually used (networkmodel.optimizers label)
+        "objective_backend": str(objective_backend),  # the fit engine and optimizer used (e.g. "sbmlsim least_squares")
         "solver_backend": "roadrunner / sbmlsim-core CVODE (the run's SBML model)",
     }
     if objective_value is not None:

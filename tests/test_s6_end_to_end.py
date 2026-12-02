@@ -1,7 +1,7 @@
 """DECISIONS_S6 item 2: end-to-end runs of the networkmodel runner on a small synthetic network (no real data).
 
 a. the fit objective under pre-equilibration (initial_condition_policy = "steady_state_all");
-b. the posterior/profile rebuild (PosteriorObjective) under every non-default tf_orphan_policy and weight smoothing:
+b. the posterior/profile rebuild (PosteriorObjective) under the data_drive variants and weight smoothing:
    the rebuilt network, observations and objective must be the fit's;
 c. the saturation model end to end.
 
@@ -21,13 +21,14 @@ from tests.synthetic_network import rebuild, run_networkmodel
 pytestmark = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1",
                                 reason="end-to-end runner runs: set PHOSKINTIME_E2E=1")
 
+# tf_orphan_policy data_drive is the only policy (proxy, state and drop were removed in v0.7.0); a TF without the
+# chosen data falls back to its own state (data_drive_fallback state, the default) or loses its edges (drop)
 CASES = {
-    "state": ["--tf-orphan-policy", "state"],
     "data_drive_mrna": ["--tf-orphan-policy", "data_drive", "--tf-data-drive-measurement", "mrna"],
     "data_drive_phospho": ["--tf-orphan-policy", "data_drive", "--tf-data-drive-measurement", "phospho"],
-    "drop": ["--tf-orphan-policy", "drop"],
-    "proxy_smoothing": ["--weight-smoothing-kin", "0.3", "--weight-smoothing-tf", "0.3"],
-    "state_smoothing": ["--tf-orphan-policy", "state", "--weight-smoothing-kin", "0.1", "--weight-smoothing-tf", "1"],
+    "data_drive_fallback_drop": ["--data-drive-fallback", "drop"],
+    "smoothing": ["--weight-smoothing-kin", "0.3", "--weight-smoothing-tf", "0.3"],
+    "smoothing_tf1": ["--weight-smoothing-kin", "0.1", "--weight-smoothing-tf", "1"],
 }
 
 
@@ -85,16 +86,14 @@ def test_rebuild_reproduces_the_fit_network_and_objective(tmp_path, case):
     out, conf = _run(tmp_path, case, CASES[case], until_payload=True)
     rb, meta = _assert_rebuild_is_the_fit(tmp_path, out, conf)
     record = meta["regulators"]
-    assert record["policy"] == ("proxy" if case.startswith("proxy") else CASES[case][1])
-    if case.startswith("data_drive"):
-        assert rb["tf_drive"] is not None and rb["tf_drive"]["names"]
+    assert record["policy"] == "data_drive"
+    assert rb["tf_drive"] is not None and rb["tf_drive"]["names"]
 
 
 def test_fit_objective_under_pre_equilibration_is_the_loss_at_rest(tmp_path):
     """2a: constant kinase drive and steady_state_all: the solve starts at the rest point and stays there, so every
     predicted fold change is 1 and each modality term is mean((y - 1)^2), whatever the parameters."""
-    out, conf = _run(tmp_path, "pre_eq", ["--tf-orphan-policy", "state", "--initial-condition-policy",
-                                          "steady_state_all"], flat_kinases=True)
+    out, conf = _run(tmp_path, "pre_eq", ["--initial-condition-policy", "steady_state_all"], flat_kinases=True)
     meta = json.loads((out / "metadata.json").read_text())
     assert meta["effective_settings"]["initial_condition_policy"] == "steady_state_all"
     pe = meta["pre_equilibration"]
@@ -112,7 +111,7 @@ def test_fit_objective_under_pre_equilibration_is_the_loss_at_rest(tmp_path):
 
 def test_saturation_model_runs_end_to_end(tmp_path):
     """2c: the saturation model (model 4) fits, exports and rebuilds on the synthetic case."""
-    out, conf = _run(tmp_path, "saturation", ["--tf-orphan-policy", "state"], model="saturation")
+    out, conf = _run(tmp_path, "saturation", [], model="saturation")
     meta = json.loads((out / "metadata.json").read_text())
     assert meta["effective_settings"]["model_code"] == 4
     traj = pd.read_csv(out / "model_trajectories.csv")
@@ -125,9 +124,8 @@ def test_saturation_model_runs_end_to_end(tmp_path):
 
 def test_rebuild_of_pre_equilibration_and_saturation_runs(tmp_path):
     """2a/2c: the rebuild also reproduces a steady_state_all run and a saturation-model run."""
-    for name, flags, kw in (("pre_eq_rb", ["--tf-orphan-policy", "state", "--initial-condition-policy",
-                                           "steady_state_all"], {}),
-                            ("saturation_rb", ["--tf-orphan-policy", "state"], {"model": "saturation"})):
+    for name, flags, kw in (("pre_eq_rb", ["--initial-condition-policy", "steady_state_all"], {}),
+                            ("saturation_rb", [], {"model": "saturation"})):
         out, conf = _run(tmp_path, name, flags, until_payload=True, **kw)
         rb, _ = _assert_rebuild_is_the_fit(tmp_path / name, out, conf)
         assert rb["ic_policy"] == ("steady_state_all" if name == "pre_eq_rb" else "data")
@@ -151,19 +149,18 @@ json.dump({"proteins": list(idx.proteins), "kinases": list(idx.kinases),
 '''
 
 
-@pytest.mark.parametrize("policy", ["state", "proxy"])
-def test_analysis_scripts_use_the_fitted_network(tmp_path, policy):
+def test_analysis_scripts_use_the_fitted_network(tmp_path):
     """3c: temporal_sensitivity rebuilds the fitted network (the run's policy, weights, scaling) with its fitted
-    parameters (networkmodel.exchange.sbml.fitted_plan since R7). 3f (proxy, the network mechanistic_insights builds): its report takes transcriptional strength from the
-    model's TF terms, not from E_i (N8)."""
+    parameters (networkmodel.exchange.sbml.fitted_plan since R7). 3f (the network mechanistic_insights builds): its
+    report takes transcriptional strength from the model's TF terms, not from E_i (N8)."""
     import os
     import subprocess
     import sys
 
     from tests.synthetic_network import ROOT
 
-    flags = ["--tf-orphan-policy", policy, "--weight-smoothing-kin", "0.3"]
-    out, conf = _run(tmp_path, policy, flags)
+    flags = ["--weight-smoothing-kin", "0.3"]
+    out, conf = _run(tmp_path, "analysis", flags)
     env = dict(os.environ, PHOSKINTIME_NETWORKMODEL_CONFIG=str(conf), MPLBACKEND="Agg")
     dump = tmp_path / "gsa.json"
     proc = subprocess.run([sys.executable, "-c", ANALYSIS_SCRIPT, str(out), str(dump)], cwd=ROOT, env=env,
@@ -173,8 +170,6 @@ def test_analysis_scripts_use_the_fitted_network(tmp_path, policy):
     _fitted_networks_equal(out, rb)
     fitted = json.loads((out / "fitted_params_picked.json").read_text())
     np.testing.assert_allclose(rb["c_k"], fitted["c_k"], rtol=1e-12)
-    if policy != "proxy":
-        return
     # A5: the script rebuilds the run's own network (load_run_system); it takes only the run folder.
     cmd = [sys.executable, "-m", "networkmodel.analysis.mechanistic_insights", "--output-dir", str(out), "--cores", "1"]
     proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)

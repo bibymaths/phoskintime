@@ -1,5 +1,14 @@
 # N31 decision report: orphan-TF modes (provisional, N38)
 
+> **Decision (2026-12-02, owner).** `data_drive` is the only `tf_orphan_policy`; `proxy`, `state` and `drop` were
+> removed for now. Evidence (Part E, 64 starts per model, the SBML/sbmlsim engine): on B4–B7 `data_drive` lowers the
+> data term against `proxy` by 6.0 / 9.5 / 7.4 / 6.5 % (almost all mRNA) and removes the self-feedback of N31. The
+> data-driven TFs' own rate parameters (A–E) stay fixed and are left out of the prior term: their mRNA and protein
+> states are modelled but nothing reads them and no data constrain them. Once interaction data for those TFs are fed
+> into the network, they enter the model universe as modelled proteins. A TF without the chosen data still falls back
+> to its own state (`data_drive_fallback = "state"`) or loses its edges (`"drop"`). The report below is the earlier,
+> provisional analysis.
+
 Final phase A2 (DECISIONS_S6 items 4–5, DECISIONS_S6B 5, DECISIONS_N38 3). From the existing chain outputs; no new fits.
 Sources: the N31 chain records (20-start chain, snapshot c93bc89, stopped by the owner
 2026-11-30 ~10:35) and the S5 evaluation (5 starts per run), archived with the phase records. Thresholds: N26 (objective differences

@@ -475,7 +475,7 @@ def zero_influence_parameters(idx, W_global, tf_mat, threshold=ZERO_INFLUENCE_TH
     """Detect parameters without data influence at network construction (N24, P3 decision 4).
 
     ``c_k[k]`` enters the model only through S = W @ (c_k * K) and, when kinase k drives a model protein (driver map:
-    the protein itself or an orphan proxied by k), through that protein's TF output. It has no data influence if every
+    the protein itself), through that protein's TF output. It has no data influence if every
     edge of k is absent (|W| <= threshold * max(1, max |W|)) and no protein it drives has a TF edge.
     A site whose edges are all absent has no kinase inflow (KinOpt alpha = 0); it is reported, not masked: its Dp_i
     still sets the decay of the site's initial value.

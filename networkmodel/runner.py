@@ -139,6 +139,9 @@ def _model_code(model: Any) -> int:
 
 def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path: Path | None) -> dict[str, Any]:
     """The parser defaults and config-only settings taken from the loaded config (plus config-path provenance)."""
+    from config_loader import project_info as _project_info
+    from networkmodel.mechanism import FAMILIES as _FAMILIES
+
     default_path = _default_config_path().resolve()
     return {
         "conf": str(supplied_conf_path) if supplied_conf_path is not None else None,
@@ -163,23 +166,14 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "lambda_rna": config.regularization_rna,
         "lambda_phospho": config.regularization_phospho,
         "normalize_fc_steady": _as_bool(config.normalize_fc_steady),
-        "use_initial_condition_from_data": _as_bool(config.use_initial_condition_from_data),
         "sensitivity": _as_bool(config.sensitivity_analysis),
-        "app_name": getattr(config, "app_name", "Phoskintime-Global"),
-        "version": getattr(config, "version", "0.1.0"),
-        "parent_package": getattr(config, "parent_package", "phoskintime"),
-        "citation": getattr(config, "citation", ""),
-        "doi": getattr(config, "doi", ""),
-        "github_url": getattr(config, "github_url", ""),
-        "docs_url": getattr(config, "docs_url", ""),
-        "available_models": tuple(getattr(config, "available_models", ()) or ()),
+        **_project_info(),  # name, version, citation, DOI, URLs: from the package and CITATION.cff (no config keys)
+        "available_models": tuple(_FAMILIES),
         "model": getattr(config, "model", "combinatorial"),
         "model_code": _model_code(getattr(config, "model", "combinatorial")),
         "time_points_protein": config.time_points_prot,
         "time_points_rna": config.time_points_rna,
         "time_points_phospho": config.time_points_phospho,
-        "weighting_method_protein": getattr(config, "weighting_method_protein", "uniform"),
-        "weighting_method_rna": getattr(config, "weighting_method_rna", "uniform"),
         "sensitivity_metric": getattr(config, "sensitivity_metric", "total_signal"),
         "n_starts": int(getattr(config, "n_starts", 1)),
         "profile_likelihood": _as_bool(getattr(config, "profile_likelihood", False)),
@@ -232,7 +226,7 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--parameterisation", choices=["softplus", "log"],
                         default=config_defaults.get("parameterisation", "softplus"),
                         help="Optimizer coordinate of the positive parameters: softplus (default) or log (T1.1).")
-    parser.add_argument("--initial-condition-policy", choices=["data", "steady_state_all"],
+    parser.add_argument("--initial-condition-policy", choices=["data", "steady_state_all", "model_defaults"],
                         default=config_defaults.get("initial_condition_policy", "data"),
                         help="Initial state: data-built (default) or the steady state of all states under the "
                              "pre-stimulus drive (T1.2).")
@@ -249,8 +243,6 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--lambda-rna", type=float, default=config_defaults["lambda_rna"])
     parser.add_argument("--lambda-phospho", type=float, default=config_defaults["lambda_phospho"])
     parser.add_argument("--normalize-fc-steady", action="store_true", default=config_defaults["normalize_fc_steady"])
-    parser.add_argument("--use-initial-condition-from-data", action="store_true",
-                        default=config_defaults["use_initial_condition_from_data"])
     parser.add_argument("--posterior-method", choices=["none", "laplace", "mcmc"],
                         default=config_defaults.get("posterior_method", "none"),
                         help="Posterior after the fit ([networkmodel.posterior] method): none | laplace (sbmlsim) | "
@@ -325,6 +317,9 @@ def resolve_runtime_config(args: argparse.Namespace, config_defaults: dict[str, 
     for key, value in config_defaults.items():
         if key not in vars(args):
             setattr(args, key, value)
+    # initial state from the data unless initial_condition_policy is "model_defaults" (the fixed default state; the
+    # former key use_initial_condition_from_data = false)
+    args.use_initial_condition_from_data = str(getattr(args, "initial_condition_policy", "data")) != "model_defaults"
     return args
 
 
@@ -410,6 +405,7 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
     from common.results import update_metadata
     from networkmodel.config import SCALING_METHOD
     import networkmodel.config as _nmc
+    from networkmodel.baselines import DATA_BASELINE_NEAR_ZERO
     from networkmodel.SteadyStateAnalysis import STEADY_STATE_SOLVER_SETTINGS
     from networkmodel.simulate import EXPORT_SOLVER_SETTINGS
 
@@ -447,7 +443,7 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         "bounds": bounds,
         "weighting": {"protein": str(weight_cfg.get("protein")), "rna": str(weight_cfg.get("rna"))},
         "scaling_method": str(SCALING_METHOD),
-        "fc_baseline_near_zero": float(_nmc.FC_BASELINE_NEAR_ZERO),
+        "fc_baseline_near_zero": float(DATA_BASELINE_NEAR_ZERO),
         "time_points": {layer: [float(x) for x in getattr(args, f"time_points_{layer}", default)]
                         for layer, default in (("protein", _nmc.TIME_POINTS_PROTEIN), ("rna", _nmc.TIME_POINTS_RNA),
                                                ("phospho", _nmc.TIME_POINTS_PHOSPHO))},
@@ -462,7 +458,7 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         **({} if getattr(args, "initial_condition_policy", "data") == "data" else
            {"initial_condition_policy": str(args.initial_condition_policy),
             "steady_state_tol": float(args.steady_state_tol)}),
-        "tf_orphan_policy": str(getattr(args, "tf_orphan_policy", "proxy")),
+        "tf_orphan_policy": str(getattr(args, "tf_orphan_policy", "data_drive")),
         "tf_data_drive_measurement": str(getattr(args, "tf_data_drive_measurement", "mrna")),
         "data_drive_fallback": str(getattr(args, "data_drive_fallback", "state")),
         "weight_smoothing_kin": float(getattr(args, "weight_smoothing_kin", 0.0)),
@@ -858,7 +854,7 @@ def main():
     if args.use_initial_condition_from_data:
         _dump_y0(sys, args.output_dir)
         logger.info("[Model] Initial conditions set from data.")
-    if sys.ic_policy != "data":
+    if sys.ic_policy == "steady_state_all":
         logger.info("[Model] initial_condition_policy %s: the fit starts every solve at the steady state of its "
                     "parameters (tolerance %g).", sys.ic_policy, sys.steady_state_tol)
 

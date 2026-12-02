@@ -234,7 +234,6 @@ def run_network_diagnostics(
                 "observed_protein": protein in obs_prot,
                 "observed_rna": protein in obs_rna,
                 "observed_phospho": protein in obs_pho_prot,
-                "proxy_target": getattr(idx, "proxy_map", {}).get(protein, ""),
             }
         )
     protein_table = pd.DataFrame(protein_rows)
@@ -308,7 +307,6 @@ def run_network_diagnostics(
             kinase_table.get("n_downstream_sites", pd.Series(dtype=int)).eq(0).sum()),
         "n_unobserved_model_proteins": int(
             (~protein_table.get("observed_any", pd.Series(dtype=bool))).sum()) if not protein_table.empty else 0,
-        "n_proxy_tfs": int(len(getattr(idx, "proxy_map", {}))),
         "time_grid_kinase": k_times.tolist(),
         "paths": {
             "site_topology": str(site_path),

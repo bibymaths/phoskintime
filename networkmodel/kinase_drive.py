@@ -1,6 +1,14 @@
 """Kinase drive K(t): monotone cubic Hermite interpolation (Fritsch–Carlson, as scipy.interpolate.PchipInterpolator)
 of the observed kinase fold-change series (KNOWN_ISSUES N17, owner decision: PCHIP).
 
+Biology: a kinase's catalytic activity is not measured directly. Mass spectrometry gives its abundance (or an activity
+proxy) at a few time points, so the model reads the kinase's fold-change series as the *shape* of its activity over
+time and lets one fitted gain per kinase, c_k, set how strongly that activity phosphorylates its substrate sites
+(K_t = c_k·K). Between the measured times the activity is unknown; PCHIP is used because it passes through every
+measurement and is monotone between neighbouring measurements. A spline that overshoots between two samples would
+invent a transient burst of kinase activity that no experiment saw, and every downstream site would respond to it.
+Monotone interpolation adds no such peaks or dips: rises and falls happen only where the data show them.
+
 One definition is used everywhere: the SBML model of the fit and the exports evaluate the same coefficients with the
 same formula (numpy; the SBML model writes the same PCHIP as piecewise formulas). Entry points: `KinaseDrive` and `pchip_slopes`.
 
@@ -62,6 +70,9 @@ def pchip_slopes(x, Y):
 
 class KinaseDrive:
     """K(t) for all kinases from knots ``grid`` (n,) and values ``Kmat`` (n_kinases, n).
+
+    K(t) is the dimensionless time course of each kinase's activity (fold change against its first measurement), the
+    input that drives phosphorylation; its scale per kinase is the fitted gain c_k, not part of K (see the module).
 
     Attributes:
         extrapolation (str): "hold" or "baseline".

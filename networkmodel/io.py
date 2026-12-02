@@ -100,6 +100,10 @@ def _blank(value) -> bool:
 def read_kinase_network(path, report: dict | None = None) -> pd.DataFrame:
     """Kinase→site edges ``[protein, psite, kinase]``, one row per kinase of a "{K1, K2}" cell, duplicates removed.
 
+    Biology: a phosphosite is usually a substrate of several kinases, and a kinase phosphorylates many sites. Each listed
+    kinase therefore becomes its own edge; how much each one contributes to a site's phosphorylation is KinOpt's α of
+    that edge (merged later, ``merge_alpha``), so the site's inflow is the α-weighted sum of its kinases' activities.
+
     Rows with an empty gene, site or kinase cell are dropped and counted (they became "NAN" identifiers before).
     Proteins and kinases are upper-cased and stripped; sites are stripped.
 
@@ -144,6 +148,10 @@ def read_kinase_network(path, report: dict | None = None) -> pd.DataFrame:
 def read_tf_network(path, report: dict | None = None) -> pd.DataFrame:
     """TF→target edges ``[tf, target]``, duplicates removed; rows with an empty cell are dropped and counted.
 
+    Biology: a target gene's transcription can be regulated by several transcription factors at once; each TF→target
+    pair is one edge, weighted later by TFOpt's α (how much that TF explains the target's mRNA) and signed by
+    activation or repression (``attach_tf_signs``).
+
     Identifiers are upper-cased and stripped.
 
     Args:
@@ -180,6 +188,12 @@ def merge_alpha(edges: pd.DataFrame, alpha: pd.DataFrame | None, keys: list[str]
     """``edges`` with an ``alpha`` column merged from ``alpha`` (on ``keys``); edges without one per ``policy``
     (missing_alpha_policy). ``row_keys``: the row an edge belongs to (row_mean). No workbook: α = 1.0 for every edge
     (priors: none), whatever the policy.
+
+    Biology: α is the share of an edge in its row (a site's kinases, or a target's TFs), estimated by KinOpt/TFOpt from
+    the same kind of data. An edge the curated network contains but the estimate does not cover still describes a known
+    interaction; "one" keeps it at full strength (the network says the interaction exists), "row_mean" gives it a
+    typical share of its row (no reason to think it is stronger or weaker than its neighbours) and "drop" trusts the
+    estimate over the curated network (KNOWN_ISSUES N35).
 
     Args:
         edges (pd.DataFrame): The network edges.
@@ -475,6 +489,12 @@ def attach_tf_signs(df_tf: pd.DataFrame, *, source: str, missing: str, signs: di
 
     "none" gives sign 1.0 on every edge; "network" takes the CollecTRI sign of each edge, and an edge without one is
     activating (sign 1.0), dropped or an error according to ``missing``.
+
+    Biology: a transcription factor can activate one gene and repress another, so the sign belongs to the edge, not to
+    the TF. "beta" infers one sign per TF from TFOpt's fit (a repressor overall or an activator overall); "network"
+    uses CollecTRI's curated mode of regulation for each TF→target pair, which keeps a TF that activates some targets
+    and represses others; "none" assumes every regulation is activating. Most curated edges are activating, which is why
+    an edge without a curated sign defaults to activating.
 
     Args:
         df_tf (pd.DataFrame): The TF edges (columns tf, target, ...).

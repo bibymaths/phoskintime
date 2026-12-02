@@ -224,12 +224,12 @@ MODEL_NAMES = {0: "distributive", 1: "sequential", 2: "combinatorial", 4: "satur
 
 
 def kinase_tf_driver(plan, sys_obj, kinase: str) -> str:
-    """The TF-input term of a TF that is the kinase ``kinase`` (or proxied by it), KNOWN_ISSUES V33.
+    """The TF-input term of a TF that is itself the kinase ``kinase``, KNOWN_ISSUES V33.
 
     In the plan ``K_<kinase>`` is the kinase activity c_k·K (1/min); the TF input is dimensionless.
-    ``tf_kinase_input = "activity"`` (default, the fitted model): the activity read on a 1-min time scale,
-    ``K_<kinase> * tf_activity_time`` with the constant tf_activity_time = 1 min (numerically unchanged; the units
-    are consistent). ``"drive"``: the dimensionless drive ``K_<kinase> / ck_<kinase>`` (c_k no longer scales
+    ``tf_kinase_input = "activity"`` (the former default): the activity read on a 1-min time scale,
+    ``K_<kinase> * tf_activity_time`` with the constant tf_activity_time = 1 min (the units are consistent).
+    ``"drive"`` (default since v0.7.0): the dimensionless drive ``K_<kinase> / ck_<kinase>`` (c_k no longer scales
     transcription).
     """
     if str(getattr(sys_obj, "tf_kinase_input", "activity")) == "drive":
@@ -426,21 +426,18 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
     if np.any(~np.isfinite(tf_deg)) or np.any(tf_deg <= 0):
         raise ValueError("Invalid TF degree normalization")
     kinase_set = set(kinases)
-    proxies = dict(getattr(idx, "proxy_map", {}))
     for i, gene in enumerate(genes):
         source_terms = []
         regulators = []
         for pidx, w in zip(TF.getrow(i).indices, TF.getrow(i).data):
             source = genes[int(pidx)]
-            kinase_proxy = source if source in kinase_set else proxies.get(source)
+            kinase_tf = source if source in kinase_set else None  # a TF that is itself a kinase
             if source in driven:  # data_drive overrides the kinase and the protein activity (backend order)
                 driver_expr = driven[source]
                 regulators.append(driver_expr)
-            elif kinase_proxy is not None:
-                if kinase_proxy not in kinase_set:
-                    raise ValueError(f"Invalid kinase proxy {source} => {kinase_proxy}")
-                driver_expr = kinase_tf_driver(plan, sys_obj, kinase_proxy)
-                regulators.append(sid("K", kinase_proxy))
+            elif kinase_tf is not None:
+                driver_expr = kinase_tf_driver(plan, sys_obj, kinase_tf)
+                regulators.append(sid("K", kinase_tf))
             else:
                 driver_expr = sid("Ptotal", source)
                 regulators.extend(protein_states[source])
@@ -525,7 +522,7 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
                   "Every reaction and modifier is explicit for reaction graph visualization.",
                   "Fitted physical parameters are read from fitted_params_picked.json.",
                   "Kinase inputs: the PCHIP drive through the observed kinase fold changes, times the fitted gains c_k.",
-                  "TF input uses TF @ P_vec with degree normalization and kinase/proxy driver mapping.",
+                  "TF input uses TF @ P_vec with degree normalization; a TF that is a kinase enters with its kinase drive.",
                   "States and time are dimensionless in this SBML representation (fit uses normalized fold changes).",
                   "Do not reinterpret experimental kinase abundance proxies as measured catalytic activities."]
     if getattr(sys_obj, "smoothing_targets", None) is not None and ("lambda_kin" in fitted or "lambda_tf" in fitted):
@@ -907,7 +904,6 @@ def smoothing_expressions(plan, sys_obj, fitted: dict) -> None:
         plan.parameters["lambda_tf"] = float(fitted["lambda_tf"])
         TF0, TF1 = T["TF0"].tocsr(), T["TF1"].tocsr()
         kinase_set = set(kinases)
-        proxies = dict(getattr(idx, "proxy_map", {}))
         driven = {str(n): sid("TFD", n) for n in (getattr(getattr(sys_obj, "tf_drive", None), "names", None) or [])}
         for i, gene in enumerate(genes):
             r0, r1 = TF0.getrow(i).toarray().ravel(), TF1.getrow(i).toarray().ravel()
@@ -917,7 +913,7 @@ def smoothing_expressions(plan, sys_obj, fitted: dict) -> None:
             terms, dterms = [], []
             for c in cols:
                 source = genes[int(c)]
-                kp = source if source in kinase_set else proxies.get(source)
+                kp = source if source in kinase_set else None  # a TF that is itself a kinase
                 drv = driven.get(source) or (kinase_tf_driver(plan, sys_obj, kp) if kp is not None
                                              else sid("Ptotal", source))
                 wexpr = f"({num(r0[c])} + lambda_tf * ({num(r1[c] - r0[c])}))"

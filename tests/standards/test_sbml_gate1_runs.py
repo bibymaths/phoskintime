@@ -30,7 +30,6 @@ CASES = {
     "sequential": ("sequential", {}, []),
     "combinatorial": ("combinatorial", {}, []),
     "saturation": ("saturation", {}, []),
-    "orphans_state": ("distributive", {}, ["--tf-orphan-policy", "state"]),
     "orphans_data_drive": ("distributive", {}, ["--tf-orphan-policy", "data_drive"]),
     "drive_baseline": ("distributive", {"drive_extrapolation": '"baseline"'}, []),
     "steady_state_start": ("distributive", {}, ["--initial-condition-policy", "steady_state_all"]),

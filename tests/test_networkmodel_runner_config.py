@@ -27,13 +27,11 @@ lambda_protein = 0.41
 lambda_rna = 0.51
 lambda_phospho = 0.61
 normalize_fc_steady = true
-use_initial_condition_from_data = false
+initial_condition_policy = "model_defaults"
 model = "sequential"
 n_starts = 3
 profile_likelihood = true
 profile_indices = "1,2"
-weighting_method_protein = "uniform"
-weighting_method_rna = "uniform"
 sensitivity_metric = "total_signal"
 
 [networkmodel.timepoints]

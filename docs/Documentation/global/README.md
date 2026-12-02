@@ -13,7 +13,7 @@ file ([Mechanism files](../mechanisms.md)), simulates it in libroadrunner, and f
   SBML model (`networkmodel.simulate_sbml`).
 - Stable, bounded regulation dynamics (saturating transcription/translation modifiers).
 - One objective (`networkmodel.objective_np`): the data term of the observation model plus the prior term.
-- Orphan TFs (TFs without phosphosites in the kinase network) are replaced by a proxy, one of their own targets; this is a known defect (KNOWN_ISSUES N31; see "Orphan TFs" below).
+- Orphan TFs (TFs without phosphosites in the kinase network) are driven by their own measured data (KNOWN_ISSUES N31; see "Orphan TFs" below).
 
 ---
 
@@ -65,85 +65,33 @@ the running minimum, logged). The observable of site j is the sum of the forms i
 
 ## Biological Interpretations
 
-### Orphan TFs: current behaviour (proxy) — a known defect, KNOWN_ISSUES N31
+### Orphan TFs: `tf_orphan_policy` (KNOWN_ISSUES N31)
 
 An *orphan TF* is a transcription factor in the TF network (`tf_net`) that is not a protein with phosphosites in the
-kinase network (`kinase_net`). With the default policy an orphan TF has no state of its own. Before the model index
-is built, the runner (`networkmodel/tf_orphans.py`) does three things:
+kinase network (`kinase_net`). `[networkmodel] tf_orphan_policy` has one value since v0.7.0, `"data_drive"` (owner
+decision 2026-12-02); the runner and every rebuild share one implementation (`networkmodel/tf_orphans.py`).
 
-1. It keeps the TF edges whose target is anywhere in the model or the data.
-2. It replaces each orphan TF by one of its **own targets**, the "proxy". It prefers a target that is a kinase and
-   otherwise takes a target protein with sites. Among several candidates it picks the largest TFOpt β(TF) +
-   KinOpt β(candidate), with ties broken by name.
-3. It renames the TF in every edge to the proxy. Edges whose TF is still not a protein with sites are dropped; the
-   log shows only edge counts, no warning.
-
-The TF matrix gets weight α·β per edge. α is the TFOpt edge weight. β is looked up under the proxy's name, so the
-TF's own TFOpt β is never used. Duplicate edges are summed, and each target's TF input is divided by its row sum
-Σ\|α·β\|. When the proxy is a kinase, its activity is c_k·K(t): its observed protein trajectory scaled by c_k.
-
-Consequences:
-
-- **Causality is reversed.** An orphan TF's activity is taken from a gene it regulates.
-- **A loop appears that is not in the input network.** A TF that regulates a kinase turns into that kinase regulating
-  its own transcription, a positive self-feedback.
-- **c_k does double duty.** The proxy kinase's c_k enters transcription as well as phosphorylation.
-- **TFOpt α and β have no effect** when each target ends with a single TF column. The row normalisation cancels α,
-  and β is the proxy's (1.0 by default).
-
-**Worked example, B4** (ABL2 subnetwork, `results_node_subnetworks/ABL2/`). The proteins with sites are ABL2 and
-MAPK3, so all three TFs are orphans.
-
-Before: the input TF network, with TFOpt α.
-
-| TF | target | α |
-|---|---|---|
-| NKX3-1 | ABL2 | 0.7351 |
-| NR1H3 | ABL2 | 0.2649 |
-| TP53 | ABL2 | 3.5e-17 |
-| TP53 | MAPK3 | 0.1515 |
-
-All three TFs are proxied to ABL2. TP53's two candidates, ABL2 and MAPK3, are both kinases, and ABL2 scores higher.
-
-After: the model's TF matrix (`network_tf_mat.csv` of the run).
-
-| TF (proxy) | target | weight | TF input after row normalisation |
-|---|---|---|---|
-| ABL2 | ABL2 | 1.0 (= 0.7351 + 0.2649 + 3.5e-17) | `c_k[ABL2]·K_ABL2(t)` |
-| ABL2 | MAPK3 | 0.1515 | `c_k[ABL2]·K_ABL2(t)` |
-
-ABL2's transcription is driven by ABL2's own kinase activity, and MAPK3's by ABL2's. Every B4–B7 fit so far contains
-this loop.
-
-### `tf_orphan_policy`
-
-`[networkmodel] tf_orphan_policy` (`--tf-orphan-policy`) selects how orphan TFs become regulators. The runner and the
-profile rebuild share one implementation (`networkmodel/tf_orphans.py`).
-
-- `"proxy"` (the default before v0.7.0): the behaviour described above, kept so earlier results can be reproduced exactly.
-  **It introduces a self-feedback that is not in the network** (N31): an orphan TF is replaced by a proxy kinase of the
-  network; a TF that regulates a kinase thus becomes that kinase regulating its own transcription (in the worked example,
-  ABL2's transcription is driven by ABL2's own kinase activity).
-- `"state"`: the orphan TF keeps its name and is its own mRNA and protein state; its activity is its simulated protein,
-  fitted to its own data where there are any. **This is the correct structure**, but it is not the default because the
-  protein states of orphan TFs have no data and move freely (KNOWN_ISSUES V29); they need constraints (for example a
-  prior tying the TF protein to its mRNA, or a steady-state relation). Making `state` the default is the goal of
+- The orphan's activity is a monotone-cubic (PCHIP) drive through its **own measured data**, held and extrapolated
+  like the kinase drive. `tf_data_drive_measurement` = `"mrna"` (default), `"protein"` or `"phospho"` (mean over
+  sites) selects the data. Both are assumptions: TFOpt builds a TF's activity from its mRNA, and choosing one site per
+  TF is planned for later.
+- The driven TF's data are the model's input, so they are removed from the loss. Its own mRNA and protein states are
+  still in the model, but nothing reads them and no data constrain them: their rate parameters are fixed ("not
+  identifiable: no data influence") and left out of the prior term. Once interaction data for those TFs are fed into
+  the network, they enter the model as modelled proteins.
+- An orphan without the chosen data falls back (`data_drive_fallback`): `"state"` (default; it keeps its name and is
+  its own mRNA and protein state, its activity the simulated protein) or `"drop"` (its edges are removed). The protein
+  states of such TFs have no data and move freely (KNOWN_ISSUES V29); constraining them is
   [issue #86](https://github.com/bibymaths/phoskintime/issues/86).
-- `"data_drive"` (the default since v0.7.0; owner decision 2026-12-02 on the Part E evidence: 6–9.5 % lower data
-  term than `proxy` on B4–B7, almost all in the mRNA, no self-feedback): the TF's activity is a monotone-cubic (PCHIP)
-  drive through its own measured data, held and
-  extrapolated like the kinase drive. `tf_data_drive_measurement` = `"mrna"` (default), `"protein"` or `"phospho"`
-  (mean over sites) selects the data. Both are assumptions: TFOpt builds a TF's activity from its mRNA, and choosing
-  one site per TF is planned for later. An orphan without that measurement falls back according to
-  `data_drive_fallback`: `"state"` (default; it becomes its own state, as under `"state"`) or `"drop"` (it loses its
-  edges), with a warning for each. The driven TF's data are the model's input, so they are removed from the loss and its
-  own rate parameters are fixed (no circular use of the data). The SBML and PEtab exports support this mode; the
-  time-resolved export does not yet.
-- `"drop"`: orphan-TF edges are removed; their targets lose that regulation.
+- Every TF edge uses its own TF's β. Every fallback and every dropped edge is a warning, and the run records the
+  policy, the driven TFs, the fallbacks and the dropped edges (`metadata.json` `regulators`).
 
-In the non-proxy modes β is the TF's own. Every replaced orphan and every dropped edge is a warning, and the run
-records the policy, the proxies, the dropped edges and the driven TFs (`metadata.json` `regulators`). The ABL2
-subnetwork inputs contain only mRNA data for its three orphan TFs.
+**History (N31).** Until v0.7.0 the default policy `"proxy"` replaced each orphan TF by one of its own targets (a
+kinase first) and renamed its edges. That reversed causality, created self-feedback that is not in the input network
+(on the ABL2 subnetwork B4: ABL2's transcription driven by ABL2's own kinase activity), made the proxy's c_k scale both
+phosphorylation and transcription, and cancelled the TFOpt α and β. On B4–B7, `"data_drive"` lowers the data term by
+6.0–9.5 % (almost all mRNA) against `"proxy"`. `"proxy"`, `"state"` and `"drop"` were removed for now; a finished run
+made with `"proxy"` cannot be rebuilt by v0.7.0.
 
 ---
 
@@ -157,8 +105,7 @@ about equally well, which one wins is close to arbitrary.
 
 PhosKinTime currently uses the weights as they are:
 
-- **Weights used.** The kinase→site weight in W is KinOpt α. The TF→target weight is TFOpt α × β, with β looked up
-  under the proxy's name for orphan TFs (KNOWN_ISSUES N31).
+- **Weights used.** The kinase→site weight in W is KinOpt α. The TF→target weight is TFOpt α × β, with the TF's own β.
 - **Zero edges are deleted in effect, silently.** An edge with weight 0 stays in the network, in W and in the TF
   matrix, but contributes nothing, and no warning is given.
 - **Missing edges get full weight.** An edge that is in the network but missing from the workbook gets weight 1.0.
@@ -194,7 +141,7 @@ w′ = (1 − λ)·w + λ·(row sum / number of edges in the row)
   MAPK3_T_202 on the ABL2 subnetwork).
 - A row with a negative weight is left unsmoothed, with a warning. Signed smoothing is planned with the likelihood
   phase (LK-1).
-- When every edge of a target comes from the same model TF (as under the proxy on the ABL2 subnetwork), λ_tf changes
+- When every edge of a target comes from the same model TF (a target with a single regulating TF), λ_tf changes
   nothing.
 - Every run logs the number of zero-weight edges before and after, and records λ and these counts
   (`metadata.json` `regulators.weight_smoothing`).
@@ -235,7 +182,7 @@ The main modules of `networkmodel/` (the full list is in the folder; `phoskintim
 | Module | Description |
 | --- | --- |
 | `io.py` | The inputs: one loader per input file, and the counts of what was read, dropped or defaulted. |
-| `network.py` | Topology. The `Index` class maps proteins, sites and kinases to state-vector indices; `KinaseInput` holds the kinase drive knots; `System` holds the topology, parameters and state. Its own orphan-TF proxy code never runs; the live proxy step is `tf_orphans.py` (KNOWN_ISSUES N31). |
+| `network.py` | Topology. The `Index` class maps proteins, sites and kinases to state-vector indices; `KinaseInput` holds the kinase drive knots; `System` holds the topology, parameters and state. Orphan TFs are handled before the Index is built (`tf_orphans.py`, KNOWN_ISSUES N31). |
 | `BuildMatrix.py` | The kinase→site weight matrix W and the TF matrix. |
 | `tf_orphans.py` | How TFs become regulators (`tf_orphan_policy`). |
 | `kinase_drive.py` | The kinase drive K(t): PCHIP through the observed kinase fold changes. |

@@ -105,8 +105,8 @@ def tf_edge_weights(tf_net, tf_beta_map=None):
     Without a ``sign`` column (tf_sign_source "beta", the legacy reading): α·β(TF), signed by the TF-level β
     (.mx/reports/ALPHA_BETA_review.md: β is a share inside TFOpt's TF activity, so its sign as a mode of regulation is
     an assumption). With a ``sign`` column (tf_sign_source "network" / "none"): sign·α·|β(TF)|, the sign of the edge
-    (CollecTRI's mode of regulation, or +1). β of the TF named on the edge (under tf_orphan_policy "proxy" that is the
-    proxy's name; N31); 1.0 for a TF without a TF-level β. α is 1.0 when ``tf_net`` has no ``alpha`` column.
+    (CollecTRI's mode of regulation, or +1). β of the TF named on the edge; 1.0 for a TF without a TF-level β. α is
+    1.0 when ``tf_net`` has no ``alpha`` column.
 
     Args:
         tf_net (pd.DataFrame | None): TF edges (``tf``, ``target``, optional ``alpha`` and ``sign``).

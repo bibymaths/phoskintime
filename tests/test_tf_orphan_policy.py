@@ -1,5 +1,5 @@
-"""N31 (DECISIONS_N31 4): tf_orphan_policy = data_drive (default since v0.7.0) | proxy | state | drop, one shared
-implementation for the runner and the rebuild. N32 (DECISIONS_WEIGHTS 3): weight smoothing, λ in [0, 1], default 0.
+"""N31 (DECISIONS_N31 4): tf_orphan_policy = data_drive, the only policy since v0.7.0 (proxy, state and drop were
+removed, owner decision 2026-12-02), one shared implementation for the runner and the rebuild. N32 (DECISIONS_WEIGHTS 3): weight smoothing, λ in [0, 1], default 0.
 
 Without JAX (PHASE_FINAL_ADD6): the data-drive check reads the TF input of the run's SBML model (roadrunner,
 networkmodel.simulate_sbml) instead of the removed JAX right-hand side's P_vec."""
@@ -35,29 +35,6 @@ def _edges(df):
     return sorted((r.tf, r.target, float(r.alpha)) for r in df.itertuples())
 
 
-def test_proxy_reproduces_the_previous_rewrite_and_warns_for_every_dropped_edge(caplog):
-    with caplog.at_level(logging.WARNING):
-        df, info = _apply("proxy")
-    assert _edges(df) == [("ABL2", "ABL2", 3e-17), ("ABL2", "ABL2", 0.26), ("ABL2", "ABL2", 0.7),
-                          ("ABL2", "MAPK3", 0.15)]
-    assert info["proxy_map"] == {"NKX3-1": "ABL2", "NR1H3": "ABL2", "TP53": "ABL2"}
-    assert info["dropped_edges"] == [("ZZZ", "NOWHERE", "target not in the model")]
-    assert "NOWHERE" in caplog.text and info["driven"] == {}
-
-
-def test_state_keeps_every_tf_under_its_own_name():
-    df, info = _apply("state")
-    assert {t for t, _, _ in _edges(df)} == {"NKX3-1", "TP53", "NR1H3"} and info["proxy_map"] == {}
-    assert info["orphans"] == ["NKX3-1", "NR1H3", "TP53"]
-
-
-def test_drop_removes_orphan_edges_with_one_warning_each(caplog):
-    with caplog.at_level(logging.WARNING):
-        df, info = _apply("drop")
-    assert df.empty and len(info["dropped_edges"]) == 5
-    assert sum("orphan TF" in r.message for r in caplog.records) == 4
-
-
 def test_data_drive_uses_the_tfs_own_measurement_and_drops_tfs_without_it(caplog):
     with caplog.at_level(logging.WARNING):
         df, info = _apply("data_drive", measurement="mrna", fallback="drop")
@@ -84,9 +61,12 @@ def test_data_drive_fallback_state_keeps_tfs_without_data_as_their_own_state(cap
         _apply("data_drive", fallback="guess")
 
 
-def test_unknown_policy_and_measurement_raise():
+def test_unknown_or_removed_policy_and_measurement_raise():
     with pytest.raises(ValueError, match="tf_orphan_policy"):
         _apply("guess")
+    for removed in ("proxy", "state", "drop"):  # removed in v0.7.0: a finished proxy run cannot be rebuilt
+        with pytest.raises(ValueError, match="removed in v0.7.0"):
+            _apply(removed)
     with pytest.raises(ValueError, match="measurement"):
         _apply("data_drive", measurement="x")
 

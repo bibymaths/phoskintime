@@ -91,7 +91,8 @@ REMOVED_POOLING = ("partial", "partial_estimated_tau")  # joint-MAP tau estimati
 FALLBACK_NOTE = "KinOpt β ≤ 0: not usable as centre"
 OUTSIDE_NOTE = "KinOpt β outside the design box: not usable as centre"  # review M4 (positive β beyond the bounds)
 RESOLVED_COLUMNS = ("parameter", "group", "entity", "family", "center", "width", "scale", "pooling", "hyper_width",
-                    "source", "center_spec", "width_spec", "waiver", "mass_inside_bounds", "lower", "upper", "fixed")
+                    "source", "center_spec", "width_spec", "waiver", "mass_inside_bounds", "lower", "upper", "fixed",
+                    "fixed_in_term")
 
 
 class PriorSpecError(ValueError):
@@ -194,7 +195,7 @@ def _mass_inside(family, scale, c, w, lo, hi):
 def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_beta=None, regularization_lambda=None,
             pseudo_observation_weight=None, spec_path=None, calibration=None) -> "Prior":
     """Resolve a validated spec into a per-parameter Prior. ``lower``/``upper``: physical design bounds per parameter
-    (before any fixing); ``fixed``: boolean mask of parameters held fixed (kept in the term, not validated).
+    (before any fixing); ``fixed``: boolean mask of parameters held fixed (not validated; left out of the term).
 
     Per parameter, the group entry is overlaid by its entity entry (implicit flat for the weight-smoothing λ). Mode
     "none" makes every prior flat. The centre and width are resolved (``_resolve_center``, ``_resolve_width``) and,
@@ -276,7 +277,7 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
             if not (w > 0.0 and math.isfinite(w)):
                 raise PriorSpecError(f"Parameter {name!r}: width must be > 0, got {w}")
             if fixed:
-                pass  # fixed parameter (lower == upper, e.g. no data influence): kept in the term, not validated
+                pass  # fixed parameter (lower == upper, e.g. no data influence): not validated, left out of the term
             elif fam != "halfnormal" and not (lo <= c <= hi):
                 raise PriorSpecError(f"Parameter {name!r}: centre {c:.6g} outside the bounds [{lo:.6g}, {hi:.6g}]")
         pooling = entry.get("pooling", "group_mean" if fam == "hierarchical_lognormal" else "none")
@@ -313,7 +314,7 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
                      "hyper_width": hw, "source": (f"{note}; " if note else "") + str(entry["source"]),
                      "center_spec": "" if cspec is None else str(cspec), "width_spec": "" if wspec is None else str(wspec),
                      "waiver": str(entry.get("waiver", "")), "mass_inside_bounds": mass, "lower": lo, "upper": hi,
-                     "fixed": fixed})
+                     "fixed": fixed, "fixed_in_term": False})
     unused = sorted(set(entities) - used_entities)
     if unused:
         raise PriorSpecError(f"Priors file names entities that are not fitted parameters: {unused[:5]}")
@@ -385,7 +386,7 @@ def _pooling_hyper_row(pool_id, pooled, entry):
     lo = float(min(r["lower"] for r in pooled))
     hi = float(max(r["upper"] for r in pooled))
     return {"group": f"{grp}_hyper", "pooling": "fixed_tau", "pool": pool_id, "hyper_width": tau, "waiver": "",
-            "mass_inside_bounds": float("nan"), "fixed": False, "center_spec": "design_middle",
+            "mass_inside_bounds": float("nan"), "fixed": False, "fixed_in_term": False, "center_spec": "design_middle",
             "width_spec": "mu_width" if "mu_width" in entry else f"mean {grp} width",
             "parameter": _pool_label(pool_id, "mu").format("hyper"), "entity": "mu", "family": "hyper_normal",
             "center": mu0, "width": s_mu, "scale": "log", "lower": lo, "upper": hi,
@@ -559,6 +560,17 @@ def _resolve_width(name, entry, lo, hi, scale):
     raise PriorSpecError(f"Parameter {name!r}: width must be a number or 'design_range/4', got {w!r}")
 
 
+def _is_true(v) -> bool:
+    """A ``fixed`` flag as resolved (bool) or as read back from priors_resolved.csv (bool, "True", 1)."""
+    return v is True or (isinstance(v, (int, float)) and not isinstance(v, bool) and v == 1) or str(v).strip().lower() == "true"
+
+
+def _excluded(row) -> bool:
+    """Whether a row is left out of the prior term: a fixed parameter, unless the run recorded fixed parameters inside
+    the term (``fixed_in_term``: every run fitted before 2026-12-02, whose priors_resolved.csv lacks the column)."""
+    return _is_true(row.get("fixed")) and not _is_true(row.get("fixed_in_term", False))
+
+
 @dataclass
 class Prior:
     """Resolved prior, one row per fitted parameter (in parameter-vector order).
@@ -641,7 +653,7 @@ class Prior:
                     "family": "pool_value", "center": v, "width": float("nan"), "scale": "log",
                     "pooling": "empirical_bayes", "pool": g, "hyper_width": float("nan"), "source": note,
                     "center_spec": "", "width_spec": "", "waiver": "", "mass_inside_bounds": float("nan"),
-                    "lower": float("nan"), "upper": float("nan"), "fixed": True})
+                    "lower": float("nan"), "upper": float("nan"), "fixed": True, "fixed_in_term": False})
         return replace(self, rows=rows, pool_rows=pool_rows)
 
     def fallback_entities(self):
@@ -655,6 +667,11 @@ class Prior:
                      hyper_rows=self.hyper_rows, pool_rows=self.pool_rows)
 
     @property
+    def n_free(self) -> int:
+        """Number of parameters in the prior term: the rows that are not fixed."""
+        return sum(1 for r in self.rows if not _excluded(r))
+
+    @property
     def active(self) -> bool:
         """True when the prior contributes a term: mode not "none", strength not 0 and some family not flat."""
         return self.mode != "none" and self.strength != 0.0 and any(r["family"] != "flat" for r in self.rows)
@@ -664,6 +681,8 @@ class Prior:
         out = {}
         for k, r in enumerate(self.rows):
             fam = r["family"]
+            if _excluded(r):
+                continue  # fixed (no data influence, N24/N31): not part of the prior term (owner decision 2026-12-02)
             if r.get("pooling") == "fixed_tau":
                 continue  # pooled members: their term comes from _pooled() with the fitted mu
             key = (fam, r["scale"], r["group"] if fam == "hierarchical_lognormal" else "")
@@ -784,12 +803,10 @@ class Prior:
             r = np.asarray(self.residuals(theta_physical))
             if not self.n_hyper:
                 if self.aggregation == "mean":
-                    if r.shape[0] == self.n:
-                        return self.strength * float(np.mean(r * r))
-                    return self.strength * (float(np.sum(r * r)) / self.n)
+                    return self.strength * (float(np.sum(r * r)) / max(self.n_free, 1))
                 return self.strength * float(np.sum(r * r))
             total = float(np.sum(r * r)) + float(self._pooled(theta_physical, hyper_physical, xp=np))
-            return self.strength * (total / self.n if self.aggregation == "mean" else total)
+            return self.strength * (total / max(self.n_free, 1) if self.aggregation == "mean" else total)
         return self.neg_log_density(theta_physical, strength=self.strength)
 
     # ---- provenance ----
@@ -843,8 +860,10 @@ class Prior:
         num = ("center", "width", "hyper_width", "mass_inside_bounds", "lower", "upper")
         rows = []
         for r in raw:
-            row = {k: (float(v) if k in num else (v == "True") if k == "fixed" else v)
+            row = {k: (float(v) if k in num else (v == "True") if k in ("fixed", "fixed_in_term") else v)
                    for k, v in r.items() if k in RESOLVED_COLUMNS}
+            if "fixed_in_term" not in r:  # a run fitted before 2026-12-02: its fixed parameters were in the term
+                row["fixed_in_term"] = True
             grp = row["group"].removesuffix("_hyper").removesuffix("_pool")
             row["pool"] = r.get("pool_id") or (grp if row["pooling"] in ("fixed_tau", "empirical_bayes") else "")
             rows.append(row)

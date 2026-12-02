@@ -49,8 +49,6 @@ TFOPT_RESULTS_FILE = cfg.tfopt_results
 
 # NORMALIZE_FC_STEADY: bool; default cfg.normalize_fc_steady; controls baseline fold-change normalization.
 NORMALIZE_FC_STEADY = _as_bool(cfg.normalize_fc_steady)
-# USE_INITIAL_CONDITION_FROM_DATA: bool; default cfg.use_initial_condition_from_data; controls data-derived initial states.
-USE_INITIAL_CONDITION_FROM_DATA = _as_bool(cfg.use_initial_condition_from_data)
 
 # TIME_POINTS_PROTEIN: np.ndarray; default cfg.time_points_prot; controls protein observation times in minutes.
 TIME_POINTS_PROTEIN = cfg.time_points_prot
@@ -72,8 +70,6 @@ ODE_REL_TOL = cfg.ode_rel_tol
 # ODE_MAX_STEPS: int; default cfg.ode_max_steps; maximum integrator steps.
 ODE_MAX_STEPS = cfg.ode_max_steps
 
-# LOSS_MODE: int; always 0 = weighted mean squared error (the only loss; config_loader rejects others, N3).
-LOSS_MODE = cfg.loss_mode
 # SEED: int; default cfg.seed; controls random initialization and inference seeds.
 SEED = cfg.seed
 # CORES: int; default cfg.cores; controls requested worker count.
@@ -91,20 +87,6 @@ REGULARIZATION_PROTEIN = cfg.regularization_protein
 # RESULTS_DIR: str | Path; default cfg.results_dir; controls output directory.
 RESULTS_DIR = cfg.results_dir
 
-# APP_NAME: str; default "Phoskintime-Global"; controls display metadata.
-APP_NAME = getattr(cfg, "app_name", "Phoskintime-Global")
-# VERSION: str; default "0.1.0"; controls display metadata.
-VERSION = getattr(cfg, "version", "0.1.0")
-# PARENT_PACKAGE: str; default "phoskintime"; controls display metadata.
-PARENT_PACKAGE = getattr(cfg, "parent_package", "phoskintime")
-# CITATION: str; default ""; controls display metadata.
-CITATION = getattr(cfg, "citation", "")
-# DOI: str; default ""; controls display metadata.
-DOI = getattr(cfg, "doi", "")
-# GITHUB_URL: str; default ""; controls display metadata.
-GITHUB_URL = getattr(cfg, "github_url", "")
-# DOCS_URL: str; default ""; controls display metadata.
-DOCS_URL = getattr(cfg, "docs_url", "")
 
 # N_STARTS: int; default 5 (P3 decision 6); repeats of the sbmlsim fit (networkmodel.fit_sbmlsim).
 N_STARTS = int(getattr(cfg, "n_starts", 5))
@@ -119,31 +101,23 @@ POSTERIOR_METHOD = str(SECTIONS.get("posterior", {}).get("method", "none"))
 
 # SCALING_METHOD: str; default "none"; controls raw-data scaling before loss preparation.
 SCALING_METHOD = getattr(cfg, "scaling_method", "none")
-# FC_BASELINE_NEAR_ZERO: float; data series whose baseline |value| is below this (or not finite) are skipped by
-# fc_start scaling (N7, item 6b).
-FC_BASELINE_NEAR_ZERO = float(getattr(cfg, "fc_baseline_near_zero", 1e-12))
 # DRIVE_EXTRAPOLATION: "hold" | "baseline"; DRIVE_BASELINE_TAU: minutes (kinase drive after the last knot; N17).
 DRIVE_EXTRAPOLATION = str(getattr(cfg, "drive_extrapolation", "hold"))
 DRIVE_BASELINE_TAU = float(getattr(cfg, "drive_baseline_tau", 60.0))
 # PARAMETERISATION: optimizer coordinate of the positive parameters, "softplus" (default) | "log" (T1.1).
 PARAMETERISATION = str(getattr(cfg, "parameterisation", "softplus"))
-# INITIAL_CONDITION_POLICY: "data" (default) | "steady_state_all" (T1.2); STEADY_STATE_TOL: accepted max |dy/dt|.
+# INITIAL_CONDITION_POLICY: "data" (default) | "steady_state_all" (T1.2) | "model_defaults" (the fixed default state);
+# STEADY_STATE_TOL: accepted max |dy/dt|.
 INITIAL_CONDITION_POLICY = str(getattr(cfg, "initial_condition_policy", "data"))
 STEADY_STATE_TOL = float(getattr(cfg, "steady_state_tol", 1e-8))
 # TF regulators (N31) and weight smoothing (N32).
-TF_ORPHAN_POLICY = str(getattr(cfg, "tf_orphan_policy", "proxy"))
+TF_ORPHAN_POLICY = str(getattr(cfg, "tf_orphan_policy", "data_drive"))
 TF_DATA_DRIVE_MEASUREMENT = str(getattr(cfg, "tf_data_drive_measurement", "mrna"))
 DATA_DRIVE_FALLBACK = str(getattr(cfg, "data_drive_fallback", "state"))  # DECISIONS_S6 3b
 WEIGHT_SMOOTHING_KIN = float(getattr(cfg, "weight_smoothing_kin", 0.0))
 WEIGHT_SMOOTHING_TF = float(getattr(cfg, "weight_smoothing_tf", 0.0))
 # OPTIONS: every registered run option (networkmodel.options.OPTIONS), validated by the config loader.
 OPTIONS = dict(getattr(cfg, "options", {}) or {})
-# WEIGHTING_METHOD_PROTEIN: str; default "uniform"; controls protein time-point weights.
-WEIGHTING_METHOD_PROTEIN = getattr(cfg, "weighting_method_protein", "uniform")
-# WEIGHTING_METHOD_RNA: str; default "uniform"; controls RNA time-point weights.
-WEIGHTING_METHOD_RNA = getattr(cfg, "weighting_method_rna", "uniform")
-# WEIGHTING_METHOD_PHOSPHO: str; default "uniform"; controls phospho time-point weights.
-WEIGHTING_METHOD_PHOSPHO = getattr(cfg, "weighting_method_phospho", "uniform")
 
 # SENSITIVITY_ANALYSIS: bool; default False; controls sensitivity-analysis execution.
 SENSITIVITY_ANALYSIS = _as_bool(getattr(cfg, "sensitivity_analysis", False))
@@ -153,13 +127,10 @@ SENSITIVITY_PERTURBATION = getattr(cfg, "sensitivity_perturbation", 0.2)
 SENSITIVITY_TRAJECTORIES = getattr(cfg, "sensitivity_trajectories", 1000)
 # SENSITIVITY_LEVELS: int; default 400; controls number of sensitivity grid levels.
 SENSITIVITY_LEVELS = getattr(cfg, "sensitivity_levels", 400)
-# SENSITIVITY_TOP_CURVES: int; default 50; controls number of plotted sensitivity curves.
-SENSITIVITY_TOP_CURVES = getattr(cfg, "sensitivity_top_curves", 50)
+# SENSITIVITY_TOP_CURVES: number of strongest sensitivity curves plotted (a code constant since v0.7.0).
+SENSITIVITY_TOP_CURVES = 20
 # SENSITIVITY_METRIC: str; default "total_signal"; controls scalar metric for sensitivity ranking.
 SENSITIVITY_METRIC = getattr(cfg, "sensitivity_metric", "total_signal")
-
-# AVAILABLE_MODELS: tuple[str, ...]; default empty tuple; controls logged model metadata.
-AVAILABLE_MODELS = getattr(cfg, "available_models", ())
 
 # ENABLE_HYPEREDGE_PREPROCESSING: bool; default False; enables optional hyperedge/network preprocessing (numpy) before model construction.
 ENABLE_HYPEREDGE_PREPROCESSING = _as_bool(getattr(cfg, "enable_hyperedge_preprocessing", False))

@@ -35,8 +35,9 @@ def write_inputs(folder, *, flat_kinases: bool = False) -> dict[str, Path]:
 
     Args:
         folder (str | Path): Where to write (created).
-        flat_kinases (bool): Constant kinase protein data, so the kinase drive is constant (an oracle case: under
-            pre-equilibration the model stays at rest and every predicted fold change is 1).
+        flat_kinases (bool): Constant kinase protein data and constant data of the data-driven TFs (T1, T3), so every
+            drive is constant (an oracle case: under pre-equilibration the model stays at rest and every predicted
+            fold change is 1).
 
     Returns:
         dict[str, Path]: ``kinase_net``, ``tf_net``, ``ms``, ``rna``, ``kinopt``, ``tfopt``.
@@ -51,12 +52,13 @@ def write_inputs(folder, *, flat_kinases: bool = False) -> dict[str, Path]:
                                   ("K2", "", 0.8, 4.0), ("T3", "", 0.4, 120.0), ("A", "S_1", 1.2, 4.0),
                                   ("A", "S_2", 0.7, 16.0), ("B", "Y_4", 0.9, 8.0), ("K1", "T_3", 1.5, 2.0),
                                   ("T1", "S_9", 0.6, 30.0)]:
-        v = _curve(PROTEIN_TIMES, 0.0 if (flat_kinases and gene in ("K1", "K2") and not psite) else amp, tau,
-                   base=2.0)
+        # flat: the kinase drives and the data-driven TFs' own data (T1's site, T3's protein) are constant
+        flat = flat_kinases and ((gene in ("K1", "K2") and not psite) or gene in ("T1", "T3"))
+        v = _curve(PROTEIN_TIMES, 0.0 if flat else amp, tau, base=2.0)
         ms_rows.append({"GeneID": gene, "Psite": psite, **{f"x{i + 1}": x for i, x in enumerate(v)}})
     rna_rows = []
     for gene, amp, tau in [("A", 0.6, 60.0), ("B", 0.4, 120.0), ("K1", -0.3, 30.0), ("T1", 1.0, 30.0)]:
-        v = _curve(RNA_TIMES, amp, tau, base=3.0)
+        v = _curve(RNA_TIMES, 0.0 if (flat_kinases and gene == "T1") else amp, tau, base=3.0)
         rna_rows.append({"GeneID": gene, **{f"x{i + 1}": x for i, x in enumerate(v)}})
     paths = {"kinase_net": folder / "kinase_net.csv", "tf_net": folder / "tf_net.csv", "ms": folder / "ms.csv",
              "rna": folder / "rna.csv", "kinopt": folder / "kinopt_results.xlsx",

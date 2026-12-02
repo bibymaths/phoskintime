@@ -1,4 +1,5 @@
-"""N4: uniform weighting is the only weighting; any other setting is a clear error."""
+"""N4: uniform weighting is the only weighting. The weighting_method_* config keys were removed in v0.7.0 (owner
+decision 2026-12-02): an old config that still sets one loads, and the key is ignored."""
 from pathlib import Path
 
 import pytest
@@ -20,11 +21,10 @@ def test_other_methods_rejected(prot, rna):
         build_weight_functions(prot, rna)
 
 
-def test_config_rejects_non_uniform(tmp_path):
+def test_an_old_weighting_key_is_ignored(tmp_path):
     from config_loader import load_config_toml
 
     src = (ROOT / "config.toml").read_text()
     p = tmp_path / "c.toml"
-    p.write_text(src.replace('weighting_method_rna     = "uniform"', 'weighting_method_rna = "inverse"', 1))
-    with pytest.raises(ValueError, match="N4"):
-        load_config_toml(p)
+    p.write_text(src.replace("[networkmodel]\n", '[networkmodel]\nweighting_method_rna = "inverse"\n', 1))
+    assert not hasattr(load_config_toml(p), "weighting_method_rna")

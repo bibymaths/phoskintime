@@ -158,20 +158,20 @@ def test_example_project_and_settings_edit(example):
     assert all(i["exists"] for i in info["inputs"].values())
     conf = s.workspace / "ex" / "config.toml"
     new = {"default_model": "sequential", "n_starts": 3, "cores": 2, "seed": 7,
-           "profile_likelihood": True, "tf_orphan_policy": "state", "observation_model": "log_fc_gaussian",
+           "profile_likelihood": True, "tf_data_drive_measurement": "protein", "observation_model": "log_fc_gaussian",
            "weight_smoothing_kin": 0.25}
     info = s.update_settings("ex", new)
     assert {k: info["settings"][k] for k in new} == new
     data = tomllib.loads(conf.read_text())  # still valid TOML
     nm = data["networkmodel"]
     assert nm["models"]["default_model"] == "sequential"
-    for k in ("n_starts", "cores", "seed", "profile_likelihood", "tf_orphan_policy",
+    for k in ("n_starts", "cores", "seed", "profile_likelihood", "tf_data_drive_measurement",
               "observation_model", "weight_smoothing_kin"):
         assert nm[k] == new[k], k
     assert "default_model" not in nm  # written where the loader reads it, not duplicated
     # the loader reads the file
     from networkmodel.options import parse_config
-    assert parse_config(nm)["tf_orphan_policy"] == "state"
+    assert parse_config(nm)["tf_data_drive_measurement"] == "protein"
 
 
 @pytest.mark.parametrize("bad", [{"default_model": "random"}, {"n_starts": 0},

@@ -59,10 +59,10 @@ also resolve against the config file's folder. The run records every input with 
 | `tf_sign_policy_missing` | `activating` | `activating` \| `drop` \| `error` |
 | `collectri` | `processing/raw/CollecTRI.csv` | CollecTRI file for `tf_sign_source = "network"` |
 | `ck_prior_centre` | `kinopt_beta` | `kinopt_beta` \| `design` |
-| `tf_orphan_policy` | `data_drive` | `data_drive` \| `proxy` (the former default) \| `state` \| `drop` |
+| `tf_orphan_policy` | `data_drive` | `data_drive`, the only policy since v0.7.0 (KNOWN_ISSUES N31) |
+| `data_drive_fallback` | `state` | `state` \| `drop`: a TF without the chosen data becomes its own state or loses its edges |
 | `tf_kinase_input` | `drive` | `drive` \| `activity` (the former default): how a TF that is a kinase enters the TF input (KNOWN_ISSUES V33) |
 | `tf_data_drive_measurement` | `mrna` | `mrna` \| `protein` \| `phospho` |
-| `data_drive_fallback` | `state` | `state` \| `drop` |
 | `weight_smoothing_kin`, `weight_smoothing_tf` | `0.0` | λ in [0, 1] |
 | `weight_smoothing_signed` | `exclude` | `exclude` \| `magnitude` |
 | `weight_smoothing_estimate` | `false` | fit λ_kin and λ_tf as parameters |

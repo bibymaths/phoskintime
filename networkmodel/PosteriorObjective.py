@@ -28,10 +28,6 @@ import numpy as np
 import pandas as pd
 
 from networkmodel.BuildMatrix import build_W_parallel, build_tf_matrix
-from networkmodel.config import (
-    WEIGHTING_METHOD_PROTEIN,
-    WEIGHTING_METHOD_RNA,
-)
 from networkmodel.io import load_data
 from networkmodel.network import KinaseInput, System
 from networkmodel.utils import normalize_fc_to_t0, calculate_bio_bounds
@@ -200,8 +196,8 @@ def build_run_system(args, cfg: dict, run_eff: dict, *, preprocess=None, log=Non
     kin_in = KinaseInput(idx.kinases, df_prot_kin, grid=args.time_points_protein)
 
     weight_cfg = build_weight_functions(
-        method_protein=getattr(args, "weighting_method_protein", WEIGHTING_METHOD_PROTEIN),
-        method_rna=getattr(args, "weighting_method_rna", WEIGHTING_METHOD_RNA),
+        method_protein="uniform",  # the only time-point weighting (KNOWN_ISSUES N4)
+        method_rna="uniform",
         time_grid=args.time_points_protein,
     )
     df_prot["w"] = 1.0  # the scalar objective uses global lambdas: uniform per-row weights
@@ -250,7 +246,8 @@ def build_run_system(args, cfg: dict, run_eff: dict, *, preprocess=None, log=Non
     sys_obj.mechanism = _mechanism.for_run(str(opts.get("mechanism", "") or ""),
                                            int(run_eff.get("model_code", _MODEL)))
     sys_obj.tf_kinase_input = str(opts["tf_kinase_input"])  # V33: activity (c_k*K x 1 min) | drive (K)
-    sys_obj.ic_policy = str(run_eff.get("initial_condition_policy", "data"))
+    # "model_defaults" starts from the fixed default state but solves like "data" (no pre-equilibration)
+    sys_obj.ic_policy = "steady_state_all" if run_eff.get("initial_condition_policy") == "steady_state_all" else "data"
     sys_obj.steady_state_tol = float(run_eff.get("steady_state_tol", 1e-8))
     sys_obj.observable_reference = str(opts["observable_reference"])
     _options.check_combinations(opts, scaling_method=run_eff["scaling_method"],

@@ -2,19 +2,15 @@
 profile/posterior rebuild share.
 
 An "orphan" TF is a TF of the TF network that is not a protein with phosphosites in the kinase network.
-``[networkmodel] tf_orphan_policy``:
-
-- "proxy" (default; the former behaviour, a known defect, N31): the orphan is renamed to one of its own targets (a
-  kinase first, else a protein with sites; highest TF β + kinase β, ties by name); edges whose TF is still not a
-  protein with sites are dropped.
-- "state": the orphan keeps its name and is its own mRNA + protein state; its activity is its simulated protein.
-- "data_drive": the orphan's activity is a monotone-cubic drive through its own measured data
-  (tf_data_drive_measurement: "mrna" (default) | "protein" | "phospho"). Assumptions (DECISIONS_S6 3b): mRNA is the
-  default source (TFOpt builds a TF's activity from its mRNA; .mx/reports/ALPHA_BETA_review.md); "phospho" is the mean
-  over the TF's measured sites (choosing a site per TF: "Later"). An orphan without that measurement falls back
-  (data_drive_fallback): "state" (default; it becomes its own state, as under "state") or "drop" (it loses its edges);
-  one warning per fallback. A driven TF's data leave the loss and its own rates are fixed (no circular use of data).
-- "drop": orphan edges are removed; the targets lose that regulation.
+``[networkmodel] tf_orphan_policy`` has one value, "data_drive" (owner decision 2026-12-02; the former "proxy", "state"
+and "drop" were removed for now, KNOWN_ISSUES N31): the orphan's activity is a monotone-cubic drive through its own
+measured data (tf_data_drive_measurement: "mrna" (default) | "protein" | "phospho"). Assumptions (DECISIONS_S6 3b):
+mRNA is the default source (TFOpt builds a TF's activity from its mRNA; .mx/reports/ALPHA_BETA_review.md); "phospho"
+is the mean over the TF's measured sites (choosing a site per TF: "Later"). An orphan without that measurement falls
+back (data_drive_fallback): "state" (default; it keeps its name and becomes its own mRNA + protein state, its activity
+the simulated protein) or "drop" (it loses its edges); one warning per fallback. A driven TF's data leave the loss and
+its own rates are fixed (no circular use of data) and outside the prior term; once interaction data for those TFs are
+fed into the network they enter the model as modelled proteins.
 
 Weight smoothing (weight_smoothing_kin, weight_smoothing_tf; λ in ``[0, 1]``, default 0): per row (a phosphosite in W,
 a target gene in the TF matrix), over all edges of the row including zero-weight ones,
@@ -36,19 +32,20 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-POLICIES = ("proxy", "state", "data_drive", "drop")
+POLICIES = ("data_drive",)
 FALLBACKS = ("state", "drop")
 MEASUREMENTS = ("mrna", "protein", "phospho")
 ZERO = 1e-12  # |weight| at or below this counts as no edge (the zero-influence threshold)
 
 
-def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str = "proxy", kin_beta_map=None,
+def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str = "data_drive", kin_beta_map=None,
                         tf_beta_map=None, measurement: str = "mrna", fallback: str = "state", drive_pho=None,
                         log=None):
     """Apply ``tf_orphan_policy`` to the TF network.
 
     Returns (TF edges of the model: columns tf, target and, if present, alpha and sign; info). info: policy, orphans,
-    proxy_map, dropped_edges ``[(tf, target, reason)]``, driven {tf: {"measurement", "psites"}}, drive_grid,
+    proxy_map (always empty; kept in the run record), dropped_edges ``[(tf, target, reason)]``, driven {tf:
+    {"measurement", "psites"}}, drive_grid,
     drive_values {tf: array}, fallback {tf: "state" | "drop"} (data_drive: orphans without the chosen data). Edges whose
     target is in none of the kinase network or data frames are dropped first. Under "data_drive" each driven TF's
     data (mean fc per time) are linearly interpolated onto the union of the driven TFs' times and floored at 1e-6.
@@ -63,8 +60,8 @@ def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str =
         df_pho (pd.DataFrame): Phospho data (``protein``, ``psite``, ``time``, ``fc``).
         df_rna (pd.DataFrame): RNA data (``protein``, ``time``, ``fc``).
         policy (str): One of ``POLICIES``.
-        kin_beta_map (dict | None): Kinase -> β (proxy ranking).
-        tf_beta_map (dict | None): TF -> β (proxy ranking).
+        kin_beta_map (dict | None): Kinase -> β (not used; kept for the callers' signature).
+        tf_beta_map (dict | None): TF -> β (not used; kept for the callers' signature).
         measurement (str): One of ``MEASUREMENTS`` (data_drive source).
         fallback (str): One of ``FALLBACKS``.
         drive_pho (pd.DataFrame | None): Phospho data for driving.
@@ -78,7 +75,8 @@ def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str =
     """
     log = log or logger
     if policy not in POLICIES:
-        raise ValueError(f"tf_orphan_policy must be one of {POLICIES}, got {policy!r}")
+        raise ValueError(f"tf_orphan_policy must be one of {POLICIES}, got {policy!r} (proxy, state and drop were "
+                         "removed in v0.7.0; KNOWN_ISSUES N31)")
     if measurement not in MEASUREMENTS:
         raise ValueError(f"tf_data_drive_measurement must be one of {MEASUREMENTS}, got {measurement!r}")
     if fallback not in FALLBACKS:
@@ -104,26 +102,7 @@ def apply_orphan_policy(df_tf, df_kin, df_prot, df_pho, df_rna, *, policy: str =
     orphans = sorted(set(model["tf"].unique()) - proteins_with_sites)
     proxy_map, driven, grid, values, fell_back = {}, {}, np.zeros(0), {}, {}
 
-    if policy == "proxy":
-        def _score(orphan, candidate):
-            return (float(tf_beta_map[orphan]) if tf_beta_map and orphan in tf_beta_map else 0.0) + (
-                float(kin_beta_map[candidate]) if kin_beta_map and candidate in kin_beta_map else 0.0)
-
-        for orphan in orphans:
-            targets = model.loc[model["tf"] == orphan, "target"].astype(str)
-            candidates = [t for t in targets if t in kinases] or [t for t in targets if t in proteins_with_sites]
-            if candidates:
-                proxy_map[orphan] = sorted(candidates, key=lambda c: (-_score(orphan, c), c))[0]
-                log.warning("[TF] orphan TF %s is replaced by its target %s (tf_orphan_policy proxy; N31)", orphan,
-                            proxy_map[orphan])
-        if proxy_map:
-            model["tf"] = model["tf"].replace(proxy_map)
-        _drop(model[~model["tf"].isin(proteins_with_sites)], "orphan TF without a usable proxy target")
-        model = model[model["tf"].isin(proteins_with_sites)].copy()
-    elif policy == "drop":
-        _drop(model[model["tf"].isin(orphans)], "orphan TF (tf_orphan_policy drop)")
-        model = model[~model["tf"].isin(orphans)].copy()
-    elif policy == "data_drive":
+    if policy == "data_drive":
         source = {"mrna": df_rna, "protein": df_prot,
                   "phospho": df_pho if drive_pho is None else drive_pho}[measurement]
         series = {}
@@ -343,7 +322,7 @@ def smooth_networks(df_kin, df_tf_model, tf_beta_map, *, lambda_kin: float = 0.0
 
 
 def prepare_regulators(df_kin, df_tf, df_prot, df_pho, df_rna, *, kin_beta_map=None, tf_beta_map=None,
-                       policy: str = "proxy", measurement: str = "mrna", fallback: str = "state",
+                       policy: str = "data_drive", measurement: str = "mrna", fallback: str = "state",
                        lambda_kin: float = 0.0, lambda_tf: float = 0.0, drive_pho=None, log=None,
                        signed: str = "exclude", estimate: bool = False):
     """Build the model's regulators for a run: (kinase edges, TF edges, Index, info).
