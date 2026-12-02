@@ -930,7 +930,7 @@ def identifiability_report(summary, reference, refinement, parameter_names, thet
         rebuild_check, unstable (list), better (points below f_ref), note (why labels or the verdict are not
         assessed; "" otherwise), meta (the ``identifiability`` block of metadata.json) and table (one row per profiled
         parameter: parameter, label, value_fit, value_data_only, lower, upper, n_usable_below, n_usable_above,
-        better_points, fit_inside_interval, reference_status, reference_usable, rebuild_ok, note).
+        fit_inside_interval, better_points, reference_status, reference_usable, rebuild_ok, note).
     """
     from networkmodel import parameterisation as _P
 
@@ -938,7 +938,7 @@ def identifiability_report(summary, reference, refinement, parameter_names, thet
     out = {"labels": {}, "profile_info": {}, "fit_gap": None, "fit_inside_interval": None, "rebuild_check": None,
            "unstable": [], "better": [], "note": "", "meta": {"profiles_run": False}}
     cols = ["parameter", "label", "value_fit", "value_data_only", "lower", "upper", "n_usable_below",
-            "n_usable_above", "better_points", "fit_inside_interval", "reference_status", "reference_usable",
+            "n_usable_above", "fit_inside_interval", "better_points", "reference_status", "reference_usable",
             "rebuild_ok", "note"]
     if summary is None or not len(summary):
         out["table"] = pd.DataFrame(columns=cols)
