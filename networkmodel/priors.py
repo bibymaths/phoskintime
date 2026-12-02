@@ -48,7 +48,10 @@ Per parameter the family gives a standardized residual r:
 Objective term:
     penalty:     strength · Σ r² / n   (aggregation "mean", n = number of fitted parameters) or strength · Σ r²
     likelihood:  −Σ log p(θ_i) with the families' normalized densities at widths w / sqrt(strength) (strength =
-                 precision multiplier, pseudo-observations; lognormal includes the 1/θ Jacobian)
+                 precision multiplier, pseudo-observations). lognormal and hierarchical_lognormal are the normal
+                 density on ln θ (no 1/θ Jacobian; V28, owner decision 2026-12-02): its mode is the centre, and the
+                 optimiser's estimate is the MAP in log coordinates. PEtab (parameterScaleNormal), NumPyro
+                 (Normal on ln θ) and LK-2 (bayes.py) use the same density.
     none:        no term (the data-only objective).
 The legacy prior (priors_legacy.toml) is family "normal", scale "linear", width 1, aggregation "mean",
 strength = regularization_lambda: strength · mean((θ − default)²), exactly the objective before PRIOR-A.
@@ -710,7 +713,8 @@ class Prior:
 
     def neg_log_density(self, theta_physical, xp=None, strength=1.0):
         """−Σ log p(θ_i) with normalized family densities whose widths are w/sqrt(strength) (strength = precision
-        multiplier, i.e. pseudo-observations); flat: 0; lognormal and hierarchical include the 1/θ Jacobian.
+        multiplier, i.e. pseudo-observations); flat: 0; lognormal and hierarchical_lognormal are the normal density on
+        ln θ (no 1/θ Jacobian, V28): the minimiser is the MAP in log coordinates.
 
         Args:
             theta_physical (array-like): Physical parameter values in row order.
@@ -732,7 +736,6 @@ class Prior:
         r = self.residuals(th, xp=xp)
         total = 0.5 * float(strength) * xp.sum(r * r)
         const = 0.0
-        jac = []
         ls = 0.5 * math.log(float(strength))
         for (fam, scale, _grp), ks in self._groups().items():
             if fam == "flat":
@@ -743,10 +746,6 @@ class Prior:
                     const -= math.log(2.0)
             if fam == "hierarchical_lognormal":
                 const += math.log(self.rows[ks[0]]["hyper_width"]) - ls + 0.5 * math.log(2.0 * math.pi)
-            if fam in ("lognormal", "hierarchical_lognormal"):
-                jac.append(xp.sum(xp.log(th[np.asarray(ks)])))
-        for j in jac:
-            total = total + j
         return total + const
 
     def _pooled(self, theta_physical, hyper_physical):
@@ -916,10 +915,7 @@ class Prior:
                     row.update(objectivePriorType="normal", objectivePriorParameters=f"0.0;{s!r}")
                 elif fam == "normal" and r["scale"] == "linear":
                     row.update(objectivePriorType="normal", objectivePriorParameters=f"{r['center']!r};{s!r}")
-                elif fam == "lognormal" and self.mode == "likelihood":
-                    row.update(objectivePriorType="logNormal",
-                               objectivePriorParameters=f"{math.log(r['center'])!r};{s!r}")
-                else:  # log-scale normal, or a lognormal penalty (no 1/θ Jacobian)
+                else:  # lognormal or log-scale normal: the normal density on ln θ (parameterScale log; V28)
                     row.update(objectivePriorType="parameterScaleNormal",
                                objectivePriorParameters=f"{math.log(r['center'])!r};{s!r}")
             out.append(row)
@@ -953,9 +949,7 @@ class Prior:
                 out[r["parameter"]] = (dist.HalfNormal(s), "linear")
             elif fam == "normal" and r["scale"] == "linear":
                 out[r["parameter"]] = (dist.Normal(r["center"], s), "linear")
-            elif fam == "lognormal" and self.mode == "likelihood":
-                out[r["parameter"]] = (dist.LogNormal(math.log(r["center"]), s), "linear")
-            else:
+            else:  # lognormal or log-scale normal: Normal on ln θ (V28)
                 out[r["parameter"]] = (dist.Normal(math.log(r["center"]), s), "log")
         return out
 

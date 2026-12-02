@@ -1,11 +1,11 @@
-"""V28: where the modes of the shipped likelihood-mode prior lie.
+"""V28 (owner decision 2026-12-02): one prior density everywhere, the normal density on ln θ (no 1/θ Jacobian).
 
-The prior is lognormal(ln c, w²) with w = (ln max − ln min)/4 and c the geometric middle of the bounds. Its density on
-ln θ has its mode at c (inside the bounds). Its density on θ, which `Prior.neg_log_density` uses in likelihood mode
-(the 1/θ Jacobian), has its mode at c·exp(−w²), which lies above the lower bound only if ln(max/min) <= 8: with bounds
-five decades apart (ln ratio 11.5) it is below it, and the MAP sits at the lower bound (V28). LK-2 (`bayes.py`) and
-the PEtab parameter-scale prior use the density on ln θ.
+The likelihood-mode lognormal prior lognormal(ln c, w²), c the geometric middle of the bounds and w = (ln max −
+ln min)/4, is a density on ln θ: its mode is the centre c, inside the bounds, and the optimiser's estimate is the MAP
+in log coordinates. The optimiser (`Prior.neg_log_density`), the PEtab export (`to_petab`), the NumPyro translation
+(`to_numpyro`) and LK-2 (`bayes.py`, ln θ = ln c + w·z) use this one density.
 """
+import math
 from pathlib import Path
 
 import numpy as np
@@ -15,38 +15,62 @@ ROOT = Path(__file__).resolve().parents[1]
 NAMES = ["A_i[X]", "B_i[X]", "C_i[X]", "D_i[X]", "E_i[X]", "c_k[K]", "tf_scale", "Dp_i[X_S_1]", "lambda_kin"]
 
 
-def _rows(decades):
+def _prior(decades=(3, 2)):
     from networkmodel.priors import load_spec, resolve
 
     spec = load_spec(ROOT / "priors_likelihood.toml")
     lo = np.full(len(NAMES), 10.0 ** -decades[0])
     hi = np.full(len(NAMES), 10.0 ** decades[1])
     hi[-1], lo[-1] = 1.0, 1e-6
-    prior = resolve(spec, NAMES, lo, hi, kinopt_beta={"K": 0.5})
-    return [r for r in prior.rows if r["family"] == "lognormal"], lo, hi
+    return resolve(spec, NAMES, lo, hi, kinopt_beta={"K": 0.5}), lo, hi
 
 
-def test_the_mode_on_the_log_scale_is_the_centre_inside_the_bounds():
-    rows, lo, hi = _rows((3, 2))
-    names = [n for n in NAMES]
+def test_every_prior_mode_on_the_log_scale_lies_within_its_bounds():
+    prior, lo, hi = _prior()
+    rows = [r for r in prior.rows if r["family"] == "lognormal"]
+    assert rows
     for r in rows:
-        j = names.index(r["parameter"])
+        j = NAMES.index(r["parameter"])
         assert lo[j] <= r["center"] <= hi[j], r["parameter"]
 
 
-@pytest.mark.xfail(strict=True, reason="V28: the density on theta (with the 1/theta Jacobian) has its mode at "
-                                       "c*exp(-w^2), below the lower bound for bounds five decades apart")
-def test_the_mode_on_theta_is_inside_the_bounds():
-    rows, lo, hi = _rows((3, 2))
-    names = [n for n in NAMES]
-    for r in rows:
-        j = names.index(r["parameter"])
-        mode = r["center"] * np.exp(-r["width"] ** 2)
-        assert lo[j] <= mode <= hi[j], (r["parameter"], mode)
+def test_the_likelihood_density_is_the_normal_density_on_log_theta():
+    """−log p equals Σ (ln θ − ln c)²/(2 w²) + ln w + ½ ln 2π over the lognormal rows: no + ln θ term."""
+    jnp = pytest.importorskip("jax.numpy")
+    prior, lo, hi = _prior()
+    theta = np.sqrt(lo * hi) * 1.7
+    expected = 0.0
+    for j, r in enumerate(prior.rows):
+        if r["family"] == "lognormal":
+            w = r["width"]
+            expected += (math.log(theta[j]) - math.log(r["center"])) ** 2 / (2 * w * w) + math.log(w) \
+                + 0.5 * math.log(2 * math.pi)
+    got = float(prior.neg_log_density(jnp.asarray(theta)))
+    assert got == pytest.approx(expected, rel=1e-12)
 
 
-def test_the_theta_mode_is_inside_the_bounds_only_for_narrow_bounds():
-    """ln(max/min) <= 8 is the condition (analytic): two decades pass, five fail."""
-    rows, lo, hi = _rows((1, 1))  # ln ratio 4.6
-    names = [n for n in NAMES]
-    assert all(lo[names.index(r["parameter"])] <= r["center"] * np.exp(-r["width"] ** 2) for r in rows)
+def test_the_map_of_a_lone_prior_is_its_centre():
+    """With the prior alone, the minimiser over ln θ is ln c (the density on ln θ has its mode at the centre)."""
+    jax = pytest.importorskip("jax")
+    jnp = jax.numpy
+    prior, lo, hi = _prior()
+    centre = np.array([r["center"] for r in prior.rows])
+    grad = jax.grad(lambda u: prior.neg_log_density(jnp.exp(u)))(jnp.log(jnp.asarray(centre)))
+    lognormal = np.array([r["family"] == "lognormal" for r in prior.rows])
+    assert np.allclose(np.asarray(grad)[lognormal], 0.0, atol=1e-12)
+
+
+def test_petab_and_numpyro_use_the_same_density():
+    pytest.importorskip("pandas")
+    prior, lo, hi = _prior()
+    table = prior.to_petab().set_index("parameterName")
+    np_ = prior.to_numpyro()
+    for r in prior.rows:
+        if r["family"] != "lognormal":
+            continue
+        row = table.loc[r["parameter"]]
+        assert row["objectivePriorType"] == "parameterScaleNormal" and row["parameterScale"] == "log"
+        mean, sd = (float(x) for x in row["objectivePriorParameters"].split(";"))
+        assert mean == math.log(r["center"]) and sd == pytest.approx(r["width"])
+        d, space = np_[r["parameter"]]
+        assert space == "log" and type(d).__name__ == "Normal"

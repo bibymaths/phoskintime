@@ -3,7 +3,9 @@
 # Schema and semantics: networkmodel/priors.py. The penalty-mode files (priors_lognormal.toml, priors_legacy.toml) are
 # refused with log_fc_gaussian.
 #
-# −log p(θ) = Σ_j [ (ln θ_j − ln c_j)² / (2 w_j²) + ln θ_j + ln w_j + ½ ln 2π ] with c_j, w_j as in priors_lognormal.toml
+# −log p(θ) = Σ_j [ (ln θ_j − ln c_j)² / (2 w_j²) + ln w_j + ½ ln 2π ] with c_j, w_j as in priors_lognormal.toml: the
+# normal density on ln θ (no 1/θ Jacobian; V28, owner decision 2026-12-02), so each prior's mode is its centre and the
+# fit is the MAP in log coordinates. PEtab, NumPyro and LK-2 use the same density.
 # (design geometric middle, sd_log = design range / 4; c_k on the KinOpt β unless ck_prior_centre = "design").
 # strength = 1: one pseudo-observation per parameter (precision multiplier; widths w / sqrt(strength)).
 # The fitted weight-smoothing λ (weight_smoothing_estimate) has an implicit flat prior in [1e-6, 1].
