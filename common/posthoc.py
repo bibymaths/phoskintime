@@ -136,7 +136,8 @@ class PostHoc:
     ``record.json``: ``analysis``, ``status``, ``error``, ``started_utc``, ``finished_utc``, ``output_dir``,
     ``runs`` (path, sha256 of ``model_spec/fit.json`` and ``metadata.json``), ``inputs`` (further input files with
     their sha256), ``settings``, ``code`` (``common.results.code_provenance``), ``package_version`` and, from
-    ``ph.result``, anything the analysis adds (e.g. what it would earlier have written into ``metadata.json``).
+    ``ph.result``, anything the analysis adds (e.g. what it would earlier have written into ``metadata.json``). An
+    analysis that handles its own failure (logs it and returns) sets ``ph.error``; the status is then ``failed``.
 
     Args:
         name (str): Analysis name.
@@ -154,6 +155,7 @@ class PostHoc:
         self.settings = dict(settings or {})
         self.inputs = [Path(p) for p in inputs]
         self.result: dict[str, Any] = {}
+        self.error: str | None = None
         self._record: dict[str, Any] = {}
 
     def path(self, *parts: str) -> Path:
@@ -196,8 +198,9 @@ class PostHoc:
 
     def __exit__(self, exc_type, exc, tb) -> bool:
         ok = exc_type is None or (exc_type is SystemExit and exc.code in (0, None))
-        self._record.update({"status": "ok" if ok else "failed", "finished_utc": _utc(),
-                             "error": None if ok else "".join(traceback.format_exception_only(exc_type, exc)).strip(),
+        error = None if ok else "".join(traceback.format_exception_only(exc_type, exc)).strip()
+        error = error or self.error
+        self._record.update({"status": "failed" if error else "ok", "finished_utc": _utc(), "error": error,
                              "result": self.result})
         self._write()
         return False

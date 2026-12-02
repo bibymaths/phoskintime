@@ -205,7 +205,9 @@ def plot_temporal_heatmap(temporal_results, target_protein, output_dir):
 
 
 def main(argv=None):
-    """Command-line entry point (``--results-dir``, ``--samples``): run the analysis for every protein of the run.
+    """Command-line entry point (``--results-dir``, ``--out``, ``--samples``): run the analysis for every protein of the
+    run. The heatmaps ``gsa_<protein>.html`` and ``record.json`` go to ``--out`` (default
+    ``<run>/analysis/temporal/``; any other folder must lie outside every run folder, D2 P6: the run is not changed).
 
     Errors (missing folder, failed rebuild, a failed protein) are logged; the function then returns or continues
     with the next protein.
@@ -217,17 +219,26 @@ def main(argv=None):
     parser.add_argument("--results-dir", required=True, help="Directory containing fitted model parameters.")
     parser.add_argument("--samples", type=int, default=128,
                         help="Number of samples for Saltelli sequence (default: 128).")
+    parser.add_argument("--out", default=None, help="output folder (default: <run>/analysis/temporal)")
     args = parser.parse_args(argv)
+
+    from common.posthoc import PostHoc
 
     results_dir = Path(args.results_dir)
     if not results_dir.exists():
         logger.error(f"Results directory does not exist: {results_dir}")
         return
+    try:
+        ph = PostHoc("temporal", runs=[results_dir], out=args.out, settings={"samples": args.samples})
+    except ValueError as exc:
+        parser.error(str(exc))
+    with ph:
+        _run_all(results_dir, ph.dir, args.samples, ph)
 
-    # 1. Setup Output Directory
-    gsa_dir = results_dir / "global_sensitivity_analysis"
-    gsa_dir.mkdir(exist_ok=True)
-    logger.info(f"Output directory created at: {gsa_dir}")
+
+def _run_all(results_dir: Path, gsa_dir: Path, samples: int, ph) -> None:
+    """The analysis of every protein of the run in ``results_dir``, written to ``gsa_dir`` (see ``main``)."""
+    logger.info(f"Output directory: {gsa_dir}")
 
     # 2. Reconstruct System
     logger.info("Reconstructing system from parameters...")
@@ -235,11 +246,12 @@ def main(argv=None):
         sys_obj, idx, df_tf_clean = setup_gsa_system(results_dir)
     except Exception as e:
         logger.error(f"Failed to setup system: {e}")
+        ph.error = f"failed to set up the system: {e!r}"
         return
 
     proteins = idx.proteins
     total_proteins = len(proteins)
-    logger.info(f"Starting GSA for {total_proteins} proteins. Samples per protein: {args.samples}")
+    logger.info(f"Starting GSA for {total_proteins} proteins. Samples per protein: {samples}")
 
     # 3. Run GSA Sequentially for all Proteins
     for i, protein in enumerate(proteins):
@@ -251,7 +263,7 @@ def main(argv=None):
                 idx=idx,
                 df_tf=df_tf_clean,
                 target_protein=protein,
-                n_samples=args.samples
+                n_samples=samples
             )
 
             saved_path = plot_temporal_heatmap(results, protein, gsa_dir)
@@ -259,6 +271,7 @@ def main(argv=None):
 
         except Exception as e:
             logger.error(f"    Failed GSA for {protein}: {e}")
+            ph.result.setdefault("failed_proteins", {})[str(protein)] = repr(e)
 
     logger.info("✅ Global Sensitivity Analysis complete for all proteins.")
 

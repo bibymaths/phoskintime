@@ -110,6 +110,10 @@ def test_posthoc_records_a_failure(tmp_path):
             raise RuntimeError("boom")
     rec = json.loads((run / "analysis" / "insights" / "record.json").read_text())
     assert rec["status"] == "failed" and "boom" in rec["error"]
+    with PostHoc("temporal", runs=[run]) as ph:  # a failure the analysis handles itself
+        ph.error = "rebuild failed"
+    rec = json.loads((run / "analysis" / "temporal" / "record.json").read_text())
+    assert rec["status"] == "failed" and rec["error"] == "rebuild failed"
 
 
 def test_posthoc_leaves_the_run_unchanged(tmp_path):
