@@ -43,29 +43,26 @@ docs_url = "https://bibymaths.github.io/phoskintime/"
 # ------------------------------------------------------------
 # INPUT FILES
 # ------------------------------------------------------------
-# Paths are relative to the project root.
+# Relative paths are read from the working directory (run from the project root).
 #
-# The inputs are read by networkmodel.io.load_data() (one loader per input; documented there and on the docs page
-# "Inputs"). Rows of the MS file with an empty Psite are protein observations, rows with a Psite phosphosite
+# The inputs are read by networkmodel.io.load_data() (one loader per input; documented in networkmodel/io.py and on
+# the docs page "Configuration reference"). Rows of the MS file with an empty Psite are protein observations, rows with a Psite phosphosite
 # observations; RNA may be "" when transcriptomics are not available. Counts of what was read, dropped or defaulted
 # are written to metadata.json "inputs_report".
 # ------------------------------------------------------------
 
 # Kinase-substrate network.
 # Required.
-# Expected to contain columns such as GeneID/protein/gene, Psite/site, and Kinase/K.
-# Used to build the kinase -> phosphosite mechanistic topology.
+# Columns GeneID, Psite, Kinase ("{K1, K2}" lists one edge per kinase).
+# Builds the kinase -> site inflow S = W·(c_k·K) of every site.
 kinase_net = "results_node_subnetworks/ABL2/ABL2_input2.csv"
 
-# TF-gene regulatory network.
-# Required if transcriptional regulation is part of the model.
-# Expected to contain source/TF and target/gene columns.
-# If no TF network is available, use a valid empty TF network file with headers,
-# not an empty string, unless load_data() is explicitly modified to allow missing TF input.
+# TF-gene regulatory network: columns Source, Target.
+# Without TF regulation, give a file with the header line only (Source,Target); an empty string is not accepted.
 tf_net = "results_node_subnetworks/ABL2/ABL2_input4.csv"
 
 # Mass-spec input table.
-# This is the main MS observation file consumed by load_data().
+# The mass-spectrometry observations (input1).
 #
 # Scenario A: mixed protein + phospho MS file
 #   ms = "data/input1.csv"
@@ -75,14 +72,12 @@ tf_net = "results_node_subnetworks/ABL2/ABL2_input4.csv"
 # Scenario B: protein-only MS file
 #   ms = "data/input1_protein_only.csv"
 #   - all retained rows have empty Psite
-#   - df_prot is populated
-#   - df_pho is empty
+#   - protein observations only; set lambda_phospho = 0.0
 #
 # Scenario C: phospho-only MS file
 #   ms = "data/input1_phospho_only.csv"
 #   - all retained rows have non-empty Psite
-#   - df_pho is populated
-#   - df_prot is empty
+#   - phosphosite observations only; set lambda_protein = 0.0
 #
 # Do not label a phospho-only file as protein MS data.
 ms = "data/input1.csv"
@@ -91,22 +86,19 @@ ms = "data/input1.csv"
 #
 # Scenario A: RNA available
 #   rna = "data/rna.csv"
-#   - file should contain gene/mRNA/protein identifiers and time-series columns
-#   - contributes to RNA loss if lambda_rna > 0
+#   - columns GeneID and one column per time in [networkmodel.timepoints] rna
+#   - contributes to the data term if lambda_rna > 0
 #
 # Scenario B: RNA unavailable
 #   rna = ""
-#   - load_data() should create an empty dataframe with columns: protein, time, fc
-#   - recommended: set regularization_rna = 0.0 for this run
-#
-# Requires the missing-RNA guard in load_data(); otherwise pandas will try to read "" as a filename.
+#   - the run has no mRNA observations (an empty table); set lambda_rna = 0.0
 rna = "data/input3.csv"
 
 # ------------------------------------------------------------
 # PRIOR OPTIMIZATION RESULTS
 # ------------------------------------------------------------
-# Optional Excel files from previous KinOpt / TFOpt runs.
-# These are used as fixed prior weights if available:
+# Result workbooks of the external tools KinOpt and TFOpt (docs: External tools).
+# Their weights are fixed network weights of the model, not fitted here:
 #
 #   kinopt:
 #     - Alpha Values: kinase-substrate interaction strengths
@@ -116,8 +108,8 @@ rna = "data/input3.csv"
 #     - Alpha Values: TF-target interaction strengths
 #     - Beta Values : TF-level priors
 #
-# Leave as "" if no prior optimization results are available.
-# In that case, the model should fall back to default weights, usually 1.0.
+# Leave as "" if no results are available: every edge then gets alpha = 1.0 (logged, metadata.json
+# "external_results").
 kinopt = "data/kinopt_results.xlsx"
 tfopt  = "data/tfopt_results.xlsx"
 
@@ -125,7 +117,8 @@ tfopt  = "data/tfopt_results.xlsx"
 # phoskintime-mechanism/1; networkmodel/mechanism.py). Empty (default): PhosKinTime's own file of default_model
 # (MODEL SELECTION below), i.e. models/<default_model>.toml. A file of your own (another PTM type, other
 # rate laws) must name the same family as default_model; relative paths resolve against this file's folder, then the
-# repository. The run records the file with its sha256 (model_spec), and a rebuild checks it.
+# repository. A file set here is recorded with its sha256 (model_spec/spec.json), and a rebuild checks it.
+# Reference: docs/Documentation/mechanisms.md.
 mechanism = ""
 
 # Edges of the networks that the KinOpt/TFOpt "Alpha Values" sheet does not list (KNOWN_ISSUES N35):
@@ -603,7 +596,7 @@ rna = [4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
 # ------------------------------------------------------------
 # PARAMETER BOUNDS
 # ------------------------------------------------------------
-# The optimizer bounds of all eight parameter groups (A_i, B_i, C_i, D_i, E_i,
+# The fit bounds of all eight parameter groups (A_i, B_i, C_i, D_i, E_i,
 # c_k, tf_scale, Dp_i) are computed from the data and network by
 # networkmodel.utils.calculate_bio_bounds and logged at the start of each run;
 # they are recorded in metadata.json (effective_settings.bounds). A bounds
@@ -626,9 +619,8 @@ rna = [4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
 # ------------------------------------------------------------
 # MODEL SELECTION
 # ------------------------------------------------------------
-# Available mechanistic phosphorylation models.
-#
-# default_model selects which model is used for the current run.
+# Model families (the state layout of each protein). default_model selects the family of the run; its reactions and
+# rate laws come from models/<default_model>.toml, or from the file in [networkmodel] mechanism.
 #
 # Options:
 #   "distributive"
@@ -643,7 +635,8 @@ default_model = "distributive"
 # ------------------------------------------------------------
 # ODE SOLVER SETTINGS
 # ------------------------------------------------------------
-# Numerical tolerances for ODE integration.
+# Tolerances of libroadrunner's CVODE solver, which solves the run's SBML model for every evaluation (fit,
+# profiles, posterior, exports).
 #
 # Lower tolerance values increase accuracy but also increase runtime.
 # For stiff biological ODE systems, tight tolerances can be expensive.
