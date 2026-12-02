@@ -796,15 +796,24 @@ def _usable_mask(profile):
 BOUND_TOUCH_LOG = 1e-6
 
 
+def _on_bound(value, bound):
+    """Whether physical ``value`` (scalar or array) lies on the box bound (log distance <= BOUND_TOUCH_LOG)."""
+    if value is None or bound is None or not (np.isfinite(bound) and bound > 0):
+        return False
+    v = np.asarray(value, dtype=float)
+    return np.abs(np.log(np.maximum(v, 1e-300) / bound)) <= BOUND_TOUCH_LOG
+
+
 def identifiability_from_profile(profile, f_ref, threshold, min_points=2, *, reference_status="converged",
                                  center_physical=None, bounds_physical=None):
     """Label one parameter from its data-only profile (DECISIONS_C1 items 1-2; DECISIONS_C1_FINAL items 2-3).
 
     ``profile`` columns: side ("below"/"above" the reference value), objective_value (data-only), convergence_status
     (or a boolean ``converged``), grid_value_physical, parameter_name. Usable points: finite and converged or
-    near_converged. Per side: fewer than ``min_points`` usable points -> "not assessed", unless the side reaches its
-    box bound (``bounds_physical``) with every usable point below the threshold: then it is "flat" (unbounded); any usable point with
-    objective >= f_ref + threshold -> "bounded"; else "flat".
+    near_converged. Per side: a usable point with objective >= f_ref + threshold -> "bounded" (with >= ``min_points`` usable points,
+    else "not assessed"); every usable point below the threshold -> "flat" (unbounded) only if one of them reaches the
+    box bound (``bounds_physical``; without bounds: >= ``min_points`` usable points), else "not assessed"; a side
+    whose centre (``center_physical``) sits on its bound has no room and is "flat".
     Labels: both bounded -> "estimate (two-sided)"; bounded above + flat below -> "upper limit only" (and the
     mirror); both flat -> "not identifiable (flat)"; bounded on one side, the other not assessed -> "... (other side
     not assessed)"; otherwise "not assessed". A non-finite reference or threshold -> "not assessed". If an assessed
@@ -847,16 +856,23 @@ def identifiability_from_profile(profile, f_ref, threshold, min_points=2, *, ref
         out["n_converged"][side] = int(np.sum(m & ~near))
         out["approximate"][side] = bool(np.any(near[m]))
         interval[side] = float("nan")
-        if d.size < int(min_points):
-            # sbmlsim's adaptive walk reaches the box bound in one step when the profile is flat: a side whose usable
-            # points all stay below the threshold and that reaches its bound counts as unbounded ("flat"; owner
-            # decision 2026-12-02, Part E: 19 of 20 "not assessed" labels on B4-B7 were such sides)
-            b = None if bounds_physical is None else float(bounds_physical[k])
-            at_bound = (b is not None and d.size >= 1 and b > 0
-                        and bool(np.any(np.abs(np.log(np.maximum(g, 1e-300) / b)) <= BOUND_TOUCH_LOG)))
-            if not (at_bound and bool(np.all(d < threshold))):
+        bound = None if bounds_physical is None else float(bounds_physical[k])
+        if _on_bound(center_physical, bound) and not np.any(d >= threshold):
+            # no room on this side (the reference sits on the box bound): unbounded within the box
+            out["sides"][side] = "flat"
+            interval[side] = bound
+            continue
+        reaches = bool(np.any(_on_bound(g, bound))) if d.size else False
+        if np.any(d >= threshold):
+            if d.size < int(min_points):
                 continue
-        out["sides"][side] = "bounded" if bool(np.any(d >= threshold)) else "flat"
+            out["sides"][side] = "bounded"
+        elif reaches or (bound is None and d.size >= int(min_points)):
+            # sbmlsim's adaptive walk reaches the bound in one step when the profile is flat, so one point suffices; a
+            # walk that stops short of the bound (e.g. on a failed refit) shows nothing beyond its last point
+            out["sides"][side] = "flat"
+        else:
+            continue
         if center_physical is None or not np.isfinite(float(center_physical)) or float(center_physical) <= 0:
             continue
         c = float(center_physical)
@@ -903,9 +919,9 @@ def identifiability_from_profile(profile, f_ref, threshold, min_points=2, *, ref
 REBUILD_TOLERANCE_REL = 1e-8  # Review m3: rebuild data term at theta-hat vs the fit's, relative (max(1, |fit|))
 REBUILD_TOLERANCE_TEXT = "1e-8 relative"
 NO_REFERENCE_ERROR = "no data-only reference; every label 'not assessed'"
-PROFILE_LABEL_RULE = (PROFILE_RULE + "; a side counts only with >= 2 converged refits (else 'not assessed'), or with "
-                      "fewer when it reaches its box bound below the threshold (then flat); a side is "
-                      "bounded if a converged refit rises >= threshold above f_ref")
+PROFILE_LABEL_RULE = (PROFILE_RULE + "; a side is bounded if a converged refit rises >= threshold above f_ref (with "
+                      ">= 2 converged refits), flat if the converged refits stay below it and reach the box bound, or if "
+                      "the reference sits on that bound; else 'not assessed'")
 
 
 def identifiability_report(summary, reference, refinement, parameter_names, theta_fit, xl, xu, data_fit, *,

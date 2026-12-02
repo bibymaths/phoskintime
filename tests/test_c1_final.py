@@ -72,8 +72,8 @@ def test_profile_interval_from_threshold_crossings():
     out = identifiability_from_profile(p, f_ref=1.0, threshold=0.1, center_physical=1.0, bounds_physical=(1e-3, 1e3))
     lo, hi = out["interval"]
     assert np.isclose(lo, 10 ** -0.5) and np.isclose(hi, 10 ** (1 / 9))
-    # a flat side extends to its bound; an unassessed side gives NaN
-    flat = identifiability_from_profile(_prof([1.0, 1.0], [1.3, 3.0]), f_ref=1.0, threshold=0.1, center_physical=1.0,
+    # a flat side (its walk reaches the bound: 10^-9/3) extends to its bound; an unassessed side gives NaN
+    flat = identifiability_from_profile(_prof([1.0] * 9, [1.3, 3.0]), f_ref=1.0, threshold=0.1, center_physical=1.0,
                                         bounds_physical=(1e-3, 1e3))
     assert flat["interval"][0] == 1e-3
     na = identifiability_from_profile(_prof([1.0], [1.3, 3.0]), f_ref=1.0, threshold=0.1, center_physical=1.0,
@@ -122,3 +122,41 @@ def test_a_side_reaching_its_bound_below_the_threshold_is_unbounded():
     p.loc[0, ["grid_value_physical", "objective_value"]] = [0.1, 1.02]
     assert identifiability_from_profile(p, f_ref=1.0, threshold=0.1, center_physical=1.0,
                                         bounds_physical=(lo_b, 1e3))["sides"]["below"] == "not assessed"
+
+
+def test_a_side_whose_reference_sits_on_the_bound_is_flat():
+    """Owner decision 2026-12-02 (final verification): a side with no room (the reference is on the bound) is flat;
+    all 6 "not assessed" labels of B5 came from such sides."""
+    from networkmodel.utils import identifiability_from_profile
+
+    p = pd.DataFrame({"side": ["above", "above"], "grid_value_physical": [1.0, 1e3], "objective_value": [1.01, 1.02],
+                      "convergence_status": ["converged"] * 2})
+    kw = dict(f_ref=1.0, threshold=0.1, center_physical=1e-3, bounds_physical=(1e-3, 1e3))
+    out = identifiability_from_profile(p, **kw)
+    assert out["sides"] == {"below": "flat", "above": "flat"} and out["label"] == "not identifiable (flat)"
+    assert out["interval"] == (1e-3, 1e3)
+    p.loc[1, "objective_value"] = 1.5  # the other side rises: bounded above only
+    assert identifiability_from_profile(p, **kw)["label"] == "upper limit only"
+    # the upper bound is treated the same way
+    q = p.assign(side="below", grid_value_physical=[1.0, 1e-3], objective_value=[1.3, 3.0])
+    assert identifiability_from_profile(q, **{**kw, "center_physical": 1e3})["label"] == "lower limit only"
+    # near but not on the bound, without points: not assessed, as before
+    assert identifiability_from_profile(p, **{**kw, "center_physical": 1.001e-3})["sides"]["below"] == "not assessed"
+
+
+def test_a_side_is_flat_only_if_it_reaches_its_bound():
+    """Owner decision 2026-12-02: a walk that stops short of the box bound below the threshold (e.g. on a failed
+    refit) shows nothing beyond its last point: that side is "not assessed", not unbounded."""
+    from networkmodel.utils import identifiability_from_profile
+
+    p = pd.DataFrame({"side": ["below", "below", "above", "above", "above"],
+                      "grid_value_physical": [0.1, 1e-3, 2.0, 5.0, 8.0],
+                      "objective_value": [1.2, 2.0, 1.01, 1.08, 1.2],
+                      "convergence_status": ["converged"] * 4 + ["failed"]})
+    kw = dict(f_ref=1.0, threshold=0.1, center_physical=1.0, bounds_physical=(1e-3, 1e3))
+    out = identifiability_from_profile(p, **kw)
+    assert out["sides"]["above"] == "not assessed" and out["label"] == "lower limit only (upper side not assessed)"
+    assert np.isnan(out["interval"][1])
+    p.loc[3, "grid_value_physical"] = 1e3  # the same profile reaching the bound: flat
+    out = identifiability_from_profile(p, **kw)
+    assert out["sides"]["above"] == "flat" and out["label"] == "lower limit only" and out["interval"][1] == 1e3
