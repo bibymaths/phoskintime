@@ -3,57 +3,181 @@ hide:
   - toc
 ---
 
-<img class="only-light hero-image" src="assets/brand/wordmark-light.svg" alt="PhosKinTime">
-<img class="only-dark hero-image" src="assets/brand/wordmark-dark.svg" alt="PhosKinTime">
+<img class="only-light hero-image" src="assets/brand/wordmark-light.svg" alt="PhosKinTime: signalling and gene-regulation network dynamics">
+<img class="only-dark hero-image" src="assets/brand/wordmark-dark.svg" alt="PhosKinTime: signalling and gene-regulation network dynamics">
 
-# PhosKinTime Documentation
+<p align="center">
+  <a href="https://github.com/bibymaths/phoskintime/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/bibymaths/phoskintime?sort=semver&include_prereleases&color=1f2a44"></a>
+  <a href="https://github.com/bibymaths/phoskintime/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/bibymaths/phoskintime/actions/workflows/tests.yml/badge.svg"></a>
+  <a href="https://bibymaths.github.io/phoskintime/"><img alt="Documentation" src="https://github.com/bibymaths/phoskintime/actions/workflows/deploy-docs.yml/badge.svg"></a>
+  <a href="https://doi.org/10.5281/zenodo.15351017"><img alt="DOI" src="https://zenodo.org/badge/DOI/10.5281/zenodo.15351017.svg"></a>
+  <a href="https://github.com/bibymaths/phoskintime/blob/global/LICENSE"><img alt="License: BSD-3-Clause" src="https://img.shields.io/badge/license-BSD--3--Clause-c4692f"></a>
+  <br>
+  <a href="https://www.python.org/"><img alt="Python 3.14" src="https://img.shields.io/badge/python-3.14-3a8fd6"></a>
+  <a href="https://pixi.sh"><img alt="Pixi" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/prefix-dev/pixi/main/assets/badge/v0.json"></a>
+  <a href="Documentation/standards.html"><img alt="SBML Level 3" src="https://img.shields.io/badge/SBML-Level%203-2ec4b6"></a>
+  <a href="Documentation/standards.html"><img alt="PEtab v1 and v2" src="https://img.shields.io/badge/PEtab-v1%20%7C%20v2-2ec4b6"></a>
+  <a href="Documentation/standards.html"><img alt="COMBINE archive" src="https://img.shields.io/badge/COMBINE-OMEX-2ec4b6"></a>
+</p>
 
-PhosKinTime models phosphoproteomics, proteomics and transcriptomics time series with one coupled ODE system: kinases
-drive the phosphorylation of their substrate sites, and transcription factors regulate the mRNA of their targets
-(the **network model**, `networkmodel/`). The model starts from a mechanism file (`models/*.toml`): PhosKinTime builds
-an SBML model of the network from it and fits it as a PEtab problem in sbmlsim (or AMICI with pyPESTO), with multistart
-optimization, data-only profile likelihoods, and an optional Laplace or MCMC posterior. The kinase-site and TF-target weights come from the separate tools KinOpt and TFOpt.
+# PhosKinTime
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.15351017.svg)](https://doi.org/10.5281/zenodo.15351017)
+**One mechanistic network model for phosphoproteomics, proteomics and transcriptomics time series.** Kinases drive the
+phosphorylation of their substrate sites, transcription factors regulate the mRNA of their targets, and both layers are
+one coupled ODE system, written as SBML and fitted as a PEtab problem.
+
+!!! warning "Under active development"
+    PhosKinTime is being fixed, tested and validated. Interfaces, configuration defaults and results may change between
+    releases, and results of earlier versions may not be reproducible with the current defaults. Open issues are in
+    [KNOWN_ISSUES.md](https://github.com/bibymaths/phoskintime/blob/global/KNOWN_ISSUES.md).
+
+## From data to model
+
+```mermaid
+flowchart LR
+    D["Time series<br/>protein · phosphosite · mRNA"] --> M
+    W["Networks and weights<br/>kinase→site (KinOpt)<br/>TF→gene (TFOpt)"] --> M
+    F["Mechanism file<br/>models/*.toml"] --> M
+    M["SBML model<br/>of the network"] --> P["PEtab problem"]
+    P --> O["Fit<br/>sbmlsim, or AMICI + pyPESTO"]
+    O --> I["Profile likelihoods<br/>Laplace · MCMC"]
+    O --> R["Run folder and<br/>run bundle"]
+    R --> A["Analyses · in-silico experiments<br/>exports · PhosKinTime-Vis"]
+```
+
+## What you get
+
+| | | read more |
+|---|---|---|
+| **Mechanisms as files** | reactions and rate laws in plain TOML; ship your own, e.g. for another modification type | [Mechanism files](Documentation/mechanisms.md) |
+| **A real SBML model** | every simulation, fit, profile, posterior and export uses the run's SBML model (libRoadRunner, CVODE) | [Architecture](Documentation/architecture.md) |
+| **Reproducible fitting** | seeded multistart on a PEtab problem; sbmlsim by default, AMICI with pyPESTO as the second engine | [Network model](Documentation/global/README.md) |
+| **Honest parameter values** | data-only profile likelihoods label what the data bound, and what they do not | [Network model options](Documentation/global/options_v0_7.md) |
+| **Uncertainty** | optional log fold-change likelihood with estimated noise; Laplace or MCMC (zeus) posterior | [Network model options](Documentation/global/options_v0_7.md) |
+| **In-silico experiments** | kinase inhibition and knockout, knockdown, lost edges, washout, dose-response, with posterior bands | [In-silico experiments](Documentation/experiments.md) |
+| **Standards** | SBML, PEtab, SBGN, CellML and a COMBINE archive that reruns without PhosKinTime | [Standards and tools](Documentation/standards.md) |
+| **Traceable results** | a versioned, checksummed run bundle with typed tables and provenance | [Run bundle](Documentation/bundle.md) |
+
+## Quick start
+
+From a clone of the repository, with [Pixi](https://pixi.sh) (Python 3.14; linux-64, osx-64 and osx-arm64 with
+macOS >= 15):
+
+```bash
+git clone https://github.com/bibymaths/phoskintime.git && cd phoskintime
+pixi install
+pixi run phoskintime example my-project                       # a synthetic example project (invented curves)
+pixi run phoskintime validate --conf my-project/config.toml   # what a run would read, checked without fitting
+pixi run phoskintime run --conf my-project/config.toml        # one network-model run
+```
+
+Then follow the [tutorials](tutorials/index.md) (00–11), which go through the model step by step on the same
+synthetic example.
 
 ## Three ways to use it
 
-| | |
+All three run the same code on the same files: a `config.toml` and a run folder.
+
+| way | start | reference |
+|---|---|---|
+| **Command line** | `pixi run phoskintime --help`: `example`, `validate`, `run`, `bundle`, `analyze`, `simulate`, `export`, `app`, `prep`, `clean` | [Command line](Documentation/cli.md) |
+| **App** | `pixi run app`: a guided page in your browser (local only) to set up, run, browse, analyse and experiment, with a video tutorial | [The PhosKinTime app](Documentation/app.md) |
+| **Library** | `from networkmodel import api`: `validate_inputs`, `run`, `read_results`, `make_bundle`, `check_bundle`, `simulate` | [Library](Documentation/library.md) |
+
+## The model
+
+| mechanism | per protein | equations |
+|---|---|---|
+| distributive (default) | sites are modified independently | [ODEs](Documentation/equations/distributive.md) |
+| sequential | sites are modified in residue order | [ODEs](Documentation/equations/sequential.md) |
+| combinatorial | every subset of sites is a state | [ODEs](Documentation/equations/combinatorial.md) |
+| saturation | saturating translation and modification | [ODEs](Documentation/equations/saturation.md) |
+
+The equation pages are generated from the SBML models themselves. The network part is built from the inputs: kinase
+drives enter the sites through the kinase–site weights, and TF proteins regulate their targets' transcription through
+the TF–gene weights. A TF without a modelled regulator can follow its own measured data
+([decision report](Documentation/decisions/N31_orphan_tf.md)).
+
+## Inputs and outputs
+
+| you provide | a run writes |
 |---|---|
-| [Command line](Documentation/cli.md) | `pixi run phoskintime example my-project`, `validate`, `run`, `bundle`, `analyze`, `export` |
-| [The PhosKinTime app](Documentation/app.md) | `pixi run app`: set up and validate a project, run and monitor the model, browse runs, run the analyses, download the bundle (local, in the browser) |
-| [Library](Documentation/library.md) | `from networkmodel import api`: `validate_inputs`, `run`, `read_results`, `make_bundle`, `check_bundle` |
+| kinase–site network and TF–gene network | fitted parameters with identifiability labels |
+| MS table (protein and phosphosite rows), RNA table (optional) | predictions, residuals and the fitted SBML model (`model/model.xml`) |
+| [KinOpt and TFOpt](Documentation/external_tools.md) result workbooks (optional) | multistart and profile records |
+| `config.toml` ([reference](Documentation/configuration.md)) | `metadata.json` with the provenance of code and inputs |
+| | the run bundle `<run>/<run name>.pkt.zip` ([contract](Documentation/bundle.md)) |
+
+Layout of a run folder: [run folder layout](result_directory_contract.md). Preparing inputs:
+[processing](Documentation/processing/README.md) and [network pruning](Documentation/pruning/README.md).
+
+## After the fit
 
 ```bash
-pixi install
-pixi run phoskintime example my-project
-pixi run phoskintime validate --conf my-project/config.toml
-pixi run phoskintime run --conf my-project/config.toml
+pixi run phoskintime analyze --list                                          # summaries, profiles, design, sensitivity, …
+pixi run phoskintime simulate run --model <run> --preset knockout --target MAPK1 --out ko.pke.zip
+pixi run phoskintime export standards --run <run> --out <folder>             # one COMBINE archive
 ```
 
-Every run ends by writing its [run bundle](Documentation/bundle.md) (`<run>/<run name>.pkt.zip`): typed tables,
-provenance and checksums in a published, versioned format. Plots and interactive views of a run are in
-[PhosKinTime-Vis](https://github.com/bibymaths/phoskintime-vis), which reads the bundle.
+Analyses write beside the run, under `<run>/analysis/`, and leave the fitted results unchanged. Archives, bundles and
+PEtab exports contain the measurements: keep those of unpublished data local.
 
-The [tutorials](tutorials/index.md) (00–11) go through the network model step by step on the synthetic example, in
-the structure of the KinOpt and TFOpt tutorial series, and say where each step takes its inputs from those tools. Known scientific limitations
-are listed in [KNOWN_ISSUES.md](https://github.com/bibymaths/phoskintime/blob/global/KNOWN_ISSUES.md).
+## Reading the results
 
-## KinOpt and TFOpt (standalone tools)
+- A parameter value is an **estimate** only when its data-only profile likelihood is bounded on both sides
+  (`estimate (two-sided)`). Every fitted value is listed in `parameter_status.csv` with its label: `upper limit only`,
+  `lower limit only`, `not identifiable (flat)`, `not assessed`, at a bound set by the sampling design, or without data
+  influence. Values with those labels are model settings that reproduce the fit, not measurements.
+- Under the default data term (a sum of modality MSEs) the profile threshold is approximate (KNOWN_ISSUES N6); with
+  `observation_model = "log_fc_gaussian"` it is the likelihood-ratio threshold (N30).
+- On the ABL2 subnetwork only 1 to 2 of 15 to 16 interior parameters per model were two-sided estimates (N27).
+- **Input weights (N38):** KinOpt workbooks written before KinOpt 0.11.0 build each kinase's activity from another
+  protein's series, so every α and β in them is suspect; use KinOpt 0.11.0 or later and TFOpt 0.2.0 or later.
+- KinOpt and TFOpt solutions can sit on simplex vertices, which removes edges in effect
+  ([N32](Documentation/global/README.md)).
 
-KinOpt (kinase-phosphosite optimization) and TFOpt (TF-mRNA optimization) were part of this repository and are now
-separate tools. PhosKinTime does not run them. It reads their result workbooks (`kinopt_results.xlsx`,
-`tfopt_results.xlsx`) through the file contract in `common/external_results.py`.
+All known scientific and modelling issues: [KNOWN_ISSUES.md](https://github.com/bibymaths/phoskintime/blob/global/KNOWN_ISSUES.md).
 
-- **KinOpt**: <https://github.com/bibymaths/KinOpt> ([doi:10.5281/zenodo.24676890](https://doi.org/10.5281/zenodo.24676890));
-  PhosKinTime v0.7.0 reads workbooks of KinOpt 0.11.0 or later (KNOWN_ISSUES N38).
-- **TFOpt**: <https://github.com/bibymaths/TFOpt> ([doi:10.5281/zenodo.24690567](https://doi.org/10.5281/zenodo.24690567));
-  workbooks of TFOpt 0.2.0. TFOpt was originally implemented by Julius Normann and has been modified and optimized by
-  Abhinav Mishra.
+## Design principle
 
-See [External tools](Documentation/external_tools.md) for how PhosKinTime uses these result files.
+PhosKinTime is meant to be agnostic to data, disease and condition. Its core is the models, the solver and the
+optimiser. Every study-specific fact (files, identifiers, time points, value kind, reference, conditions) is meant to
+enter through the inputs, never as a constant in the code (KNOWN_ISSUES N37; the input refactor on the
+[roadmap](repository/roadmap.md)).
 
-The `kinopt/` and `tfopt/` code was last included in PhosKinTime at commit `6eb04fa`.
+## Ecosystem
+
+| project | role |
+|---|---|
+| [KinOpt](https://github.com/bibymaths/KinOpt) | kinase–phosphosite weights ([doi:10.5281/zenodo.24676890](https://doi.org/10.5281/zenodo.24676890)) |
+| [TFOpt](https://github.com/bibymaths/TFOpt) | TF–target weights ([doi:10.5281/zenodo.24690567](https://doi.org/10.5281/zenodo.24690567)); originally implemented by Julius Normann, modified and optimized by Abhinav Mishra |
+| [PhosKinTime-Vis](https://github.com/bibymaths/phoskintime-vis) | plots and interactive views of a run, read from its bundle |
+| [sbmlsim](https://github.com/matthiaskoenig/sbmlsim), sbmlutils, pymetadata, libsbgnpy, sbmlode, sbml2cellml | model creation, annotation, fitting, profiles, experiments and exchange |
+| [libRoadRunner](https://github.com/sys-bio/roadrunner), [libSBML](https://github.com/sbmlteam/libsbml), [PEtab](https://github.com/PEtab-dev/PEtab), [AMICI](https://github.com/AMICI-dev/AMICI), [pyPESTO](https://github.com/ICB-DCM/pyPESTO), [zeus](https://github.com/minaskar/zeus) | simulation, standards, sensitivities and sampling |
+
+The `kinopt/` and `tfopt/` code was part of this repository and was last included at commit `6eb04fa`; PhosKinTime now
+only reads the tools' result workbooks ([External tools](Documentation/external_tools.md)).
+
+Versions, licences and how to cite each tool: [Standards and tools](Documentation/standards.md).
+
+## Documentation
+
+| to | go to |
+|---|---|
+| learn the model step by step | [Tutorials](tutorials/index.md) |
+| configure a run | [Configuration reference](Documentation/configuration.md) · [Network model options](Documentation/global/options_v0_7.md) |
+| understand the biology and the equations | [Global network model](Documentation/global/README.md) · [Model equations](Documentation/equations/index.md) |
+| write a mechanism | [Mechanism files](Documentation/mechanisms.md) |
+| analyse and compare runs | [Sensitivity analysis](Documentation/sensitivity/README.md) · [Metrics](Documentation/metrics.md) |
+| exchange models and results | [Standards and tools](Documentation/standards.md) · [Run bundle](Documentation/bundle.md) · [External tools](Documentation/external_tools.md) |
+| call it from Python | [Library](Documentation/library.md) · [API reference](reference.md) |
+| contribute | [Contributing](repository/contributing.md) · [Repository layout](repository/layout.md) |
+
+## Cite and licence
+
+Cite PhosKinTime with [CITATION.cff](https://github.com/bibymaths/phoskintime/blob/global/CITATION.cff): [doi:10.5281/zenodo.15351017](https://doi.org/10.5281/zenodo.15351017).
+Code: [BSD-3-Clause](license.md); documentation: [CC BY 4.0](https://github.com/bibymaths/phoskintime/blob/global/LICENSE-docs.md);
+[terms of use](repository/terms_of_use.md).
 
 ---
 
