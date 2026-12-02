@@ -1,17 +1,13 @@
-"""Rebuild networkmodel posterior objective from saved run artifacts.
-
-This module exists so posterior chains can be launched as independent Python
-processes without pickling a live JAX/Diffrax objective.
+"""The network and ``System`` of a run, from its inputs and settings.
 
 Main entry points: ``build_run_system`` (the one path from the inputs and a run's settings to the network and
-``System``), ``load_run_system`` (the fitted System of a finished run), ``write_posterior_payload`` (the files a worker
-needs) and ``build_networkmodel_posterior_context`` (the ``InferenceContext`` a posterior or profile worker rebuilds
-from that payload).
+``System``), ``live_settings`` (a live run's settings in the recorded form) and ``load_run_system`` (the fitted System of
+a finished run). The estimation problem built on top (loss data, bounds, prior, objective) and its rebuild from the
+run's model specification are ``networkmodel.problem``.
 """
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,47 +28,18 @@ import numpy as np
 import pandas as pd
 
 from networkmodel.BuildMatrix import build_W_parallel, build_tf_matrix
-from networkmodel.OptimizationProblem import GlobalODEScalarObjective, build_weight_functions
-from networkmodel.BayesianInference import InferenceContext
-from networkmodel.backend import detect_data_mode
-from networkmodel.cache import prepare_fast_loss_data
+from networkmodel.OptimizationProblem import build_weight_functions
 from networkmodel.config import (
-    TIME_POINTS_PROTEIN,
     WEIGHTING_METHOD_PROTEIN,
     WEIGHTING_METHOD_RNA,
 )
 from networkmodel.io import load_data
 from networkmodel.network import KinaseInput, System
-from networkmodel.params import init_raw_params
-from networkmodel.utils import normalize_fc_to_t0, calculate_bio_bounds, n_eff_from_loss_data
+from networkmodel.utils import normalize_fc_to_t0, calculate_bio_bounds
 
 from config.logconf import setup_logger
 
 logger = setup_logger(log_dir=RESULTS_DIR)
-
-
-def _build_parameter_names(theta0, slices, idx) -> list[str]:
-    """Parameter names in θ order: ``c_k[kinase]``, ``Dp_i[protein_site]``, the scalars by name, the other groups
-    as ``<group>[protein]``."""
-    parameter_names = np.empty(theta0.shape[0], dtype=object)
-
-    for name, sl in slices.items():
-        if name == "c_k":
-            labels = [f"c_k[{k}]" for k in idx.kinases]
-        elif name == "Dp_i":
-            labels = [
-                f"Dp_i[{p}_{s}]"
-                for p, sites in zip(idx.proteins, idx.sites)
-                for s in sites
-            ]
-        elif name in ("tf_scale", "lambda_kin", "lambda_tf"):
-            labels = [name]
-        else:
-            labels = [f"{name}[{p}]" for p in idx.proteins]
-
-        parameter_names[sl] = labels
-
-    return parameter_names.tolist()
 
 
 def live_settings(args) -> dict:
@@ -346,257 +313,3 @@ def load_run_system(run_dir, *, params_file: str = "fitted_params_picked.json", 
                       for k, v in fitted.items() if k in net.defaults})
     net.run_settings = run_eff
     return net
-
-
-def build_networkmodel_posterior_context(run_config_path: str | Path, chain_output_dir: str | Path,
-                                        *, prior_off: bool = False) -> InferenceContext:
-    """Rebuild an InferenceContext from saved posterior run config.
-
-    This function intentionally reconstructs the objective in a fresh process. ``prior_off=True`` rebuilds the
-    data-only objective (prior weight 0), used by the profile likelihood (DECISIONS_C1 item 1).
-
-    The system comes from ``build_run_system`` with the run's recorded settings (N7, never the current config). θ0
-    and the bounds are the saved payload arrays; the rebuilt layout (including the prior's fitted hyperparameters,
-    PRIOR-B) and the parameter names must match them. With the prior on, the run's ``priors_resolved.csv`` is used
-    (PRIOR-A).
-
-    Args:
-        run_config_path (str | Path): The payload's ``posterior_run_config.json``.
-        chain_output_dir (str | Path): The worker's output folder (the context's ``output_dir``).
-        prior_off (bool): Rebuild the data-only objective.
-
-    Returns:
-        InferenceContext: The objective, θ0, bounds, data mode, parameter names, optimizer settings and n_eff.
-
-    Raises:
-        ValueError: If the rebuilt θ layout, the parameter names or the resolved priors do not match the payload.
-        FileNotFoundError: If the prior is on and the run has no ``priors_resolved.csv``.
-    """
-    run_config_path = Path(run_config_path)
-    with open(run_config_path) as f:
-        cfg = json.load(f)
-
-    base_output_dir, payload_dir = run_directories(run_config_path, cfg)
-
-    theta0 = np.load(payload_dir / "posterior_theta0.npy")
-    lower = np.load(payload_dir / "posterior_lower.npy")
-    upper = np.load(payload_dir / "posterior_upper.npy")
-
-    with open(payload_dir / "posterior_parameter_names.json") as f:
-        saved_parameter_names = json.load(f)
-
-    args = SimpleNamespace(
-        kinase_net=cfg["kinase_net"],
-        tf_net=cfg["tf_net"],
-        ms=cfg["ms"],
-        rna=cfg["rna"],
-        kinopt=cfg["kinopt"],
-        collectri=cfg.get("collectri", ""),
-        tfopt=cfg["tfopt"],
-        output_dir=str(base_output_dir),
-        cores=int(cfg.get("rebuild_cores", 1)),
-        max_iter=int(cfg.get("max_iter", cfg.get("n_gen", 50))),  # n_gen: former name
-        seed=int(cfg.get("seed", 0)),
-        lambda_prior=float(cfg["lambdas"]["prior"]),
-        lambda_protein=float(cfg["lambdas"]["protein"]),
-        lambda_rna=float(cfg["lambdas"]["rna"]),
-        lambda_phospho=float(cfg["lambdas"]["phospho"]),
-        normalize_fc_steady=bool(cfg.get("normalize_fc_steady", False)),
-        use_initial_condition_from_data=bool(cfg.get("use_initial_condition_from_data", False)),
-        scan=False,
-        sensitivity=False,
-        solver="jaxopt",
-    )
-
-    # N7 (6a): the run's own recorded settings, never the current config.toml.
-    from networkmodel.run_settings import load_run_settings, solver_config_from
-
-    run_eff = load_run_settings(base_output_dir)
-    net = build_run_system(args, cfg, run_eff)
-    idx, df_prot, df_rna, df_pho = net.idx, net.df_prot, net.df_rna, net.df_pho
-    tf_mat, kin_in, defaults, sys_obj = net.tf_mat, net.kin_in, net.defaults, net.sys
-    # T1.3: the run's own observable scaling (missing = "fold_change").
-    _scaling = str(run_eff.get("observable_scaling", "fold_change"))
-
-    solver_times = np.unique(
-        np.concatenate([args.time_points_protein, args.time_points_rna, args.time_points_phospho])
-    )
-
-    loss_data = prepare_fast_loss_data(idx, df_prot, df_rna, df_pho, solver_times)
-    if _scaling != "fold_change":
-        loss_data["observable_scaling"] = _scaling
-    from networkmodel.baselines import baseline_index  # baseline times defined once (N7)
-
-    loss_data["prot_base_idx"] = baseline_index(solver_times, "protein", sys_obj.baseline_times)
-    loss_data["rna_base_idx"] = baseline_index(solver_times, "rna", sys_obj.baseline_times)
-    loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho", sys_obj.baseline_times)
-
-    custom_bounds = calculate_bio_bounds(
-        idx, df_prot, df_rna, tf_mat, kin_in,
-        time_points={"protein": args.time_points_protein, "rna": args.time_points_rna,
-                     "phospho": args.time_points_phospho})
-    theta0_build, slices, xl_build, xu_build = init_raw_params(defaults, custom_bounds=custom_bounds)
-    # PRIOR-B: a run with fitted prior hyperparameters (c_k partial pooling) has them on the tail of θ; the layout
-    # comes from the run's own priors_resolved.csv.
-    from networkmodel.priors import Prior
-
-    _pr_csv = base_output_dir / "priors_resolved.csv"
-    run_prior = Prior.from_csv(_pr_csv) if _pr_csv.is_file() else None
-    _n_hyper = run_prior.n_hyper if run_prior is not None else 0
-    if _n_hyper:
-        theta0_build = np.concatenate([theta0_build, np.zeros(_n_hyper)])
-
-    if theta0_build.shape != theta0.shape:
-        raise ValueError(
-            f"Rebuilt theta layout does not match saved theta0: "
-            f"rebuilt={theta0_build.shape}, saved={theta0.shape}"
-        )
-
-    rebuilt_parameter_names = list(_build_parameter_names(theta0_build[:len(theta0_build) - _n_hyper], slices, idx))
-    if _n_hyper:
-        rebuilt_parameter_names += [h["parameter"] for h in run_prior.hyper_rows]
-    if len(saved_parameter_names) != len(rebuilt_parameter_names):
-        raise ValueError(
-            "Saved parameter_names length does not match rebuilt parameter layout: "
-            f"{len(saved_parameter_names)} vs {len(rebuilt_parameter_names)}"
-        )
-
-    lambdas = {
-        "protein": float(cfg["lambdas"]["protein"]),
-        "rna": float(cfg["lambdas"]["rna"]),
-        "phospho": float(cfg["lambdas"]["phospho"]),
-        "prior": 0.0 if prior_off else float(cfg["lambdas"]["prior"]),
-    }
-
-    mode = detect_data_mode(loss_data=loss_data, logger_obj=logger)
-
-    # PRIOR-A: the run's own priors_resolved.csv; prior_off (data-only profiles) uses no prior.
-    prior = run_prior.without_term() if (prior_off and _n_hyper) else None
-    if not prior_off:
-        if run_prior is None:
-            raise FileNotFoundError(f"{_pr_csv} not found: a rebuild with the prior needs the run's own resolved "
-                                    "priors (PRIOR-A); this run predates them.")
-        prior = run_prior
-        _names = [r["parameter"] for r in prior.rows] + [h["parameter"] for h in prior.hyper_rows]
-        if _names != list(rebuilt_parameter_names):
-            raise ValueError("priors_resolved.csv parameters do not match the rebuilt parameter layout.")
-
-    problem = GlobalODEScalarObjective(
-        prior=prior,
-        sys=sys_obj,
-        slices=slices,
-        loss_data=loss_data,
-        defaults=defaults,
-        lambdas=lambdas,
-        time_grid=solver_times,
-        xl=lower,
-        xu=upper,
-        data_mode=mode,
-        solver_config=solver_config_from(run_eff),
-    )
-
-    ctx = InferenceContext(
-        objective_fun=problem.objective,
-        theta0=theta0,
-        lower=lower,
-        upper=upper,
-        mode=mode,
-        output_dir=chain_output_dir,
-        parameter_names=saved_parameter_names,
-        maxiter=int(cfg.get("max_iter", cfg.get("n_gen", 50))),
-        tol=float(cfg.get("tol", 1e-6)),
-        optimizer=str(cfg.get("optimizer", "projected_gradient")),
-        n_eff=n_eff_from_loss_data(loss_data, mode, weights=lambdas),
-    )
-
-    return ctx
-
-
-def run_directories(run_config_path: str | Path, cfg: dict) -> tuple[Path, Path]:
-    """The run's output folder and payload folder, taken from where the payload file is (V27).
-
-    The payload stores absolute ``output_dir`` and ``payload_dir``; they are wrong after the run folder is copied or
-    moved, and a worker would then read and write the original folder. A payload in ``<run>/posterior_payload/`` therefore
-    defines both folders by its own location; a payload anywhere else keeps its stored folders.
-
-    Args:
-        run_config_path (str | Path): The payload's ``posterior_run_config.json``.
-        cfg (dict): Its parsed content.
-
-    Returns:
-        tuple[Path, Path]: ``(output_dir, payload_dir)``.
-    """
-    payload_dir = Path(run_config_path).resolve().parent
-    if payload_dir.name == "posterior_payload":
-        return payload_dir.parent, payload_dir
-    return Path(cfg["output_dir"]), Path(cfg["payload_dir"])
-
-
-def write_posterior_payload(
-        *,
-        ctx: InferenceContext,
-        runner_args,
-        lambdas: dict,
-        output_dir: str | Path,
-) -> Path:
-    """Write posterior payload needed by standalone posterior worker.
-
-    Writes ``<output_dir>/posterior_payload/``: posterior_theta0.npy, posterior_lower.npy, posterior_upper.npy,
-    posterior_parameter_names.json and posterior_run_config.json (input paths, cores, max_iter, seed, switches,
-    lambdas, tol, optimizer and, when set, the pruned kinase network).
-
-    Args:
-        ctx (InferenceContext): The fit's context (θ0, bounds, parameter names, tol, optimizer).
-        runner_args (argparse.Namespace): The runner's arguments.
-        lambdas (dict): The weights "protein", "rna", "phospho" and "prior".
-        output_dir (str | Path): The run's output folder.
-
-    Returns:
-        Path: The path of posterior_run_config.json.
-    """
-    output_dir = Path(output_dir)
-    payload_dir = output_dir / "posterior_payload"
-    payload_dir.mkdir(parents=True, exist_ok=True)
-
-    np.save(payload_dir / "posterior_theta0.npy", np.asarray(ctx.theta0, dtype=np.float64))
-    np.save(payload_dir / "posterior_lower.npy", np.asarray(ctx.lower, dtype=np.float64))
-    np.save(payload_dir / "posterior_upper.npy", np.asarray(ctx.upper, dtype=np.float64))
-
-    with open(payload_dir / "posterior_parameter_names.json", "w") as f:
-        json.dump(list(ctx.parameter_names or []), f, indent=2)
-
-    run_config = {
-        "output_dir": str(output_dir),
-        "payload_dir": str(payload_dir),
-        "kinase_net": str(runner_args.kinase_net),
-        "tf_net": str(runner_args.tf_net),
-        "ms": str(runner_args.ms),
-        "rna": str(runner_args.rna),
-        "collectri": str(getattr(runner_args, "collectri", "") or ""),
-        "kinopt": str(runner_args.kinopt),
-        "tfopt": str(runner_args.tfopt),
-        "cores": int(getattr(runner_args, "cores", 1)),
-        "rebuild_cores": 1,
-        "max_iter": int(getattr(runner_args, "max_iter", 50)),
-        "seed": int(getattr(runner_args, "seed", 0)),
-        "normalize_fc_steady": bool(getattr(runner_args, "normalize_fc_steady", False)),
-        "use_initial_condition_from_data": bool(getattr(runner_args, "use_initial_condition_from_data", False)),
-        "lambdas": {
-            "protein": float(lambdas["protein"]),
-            "rna": float(lambdas["rna"]),
-            "phospho": float(lambdas["phospho"]),
-            "prior": float(lambdas["prior"]),
-        },
-        "tol": float(getattr(ctx, "tol", 1e-6)),
-        "optimizer": str(getattr(ctx, "optimizer", "projected_gradient")),
-    }
-
-    preprocessed_kinase_net = getattr(runner_args, "preprocessed_kinase_net", "")
-    if preprocessed_kinase_net:
-        run_config["preprocessed_kinase_net"] = str(preprocessed_kinase_net)
-
-    run_config_path = payload_dir / "posterior_run_config.json"
-    with open(run_config_path, "w") as f:
-        json.dump(run_config, f, indent=2)
-
-    return run_config_path

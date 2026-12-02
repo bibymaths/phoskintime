@@ -716,7 +716,7 @@ def _import_runtime_dependencies() -> None:
     global export_kinase_activities, export_param_correlations, export_residuals, export_parameter_distributions
     global simulate_until_steady, plot_steady_state_all, steady_state_tail_report, warn_deprecated_backend_options, detect_data_mode
     global JaxoptResult, InferenceContext, run_multistart, run_profile_likelihood_standalone_processes
-    global run_numpyro_posterior_standalone_processes, configure_jax_parallelism, write_posterior_payload
+    global configure_jax_parallelism
     global write_scalar_result_tables, frechet_distance, populate_standard_subdirs
     global run_network_diagnostics, run_parameter_diagnostics, run_trajectory_feature_export
 
@@ -728,13 +728,11 @@ def _import_runtime_dependencies() -> None:
         InferenceContext,
         configure_jax_parallelism,
         run_multistart,
-        run_numpyro_posterior_standalone_processes,
         run_profile_likelihood_standalone_processes,
     )
     from networkmodel.BuildMatrix import build_W_parallel, build_tf_matrix
     from networkmodel.InitialConditions import _dump_y0
     from networkmodel.OptimizationProblem import GlobalODEScalarObjective, build_weight_functions
-    from networkmodel.PosteriorObjective import write_posterior_payload
     from networkmodel.SteadyStateAnalysis import simulate_until_steady, plot_steady_state_all, steady_state_tail_report
     from networkmodel.backend import JaxoptResult, detect_data_mode, warn_deprecated_backend_options
     from networkmodel.cache import prepare_fast_loss_data

@@ -31,7 +31,13 @@ def test_modes_and_validation(_mode):
 
 
 def test_softplus_mode_is_the_previous_transform(_mode):
-    from networkmodel.BayesianInference import _np_softplus, _np_softplus_inv
+    def _np_softplus(x):  # the former BayesianInference helper (removed with the pseudo-likelihood posterior)
+        x = np.asarray(x, dtype=np.float64)
+        return np.log1p(np.exp(-np.abs(x))) + np.maximum(x, 0.0)
+
+    def _np_softplus_inv(y):
+        y = np.asarray(y, dtype=np.float64)
+        return y + np.log(-np.expm1(-y))
 
     P = _mode
     P.set_mode("softplus")
