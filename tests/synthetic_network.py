@@ -25,8 +25,10 @@ from networkmodel.example import write_inputs  # noqa: E402,F401  (the inputs li
 
 
 def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, profile: bool = False,
-                 profile_indices: str = "0", profile_grid_size: int = 3, extra: dict | None = None) -> Path:
-    """config.toml with small run settings (only the values below change; every other value is the repository's)."""
+                 profile_indices: str = "0", profile_grid_size: int = 3, extra: dict | None = None,
+                 settings: dict | None = None) -> Path:
+    """config.toml with small run settings (only the values below change; every other value is the repository's).
+    ``settings``: further keys of the file set to the given TOML literals (the key must exist in config.toml)."""
     text = (ROOT / "config.toml").read_text(encoding="utf-8")
 
     def _set(key, value, text):
@@ -40,6 +42,8 @@ def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, 
     text = _set("profile_grid_size", profile_grid_size, text)
     text = _set("default_model", f'"{model}"', text)
     text = _set("prior_file", f'"{(ROOT / "priors_lognormal.toml").as_posix()}"', text)
+    for key, value in (settings or {}).items():
+        text = _set(key, value, text)
     if extra:
         lines = "".join(f"{k} = {v!r}\n".replace("'", '"') for k, v in extra.items())
         text = text.replace("[networkmodel]\n", "[networkmodel]\n" + lines, 1)
@@ -50,7 +54,7 @@ def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, 
 def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", flat_kinases: bool = False,
                      max_iter: int = 5, until_payload: bool = False, timeout: int = 3000,
                      optimizer: str | None = "projected_gradient", cores: int = 1, profile: bool = False,
-                     profile_grid_size: int = 3):
+                     profile_grid_size: int = 3, settings: dict | None = None):
     """Run the networkmodel runner on the synthetic inputs in a fresh process; returns (output dir, config path,
     return code). Small settings: projected gradient, ``max_iter`` iterations, 2 starts.
 
@@ -60,7 +64,8 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
     metadata.json (regulators, effective_settings).
 
     ``optimizer`` None keeps the config's optimizer (lbfgsb); ``cores`` > 1 runs the multistart in parallel;
-    ``profile`` runs the profiles of parameter 0 to the end (``profile_grid_size`` points)."""
+    ``profile`` runs the profiles of parameter 0 to the end (``profile_grid_size`` points); ``settings``: further
+    config.toml values (``write_config``)."""
     import os
     import signal
     import subprocess
@@ -69,7 +74,7 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
 
     p = write_inputs(folder / "in", flat_kinases=flat_kinases)
     conf = write_config(folder / "config.toml", model=model, profile=until_payload or profile,
-                        profile_grid_size=profile_grid_size)
+                        profile_grid_size=profile_grid_size, settings=settings)
     out = folder / "out"
     cmd = [sys.executable, "-m", "networkmodel.runner", "--conf", str(conf), "--kinase-net", str(p["kinase_net"]),
            "--tf-net", str(p["tf_net"]), "--ms", str(p["ms"]), "--rna", str(p["rna"]),
