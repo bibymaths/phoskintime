@@ -31,289 +31,35 @@ The core simulation returns time-indexed tables (typically pandas DataFrames) fo
 
 ---
 
-## Notation and State Vector
-
-We model \(G\) genes/proteins, \(K\) kinases, and (optionally) transcription factors (TFs) as a subset of proteins.
-
-For each gene/protein \(g \in \{1,\dots,G\}\):
-- \(R_g(t)\) is mRNA.
-- \(P_g(t)\) is total protein.
-- \(P_{g,s}(t)\) is a phosphorylation state or site-associated pool (definitions depend on the kinetic topology).
-
-The full state vector is
-$$
-x(t) =
-\begin{bmatrix}
-R_1(t),\dots,R_G(t),\;
-P_1(t),\dots,P_G(t),\;
-\text{phospho states}(t)
-\end{bmatrix}^\top
-$$
-
-We use:
-- $u_k(t)$: observed kinase proxy input for kinase \(k\) (from MS abundance or derived activity proxy).
-- $\beta_k$: learnable kinase gain scaling for kinase \(k\).
-- $A$: sparse kinase-to-substrate-site adjacency (topology) from curated/constructed kinase–substrate links.
-- $W$: TF-to-gene regulatory interaction matrix (GRN weights).
-
-All equations below are written in continuous time; in practice, inputs are provided at discrete time points and integrated using a solver that respects these discrete changes (see [Implementation Notes](#implementation-notes)).
-
----
-
-## Mathematical Framework
-
-### Signaling Layer (Kinase Inputs)
-
-Mass spectrometry typically measures abundance rather than catalytic activity. We therefore treat each kinase input as a scaled, learnable proxy:
-
-For kinase $k$:
-$$
-\tilde{u}_k(t) = \beta_k \, u_k(t)
-$$
-
-For a given substrate protein $g$ and phosphorylation site (or transition) $s$, the total phosphorylation drive (“propensity”) is a sparse weighted sum over upstream kinases:
-$$
-\pi_{g,s}(t) = \sum_{k=1}^{K} A_{k\to(g,s)} \, \tilde{u}_k(t)
-= \sum_{k=1}^{K} A_{k\to(g,s)} \, \beta_k \, u_k(t)
-$$
-
-Here $A_{k\to(g,s)}$ is typically binary (presence/absence) or may encode prior confidence/strength. In code, this is implemented as sparse lookups to avoid dense $K \times \sum_g S_g$ operations.
-
----
-
-### Kinetic Topologies (Phosphorylation Dynamics)
-
-The model supports multiple kinetic topologies to capture different biological mechanisms. Each topology specifies how phosphorylation state variables are defined and how mass flows between them.
-
-The reactions and rate laws of each topology are declared in a mechanism file in `models/` (`distributive.toml`,
-`sequential.toml`, `combinatorial.toml`, `saturation.toml`); a run can use its own file. The equations below are the
-shipped files written out. See [Mechanism files](../mechanisms.md) for the format and the symbols.
-
-Common parameters used across models:
-- $\delta_{g,s}$: dephosphorylation (or reverse transition) rate for site/state $s$ on protein $g$.
-- $\gamma_{g,s}$: degradation/turnover rate for site/state $s$ on protein $g$ (optional, when the state is explicitly tracked).
-
-**Code symbols (KNOWN_ISSUES N8).** In the code, $\delta_{g,s}$ is `E_i`: one dephosphorylation rate per protein,
-shared by all its sites (not per site). $\gamma_{g,s}$ is `Dp_i[s] + D_i` for a phosphorylated state (`D_i` = protein
-degradation, applied to every state; `Dp_i[s]` = extra per-site loss of the phosphorylated form), and $\gamma_{g,0}$ is
-`D_i`.
-- $\rho_g$: basal protein turnover (for total protein).
-- $\kappa_{g,s}$: effective forward phosphorylation rate scaling for site/state $s$ (often absorbed into $\pi_{g,s}$ depending on implementation).
-For the combinatorial model the decay of state $m$ is $\gamma_{g,m} = D_i + \sum_{s \in m} \mathrm{Dp}_i[s]$: protein
-turnover $D_i$ once per molecule, independent of phosphorylation, plus the loss of each phosphorylated site (N9).
-
-**Sequential model: reaction order (KNOWN_ISSUES N20).** The sequential model phosphorylates a protein's sites one after
-another in residue order (sites sorted by residue number). This order is a modelling assumption: it is not inferred
-from the data, and data whose site occupancies are not non-increasing in that order cannot be represented exactly
-(the initial conditions then use the running minimum, logged). The observable of site j is the sum of the states in
-which site j is phosphorylated (states j..n-1).
-
-
-The propensities $\pi_{g,s}(t)$ drive forward fluxes; dephosphorylation provides reverse fluxes.
-
-#### A. Distributive / Independent (Model 0)
-
-Assumption: sites behave independently; each site draws from a shared unphosphorylated pool $P_{g,0}(t)$ and produces a mono-phosphorylated pool $P_{g,s}(t)$.
-
-State variables per protein $g$:
-- $P_{g,0}(t)$: unphosphorylated pool.
-- $P_{g,s}(t)$ for $s=1,\dots,S_g$: mono-phosphorylated pools per site.
-
-Fluxes:
-$$
-F^{\text{phos}}_{g,s}(t) = \pi_{g,s}(t)\, P_{g,0}(t)
-\quad,\quad
-F^{\text{deph}}_{g,s}(t) = \delta_{g,s}\, P_{g,s}(t)
-$$
-
-ODEs:
-$$
-\frac{dP_{g,0}}{dt} =
-\underbrace{\sum_{s=1}^{S_g} \delta_{g,s} P_{g,s}}_{\text{return from dephos}} -
-\underbrace{\sum_{s=1}^{S_g} \pi_{g,s}(t) P_{g,0}}_{\text{forward phos}} -
-\gamma_{g,0} P_{g,0}
-$$
-
-$$
-\frac{dP_{g,s}}{dt} =
-\pi_{g,s}(t) P_{g,0} - \delta_{g,s} P_{g,s}  - \gamma_{g,s} P_{g,s}
-\quad,\quad s=1,\dots,S_g
-$$
-
-Observation mapping (common choice):
-- site signal for $(g,s)$ is proportional to $P_{g,s}(t)$ (optionally normalized to $t=0$) in post-processing).
-
----
-
-#### B. Sequential (Model 1)
-
-Assumption: phosphorylation occurs in a strict order:
-$$
-P_{g,0} \rightarrow P_{g,1} \rightarrow \cdots \rightarrow P_{g,S_g}
-$$
-where $P_{g,i}$ denotes the state with exactly the first $i$ sites phosphorylated (or the $i$-th sequential stage).
-
-Define transition propensities $\pi_{g,i}(t)$ for step $i: P_{g,i-1}\to P_{g,i}$.
-
-Forward and reverse fluxes:
-$$
-F^{+}_{g,i}(t) = \pi_{g,i}(t)\, P_{g,i-1}(t)
-\quad,\quad
-F^{-}_{g,i}(t) = \delta_{g,i}\, P_{g,i}(t)
-$$
-
-ODEs:
-$$
-\frac{dP_{g,0}}{dt} =
-\delta_{g,1} P_{g,1} - \pi_{g,1}(t) P_{g,0} - \gamma_{g,0} P_{g,0}
-$$
-
-For intermediate states $i=1,\dots,S_g-1$:
-$$
-\frac{dP_{g,i}}{dt} = \pi_{g,i}(t) P_{g,i-1} + \delta_{g,i+1} P_{g,i+1} - \delta_{g,i} P_{g,i} - \pi_{g,i+1}(t) P_{g,i} - \gamma_{g,i} P_{g,i}
-$$
-
-For the terminal state $i=S_g$:
-$$
-\frac{dP_{g,S_g}}{dt} =
-\pi_{g,S_g}(t) P_{g,S_g-1} -
-\delta_{g,S_g} P_{g,S_g} -
-\gamma_{g,S_g} P_{g,S_g}
-$$
-
----
-
-#### C. Combinatorial / Hypercube (Model 2)
-
-Assumption: all combinations of site phosphorylation are explicitly tracked, enabling synergistic/conditional effects. For $S_g$ sites, there are $2^{S_g}$ states.
-
-Let $m \in \{0,1\}^{S_g}$ be a bitmask encoding a state (1 indicates phosphorylated). Denote the abundance of state $(m\) as \(P_{g,m}(t)$$.
-
-For each site \(s\), define the neighboring states:
-- \(m\) with bit \(s=0\) transitions to \(m^{(s,+)}\) where bit \(s\) is flipped to 1.
-- \(m\) with bit \(s=1\) transitions back to \(m^{(s,-)}\) where bit \(s\) is flipped to 0.
-
-A generic mass-action flux for a site flip:
-
-$$
-F^{(s,+)}_{g,m}(t) = \pi_{g,s}(t)\, P_{g,m}(t) \quad \text{if } m_s=0
-$$ 
-
-$$
-F^{(s,-)}_{g,m}(t) = \delta_{g,s}\, P_{g,m}(t) \quad \text{if } m_s=1
-$$
-
-The ODE for each state \(m\) sums incoming and outgoing fluxes across all sites:
-
-$$
-\frac{dP_{g,m}}{dt} =
-\sum_{s: m_s=1} \pi_{g,s}(t)\, P_{g,m^{(s,-)}} +
-\sum_{s: m_s=0} \delta_{g,s}\, P_{g,m^{(s,+)}} -
-\sum_{s: m_s=0} \pi_{g,s}(t)\, P_{g,m} -
-\sum_{s: m_s=1} \delta_{g,s}\, P_{g,m} -
-\gamma_{g,m}\, P_{g,m}
-$$
-
-Observation mapping can be site-wise:
-$$
-\text{site signal }(g,s) \propto \sum_{m: m_s=1} P_{g,m}(t)
-$$
-
-This topology is the most expressive but also the most expensive (\(O(2^{S_g})\) state scaling); it is only practical for small \(S_g\).
-
----
-
-#### D. Saturating / Michaelis–Menten (Model 4)
-
-Assumption: phosphorylation is enzyme-saturated at high substrate concentration, preventing “runaway” kinetics.
-
-Let \(S(t)\) denote the relevant substrate pool for a given site/transition (often a state abundance such as \(P_{g,0}\) or \(P_{g,i}\)). The saturated forward flux for site \(s\) is:
-$$
-F^{\text{MM}}_{g,s}(t) =
-V^{\max}_{g,s}(t)\, \frac{S(t)}{K_{M} + S(t)}
-$$
-
-We parameterize the effective maximum velocity as proportional to kinase drive:
-$$
-V^{\max}_{g,s}(t) = \pi_{g,s}(t)
-$$
-
-Using non-dimensionalized units, \(K_M\) is typically normalized to \(1.0\) unless explicitly estimated:
-$$
-F^{\text{MM}}_{g,s}(t) =
-\pi_{g,s}(t)\, \frac{S(t)}{1 + S(t)}
-$$
-
-Example for an independent-site form (illustrative):
-$$
-\frac{dP_{g,s}}{dt} =
-\pi_{g,s}(t)\, \frac{P_{g,0}}{1 + P_{g,0}} -
-\delta_{g,s} P_{g,s} - \gamma_{g,s} P_{g,s}
-$$
-
-The saturating topology can be combined with sequential or distributive state definitions; the defining feature is the replacement of linear mass-action forward flux with the rational saturation term.
-
----
-
-### Gene Expression Layer (GRN Coupling)
-
-Protein levels feed back to gene expression via TF-mediated regulation. Let \(T\) be the set of TF indices, and let \(W \in \mathbb{R}^{G \times |T|}\) be the TF-to-gene interaction matrix, where \(W_{g,t}\) is positive for activation and negative for repression.
-
-#### Transcriptional Regulation Input
-
-Define the raw regulatory signal to gene \(g\):
-$$
-z_g(t) = \sum_{t \in T} W_{g,t}\, P_t(t)
-$$
-
-Optionally, a global scaling factor (`tf_scale`) is applied:
-$$
-\tilde{z}_g(t) = \alpha_{\text{tf}}\, z_g(t)
-$$
-
-#### Rational Hill / Bounded Modulation
-
-We map the unbounded \(\tilde{z}_g(t)\) to a bounded synthesis modifier \(h_g(t)\) using a rational function for numerical stability and saturation.
-
-First, input squashing:
-$$
-q_g(t) = \frac{\tilde{z}_g(t)}{1 + \left|\tilde{z}_g(t)\right|}
-\quad\Rightarrow\quad
-q_g(t)\in(-1,1)
-$$
-
-Then, activation vs repression mapping. A convenient rational form is:
-
-Activation branch (\(q_g \ge 0\)):
-$$
-h_g(t) = 1 + \eta_g\, \frac{q_g(t)}{1 + q_g(t)}
-$$
-
-Repression branch (\(q_g < 0\)):
-$$
-h_g(t) = 1 - \xi_g\, \frac{-q_g(t)}{1 - q_g(t)}
-$$
-
-Here \(\eta_g \ge 0\) controls maximal fold-activation above baseline, and \(\xi_g \ge 0\) controls maximal fold-repression below baseline. This keeps \(h_g(t)\) bounded and avoids overflow for large \(|z_g|\).
-
-#### mRNA and Protein Turnover
-
-mRNA dynamics:
-$$
-\frac{dR_g}{dt} = s_g \, h_g(t) - d_g\, R_g
-$$
-where \(s_g\) is basal transcription and \(d_g\) is mRNA decay.
-
-Protein dynamics (mass-action translation):
-$$
-\frac{dP_g}{dt} = k_g\, R_g - \rho_g\, P_g
-$$
-where \(k_g\) is translation rate and \(\rho_g\) is protein turnover.
-
-For saturating translation (ribosome-limited), a bounded alternative is:
-$$
-\frac{dP_g}{dt} = k_g\, \frac{R_g}{1 + R_g} - \rho_g\, P_g
-$$
+## Model equations
+
+The equations of the model are not written by hand. Each model family's reactions and rate laws are declared in its
+mechanism file in `models/` ([Mechanism files](../mechanisms.md)); PhosKinTime builds the SBML model of a run from that file and
+the network, and the [Model equations](../equations/index.md) pages show the ordinary differential equations of each family generated
+from its SBML model with sbmlode, together with the network part (the kinase drives, the site inflows S = W·(c_k·K),
+the TF input and the synthesis rate). `phoskintime export standards` writes the same equations for the model of a
+fitted run (`equations.md` in its archive).
+
+What the equations of a family mean:
+
+| family | states per protein | what the modification steps do |
+|---|---|---|
+| distributive (model 0) | mRNA R, unmodified protein P, one form X per site | each site is modified from P and returns to P, independently of the others |
+| sequential (model 1) | R, P, a chain X₁ … X_n | the sites are modified one after another in residue order |
+| combinatorial (model 2) | R, one form M_m per modification pattern m (2^n forms) | each site of a pattern is modified or demodified on its own |
+| saturation (model 4) | as distributive | translation C·R/(1+R) and modification S·P/(1+P) saturate |
+
+**Code symbols (KNOWN_ISSUES N8).** E is one dephosphorylation rate per protein, shared by all its sites. A modified
+form decays at D + Dp of its site (D = protein degradation, applied to every form; Dp = the extra per-site loss of the
+modified form); the unmodified protein decays at D. In the combinatorial model a pattern m decays at D plus the Dp of
+every site modified in m (N9): protein turnover once per molecule, plus the loss of each modified site.
+
+**Sequential model: reaction order (KNOWN_ISSUES N20).** The sequential model modifies a protein's sites in residue
+order (sites sorted by residue number). This order is a modelling assumption, not inferred from the data; data whose
+site occupancies are not non-increasing in that order cannot be represented exactly (the initial conditions then use
+the running minimum, logged). The observable of site j is the sum of the forms in which site j is modified.
+
+**Combinatorial model: size.** A protein with n sites has 2^n forms, so the model is practical only for small n.
 
 ---
 
