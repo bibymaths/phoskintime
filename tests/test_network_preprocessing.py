@@ -1,9 +1,9 @@
 from pathlib import Path
-import jax
-import jax.numpy as jnp
+import numpy as np
+import numpy as jnp  # the former JAX arrays are numpy arrays now (PHASE_FINAL_ADD7 item 1)
 import pandas as pd
 from networkpruning import NetworkPreprocessingConfig, preprocess_network, preprocess_networkmodel_frames
-from networkpruning.jax_kernels import identifiability_kernel, score_triplets
+from networkpruning.kernels import feed_forward_motifs, identifiability_kernel
 
 
 def frames():
@@ -14,17 +14,12 @@ def frames():
     return kin, pho, prot
 
 
-def test_hyperedge_discovery_and_float64_jit():
+def test_hyperedge_discovery_in_float64():
     kin, pho, prot = frames()
     res = preprocess_network(kin, phospho_observations=pho, protein_observations=prot,
                              config=NetworkPreprocessingConfig(prune_self_loops=False))
     assert res.summary["n_discovered"] == 5
-    assert res.discovered.score.dtype == jnp.float64
-    lowered = score_triplets.lower(res.encoded.edge_weight, res.encoded.support_count, res.encoded.site_observed,
-                                   res.encoded.kinase_observed, res.encoded.kinase_node_ids,
-                                   res.encoded.substrate_node_ids)
-    assert lowered.compile() is not None
-    assert jax.config.jax_enable_x64
+    assert res.discovered.score.dtype == np.float64
 
 
 def test_pruning_behavior_and_sparse_tensor_validity():
@@ -243,3 +238,30 @@ def test_runner_parser_disabled_by_default():
     assert args.enable_network_preprocessing is False
     args = p.parse_args(["--enable-network-preprocessing"])
     assert args.enable_network_preprocessing is True
+
+
+def _motifs_quadratic(src, dst, sc, max_motifs):
+    """The former motif search (quadratic loop), the reference for the order of the rows."""
+    edge = {(a, b): s for a, b, s in zip(src, dst, sc) if a != b}
+    rows = []
+    for (a, b), sab in edge.items():
+        for (bb, c), sbc in edge.items():
+            if bb != b or c in (a, b):
+                continue
+            if (a, c) in edge:
+                rows.append((a, b, c, (sab * sbc * edge[(a, c)]) ** (1 / 3)))
+                if len(rows) >= max_motifs:
+                    break
+        if len(rows) >= max_motifs:
+            break
+    return rows
+
+
+def test_motif_search_gives_the_rows_of_the_quadratic_search_in_its_order():
+    rng = np.random.default_rng(3)
+    n = 1500
+    src = rng.integers(0, 60, n).tolist()
+    dst = rng.integers(0, 60, n).tolist()
+    sc = rng.uniform(0.1, 2.0, n).tolist()
+    for cap in (10, 500, 10 ** 9):
+        assert feed_forward_motifs(src, dst, sc, cap) == _motifs_quadratic(src, dst, sc, cap)

@@ -1,23 +1,22 @@
 """Pipeline of the network pruning: encode, score, prune, sparse tensor, motifs, identifiability, export.
 
-Importing the module enables JAX 64-bit mode (``jax_enable_x64``). Entry points: ``preprocess_network`` (one call for
+numpy throughout (``networkpruning.kernels``). Entry points: ``preprocess_network`` (one call for
 the whole pipeline) and ``preprocess_networkmodel_frames`` (the form the network model uses).
 """
 from __future__ import annotations
 from pathlib import Path
 import logging
-import jax
 
-jax.config.update("jax_enable_x64", True)
-import jax.numpy as jnp
+import numpy as np
 import pandas as pd
 from .dataclasses import *
 from .io_adapters import encode_kinase_network
-from .jax_kernels import score_triplets, pruning_flags, sparse_indices_values
+from .kernels import (feed_forward_motifs, identifiability_kernel, pruning_flags, score_triplets,
+                      sparse_indices_values, top_k_keep)
 
 
 def discover_hyperedges(encoded: EncodedNetwork, config: NetworkPreprocessingConfig) -> TripletTable:
-    """Score every encoded kinase -> (substrate, site) triplet (``jax_kernels.score_triplets``).
+    """Score every encoded kinase -> (substrate, site) triplet (``kernels.score_triplets``).
 
     Args:
         encoded (EncodedNetwork): Encoded kinase network.
@@ -29,11 +28,11 @@ def discover_hyperedges(encoded: EncodedNetwork, config: NetworkPreprocessingCon
     score = score_triplets(encoded.edge_weight, encoded.support_count, encoded.site_observed, encoded.kinase_observed,
                            encoded.kinase_node_ids, encoded.substrate_node_ids)
     return TripletTable(encoded.kinase_ids, encoded.site_ids, encoded.substrate_ids, score, encoded.support_count,
-                        jnp.zeros_like(encoded.support_count, dtype=jnp.uint32))
+                        np.zeros_like(encoded.support_count, dtype=np.uint32))
 
 
 def prune_triplets(triplets: TripletTable, encoded: EncodedNetwork, config: NetworkPreprocessingConfig) -> TripletTable:
-    """Keep the triplets without pruning flags (``jax_kernels.pruning_flags``).
+    """Keep the triplets without pruning flags (``kernels.pruning_flags``).
 
     The score threshold is ``max(discovery_threshold, min_triplet_score)``. If more than ``max_triplets`` remain,
     only that many with the highest scores are kept.
@@ -51,12 +50,7 @@ def prune_triplets(triplets: TripletTable, encoded: EncodedNetwork, config: Netw
                           float(max(config.discovery_threshold, config.min_triplet_score)),
                           int(config.min_support_count), bool(config.prune_self_loops),
                           bool(config.prune_missing_observations))
-    keep = flags == 0
-    if config.max_triplets is not None and int(keep.sum()) > config.max_triplets:
-        kept_idx = jnp.where(keep, size=triplets.score.size, fill_value=-1)[0]
-        order = jnp.argsort(jnp.where(keep, -triplets.score, jnp.inf))[:config.max_triplets]
-        mask = jnp.zeros_like(keep).at[order].set(True);
-        keep = keep & mask
+    keep = top_k_keep(flags == 0, triplets.score, config.max_triplets)
     return TripletTable(triplets.kinase_ids[keep], triplets.site_ids[keep], triplets.substrate_ids[keep],
                         triplets.score[keep], triplets.support_count[keep], flags[keep])
 
@@ -88,9 +82,9 @@ def _common_node_edges(triplets: TripletTable, encoded: EncodedNetwork) -> tuple
     """
     node_labels = tuple(sorted(set(encoded.kinase_labels) | set(encoded.substrate_labels)))
     node_id = {label: i for i, label in enumerate(node_labels)}
-    src = [node_id[encoded.kinase_labels[int(k)]] for k in jnp.asarray(triplets.kinase_ids)]
-    dst = [node_id[encoded.substrate_labels[int(s)]] for s in jnp.asarray(triplets.substrate_ids)]
-    score = list(map(float, jnp.asarray(triplets.score)))
+    src = [node_id[encoded.kinase_labels[int(k)]] for k in np.asarray(triplets.kinase_ids)]
+    dst = [node_id[encoded.substrate_labels[int(s)]] for s in np.asarray(triplets.substrate_ids)]
+    score = list(map(float, np.asarray(triplets.score)))
     return src, dst, score, node_labels
 
 
@@ -110,35 +104,26 @@ def detect_motifs(triplets: TripletTable, config: NetworkPreprocessingConfig,
     Returns:
         MotifTable: The motifs (empty arrays if there are none) and the node labels.
     """
-    # bounded host orchestration, core edge testing array based; no dense n^3 enumeration
     if encoded is None:
-        src = list(map(int, jnp.asarray(triplets.kinase_ids)));
-        dst = list(map(int, jnp.asarray(triplets.substrate_ids)));
+        src = list(map(int, np.asarray(triplets.kinase_ids)))
+        dst = list(map(int, np.asarray(triplets.substrate_ids)))
         node_labels = ()
     else:
         src, dst, _, node_labels = _common_node_edges(triplets, encoded)
-    sc = list(map(float, jnp.asarray(triplets.score)))
-    edge = {(a, b): s for a, b, s in zip(src, dst, sc) if a != b};
-    rows = []
-    for (a, b), sab in edge.items():
-        for (bb, c), sbc in edge.items():
-            if bb != b or c in (a, b): continue
-            if (a, c) in edge:
-                rows.append((1, a, b, c, 0b111, (sab * sbc * edge[(a, c)]) ** (1 / 3)))
-                if len(rows) >= config.max_motifs: break
-        if len(rows) >= config.max_motifs: break
+    sc = list(map(float, np.asarray(triplets.score)))
+    rows = feed_forward_motifs(src, dst, sc, config.max_motifs)
     if not rows:
-        return MotifTable(jnp.empty(0, jnp.int16), jnp.empty(0, jnp.int32), jnp.empty(0, jnp.int32),
-                          jnp.empty(0, jnp.int32), jnp.empty(0, jnp.uint8), jnp.empty(0, jnp.float64), node_labels)
-    arr = jnp.asarray(rows)
-    return MotifTable(arr[:, 0].astype(jnp.int16), arr[:, 1].astype(jnp.int32), arr[:, 2].astype(jnp.int32),
-                      arr[:, 3].astype(jnp.int32), arr[:, 4].astype(jnp.uint8), arr[:, 5].astype(jnp.float64),
-                      node_labels)
+        return MotifTable(np.empty(0, np.int16), np.empty(0, np.int32), np.empty(0, np.int32),
+                          np.empty(0, np.int32), np.empty(0, np.uint8), np.empty(0, np.float64), node_labels)
+    arr = np.asarray(rows, dtype=np.float64)
+    n = len(rows)
+    return MotifTable(np.ones(n, np.int16), arr[:, 0].astype(np.int32), arr[:, 1].astype(np.int32),
+                      arr[:, 2].astype(np.int32), np.full(n, 0b111, np.uint8), arr[:, 3], node_labels)
 
 
 def preprocess_identifiability(theta: SparseThetaTensor,
                                config: NetworkPreprocessingConfig) -> IdentifiabilityDiagnostics:
-    """Simple diagnostics of the sparse tensor's entries (``jax_kernels.identifiability_kernel``).
+    """Simple diagnostics of the sparse tensor's entries (``kernels.identifiability_kernel``).
 
     Args:
         theta (SparseThetaTensor): Sparse tensor.
@@ -148,9 +133,8 @@ def preprocess_identifiability(theta: SparseThetaTensor,
         IdentifiabilityDiagnostics: Retained mask (|value| > machine epsilon), group id per distinct index, the
         number of groups as ``local_rank_estimate``, redundancy score (1 − retained) and absolute values.
     """
-    from .jax_kernels import identifiability_kernel
     retained, gid, norms, red = identifiability_kernel(theta.indices, theta.values)
-    rank = int(jnp.unique(gid, size=gid.size, fill_value=-1).size) if gid.size else 0
+    rank = int(np.unique(gid).size) if gid.size else 0
     return IdentifiabilityDiagnostics(retained, gid, rank, red, norms)
 
 

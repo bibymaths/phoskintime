@@ -1,7 +1,7 @@
 """Encoding of a kinase-network table into the integer triplets of the network pruning (``encode_kinase_network``)."""
 from __future__ import annotations
 import pandas as pd
-import jax.numpy as jnp
+import numpy as np
 from .dataclasses import EncodedNetwork
 
 
@@ -58,14 +58,14 @@ def encode_kinase_network(df_kin: pd.DataFrame, phospho_observations=None, prote
     if protein_observations is not None and not protein_observations.empty:
         obs_kin = {str(x).strip().upper() for x in protein_observations["protein"].unique()}
     enc = EncodedNetwork(
-        kinase_ids=jnp.asarray([km[x] for x in g.kinase], jnp.int32),
-        substrate_ids=jnp.asarray([sm[x] for x in g.protein], jnp.int32),
-        kinase_node_ids=jnp.asarray([nm[x] for x in g.kinase], jnp.int32),
-        substrate_node_ids=jnp.asarray([nm[x] for x in g.protein], jnp.int32),
-        site_ids=jnp.asarray([stm[f"{p}:{s}"] for p, s in zip(g.protein, g.psite)], jnp.int32),
-        edge_weight=jnp.asarray(g.alpha.to_numpy(), jnp.float64),
-        support_count=jnp.asarray(g.support_count.to_numpy(), jnp.int32),
-        site_observed=jnp.asarray([f"{p}:{s}" in obs_sites for p, s in zip(g.protein, g.psite)], bool),
-        kinase_observed=jnp.asarray([k in obs_kin for k in g.kinase], bool), kinase_labels=kin, substrate_labels=sub,
+        kinase_ids=np.asarray([km[x] for x in g.kinase], np.int32),
+        substrate_ids=np.asarray([sm[x] for x in g.protein], np.int32),
+        kinase_node_ids=np.asarray([nm[x] for x in g.kinase], np.int32),
+        substrate_node_ids=np.asarray([nm[x] for x in g.protein], np.int32),
+        site_ids=np.asarray([stm[f"{p}:{s}"] for p, s in zip(g.protein, g.psite)], np.int32),
+        edge_weight=np.asarray(g.alpha.to_numpy(), np.float64),
+        support_count=np.asarray(g.support_count.to_numpy(), np.int32),
+        site_observed=np.asarray([f"{p}:{s}" in obs_sites for p, s in zip(g.protein, g.psite)], bool),
+        kinase_observed=np.asarray([k in obs_kin for k in g.kinase], bool), kinase_labels=kin, substrate_labels=sub,
         site_labels=sites)
     return enc, g

@@ -2,8 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping
-import jax
-import jax.numpy as jnp
+import numpy as np
 
 
 @dataclass(frozen=True)
@@ -84,28 +83,28 @@ class EncodedNetwork:
     """Kinase network as integer-coded triplets, one entry per distinct (kinase, protein, site).
 
     Attributes:
-        kinase_ids (jax.Array): Kinase index into ``kinase_labels``.
-        substrate_ids (jax.Array): Substrate index into ``substrate_labels``.
-        kinase_node_ids (jax.Array): Kinase index in the joint kinase/substrate node namespace.
-        substrate_node_ids (jax.Array): Substrate index in the joint node namespace.
-        site_ids (jax.Array): Site index into ``site_labels``.
-        edge_weight (jax.Array): Maximum ``alpha`` of the triplet's input rows (1.0 without an ``alpha`` column).
-        support_count (jax.Array): Number of input rows of the triplet.
-        site_observed (jax.Array): Whether the site is in the phosphosite observations.
-        kinase_observed (jax.Array): Whether the kinase is in the protein observations.
+        kinase_ids (np.ndarray): Kinase index into ``kinase_labels``.
+        substrate_ids (np.ndarray): Substrate index into ``substrate_labels``.
+        kinase_node_ids (np.ndarray): Kinase index in the joint kinase/substrate node namespace.
+        substrate_node_ids (np.ndarray): Substrate index in the joint node namespace.
+        site_ids (np.ndarray): Site index into ``site_labels``.
+        edge_weight (np.ndarray): Maximum ``alpha`` of the triplet's input rows (1.0 without an ``alpha`` column).
+        support_count (np.ndarray): Number of input rows of the triplet.
+        site_observed (np.ndarray): Whether the site is in the phosphosite observations.
+        kinase_observed (np.ndarray): Whether the kinase is in the protein observations.
         kinase_labels (tuple[str, ...]): Sorted, upper-cased kinase names.
         substrate_labels (tuple[str, ...]): Sorted, upper-cased substrate names.
         site_labels (tuple[str, ...]): Sorted ``PROTEIN:psite`` labels.
     """
-    kinase_ids: jax.Array
-    substrate_ids: jax.Array
-    kinase_node_ids: jax.Array
-    substrate_node_ids: jax.Array
-    site_ids: jax.Array
-    edge_weight: jax.Array
-    support_count: jax.Array
-    site_observed: jax.Array
-    kinase_observed: jax.Array
+    kinase_ids: np.ndarray
+    substrate_ids: np.ndarray
+    kinase_node_ids: np.ndarray
+    substrate_node_ids: np.ndarray
+    site_ids: np.ndarray
+    edge_weight: np.ndarray
+    support_count: np.ndarray
+    site_observed: np.ndarray
+    kinase_observed: np.ndarray
     kinase_labels: tuple[str, ...]
     substrate_labels: tuple[str, ...]
     site_labels: tuple[str, ...]
@@ -116,19 +115,19 @@ class TripletTable:
     """Scored kinase -> (substrate, site) triplets.
 
     Attributes:
-        kinase_ids (jax.Array): Kinase indices.
-        site_ids (jax.Array): Site indices.
-        substrate_ids (jax.Array): Substrate indices.
-        score (jax.Array): Triplet scores.
-        support_count (jax.Array): Supporting input rows.
-        flags (jax.Array): Pruning flag bits (``jax_kernels.FLAG_*``); zero for retained triplets.
+        kinase_ids (np.ndarray): Kinase indices.
+        site_ids (np.ndarray): Site indices.
+        substrate_ids (np.ndarray): Substrate indices.
+        score (np.ndarray): Triplet scores.
+        support_count (np.ndarray): Supporting input rows.
+        flags (np.ndarray): Pruning flag bits (``kernels.FLAG_*``); zero for retained triplets.
     """
-    kinase_ids: jax.Array;
-    site_ids: jax.Array;
-    substrate_ids: jax.Array
-    score: jax.Array;
-    support_count: jax.Array;
-    flags: jax.Array
+    kinase_ids: np.ndarray;
+    site_ids: np.ndarray;
+    substrate_ids: np.ndarray
+    score: np.ndarray;
+    support_count: np.ndarray;
+    flags: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -136,12 +135,12 @@ class SparseThetaTensor:
     """Sparse (kinase, site, substrate) tensor in coordinate form.
 
     Attributes:
-        indices (jax.Array): Integer indices, shape (nnz, 3).
-        values (jax.Array): Values (triplet scores), shape (nnz,).
+        indices (np.ndarray): Integer indices, shape (nnz, 3).
+        values (np.ndarray): Values (triplet scores), shape (nnz,).
         shape (tuple[int, int, int]): Numbers of kinases, sites and substrates.
     """
-    indices: jax.Array;
-    values: jax.Array;
+    indices: np.ndarray;
+    values: np.ndarray;
     shape: tuple[int, int, int]
 
 
@@ -150,20 +149,20 @@ class MotifTable:
     """Detected network motifs (feed-forward triangles a -> b -> c with a -> c).
 
     Attributes:
-        motif_type (jax.Array): Motif type code (1 for the feed-forward triangle).
-        node_a (jax.Array): First node.
-        node_b (jax.Array): Middle node.
-        node_c (jax.Array): Last node.
-        edge_mask (jax.Array): Bit mask of the present edges (``0b111``).
-        score (jax.Array): Geometric mean of the three edge scores.
+        motif_type (np.ndarray): Motif type code (1 for the feed-forward triangle).
+        node_a (np.ndarray): First node.
+        node_b (np.ndarray): Middle node.
+        node_c (np.ndarray): Last node.
+        edge_mask (np.ndarray): Bit mask of the present edges (``0b111``).
+        score (np.ndarray): Geometric mean of the three edge scores.
         node_labels (tuple[str, ...]): Labels of the node ids (empty if the ids are not in one namespace).
     """
-    motif_type: jax.Array;
-    node_a: jax.Array;
-    node_b: jax.Array;
-    node_c: jax.Array
-    edge_mask: jax.Array;
-    score: jax.Array
+    motif_type: np.ndarray;
+    node_a: np.ndarray;
+    node_b: np.ndarray;
+    node_c: np.ndarray
+    edge_mask: np.ndarray;
+    score: np.ndarray
     node_labels: tuple[str, ...] = ()
 
 
@@ -172,17 +171,17 @@ class IdentifiabilityDiagnostics:
     """Diagnostics of the sparse tensor entries (see ``networkpruning.api.preprocess_identifiability``).
 
     Attributes:
-        retained_param_mask (jax.Array): Entries with absolute value above machine epsilon.
-        group_id (jax.Array): Group of identical (kinase, site, substrate) indices.
+        retained_param_mask (np.ndarray): Entries with absolute value above machine epsilon.
+        group_id (np.ndarray): Group of identical (kinase, site, substrate) indices.
         local_rank_estimate (int): Number of groups.
-        redundancy_score (jax.Array): 1 − retained (per entry).
-        design_column_norm (jax.Array): Absolute value of each entry.
+        redundancy_score (np.ndarray): 1 − retained (per entry).
+        design_column_norm (np.ndarray): Absolute value of each entry.
     """
-    retained_param_mask: jax.Array;
-    group_id: jax.Array;
+    retained_param_mask: np.ndarray;
+    group_id: np.ndarray;
     local_rank_estimate: int
-    redundancy_score: jax.Array;
-    design_column_norm: jax.Array
+    redundancy_score: np.ndarray;
+    design_column_norm: np.ndarray
 
 
 @dataclass(frozen=True)
