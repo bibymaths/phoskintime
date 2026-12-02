@@ -59,7 +59,8 @@ also resolve against the config file's folder. The run records every input with 
 | `tf_sign_policy_missing` | `activating` | `activating` \| `drop` \| `error` |
 | `collectri` | `processing/raw/CollecTRI.csv` | CollecTRI file for `tf_sign_source = "network"` |
 | `ck_prior_centre` | `kinopt_beta` | `kinopt_beta` \| `design` |
-| `tf_orphan_policy` | `proxy` | `proxy` \| `state` \| `data_drive` \| `drop` |
+| `tf_orphan_policy` | `data_drive` | `data_drive` \| `proxy` (the former default) \| `state` \| `drop` |
+| `tf_kinase_input` | `drive` | `drive` \| `activity` (the former default): how a TF that is a kinase enters the TF input (KNOWN_ISSUES V33) |
 | `tf_data_drive_measurement` | `mrna` | `mrna` \| `protein` \| `phospho` |
 | `data_drive_fallback` | `state` | `state` \| `drop` |
 | `weight_smoothing_kin`, `weight_smoothing_tf` | `0.0` | λ in [0, 1] |
@@ -77,7 +78,7 @@ also resolve against the config file's folder. The run records every input with 
 | `seed` | `42` | seed of the start values and other random steps |
 | `fit_engine` | `sbmlsim` | `sbmlsim`: sbmlsim's least-squares fit (trust-region reflective) \| `pypesto`: AMICI sensitivities with pyPESTO's fides optimizer; needs the `amici` environment (`pixi run -e amici ...`) |
 | `fit_tolerance` | `1e-12` | `ftol`, `xtol` and `gtol` of sbmlsim's least squares in every fit (main fit, profile reference refits, empirical Bayes); sbmlsim's own default (1e-8) stops above the minimum (KNOWN_ISSUES V40) |
-| `n_starts` | `5` | multistart repeats; the start values are drawn log-uniformly in the bounds (Latin hypercube in ln θ) |
+| `n_starts` | `20` | multistart repeats; the start values are drawn log-uniformly in the bounds (Latin hypercube in ln θ) |
 
 Either engine scores every repeat with PhosKinTime's own objective, and the repeat with the lowest objective among the
 successful ones is kept. Profiles, the posterior and empirical Bayes run in sbmlsim with either engine.

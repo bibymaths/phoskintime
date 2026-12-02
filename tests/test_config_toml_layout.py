@@ -42,7 +42,7 @@ def test_shipped_config_loads_without_misplaced_key_warning(recwarn):
     from config_loader import load_config_toml
 
     cfg = load_config_toml(CONFIG_TOML)
-    assert cfg.n_starts == 5
+    assert cfg.n_starts == 20  # owner decision 2026-12-02 (Part E)
     assert not [w for w in recwarn if "X8" in str(w.message)]
 
 

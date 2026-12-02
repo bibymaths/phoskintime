@@ -419,10 +419,11 @@ sensitivity_metric = "l2_norm"
 #   Multistart local optimization. Runs multiple initializations and keeps
 #   the best solution according to the scalar objective.
 #
-# Default 5 (owner decision, N22 P3 decision 6): repeats of the sbmlsim fit with start values drawn by sbmlsim
+# Default 20 (owner decision 2026-12-02, Part E: with 5 starts B5 found its best minimum with probability 0.66, with
+# 20 with 0.99; formerly 5, N22 P3 decision 6): repeats of the sbmlsim fit with start values drawn by sbmlsim
 # (seeded with `seed`); the repeat with the lowest objective is kept. Each repeat's result is in
 # optimization/multistart_summary.csv and metadata.json.
-n_starts = 5
+n_starts = 20
 
 
 # ------------------------------------------------------------

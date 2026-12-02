@@ -1,4 +1,4 @@
-"""N31 (DECISIONS_N31 4): tf_orphan_policy = proxy (default, unchanged) | state | data_drive | drop, one shared
+"""N31 (DECISIONS_N31 4): tf_orphan_policy = data_drive (default since v0.7.0) | proxy | state | drop, one shared
 implementation for the runner and the rebuild. N32 (DECISIONS_WEIGHTS 3): weight smoothing, λ in [0, 1], default 0.
 
 Without JAX (PHASE_FINAL_ADD6): the data-drive check reads the TF input of the run's SBML model (roadrunner,
@@ -220,5 +220,5 @@ def test_config_keys():
 
     cfg = load_config_toml("config.toml")
     assert (cfg.tf_orphan_policy, cfg.tf_data_drive_measurement, cfg.weight_smoothing_kin,
-            cfg.weight_smoothing_tf, cfg.data_drive_fallback) == ("proxy", "mrna", 0.0, 0.0, "state")
-    assert nm_config.TF_ORPHAN_POLICY == "proxy"
+            cfg.weight_smoothing_tf, cfg.data_drive_fallback) == ("data_drive", "mrna", 0.0, 0.0, "state")
+    assert nm_config.TF_ORPHAN_POLICY == "data_drive"  # default since v0.7.0 (owner decision 2026-12-02)

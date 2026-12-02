@@ -57,6 +57,8 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- **Defaults (owner decisions 2026-12-02, Part E evidence in .final/reports/E_FREEZE_PROPOSAL.md):** `tf_orphan_policy = "data_drive"` (was `proxy`: on B4–B7 the data term is 6.0–9.5 % lower, almost all mRNA, and the ABL2 self-feedback of N31 is gone); `tf_kinase_input = "drive"` (was `activity`); `n_starts = 20` (was 5: B5 found its best minimum with 5 starts with probability 0.66, with 20 with 0.99). Finished runs that did not record an option rebuild with its former value.
+- Profile labels: a side that reaches its box bound with every usable point below the threshold is flat (unbounded) instead of "not assessed" (sbmlsim's adaptive walk steps to the bound in one step when the profile is flat; 19 of 20 "not assessed" labels on B4–B7).
 - SBML: a TF that is a kinase enters the TF input as `K * tf_activity_time` (1 min): the units are consistent (no libSBML 10513 warning on `TFinput_*`), the numbers unchanged (KNOWN_ISSUES V33). New option `tf_kinase_input = "activity" | "drive"` (default "activity"); "drive" uses the dimensionless drive K.
 - Output cleanup: the pymoo/JAX-era files are no longer written (`pareto_X.npy`, `pareto_F.npy`, `pareto_F.csv`, `pareto_front.xlsx`, `fit_result.pkl`, `correlation_*`, `dist_*`, `distribution_gene_params.png`, `optimized_entities.json`, `pred_*_picked.csv`); the fit's Fréchet distances stay in `optimization/frechet_selection.csv`; `phoskintime analyze accumulators` reads `model_trajectories.csv`.
 - New option `fit_tolerance` (default 1e-12): ftol/xtol/gtol of sbmlsim's least squares in every fit; sbmlsim's default 1e-8 stopped up to 2.2e-5 (relative objective) above the minimum on the real models (KNOWN_ISSUES V40; owner decision).

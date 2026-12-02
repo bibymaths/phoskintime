@@ -101,3 +101,24 @@ def test_parameter_status_reports_fit_inside_interval():
     assert not tf["is_estimate"]
     assert st.loc["tf_scale", "profile_lower"] == 2.5 and st.loc["c_k[K1]", "value_data_only"] == v_k1 * 1.1
     assert pd.isna(st.loc["c_k[K3]", "fit_inside_interval"])
+
+
+def test_a_side_reaching_its_bound_below_the_threshold_is_unbounded():
+    """Owner decision 2026-12-02 (Part E): sbmlsim's adaptive profile steps to the box bound in one step when the
+    profile is flat; that side counts as flat (unbounded), not "not assessed"."""
+    from networkmodel.utils import identifiability_from_profile
+
+    lo_b = 1e-3
+    p = pd.DataFrame({"side": ["below", "above", "above"], "grid_value_physical": [lo_b, 10 ** (1 / 3), 10 ** (2 / 3)],
+                      "objective_value": [1.02, 1.3, 3.0], "convergence_status": ["converged"] * 3})
+    out = identifiability_from_profile(p, f_ref=1.0, threshold=0.1, center_physical=1.0, bounds_physical=(lo_b, 1e3))
+    assert out["sides"]["below"] == "flat" and out["label"].startswith("upper limit only")
+    assert out["interval"][0] == lo_b
+    # the single point at the bound rises above the threshold: still not assessed (the crossing is unknown)
+    p.loc[0, "objective_value"] = 1.5
+    assert identifiability_from_profile(p, f_ref=1.0, threshold=0.1, center_physical=1.0,
+                                        bounds_physical=(lo_b, 1e3))["sides"]["below"] == "not assessed"
+    # a single point not at the bound: not assessed, as before
+    p.loc[0, ["grid_value_physical", "objective_value"]] = [0.1, 1.02]
+    assert identifiability_from_profile(p, f_ref=1.0, threshold=0.1, center_physical=1.0,
+                                        bounds_physical=(lo_b, 1e3))["sides"]["below"] == "not assessed"

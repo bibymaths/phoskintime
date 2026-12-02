@@ -120,7 +120,7 @@ this loop.
 `[networkmodel] tf_orphan_policy` (`--tf-orphan-policy`) selects how orphan TFs become regulators. The runner and the
 profile rebuild share one implementation (`networkmodel/tf_orphans.py`).
 
-- `"proxy"` (the default of v0.7.0): the behaviour described above, kept so earlier results can be reproduced exactly.
+- `"proxy"` (the default before v0.7.0): the behaviour described above, kept so earlier results can be reproduced exactly.
   **It introduces a self-feedback that is not in the network** (N31): an orphan TF is replaced by a proxy kinase of the
   network; a TF that regulates a kinase thus becomes that kinase regulating its own transcription (in the worked example,
   ABL2's transcription is driven by ABL2's own kinase activity).
@@ -129,14 +129,16 @@ profile rebuild share one implementation (`networkmodel/tf_orphans.py`).
   protein states of orphan TFs have no data and move freely (KNOWN_ISSUES V29); they need constraints (for example a
   prior tying the TF protein to its mRNA, or a steady-state relation). Making `state` the default is the goal of
   [issue #86](https://github.com/bibymaths/phoskintime/issues/86).
-- `"data_drive"`: the TF's activity is a monotone-cubic (PCHIP) drive through its own measured data, held and
+- `"data_drive"` (the default since v0.7.0; owner decision 2026-12-02 on the Part E evidence: 6–9.5 % lower data
+  term than `proxy` on B4–B7, almost all in the mRNA, no self-feedback): the TF's activity is a monotone-cubic (PCHIP)
+  drive through its own measured data, held and
   extrapolated like the kinase drive. `tf_data_drive_measurement` = `"mrna"` (default), `"protein"` or `"phospho"`
   (mean over sites) selects the data. Both are assumptions: TFOpt builds a TF's activity from its mRNA, and choosing
   one site per TF is planned for later. An orphan without that measurement falls back according to
   `data_drive_fallback`: `"state"` (default; it becomes its own state, as under `"state"`) or `"drop"` (it loses its
   edges), with a warning for each. The driven TF's data are the model's input, so they are removed from the loss and its
-  own rate parameters are fixed (no circular use of the data). The time-resolved export and
-  the SBML export do not support this mode yet.
+  own rate parameters are fixed (no circular use of the data). The SBML and PEtab exports support this mode; the
+  time-resolved export does not yet.
 - `"drop"`: orphan-TF edges are removed; their targets lose that regulation.
 
 In the non-proxy modes β is the TF's own. Every replaced orphan and every dropped edge is a warning, and the run

@@ -1,5 +1,5 @@
 """KNOWN_ISSUES V33: a TF that is a kinase enters the TF input either with its activity on a 1-min time scale
-(tf_kinase_input = "activity", default; numerically the fitted model) or with its dimensionless drive ("drive").
+(tf_kinase_input = "activity", the former default) or with its dimensionless drive ("drive", default since v0.7.0).
 Both are unit-consistent: libSBML reports no unit warning (10513) on the TFinput rules."""
 import numpy as np
 import pytest
@@ -16,8 +16,8 @@ def _plan(mode, model=0):
     return s, ex.make_plan(s, s.p, model_code=model)
 
 
-def test_default_is_the_activity():
-    assert BY_KEY["tf_kinase_input"].default == "activity"
+def test_default_is_the_drive():
+    assert BY_KEY["tf_kinase_input"].default == "drive" and BY_KEY["tf_kinase_input"].run_default == "activity"
 
 
 @pytest.mark.parametrize("mode,term", [("activity", "(K_MAPK1 * tf_activity_time)"), ("drive", "(K_MAPK1 / ck_MAPK1)")])

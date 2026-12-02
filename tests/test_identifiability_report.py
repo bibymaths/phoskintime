@@ -61,7 +61,7 @@ def _inputs(*, usable=True, status="converged", rebuild_delta=0.0, unstable=(), 
 def _legacy_runner(profile_summary, profile_reference, profile_refinement, parameter_names, theta_best, xl, xu,
                    best_f, loss_breakdown, n_total_obs):
     """runner.py before P1 (the identifiability block), verbatim apart from logging and the inputs."""
-    from networkmodel.utils import PROFILE_RULE, identifiability_from_profile
+    from networkmodel.utils import PROFILE_LABEL_RULE, PROFILE_RULE, identifiability_from_profile
 
     _ident, _ident_meta, _profile_info, _fit_gap = {}, {"profiles_run": False}, {}, None
     if profile_summary is not None and len(profile_summary) and profile_reference is not None:
@@ -112,8 +112,7 @@ def _legacy_runner(profile_summary, profile_reference, profile_refinement, param
                        "reference_start": profile_reference.get("reference_start"),
                        "reference_starts": profile_reference.get("starts"),
                        "n_eff": int(profile_reference.get("n_eff", 0)), "n_obs_incl_baseline": int(n_total_obs),
-                       "rule": PROFILE_RULE + "; a side counts only with >= 2 converged refits (else 'not "
-                               "assessed'); a side is bounded if a converged refit rises >= threshold above f_ref",
+                       "rule": PROFILE_LABEL_RULE,  # the rule text, unbounded bound sides included (2026-12-02)
                        "labels": _ident, "sides": _details, "better_than_reference": _better}
     elif profile_summary is not None and len(profile_summary):
         _ident_meta = {"profiles_run": True, "error": "no data-only reference; every label 'not assessed'"}
