@@ -1,0 +1,301 @@
+"""SBML model of a PhosKinTime network, built with sbmlutils (R1, owner decision PHASE_FINAL_ADD4).
+
+The reactions come from ``networkmodel.exchange.sbml.make_plan``, which mirrors the right-hand side of
+``networkmodel.backend`` term by term for the model families 0 (distributive), 1 (sequential), 2 (combinatorial,
+fully expanded) and 4 (saturation). This module writes that plan as a flat SBML Level 3 Version 2 model with
+sbmlutils' model factory (``sbmlutils.factory.create_model``):
+
+- units on every quantity: time in minutes, amounts and the substance unit dimensionless (fold changes), rate
+  constants in 1/min; every numeric literal of a rate law or rule carries its unit;
+- the PCHIP kinase drive (Fritsch-Carlson, ``networkmodel.kinase_drive``; KNOWN_ISSUES N17) as piecewise cubic
+  Hermite polynomials in the normalised time s = (t - t_i) / h_i of each knot interval, so the coefficients are
+  dimensionless; held (or relaxed to the baseline) after the last knot as the fit configures it;
+- the kinase drive K (dimensionless, a boundary species so that reactions can name it as a modifier) and the kinase
+  activity Kt = c_k * K (1/min) as separate quantities;
+- SBO terms for species, reactions and parameters.
+
+One unit inconsistency is reproduced exactly from the backend instead of being hidden (KNOWN_ISSUES V33): a TF that is
+also a kinase enters the TF input with its activity c_k * K (1/min), summed with the dimensionless total protein of the
+other TFs. The model notes say so; the unit check reports it as the only unit warning of such a model.
+
+Entry points: ``build_model`` (sbmlutils ``Model``), ``write_sbml`` (create, validate, return the validation result),
+``drive_formula`` (the unit-correct PCHIP piecewise).
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+SBO = {
+    "mrna": "SBO:0000250",            # ribonucleic acid (libsbml's SBO tree does not place 0000278 under material entity)
+    "protein": "SBO:0000252",         # polypeptide chain
+    "phospho": "SBO:0000252",
+    "kinase_drive": "SBO:0000252",
+    "transcription": "SBO:0000183",
+    "translation": "SBO:0000184",
+    "degradation": "SBO:0000179",
+    "phosphorylation": "SBO:0000216",
+    "dephosphorylation": "SBO:0000330",
+    "kinetic_constant": "SBO:0000009",
+    "framework": "SBO:0000062",       # continuous framework
+}
+
+_REACTION_SBO = {
+    "transcription": SBO["transcription"], "mrna_decay": SBO["degradation"], "translation": SBO["translation"],
+    "protein_decay": SBO["degradation"], "phospho_decay": SBO["degradation"], "decay": SBO["degradation"],
+    "phosphorylation": SBO["phosphorylation"], "dephosphorylation": SBO["dephosphorylation"],
+}
+
+
+def _num(value: float) -> str:
+    """Full double precision, finite only."""
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite value in the SBML model: {value}")
+    return repr(value)
+
+
+def drive_formula(times, levels, slopes, extrapolation: str = "hold", tau: float = 60.0) -> str:
+    """The PCHIP drive as an SBML L3 piecewise formula with units (time in min, values dimensionless).
+
+    Interval i (t_i <= t < t_{i+1}, the last one closed): y_i + a1 s + a2 s^2 + a3 s^3 with s = (t - t_i) / h_i,
+    h_i = t_{i+1} - t_i, a1 = d_i h_i, a2 = c2_i h_i^2, a3 = c3_i h_i^3 (the cubic Hermite of knots y_i, y_{i+1} and
+    slopes d_i, d_{i+1}; identical to networkmodel.kinase_drive.KinaseDrive up to rounding). Before the first knot the
+    first value; after the last knot "hold" (the last value) or "baseline" (1 + (y_last - 1) exp(-(t - t_last)/tau)).
+
+    Args:
+        times: Strictly increasing knot times (min), at least two.
+        levels: Value at each knot.
+        slopes: PCHIP slope at each knot (1/min).
+        extrapolation (str): "hold" or "baseline".
+        tau (float): Time constant (min) of "baseline".
+
+    Returns:
+        str: The formula.
+
+    Raises:
+        ValueError: Invalid knots or an unknown extrapolation.
+    """
+    t = np.asarray(times, dtype=float)
+    y = np.asarray(levels, dtype=float)
+    d = np.asarray(slopes, dtype=float)
+    if not (t.ndim == y.ndim == d.ndim == 1 and t.size == y.size == d.size >= 2):
+        raise ValueError("the PCHIP drive needs matching times, levels and slopes with at least two knots")
+    if not (np.all(np.isfinite(t)) and np.all(np.isfinite(y)) and np.all(np.isfinite(d)) and np.all(np.diff(t) > 0)):
+        raise ValueError("invalid kinase knots, values or slopes")
+    terms = [f"{_num(y[0])} dimensionless", f"lt(time, {_num(t[0])} min)"]
+    for i in range(t.size - 1):
+        h = t[i + 1] - t[i]
+        m = (y[i + 1] - y[i]) / h
+        c2 = (3.0 * m - 2.0 * d[i] - d[i + 1]) / h
+        c3 = (d[i] + d[i + 1] - 2.0 * m) / (h * h)
+        a1, a2, a3 = d[i] * h, c2 * h * h, c3 * h * h * h
+        s = f"((time - {_num(t[i])} min) / {_num(h)} min)"
+        expr = (f"{_num(y[i])} dimensionless + {_num(a1)} dimensionless * {s} + {_num(a2)} dimensionless * {s}^2"
+                f" + {_num(a3)} dimensionless * {s}^3")
+        cond = f"lt(time, {_num(t[i + 1])} min)" if i < t.size - 2 else f"leq(time, {_num(t[i + 1])} min)"
+        terms += [expr, cond]
+    if extrapolation == "hold":
+        terms.append(f"{_num(y[-1])} dimensionless")
+    elif extrapolation == "baseline":
+        terms.append(f"1 dimensionless + ({_num(y[-1])} dimensionless - 1 dimensionless) * "
+                     f"exp(-(time - {_num(t[-1])} min) / {_num(tau)} min)")
+    else:
+        raise ValueError(f"unknown drive_extrapolation {extrapolation!r}")
+    return f"piecewise({', '.join(terms)})"
+
+
+def _with_units(formula: str, unit: str = "dimensionless") -> str:
+    """The formula with every numeric literal carrying ``unit`` (the plan's literals are dimensionless weights)."""
+    import libsbml
+
+    ast = libsbml.parseL3Formula(formula)
+    if ast is None:
+        raise ValueError(f"cannot parse {formula!r}: {libsbml.getLastParseL3Error()}")
+
+    def walk(node):
+        if node.isNumber() and not node.hasUnits():
+            node.setUnits(unit)
+        for k in range(node.getNumChildren()):
+            walk(node.getChild(k))
+
+    walk(ast)
+    settings = libsbml.L3ParserSettings()
+    settings.setParseUnits(True)
+    return libsbml.formulaToL3StringWithSettings(ast, settings)
+
+
+def _kinase_drives(plan, sys_obj) -> dict[str, str]:
+    """Kinase species id -> unit-correct PCHIP formula of its drive (the plan's knots, the fit's extrapolation)."""
+    from networkmodel.exchange.sbml import sid
+    from networkmodel.kinase_drive import KinaseDrive
+
+    grid = np.asarray(plan.raw_kinase_grid, dtype=float)
+    Kmat = np.asarray(plan.raw_kinase_matrix, dtype=float)
+    kin = getattr(sys_obj, "kin", None)
+    extrapolation = getattr(getattr(sys_obj, "kinase_drive", None), "extrapolation", None)
+    tau = getattr(getattr(sys_obj, "kinase_drive", None), "tau", None)
+    drive = KinaseDrive(grid, Kmat, extrapolation=extrapolation, tau=tau)
+    del kin
+    return {sid("K", k): drive_formula(grid, Kmat[i], drive.slopes[i], drive.extrapolation, drive.tau)
+            for i, k in enumerate(plan.kinases)}
+
+
+def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None = None,
+                drive_formulas: dict[str, str] | None = None):
+    """The sbmlutils ``Model`` of an export plan (``networkmodel.exchange.sbml.make_plan``).
+
+    Args:
+        plan: The export plan (species, parameters, assignments, reactions, kinase knots).
+        sys_obj: The System the plan was made from (for the kinase drive's extrapolation).
+        model_id (str | None): SBML model id (default ``phoskintime_<family>``).
+        notes (str | None): Extra notes (markdown) appended to the plan's notes.
+        drive_formulas (dict | None): Kinase species id -> drive formula (default: from the plan's knots).
+
+    Returns:
+        sbmlutils.factory.Model: The model definition.
+    """
+    from sbmlutils.factory import (AssignmentRule, Compartment, Model, ModelUnits, Parameter, Reaction, Species,
+                                   UnitDefinition, Units)
+
+    from networkmodel.exchange.sbml import MODEL_NAMES, sid
+
+    class U(Units):
+        min = UnitDefinition("min", "min")
+        per_min = UnitDefinition("per_min", "1/min")
+
+    drives = drive_formulas or _kinase_drives(plan, sys_obj)
+    kinase_species = set(drives)
+    family = MODEL_NAMES[plan.model_code]
+    note_lines = list(plan.notes) + [
+        "Units: time in min; amounts, the substance unit and every state are dimensionless fold changes; rate "
+        "constants in 1/min.",
+        "Kinase drive K: PCHIP (Fritsch-Carlson) through the kinase knots, written per interval in the normalised "
+        "time s = (t - t_i)/h_i; kinase activity Kt = c_k * K.",
+        "KNOWN_ISSUES V33: a TF that is also a kinase enters the TF input with its activity c_k * K (1/min), summed "
+        "with the dimensionless total protein of the other TFs, exactly as the fit's right-hand side does.",
+    ]
+    if notes:
+        note_lines.append(notes)
+
+    species = []
+    for key, initial in plan.species.items():
+        if key in kinase_species:
+            species.append(Species(key, compartment="cell", initialAmount=None, hasOnlySubstanceUnits=True,
+                                   substanceUnit=U.dimensionless, boundaryCondition=True, constant=False,
+                                   sboTerm=SBO["kinase_drive"], name=f"kinase drive {key[2:]}"))
+            continue
+        role = {"R": "mrna", "P": "protein", "X": "phospho", "M": "protein"}[key.split("_", 1)[0]]
+        species.append(Species(key, compartment="cell", initialAmount=float(initial), hasOnlySubstanceUnits=True,
+                               substanceUnit=U.dimensionless, sboTerm=SBO[role]))
+
+    parameters, rules = [], []
+    dimensionless_derived = ("Ptotal_", "TFinput_", "q_")
+    for key, value in plan.parameters.items():
+        if value is None:  # set by an assignment rule
+            unit = U.dimensionless if key.startswith(dimensionless_derived) else U.per_min
+            parameters.append(Parameter(key, value=None, unit=unit, constant=False))
+        else:
+            unit = U.dimensionless if key == "tf_scale" else U.per_min
+            parameters.append(Parameter(key, value=float(value), unit=unit, constant=True,
+                                        sboTerm=SBO["kinetic_constant"]))
+    # kinase activity Kt = c_k * K, one per kinase
+    for k in plan.kinases:
+        parameters.append(Parameter(sid("Kt", k), value=None, unit=U.per_min, constant=False,
+                                    name=f"kinase activity {k}"))
+        rules.append(AssignmentRule(sid("Kt", k), f"{sid('ck', k)} * {sid('K', k)}", unit=U.per_min))
+    for target, expr in plan.assignments.items():
+        if target in kinase_species:
+            rules.append(AssignmentRule(target, drives[target], unit=U.dimensionless))
+            continue
+        # the plan's S and TF input use K = c_k * PCHIP; here K is the drive and Kt = c_k * K the activity
+        formula = expr
+        for k in plan.kinases:
+            formula = _replace_symbol(formula, sid("K", k), sid("Kt", k))
+        unit = U.dimensionless if target.startswith(dimensionless_derived) else U.per_min
+        rules.append(AssignmentRule(target, _with_units(formula), unit=unit))
+
+    reactions = []
+    for r in plan.reactions:
+        lhs = " + ".join(r.reactants)
+        rhs = " + ".join(r.products)
+        arrow = "<=>" if r.reversible else "=>"
+        mods = f" [{', '.join(r.modifiers)}]" if r.modifiers else ""
+        kind = r.name.split(" ", 1)[0]
+        formula = r.formula
+        for k in plan.kinases:
+            formula = _replace_symbol(formula, sid("K", k), sid("Kt", k))
+        reactions.append(Reaction(r.id, equation=f"{lhs} {arrow} {rhs}{mods}".strip(),
+                                  formula=(_with_units(formula), U.per_min), reversible=r.reversible,
+                                  sboTerm=_REACTION_SBO.get(kind), name=r.name, compartment="cell"))
+
+    return Model(
+        sid=model_id or f"phoskintime_{family}",
+        name=f"PhosKinTime network model ({family})",
+        sboTerm=SBO["framework"],
+        notes="\n\n".join(note_lines),
+        units=U,
+        model_units=ModelUnits(time=U.min, extent=U.dimensionless, substance=U.dimensionless,
+                               length=U.dimensionless, area=U.dimensionless, volume=U.dimensionless),
+        compartments=[Compartment("cell", value=1.0, unit=U.dimensionless, spatialDimensions=3, constant=True,
+                                  name="cell (fold-change model, unit volume)")],
+        species=species, parameters=parameters, rules=rules, reactions=reactions,
+    )
+
+
+def _replace_symbol(formula: str, old: str, new: str) -> str:
+    """Replace a whole identifier in an infix formula."""
+    import re
+
+    return re.sub(rf"(?<![A-Za-z0-9_]){re.escape(old)}(?![A-Za-z0-9_])", new, formula)
+
+
+def write_sbml(plan, sys_obj, path: str | Path, **kwargs) -> dict[str, Any]:
+    """Create the SBML file with sbmlutils and validate it (libsbml all categories, units included).
+
+    Args:
+        plan: The export plan.
+        sys_obj: The System the plan was made from.
+        path (str | Path): The SBML file.
+        **kwargs: Passed to ``build_model``.
+
+    Returns:
+        dict: ``{"path", "errors", "warnings", "messages"}`` from the validation.
+    """
+    import libsbml
+    from sbmlutils.factory import create_model
+
+    path = Path(path)
+    model = build_model(plan, sys_obj, **kwargs)
+    create_model(model, filepath=path, validate=False)
+    return validate_sbml(path) | {"path": str(path)}
+
+
+def validate_sbml(path: str | Path) -> dict[str, Any]:
+    """libsbml consistency checks with every category on (units included).
+
+    Returns:
+        dict: ``{"errors", "warnings", "messages": [(severity, id, message)]}``.
+    """
+    import libsbml
+
+    doc = libsbml.readSBMLFromFile(str(path))
+    for cat in (libsbml.LIBSBML_CAT_GENERAL_CONSISTENCY, libsbml.LIBSBML_CAT_IDENTIFIER_CONSISTENCY,
+                libsbml.LIBSBML_CAT_UNITS_CONSISTENCY, libsbml.LIBSBML_CAT_MATHML_CONSISTENCY,
+                libsbml.LIBSBML_CAT_SBO_CONSISTENCY, libsbml.LIBSBML_CAT_OVERDETERMINED_MODEL,
+                libsbml.LIBSBML_CAT_MODELING_PRACTICE):
+        doc.setConsistencyChecks(cat, True)
+    doc.checkConsistency()
+    msgs, errors, warnings = [], 0, 0
+    for i in range(doc.getNumErrors()):
+        e = doc.getError(i)
+        sev = e.getSeverity()
+        if sev >= libsbml.LIBSBML_SEV_ERROR:
+            errors += 1
+        elif sev == libsbml.LIBSBML_SEV_WARNING:
+            warnings += 1
+        msgs.append((e.getSeverityAsString(), e.getErrorId(), e.getMessage().strip()))
+    return {"errors": errors, "warnings": warnings, "messages": msgs}
