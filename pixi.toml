@@ -65,6 +65,9 @@ libsbgnpy = "==0.7.3"
 sbmlode = "==0.3.3"
 sbml2cellml = "==0.6.0"
 sbmlsim = "==0.63.0"
+# sbmlsim 0.63.0 writes the fit-problem field variable_step_size that sbmlsim-core 0.59.0 and later refuse (KNOWN_ISSUES V34):
+# the newest core that fits with sbmlsim 0.63.0.
+sbmlsim-core = "==0.58.0"
 libcellml = "==0.7.2"
 libroadrunner = "==2.12.0.dev757"
 

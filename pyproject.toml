@@ -49,6 +49,7 @@ dependencies = [
     "sbmlode==0.3.3",
     "sbml2cellml==0.6.0",
     "sbmlsim==0.63.0",
+    "sbmlsim-core==0.58.0",  # KNOWN_ISSUES V34: 0.59.0 and later refuse what sbmlsim 0.63.0 writes
     "libcellml==0.7.2",
     # libroadrunner: the develop builds of https://matthiaskoenig.github.io/roadrunner-wheels/simple/ (pip install
     # --extra-index-url ...); PyPI's 2.11.0 also satisfies this range.

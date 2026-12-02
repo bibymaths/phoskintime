@@ -358,7 +358,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/aa/15/4473148a90b3d9fecd21cc81fd52cb127e63cec7dc4b0d7f3e480738095f/sbmlsim_core-0.61.0-cp314-abi3-manylinux_2_28_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/01/9f/ab6a1c7b3c51c7d1c2b897e9ee4486d914e006669120685f81eb9acdc357/sbmlsim_core-0.58.0-cp314-abi3-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/0a/e1/699c7ed6c3719c7c302ba4fcd164cfadbbff8eccd0708830dc115f12dd7b/typst-0.15.2-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
@@ -661,7 +661,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/e6/b0/93779464a1e6fe994848ce6479692b9c8f46daf594ab397d21bf5817a864/sbmlsim_core-0.61.0-cp314-abi3-macosx_10_12_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/12/44/3350cb7e1da08d6ce7a3db967425c49dd0b221d4498fd01652d2ca953c12/sbmlsim_core-0.58.0-cp314-abi3-macosx_10_12_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/ee/f9/fd7670f5a802ea314a11479be32409cae473230a5fce5ad54b5141bb4cc8/typst-0.15.2-cp39-abi3-macosx_10_12_x86_64.whl
@@ -963,7 +963,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/7a/0a/f7f1baa71c19a8cb3936a77dd2dd4881eb6fb00ea44fb27946c5ca9133cf/sbmlsim_core-0.61.0-cp314-abi3-macosx_11_0_arm64.whl
+      - pypi: https://files.pythonhosted.org/packages/9d/e0/c4e098749ebaa62ad17ec888fc0330d3805557b6f3f6e4d94a21f83f1ad8/sbmlsim_core-0.58.0-cp314-abi3-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/34/22/36e0a357dd4cd984edd5c5dfa99cf01753a59839012b3e20edddae8e95b4/typst-0.15.2-cp39-abi3-macosx_11_0_arm64.whl
@@ -1392,7 +1392,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/aa/15/4473148a90b3d9fecd21cc81fd52cb127e63cec7dc4b0d7f3e480738095f/sbmlsim_core-0.61.0-cp314-abi3-manylinux_2_28_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/01/9f/ab6a1c7b3c51c7d1c2b897e9ee4486d914e006669120685f81eb9acdc357/sbmlsim_core-0.58.0-cp314-abi3-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/0a/e1/699c7ed6c3719c7c302ba4fcd164cfadbbff8eccd0708830dc115f12dd7b/typst-0.15.2-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
@@ -1761,7 +1761,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/e6/b0/93779464a1e6fe994848ce6479692b9c8f46daf594ab397d21bf5817a864/sbmlsim_core-0.61.0-cp314-abi3-macosx_10_12_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/12/44/3350cb7e1da08d6ce7a3db967425c49dd0b221d4498fd01652d2ca953c12/sbmlsim_core-0.58.0-cp314-abi3-macosx_10_12_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/ee/f9/fd7670f5a802ea314a11479be32409cae473230a5fce5ad54b5141bb4cc8/typst-0.15.2-cp39-abi3-macosx_10_12_x86_64.whl
@@ -2129,7 +2129,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/7a/0a/f7f1baa71c19a8cb3936a77dd2dd4881eb6fb00ea44fb27946c5ca9133cf/sbmlsim_core-0.61.0-cp314-abi3-macosx_11_0_arm64.whl
+      - pypi: https://files.pythonhosted.org/packages/9d/e0/c4e098749ebaa62ad17ec888fc0330d3805557b6f3f6e4d94a21f83f1ad8/sbmlsim_core-0.58.0-cp314-abi3-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/34/22/36e0a357dd4cd984edd5c5dfa99cf01753a59839012b3e20edddae8e95b4/typst-0.15.2-cp39-abi3-macosx_11_0_arm64.whl
@@ -2523,7 +2523,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/aa/15/4473148a90b3d9fecd21cc81fd52cb127e63cec7dc4b0d7f3e480738095f/sbmlsim_core-0.61.0-cp314-abi3-manylinux_2_28_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/01/9f/ab6a1c7b3c51c7d1c2b897e9ee4486d914e006669120685f81eb9acdc357/sbmlsim_core-0.58.0-cp314-abi3-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/0a/e1/699c7ed6c3719c7c302ba4fcd164cfadbbff8eccd0708830dc115f12dd7b/typst-0.15.2-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
@@ -2857,7 +2857,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/e6/b0/93779464a1e6fe994848ce6479692b9c8f46daf594ab397d21bf5817a864/sbmlsim_core-0.61.0-cp314-abi3-macosx_10_12_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/12/44/3350cb7e1da08d6ce7a3db967425c49dd0b221d4498fd01652d2ca953c12/sbmlsim_core-0.58.0-cp314-abi3-macosx_10_12_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/ee/f9/fd7670f5a802ea314a11479be32409cae473230a5fce5ad54b5141bb4cc8/typst-0.15.2-cp39-abi3-macosx_10_12_x86_64.whl
@@ -3190,7 +3190,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/7a/0a/f7f1baa71c19a8cb3936a77dd2dd4881eb6fb00ea44fb27946c5ca9133cf/sbmlsim_core-0.61.0-cp314-abi3-macosx_11_0_arm64.whl
+      - pypi: https://files.pythonhosted.org/packages/9d/e0/c4e098749ebaa62ad17ec888fc0330d3805557b6f3f6e4d94a21f83f1ad8/sbmlsim_core-0.58.0-cp314-abi3-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/34/22/36e0a357dd4cd984edd5c5dfa99cf01753a59839012b3e20edddae8e95b4/typst-0.15.2-cp39-abi3-macosx_11_0_arm64.whl
@@ -3899,7 +3899,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/aa/15/4473148a90b3d9fecd21cc81fd52cb127e63cec7dc4b0d7f3e480738095f/sbmlsim_core-0.61.0-cp314-abi3-manylinux_2_28_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/01/9f/ab6a1c7b3c51c7d1c2b897e9ee4486d914e006669120685f81eb9acdc357/sbmlsim_core-0.58.0-cp314-abi3-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/0a/e1/699c7ed6c3719c7c302ba4fcd164cfadbbff8eccd0708830dc115f12dd7b/typst-0.15.2-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
@@ -4284,7 +4284,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/e6/b0/93779464a1e6fe994848ce6479692b9c8f46daf594ab397d21bf5817a864/sbmlsim_core-0.61.0-cp314-abi3-macosx_10_12_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/12/44/3350cb7e1da08d6ce7a3db967425c49dd0b221d4498fd01652d2ca953c12/sbmlsim_core-0.58.0-cp314-abi3-macosx_10_12_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/ee/f9/fd7670f5a802ea314a11479be32409cae473230a5fce5ad54b5141bb4cc8/typst-0.15.2-cp39-abi3-macosx_10_12_x86_64.whl
@@ -4668,7 +4668,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/6d/2a/ac44ff69317579485332d60a1261914864c5dd0a8cc4496dd5b59dbc40db/sbmlmath-0.4.1.tar.gz
       - pypi: https://files.pythonhosted.org/packages/71/18/2fa6e6bc34f832994f83bc9a605153171c39accba28e7e0108b3e4086813/sbmlode-0.3.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/48/fc/69ffb110ca9352fd90f5c97eb86caa0eaaa42d3b46a3682f033d0b23f29e/sbmlsim-0.63.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/7a/0a/f7f1baa71c19a8cb3936a77dd2dd4881eb6fb00ea44fb27946c5ca9133cf/sbmlsim_core-0.61.0-cp314-abi3-macosx_11_0_arm64.whl
+      - pypi: https://files.pythonhosted.org/packages/9d/e0/c4e098749ebaa62ad17ec888fc0330d3805557b6f3f6e4d94a21f83f1ad8/sbmlsim_core-0.58.0-cp314-abi3-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/6e/c7/05da3980a3a41936209306adfdc4e0e080eda5e390844ab1909504908502/sbmlutils-0.19.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/34/22/36e0a357dd4cd984edd5c5dfa99cf01753a59839012b3e20edddae8e95b4/typst-0.15.2-cp39-abi3-macosx_11_0_arm64.whl
@@ -17311,24 +17311,24 @@ packages:
   - starlette>=1.10.0 ; extra == 'web'
   - uvicorn>=0.41.0 ; extra == 'web'
   requires_python: '>=3.14'
-- pypi: https://files.pythonhosted.org/packages/7a/0a/f7f1baa71c19a8cb3936a77dd2dd4881eb6fb00ea44fb27946c5ca9133cf/sbmlsim_core-0.61.0-cp314-abi3-macosx_11_0_arm64.whl
+- pypi: https://files.pythonhosted.org/packages/01/9f/ab6a1c7b3c51c7d1c2b897e9ee4486d914e006669120685f81eb9acdc357/sbmlsim_core-0.58.0-cp314-abi3-manylinux_2_28_x86_64.whl
   name: sbmlsim-core
-  version: 0.61.0
-  sha256: c28809b585aaaab31e35415a6c864641d909612a634fa6bb96e9c7427677c2f6
+  version: 0.58.0
+  sha256: 578754bb04a1064563e61898efad5a9e709fcf115de9b1149da9aa621f932a7a
   requires_dist:
   - numpy>=1.16.0
   requires_python: '>=3.14'
-- pypi: https://files.pythonhosted.org/packages/aa/15/4473148a90b3d9fecd21cc81fd52cb127e63cec7dc4b0d7f3e480738095f/sbmlsim_core-0.61.0-cp314-abi3-manylinux_2_28_x86_64.whl
+- pypi: https://files.pythonhosted.org/packages/12/44/3350cb7e1da08d6ce7a3db967425c49dd0b221d4498fd01652d2ca953c12/sbmlsim_core-0.58.0-cp314-abi3-macosx_10_12_x86_64.whl
   name: sbmlsim-core
-  version: 0.61.0
-  sha256: 6954f674d769166e00d7938126c3788eb6d55aa93c92e061718ea2342f39298c
+  version: 0.58.0
+  sha256: 1a41b5bfe261875ee69713961e75c69456bf1f5fea91375067dbf23e4b5e0ed6
   requires_dist:
   - numpy>=1.16.0
   requires_python: '>=3.14'
-- pypi: https://files.pythonhosted.org/packages/e6/b0/93779464a1e6fe994848ce6479692b9c8f46daf594ab397d21bf5817a864/sbmlsim_core-0.61.0-cp314-abi3-macosx_10_12_x86_64.whl
+- pypi: https://files.pythonhosted.org/packages/9d/e0/c4e098749ebaa62ad17ec888fc0330d3805557b6f3f6e4d94a21f83f1ad8/sbmlsim_core-0.58.0-cp314-abi3-macosx_11_0_arm64.whl
   name: sbmlsim-core
-  version: 0.61.0
-  sha256: b1be68b23c664f74501ab8a3992c0ce1f58141daca1ce6657efcea477259aa36
+  version: 0.58.0
+  sha256: f36dd45e8a1801b2aa5318e8983dcfbfaaa13aa4427039222130dc72147ea4ad
   requires_dist:
   - numpy>=1.16.0
   requires_python: '>=3.14'
