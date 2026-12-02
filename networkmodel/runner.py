@@ -320,6 +320,10 @@ def resolve_runtime_config(args: argparse.Namespace, config_defaults: dict[str, 
     # initial state from the data unless initial_condition_policy is "model_defaults" (the fixed default state; the
     # former key use_initial_condition_from_data = false)
     args.use_initial_condition_from_data = str(getattr(args, "initial_condition_policy", "data")) != "model_defaults"
+    if hasattr(args, "cores") and int(args.cores) <= 0:  # 0: scaled to the machine
+        from networkmodel.profiles_sbmlsim import resolve_cores
+
+        args.cores = resolve_cores(None)
     return args
 
 

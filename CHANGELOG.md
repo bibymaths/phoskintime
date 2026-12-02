@@ -63,8 +63,8 @@ All notable changes to this project are documented here.
 
 ### Changed
 
-- Post-run profiles, the app and the AMICI/pyPESTO comparison use the machine's cores by default (all available
-  but one) instead of one.
+- Parallel work scales to the machine by default (all available cores but one): `cores = 0` is the new value in
+  `config.toml` (was 80), and post-run profiles, the app and the AMICI/pyPESTO comparison no longer default to one.
 - A finished run is not changed (D2 P6): `analyze profiles`, `design`, `insights` and `temporal` write under
   `<run>/analysis/<name>/` (or an `--out` outside every run), each with a `record.json`.
 - Fixed parameters (no data influence, e.g. a data-driven TF's own rates) are left out of the prior term; runs

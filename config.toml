@@ -147,16 +147,11 @@ output_dir = "results_ABL2_network_hybrid"
 
 # Number of CPU cores/workers used for parallel parts of the workflow.
 #
-# Recommended:
-#   - Use a positive integer for controlled runs.
-#   - Avoid using all system cores if BLAS threads or other processes
-#     are also active, because oversubscription can slow the run down.
+#   cores = 0      # default: all cores available to the process but one
+#   cores = 8      # a fixed number, e.g. on a shared machine
 #
-# Example:
-#   cores = 8      # conservative local run
-#   cores = 32     # HPC / large server run
-#   cores = 80     # high-core node, only if available
-cores = 80
+# Results do not depend on it.
+cores = 0
 
 # Random seed used for reproducible initialization, multistart sampling,
 # posterior sampling, and other stochastic components where applicable.

@@ -73,7 +73,7 @@ also resolve against the config file's folder. The run records every input with 
 | key | default in `config.toml` | meaning |
 |---|---|---|
 | `output_dir` | — | the run folder |
-| `cores` | `80` | worker processes (the multistart repeats run in parallel) |
+| `cores` | `0` | worker processes and sbmlsim-core threads; `0`: all cores available to the process but one (results do not depend on it) |
 | `seed` | `42` | seed of the start values and other random steps |
 | `fit_engine` | `sbmlsim` | `sbmlsim`: sbmlsim's least-squares fit (trust-region reflective) \| `pypesto`: AMICI sensitivities with pyPESTO's fides optimizer; needs the `amici` environment (`pixi run -e amici ...`) |
 | `fit_tolerance` | `1e-12` | `ftol`, `xtol` and `gtol` of sbmlsim's least squares in every fit (main fit, profile reference refits, empirical Bayes); sbmlsim's own default (1e-8) stops above the minimum (KNOWN_ISSUES V40) |

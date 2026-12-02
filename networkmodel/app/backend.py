@@ -177,13 +177,6 @@ def _registry(name: str):
 
 # ------------------------------------------------------------------------------------------- settings
 
-def machine_cores() -> int:
-    """The app's default number of threads: all available cores but one."""
-    from networkmodel.profiles_sbmlsim import profile_cores
-
-    return profile_cores(None)
-
-
 def settings_schema() -> list[dict]:
     """The editable settings: main ones first, then every registered option that is not a path or a table."""
     from networkmodel.options import OPTIONS
@@ -192,8 +185,8 @@ def settings_schema() -> list[dict]:
          "help": "Phosphorylation model family ([networkmodel.models] default_model)."},
         {"key": "n_starts", "kind": "int", "low": 1, "default": 5,
          "help": "Repeats of the fit in sbmlsim (log-uniform Latin hypercube starts)."},
-        {"key": "cores", "kind": "int", "low": 1, "default": machine_cores(),
-         "help": "Threads of sbmlsim-core (fit and profiles); default: all available cores but one."},
+        {"key": "cores", "kind": "int", "low": 0, "default": 0,
+         "help": "Threads of sbmlsim-core (fit and profiles); 0: all available cores but one."},
         {"key": "seed", "kind": "int", "low": 0, "default": 42, "help": "Random seed of the start values."},
         {"key": "profile_likelihood", "kind": "bool", "default": False,
          "help": "Profile likelihoods after the fit (slow)."},
@@ -436,7 +429,7 @@ class Session:
             raise ValueError(f"{project} already exists in the workspace")
         paths = {role: self._input_path(role, rel) for role, rel in (files or {}).items() if rel}
         settings = {role: paths.get(role, "") for role in INPUT_ROLES}
-        settings.update({"output_dir": folder / "results", "cores": machine_cores(),
+        settings.update({"output_dir": folder / "results", "cores": 0,
                          "profile_likelihood": False, "prior_file": "priors_lognormal.toml"})
         text = config_text(shipped_file("config.toml").read_text(encoding="utf-8"), settings)
         tomllib.loads(text)
