@@ -143,7 +143,7 @@ RUN_ANALYSES = {
     "insights": ("analysis", ("fitted_params_picked.json",), "the run folder"),
     "temporal": ("analysis", ("scalar_objective.csv",), "the run folder"),
     "ensemble": ("analysis", ("model_spec/fit.json", "posterior/posterior_samples.csv"), "analysis/ensemble/"),
-    "accumulators": ("analysis", ("pred_prot_picked.csv", "pred_rna_picked.csv"), "the log only"),
+    "accumulators": ("analysis", ("model_trajectories.csv",), "the log only"),
     "sbml": ("export", ("scalar_objective.csv",), "analysis/sbml/"),
     "petab": ("export", ("scalar_objective.csv",), "analysis/petab/"),
 }
@@ -159,8 +159,7 @@ def analysis_argv(name: str, run_dir: Path, out_dir: Path, config: Path) -> list
         "insights": ["--output-dir", run],
         "temporal": ["--results-dir", run],
         "ensemble": ["--run", run, "--out", out, "--conf", str(config)],
-        "accumulators": ["--prot", str(run_dir / "pred_prot_picked.csv"),
-                         "--rna", str(run_dir / "pred_rna_picked.csv")],
+        "accumulators": ["--trajectories", str(run_dir / "model_trajectories.csv")],
         "sbml": ["--results", run, "--out", out, "--conf", str(config), "--overwrite"],
         "petab": ["--run", run, "--out", out, "--overwrite"],
     }[name]

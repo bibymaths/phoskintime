@@ -57,6 +57,8 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- SBML: a TF that is a kinase enters the TF input as `K * tf_activity_time` (1 min): the units are consistent (no libSBML 10513 warning on `TFinput_*`), the numbers unchanged (KNOWN_ISSUES V33). New option `tf_kinase_input = "activity" | "drive"` (default "activity"); "drive" uses the dimensionless drive K.
+- Output cleanup: the pymoo/JAX-era files are no longer written (`pareto_X.npy`, `pareto_F.npy`, `pareto_F.csv`, `pareto_front.xlsx`, `fit_result.pkl`, `correlation_*`, `dist_*`, `distribution_gene_params.png`, `optimized_entities.json`, `pred_*_picked.csv`); the fit's Fréchet distances stay in `optimization/frechet_selection.csv`; `phoskintime analyze accumulators` reads `model_trajectories.csv`.
 - New option `fit_tolerance` (default 1e-12): ftol/xtol/gtol of sbmlsim's least squares in every fit; sbmlsim's default 1e-8 stopped up to 2.2e-5 (relative objective) above the minimum on the real models (KNOWN_ISSUES V40; owner decision).
 - PEtab observables (the problem sbmlsim and AMICI fit) floor the fold change like PhosKinTime: `max(x, 1e-12) / max(base, 1e-12)` (KNOWN_ISSUES V39; owner decision).
 - **`phoskintime analyze temporal` runs in sbmlsim** (R7): Sobol indices of every protein's total amount over time on

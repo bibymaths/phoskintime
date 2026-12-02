@@ -3,8 +3,8 @@
 Identify 'Accumulator' proteins where predicted protein fold-change significantly
 exceeds predicted mRNA fold-change.
 
-This script loads protein and RNA prediction files, calculates the maximum
-predicted fold-change (pred_fc) for each protein, and computes a coupling ratio:
+This script reads the predicted fold changes of a run (``model_trajectories.csv``: the rows of type ``Protein`` and
+``RNA``, column ``fc_pred``), takes the maximum per protein, and computes a coupling ratio:
     Ratio = Max_Protein_FC / (Max_RNA_FC + epsilon)
 
 Proteins with a ratio > 100 (``--threshold``, default 100) are flagged as 'Accumulators', suggesting massive
@@ -15,7 +15,7 @@ The result is printed (top 10 and the total count); no file is written.
 
 Usage:
 
-    pixi run phoskintime analyze accumulators --prot pred_prot_picked.csv --rna pred_rna_picked.csv
+    pixi run phoskintime analyze accumulators --trajectories <run>/model_trajectories.csv
 
 License: BSD-3-Clause
 Author: Abhinav Mishra
@@ -34,22 +34,16 @@ def parse_args(argv=None):
         argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
 
     Returns:
-        argparse.Namespace: ``prot``, ``rna`` and ``threshold``.
+        argparse.Namespace: ``trajectories`` and ``threshold``.
     """
     parser = argparse.ArgumentParser(
         description="Identify 'Accumulator' proteins (High Protein FC / Low RNA FC)."
     )
     parser.add_argument(
-        "--prot",
+        "--trajectories",
         type=str,
         required=True,
-        help="Path to the protein predictions CSV file (must contain 'protein' and 'pred_fc' columns)."
-    )
-    parser.add_argument(
-        "--rna",
-        type=str,
-        required=True,
-        help="Path to the RNA predictions CSV file (must contain 'protein' and 'pred_fc' columns)."
+        help="The run's model_trajectories.csv (columns type, protein, fc_pred; types Protein and RNA)."
     )
     parser.add_argument(
         "--threshold",
@@ -63,49 +57,31 @@ def parse_args(argv=None):
 def main(argv=None):
     """Command-line entry point: compute the per-protein ratio and print the accumulators.
 
-    The peak ``pred_fc`` per protein is taken over all rows of each file; only proteins present in both files are
+    The peak ``fc_pred`` per protein is taken over the run's Protein and RNA rows; only proteins present in both are
     compared, with ``1e-6`` added to the mRNA peak.
 
     Args:
         argv (list[str] | None): Arguments; ``None`` uses ``sys.argv``.
 
     Raises:
-        SystemExit: With code 1 if a file or a required column is missing.
+        SystemExit: With code 1 if the file or a required column is missing.
     """
     args = parse_args(argv)
 
-    # Validate file paths
-    prot_path = Path(args.prot)
-    rna_path = Path(args.rna)
-
-    if not prot_path.exists():
-        print(f"Error: Protein file not found at {prot_path}", file=sys.stderr)
+    path = Path(args.trajectories)
+    if not path.exists():
+        print(f"Error: trajectory file not found at {path}", file=sys.stderr)
         sys.exit(1)
-    if not rna_path.exists():
-        print(f"Error: RNA file not found at {rna_path}", file=sys.stderr)
-        sys.exit(1)
-
-    # Load predictions
-    print(f"Loading protein predictions from: {prot_path}")
-    dfp = pd.read_csv(prot_path)
-
-    print(f"Loading RNA predictions from: {rna_path}")
-    dfr = pd.read_csv(rna_path)
-
-    # Validate required columns
-    required_cols = {'protein', 'pred_fc'}
-    if not required_cols.issubset(dfp.columns):
-        print(f"Error: Protein file missing columns. Required: {required_cols}", file=sys.stderr)
-        sys.exit(1)
-    if not required_cols.issubset(dfr.columns):
-        print(f"Error: RNA file missing columns. Required: {required_cols}", file=sys.stderr)
+    print(f"Loading predictions from: {path}")
+    df = pd.read_csv(path)
+    required_cols = {'type', 'protein', 'fc_pred'}
+    if not required_cols.issubset(df.columns):
+        print(f"Error: trajectory file missing columns. Required: {required_cols}", file=sys.stderr)
         sys.exit(1)
 
-    # Find max values for each protein
-    # We group by 'protein' to handle cases where there might be multiple predictions per protein
-    # (e.g., different time points or conditions) and take the peak fold-change.
-    max_p = dfp.groupby('protein')['pred_fc'].max()
-    max_r = dfr.groupby('protein')['pred_fc'].max()
+    # The peak predicted fold change per protein (over the observation times) of each layer.
+    max_p = df[df['type'] == 'Protein'].groupby('protein')['fc_pred'].max()
+    max_r = df[df['type'] == 'RNA'].groupby('protein')['fc_pred'].max()
 
     # Align the two series to ensure we only compare proteins present in both datasets
     # inner join by default on the index (protein name)

@@ -1,9 +1,8 @@
 """Post-fit diagnostic reports of a networkmodel run: network topology and observability, parameters and bounds, and
 trajectory features.
 
-Entry points: `run_model_insights` (all reports in one call), `run_network_diagnostics`,
-`run_parameter_diagnostics`, `run_trajectory_feature_export`, `compute_trajectory_features` and
-`build_parameter_names`. Each report writes CSV/PNG files and a JSON summary under
+Entry points: `run_network_diagnostics`, `run_parameter_diagnostics`, `run_trajectory_feature_export`,
+`compute_trajectory_features` and `build_parameter_names`. Each report writes CSV/PNG files and a JSON summary under
 ``<output_dir>/<report_subdir>/<report>/`` and returns the summary with the written paths.
 """
 from __future__ import annotations
@@ -713,99 +712,3 @@ def run_trajectory_feature_export(
 # -----------------------------------------------------------------------------
 # Optional one-call wrapper
 # -----------------------------------------------------------------------------
-
-
-def run_model_insights(
-        *,
-        idx,
-        W_global,
-        output_dir: str | Path,
-        params: Mapping[str, object] | None = None,
-        slices: Mapping[str, slice] | None = None,
-        theta=None,
-        lower=None,
-        upper=None,
-        tf_mat=None,
-        kin_input=None,
-        df_kin: pd.DataFrame | None = None,
-        df_tf: pd.DataFrame | None = None,
-        df_prot: pd.DataFrame | None = None,
-        df_pho: pd.DataFrame | None = None,
-        df_rna: pd.DataFrame | None = None,
-        df_prot_pred: pd.DataFrame | None = None,
-        df_rna_pred: pd.DataFrame | None = None,
-        df_pho_pred: pd.DataFrame | None = None,
-        logger=None,
-        report_subdir: str = "insights",
-) -> dict:
-    """Run available network, parameter, and trajectory reports from one call.
-
-    The network report always runs; the parameter report needs ``params`` and ``slices``; the trajectory report runs
-    when any predicted or observed frame has rows.
-
-    Args:
-        idx (Index): Network index.
-        W_global (scipy.sparse matrix): Kinase-to-site weights.
-        output_dir (str | Path): Run output folder.
-        params (Mapping[str, object] | None): Physical parameters per group.
-        slices (Mapping[str, slice] | None): Group -> slice of the raw vector.
-        theta (array-like | None): Raw parameter vector.
-        lower (array-like | None): Raw lower bounds.
-        upper (array-like | None): Raw upper bounds.
-        tf_mat (scipy.sparse matrix | None): TF regulatory matrix.
-        kin_input (KinaseInput): Kinase input (``grid``, ``Kmat``).
-        df_kin (pd.DataFrame | None): Kinase-site edges.
-        df_tf (pd.DataFrame | None): TF edges.
-        df_prot (pd.DataFrame | None): Protein observations.
-        df_pho (pd.DataFrame | None): Phospho observations.
-        df_rna (pd.DataFrame | None): RNA observations.
-        df_prot_pred (pd.DataFrame | None): Predicted protein series.
-        df_rna_pred (pd.DataFrame | None): Predicted RNA series.
-        df_pho_pred (pd.DataFrame | None): Predicted phospho series.
-        logger (logging.Logger | None): Logger.
-        report_subdir (str): Report subfolder.
-
-    Returns:
-        dict: Report name ("network", "parameters", "trajectory_features") -> its summary.
-    """
-    reports = {
-        "network": run_network_diagnostics(
-            idx=idx,
-            W_global=W_global,
-            tf_mat=tf_mat,
-            kin_input=kin_input,
-            df_kin=df_kin,
-            df_tf=df_tf,
-            df_prot=df_prot,
-            df_pho=df_pho,
-            df_rna=df_rna,
-            output_dir=output_dir,
-            logger=logger,
-            report_subdir=report_subdir,
-        )
-    }
-    if params is not None and slices is not None:
-        reports["parameters"] = run_parameter_diagnostics(
-            params=params,
-            idx=idx,
-            slices=slices,
-            theta=theta,
-            lower=lower,
-            upper=upper,
-            output_dir=output_dir,
-            logger=logger,
-            report_subdir=report_subdir,
-        )
-    if any(df is not None and not df.empty for df in (df_prot_pred, df_rna_pred, df_pho_pred, df_prot, df_rna, df_pho)):
-        reports["trajectory_features"] = run_trajectory_feature_export(
-            df_prot_pred=df_prot_pred,
-            df_rna_pred=df_rna_pred,
-            df_pho_pred=df_pho_pred,
-            df_prot_obs=df_prot,
-            df_rna_obs=df_rna,
-            df_pho_obs=df_pho,
-            output_dir=output_dir,
-            logger=logger,
-            report_subdir=report_subdir,
-        )
-    return reports

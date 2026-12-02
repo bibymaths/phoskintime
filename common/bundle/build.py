@@ -398,7 +398,7 @@ def build_tables(run_dir) -> BuiltTables:
     reasons = {
         "embeddings": "the network model has no embeddings (PCA/t-SNE were protwise outputs, removed in v0.7.0)",
         "convergence": "the network model records no per-iteration objective history",
-        "pareto": "single scalar objective: pareto_F.csv holds one value, not a front",
+        "pareto": "the fit keeps one vector with one scalar objective (scalar_objective.csv); there is no front",
         "knockouts": NOT_PRODUCED, "perturbations": NOT_PRODUCED, "parameter_profiles": NOT_PRODUCED,
         "perturbation_samples": NOT_PRODUCED,
         "matrix_labels": "the run has no network matrices",

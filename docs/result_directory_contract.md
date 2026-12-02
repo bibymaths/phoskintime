@@ -9,11 +9,11 @@ or `--output-dir`). Use a new folder for every run. The main files:
 | `config_resolved.yaml`, `command.txt`, `console.log`, `logs/` | The configuration the run used, how it was started, its console output and module logs. |
 | `parameter_status.csv` | Every fitted parameter with its value, bounds, identifiability label, data-only value and profile interval (see the README's Known limitations). |
 | `model_parameters_*.csv` | Fitted parameters per gene, per site and per kinase. |
-| `model_trajectories.csv`, `pred_*_picked.csv`, `residuals_table.csv` | Observed and predicted fold changes, predictions per layer, residuals. |
+| `model_trajectories.csv`, `residuals_table.csv` | Observed and predicted fold changes at the observation times, residuals. |
 | `observations_scaled/` | The scaled observations the fit used (the raw inputs are not changed). |
-| `optimization/` | `multistart_summary.csv` (every start: objective, convergence, KKT, acceptance), `multistart_parameters.csv`, `best_fit.csv`, `frechet_selection.csv` (Fréchet distance of every candidate and the selected one). |
+| `optimization/` | `multistart_summary.csv` (every start: objective, convergence, acceptance), `multistart_parameters.csv`, `best_fit.csv`, `sbmlsim_runs/` (sbmlsim's record of every start), `frechet_selection.csv` (the Fréchet distances of the kept fit by layer and in total). |
 | `profiles/` | Profile likelihoods (when `profile_likelihood = true`): `profile_reference.json` (data-only optimum, threshold, rule), `profile_likelihood_*.csv`. |
-| `posterior/` | Posterior samples, summary and diagnostics (when `posterior_sampling = true`). |
+| `posterior/`, `mcmc/<protein>/` | The Laplace posterior and the MCMC chains with their summaries and diagnostics (`[networkmodel.posterior] method = "laplace"` or `"mcmc"`). |
 | `diagnostics/` | Dense trajectories and the dense kinase drive. |
 | `network_W_global.csv`, `network_tf_mat.csv` | The kinase–site and TF–target weights the model used. |
 | `priors_resolved.csv` | The prior of every parameter as resolved for this run. |

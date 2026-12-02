@@ -37,7 +37,7 @@ ANALYSES = {
     "subnetworks": ("networkmodel.analysis.export_subnetworks",
                     "Per-node subnetworks of the kinase (input2) and TF (input4) networks, in the input layouts."),
     "accumulators": ("networkmodel.analysis.find_protein_accumulators",
-                     "Proteins whose predicted protein rises while mRNA does not (pred_prot / pred_rna CSVs)."),
+                     "Proteins whose predicted protein rises while mRNA does not (the run's model_trajectories.csv)."),
 }
 
 

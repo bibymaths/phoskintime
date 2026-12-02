@@ -100,10 +100,12 @@ def test_fit_objective_under_pre_equilibration_is_the_loss_at_rest(tmp_path):
     pe = meta["pre_equilibration"]
     assert pe["at_steady_state"]["max_abs_rate"] <= pe["tolerance"]
     picked = json.loads((out / "picked_objectives.json").read_text())
-    for modality, key, pred in (("protein", "protein", "pred_prot_picked.csv"), ("rna", "mrna", "pred_rna_picked.csv"),
-                                ("phospho", "phospho", "pred_phospho_picked.csv")):
-        p = pd.read_csv(out / pred)
-        np.testing.assert_allclose(p["pred_fc"], 1.0, rtol=0, atol=1e-6)
+    traj = pd.read_csv(out / "model_trajectories.csv")
+    for modality, key, layer in (("protein", "protein", "Protein"), ("rna", "mrna", "RNA"),
+                                 ("phospho", "phospho", "Phosphorylation")):
+        p = traj[traj["type"] == layer]
+        assert len(p)
+        np.testing.assert_allclose(p["fc_pred"], 1.0, rtol=0, atol=1e-6)
         y = pd.read_csv(out / "observations_scaled" / f"{modality}.csv")["fc"].to_numpy(float)
         assert picked[key] == pytest.approx(np.mean((y - 1.0) ** 2), rel=1e-6)
 
@@ -113,8 +115,8 @@ def test_saturation_model_runs_end_to_end(tmp_path):
     out, conf = _run(tmp_path, "saturation", ["--tf-orphan-policy", "state"], model="saturation")
     meta = json.loads((out / "metadata.json").read_text())
     assert meta["effective_settings"]["model_code"] == 4
-    for pred in ("pred_prot_picked.csv", "pred_rna_picked.csv", "pred_phospho_picked.csv"):
-        assert np.all(np.isfinite(pd.read_csv(out / pred)["pred_fc"]))
+    traj = pd.read_csv(out / "model_trajectories.csv")
+    assert set(traj["type"]) == {"Protein", "RNA", "Phosphorylation"} and np.all(np.isfinite(traj["fc_pred"]))
     assert (out / "parameter_status.csv").is_file()
     picked = json.loads((out / "picked_objectives.json").read_text())
     assert np.isfinite(picked["scalar_score"]) and picked["scalar_score"] == pytest.approx(_fit_objective(out),

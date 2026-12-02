@@ -27,7 +27,6 @@ import atexit
 import importlib
 import json
 import logging
-import pickle
 import sys
 import multiprocessing as mp
 from dataclasses import asdict, dataclass, is_dataclass
@@ -599,9 +598,9 @@ def _import_runtime_dependencies() -> None:
     global _dump_y0, build_W_parallel, build_tf_matrix, prepare_fast_loss_data, load_data
     global Index, KinaseInput, System
     global init_raw_params, unpack_params, simulate_and_measure, normalize_fc_to_t0, _base_idx
-    global calculate_bio_bounds, get_optimized_sets, export_pareto_front_to_excel, plot_goodness_of_fit
+    global calculate_bio_bounds, get_optimized_sets, plot_goodness_of_fit
     global export_results, save_gene_timeseries_plots, export_S_rates, plot_s_rates_report
-    global export_kinase_activities, export_param_correlations, export_residuals, export_parameter_distributions
+    global export_kinase_activities, export_residuals
     global simulate_until_steady, plot_steady_state_all, steady_state_tail_report, detect_data_mode
     global write_scalar_result_tables, frechet_distance, populate_standard_subdirs
     global run_network_diagnostics, run_parameter_diagnostics, run_trajectory_feature_export
@@ -618,9 +617,6 @@ def _import_runtime_dependencies() -> None:
     from networkmodel.export import (
         export_S_rates,
         export_kinase_activities,
-        export_param_correlations,
-        export_pareto_front_to_excel,
-        export_parameter_distributions,
         export_residuals,
         export_results,
         plot_goodness_of_fit,
@@ -642,7 +638,7 @@ def _import_runtime_dependencies() -> None:
 
 @dataclass
 class FitResult:
-    """The fit's result (fit_result.pkl; X and F also as pareto_X.npy / pareto_F.npy for older readers).
+    """The fit's kept result (the start fit_sbmlsim / fit_pypesto keep), in memory only.
 
     Attributes:
         X (np.ndarray): The kept parameter vector (raw θ), one row.
@@ -928,17 +924,6 @@ def main():
     logger.info(f"[Optimized] Sites with free Dp_i:  {len(opt_sites)} / {idx.total_sites}")
     logger.info(f"[Optimized] Kinases with free c_k: {len(opt_kinases)} / {len(idx.kinases)}")
 
-    with open(os.path.join(args.output_dir, "optimized_entities.json"), "w") as f:
-        json.dump(
-            {
-                "proteins": sorted(opt_proteins),
-                "sites": sorted(opt_sites),
-                "kinases": sorted(opt_kinases),
-            },
-            f,
-            indent=2,
-        )
-
     # PRIOR-A: the objective prior from the priors file, resolved per parameter against the design bounds and written
     # to priors_resolved.csv (networkmodel.problem.fit_prior); it completes the θ layout (fitted hyperparameters).
     nm_prior = _pm.fit_prior(problem_def, args, output_dir=args.output_dir, log=logger)
@@ -1111,124 +1096,48 @@ def main():
             except Exception:
                 logger.exception("[Posterior] MCMC failed.")
 
-    # Save full result object
-    with open(os.path.join(args.output_dir, "fit_result.pkl"), "wb") as f:
-        pickle.dump(res, f)
-    logger.info("[Output] Saved the fit result (pickle).")
-
-    # 10) Save scalar optimum with backward-compatible filenames
+    # 10) The objective of the kept fit, with the data mode (scalar_objective.csv, mode_metadata.json).
     X = res.X
     F = res.F
+    write_scalar_result_tables(args.output_dir, mode, F.reshape(-1),
+                               objective_backend="sbmlsim least_squares (networkmodel.fit_sbmlsim)")
+    logger.info("[Output] Saved the scalar objective table.")
 
-    np.save(os.path.join(args.output_dir, "pareto_X.npy"), X)
-    np.save(os.path.join(args.output_dir, "pareto_F.npy"), F)
-
-    # Also write CSV/JSON summaries with mode metadata.
-    output_paths = write_scalar_result_tables(args.output_dir, mode, F.reshape(-1),
-                                              objective_backend="sbmlsim least_squares (networkmodel.fit_sbmlsim)")
-    df_pareto = pd.read_csv(output_paths["legacy_objective"])
-    logger.info(f"[Output] Saved scalar objective table: {len(df_pareto)} solution(s)")
-
-    excel_path = os.path.join(args.output_dir, "pareto_front.xlsx")
-
-    export_pareto_front_to_excel(
-        res=res,
-        sys=sys,
-        idx=idx,
-        slices=slices,
-        output_path=excel_path,
-        weights=(args.lambda_protein, args.lambda_rna, args.lambda_phospho),
-        top_k_trajectories=None,
-    )
-
-    logger.info(f"[Output] Saved scalar objective Excel compatibility file: {excel_path}")
-
-    # 11) Pick one solution
-    # Modified solution selection using Fréchet distance
-    F = res.F
-    solution_breakdowns = []
-
-    # Compute Fréchet distances for each solution
-    frechet_scores = []
-    for i in range(len(X)):
-        theta = X[i].astype(float)
-
-        params_temp = unpack_params(theta, slices)
-        sys.update(**params_temp)
-        dfp_temp, dfr_temp, dfph_temp = _simulate_current(theta)
-
-        detailed_scores = {"prot": {}, "rna": {}, "phospho": {}}
-
-        # Calculate Fréchet distance for each modality
-        frechet_prot = 0.0
-        frechet_rna = 0.0
-        frechet_phospho = 0.0
-
-        # Protein Fréchet distance
-        if dfp_temp is not None and len(df_prot) > 0:
-            for protein in df_prot['protein'].unique():
-                obs = df_prot[df_prot['protein'] == protein][['time', 'fc']].values
-                pred = dfp_temp[dfp_temp['protein'] == protein][['time', 'pred_fc']].values
-                obs = obs[np.argsort(obs[:, 0])]
-                pred = pred[np.argsort(pred[:, 0])]
-                if len(obs) > 1 and len(pred) > 1:
-                    d = frechet_distance(np.ascontiguousarray(obs), np.ascontiguousarray(pred))
-                    frechet_prot += d
-                    detailed_scores["prot"][protein] = d
-
-        # RNA Fréchet distance
-        if dfr_temp is not None and len(df_rna) > 0:
-            for protein in df_rna['protein'].unique():
-                obs = df_rna[df_rna['protein'] == protein][['time', 'fc']].values
-                pred = dfr_temp[dfr_temp['protein'] == protein][['time', 'pred_fc']].values
-                obs = obs[np.argsort(obs[:, 0])]
-                pred = pred[np.argsort(pred[:, 0])]
-                if len(obs) > 1 and len(pred) > 1:
-                    d = frechet_distance(np.ascontiguousarray(obs), np.ascontiguousarray(pred))
-                    frechet_rna += d
-                    detailed_scores["rna"][protein] = d
-
-        # Phospho Fréchet distance
-        if dfph_temp is not None and len(df_pho) > 0:
-            for site in df_pho['psite'].unique():
-                obs = df_pho[df_pho['psite'] == site][['time', 'fc']].values
-                pred = dfph_temp[dfph_temp['psite'] == site][['time', 'pred_fc']].values
-                obs = obs[np.argsort(obs[:, 0])]
-                pred = pred[np.argsort(pred[:, 0])]
-                if len(obs) > 1 and len(pred) > 1:
-                    d = frechet_distance(np.ascontiguousarray(obs), np.ascontiguousarray(pred))
-                    frechet_phospho += d
-                    detailed_scores["phospho"][site] = d
-
-        # Weighted combination of Fréchet distances
-        frechet_score = (args.lambda_protein * frechet_prot +
-                         args.lambda_rna * frechet_rna +
-                         args.lambda_phospho * frechet_phospho)
-        frechet_scores.append(frechet_score)
-        solution_breakdowns.append(detailed_scores)
-
-    # Select solution with minimum Fréchet distance
-    I = np.argmin(frechet_scores)
-
-    best_breakdown = solution_breakdowns[I]
+    # 11) Fréchet distances of the kept fit (fit_sbmlsim keeps the start with the lowest PhosKinTime objective; there
+    # is one kept vector): per layer, weighted by the lambdas into the total (optimization/frechet_selection.csv).
+    theta_kept = X[0].astype(float)
+    sys.update(**unpack_params(theta_kept, slices))
+    dfp_temp, dfr_temp, dfph_temp = _simulate_current(theta_kept)
+    frechet_breakdown = {"prot": {}, "rna": {}, "phospho": {}}
+    for key, obs_df, pred_df, col in (("prot", df_prot, dfp_temp, "protein"), ("rna", df_rna, dfr_temp, "protein"),
+                                      ("phospho", df_pho, dfph_temp, "psite")):
+        if pred_df is None or len(obs_df) == 0:
+            continue
+        for name in obs_df[col].unique():
+            obs = obs_df[obs_df[col] == name][['time', 'fc']].values
+            pred = pred_df[pred_df[col] == name][['time', 'pred_fc']].values
+            obs = obs[np.argsort(obs[:, 0])]
+            pred = pred[np.argsort(pred[:, 0])]
+            if len(obs) > 1 and len(pred) > 1:
+                frechet_breakdown[key][name] = frechet_distance(np.ascontiguousarray(obs), np.ascontiguousarray(pred))
+    frechet_total = (args.lambda_protein * sum(frechet_breakdown["prot"].values())
+                     + args.lambda_rna * sum(frechet_breakdown["rna"].values())
+                     + args.lambda_phospho * sum(frechet_breakdown["phospho"].values()))
 
     logger.info("=" * 60)
-    logger.info(f"FRECHET DISTANCE BREAKDOWN FOR BEST SOLUTION (Index {I})")
+    logger.info("FRECHET DISTANCE BREAKDOWN OF THE FIT")
     logger.info("=" * 60)
     logger.info(f"{'Modality':<10} | {'Protein/Site':<20} | {'Fréchet Dist':<12}")
     logger.info("-" * 60)
-
-    for modality, scores in best_breakdown.items():
+    for modality, scores in frechet_breakdown.items():
         # Sort by worst fit first to spot "ballooning" or "flat" issues
-        sorted_items = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-        for name, val in sorted_items:
+        for name, val in sorted(scores.items(), key=lambda x: x[1], reverse=True):
             logger.info(f"{modality:<10} | {name:<20} | {val:>12.6f}")
-
     logger.info("-" * 60)
-    logger.info(f"TOTAL WEIGHTED FRECHET SCORE: {frechet_scores[I]:.6f}")
+    logger.info(f"TOTAL WEIGHTED FRECHET SCORE: {frechet_total:.6f}")
     logger.info("=" * 60)
 
-    theta_best = X[I].astype(float)
+    theta_best = theta_kept
     if nm_prior.n_hyper:
         _upd_meta(args.output_dir, {"priors_fitted_hyperparameters": {
             h["parameter"]: float(_param.to_physical_np(theta_best[problem_def.n_model + j], "logaddexp"))
@@ -1256,20 +1165,11 @@ def main():
     from networkmodel.export import export_dense_diagnostics
     export_dense_diagnostics(sys, idx, args.output_dir)
 
-    # 2. Export Parameter Correlations (Identifiability check)
-    export_param_correlations(res, slices, idx, args.output_dir, best_idx=I)
-    logger.info("[Output] Saved parameter correlation analysis.")
-
     # 3. Residuals (Check for systematic bias in best solution)
     export_residuals(sys, idx, df_prot, df_rna, df_pho, args.output_dir)
     logger.info("[Output] Saved residual analysis.")
 
-    # 4. Parameter Uncertainty (Check robustness around scalar optimum)
-    export_parameter_distributions(res, slices, idx, args.output_dir)
-    logger.info("[Output] Saved parameter uncertainty analysis.")
-
     logger.info("[Model] System updated with optimized parameters.")
-    logger.info(f"[Selection] Best solution index: {I}, Fréchet score: {frechet_scores[I]:.6f}")
 
     # Save the phosphorylation rates
     export_S_rates(sys, idx, args.output_dir, filename="S_rates_picked.csv", long=True)
@@ -1291,11 +1191,6 @@ def main():
 
     # 12) Export picked solution
     dfp, dfr, dfph = _simulate_current(theta_best)
-
-    # Save raw preds
-    if dfp is not None: dfp.to_csv(os.path.join(args.output_dir, "pred_prot_picked.csv"), index=False)
-    if dfr is not None: dfr.to_csv(os.path.join(args.output_dir, "pred_rna_picked.csv"), index=False)
-    if dfph is not None: dfph.to_csv(os.path.join(args.output_dir, "pred_phospho_picked.csv"), index=False)
 
     p_out = {k: (v.tolist() if isinstance(v, np.ndarray) else float(v)) for k, v in params.items()}
     with open(os.path.join(args.output_dir, "fitted_params_picked.json"), "w") as f:
@@ -1383,7 +1278,7 @@ def main():
 
     # Write picked objective values. The fit returns a scalar F with
     # per-modality components captured from the scalar objective breakdown.
-    scalar_score = float(np.asarray(F[I]).reshape(-1)[0])
+    scalar_score = float(np.asarray(F[0]).reshape(-1)[0])
     picked = {"scalar_score": scalar_score}
     picked.update({k: float(v) for k, v in getattr(res, "loss_breakdown", {}).items()})
     with open(os.path.join(args.output_dir, "picked_objectives.json"), "w") as f:
@@ -1509,18 +1404,18 @@ def main():
         val = float(params['tf_scale'])
         logger.info(f"  {'TF Saturation Scale':<40} = {val:>12.6g}")
 
-    # The candidate selection (formerly only inside the dashboard pickle): Fréchet distance per candidate solution,
-    # by layer (weighted by the lambdas into the total), the candidate's objective, and the selected one.
+    # The Fréchet distances of the fit by layer (weighted by the lambdas into the total) and its objective; the
+    # columns are the bundle's (common/bundle/build.py reads the row with selected = True).
     _sel = pd.DataFrame({
-        "candidate": np.arange(len(frechet_scores), dtype=int),
-        "frechet_total": np.asarray(frechet_scores, dtype=float),
-        **{f"frechet_{name}": [float(sum(b.get(key, {}).values())) for b in solution_breakdowns]
+        "candidate": [0],
+        "frechet_total": [float(frechet_total)],
+        **{f"frechet_{name}": [float(sum(frechet_breakdown[key].values()))]
            for name, key in (("protein", "prot"), ("rna", "rna"), ("phospho", "phospho"))},
-        "objective": np.asarray(F, dtype=float).reshape(len(frechet_scores), -1)[:, 0],
-        "selected": np.arange(len(frechet_scores)) == int(I)})
+        "objective": [float(np.asarray(F, dtype=float).reshape(-1)[0])],
+        "selected": [True]})
     os.makedirs(os.path.join(args.output_dir, "optimization"), exist_ok=True)
     _sel.to_csv(os.path.join(args.output_dir, "optimization", "frechet_selection.csv"), index=False)
-    logger.info("[Output] Saved candidate selection: optimization/frechet_selection.csv")
+    logger.info("[Output] Saved the Fréchet distances of the fit: optimization/frechet_selection.csv")
 
     if getattr(args, "export_fluxes", False) and not getattr(args, "export_time_resolved", False):
         logger.warning("[Output] --export-fluxes has no effect without --export-time-resolved.")

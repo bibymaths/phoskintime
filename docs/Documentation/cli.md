@@ -51,7 +51,7 @@ Every analysis reads finished runs or the KinOpt/TFOpt workbooks and writes into
 | `similarity` | `--kinopt-xlsx`, `--tfopt-xlsx` | Fréchet distance between the workbooks' Observed and Estimated curves |
 | `kinopt-tables` | `<kinopt_results.xlsx> [--outdir]` | per-site LaTeX/CSV α/β tables |
 | `subnetworks` | `--input2`, `--input4`, `--outdir` | per-node subnetworks in the input layouts |
-| `accumulators` | `--prot`, `--rna` | proteins whose predicted level rises while their mRNA does not |
+| `accumulators` | `--trajectories RUN/model_trajectories.csv` | proteins whose predicted level rises while their mRNA does not |
 
 The time-resolved export of a finished run (every model quantity on a continuous grid, no refit) is
 `pixi run time-resolved --run-dir <run> [--t-end] [--export-fluxes]`, or `--export-time-resolved` on the run.
