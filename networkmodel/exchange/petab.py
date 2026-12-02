@@ -265,13 +265,14 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
             s = int(ld["s_pho"][r.Index]) if m == "phospho" else -1
             oid, formula = series_formula(plan, idx, y0, m, p, s)
             if steady and m != "mrna":  # the fold-change denominator: the sum at the rest point (a reference value)
-                numerator = formula.rsplit(" / ", 1)[0]
+                numerator = formula.rsplit(" / ", 1)[0]  # max((sum), FC_FLOOR): the floored observable numerator
+                raw_sum = numerator[len("max("):numerator.rindex(", ")]  # (sum): SBML L3V1 (PEtab v1) has no max
                 ref = f"ref_{oid}"
                 if ref not in plan.parameters:
                     plan.parameters[ref] = 1.0
                     plan.parameter_units[ref] = "dimensionless"
-                    plan.rate_rules[ref] = f"preeq_flag * k_ref * (({numerator}) - {ref})"
-                    ref_exprs[ref] = numerator
+                    plan.rate_rules[ref] = f"preeq_flag * k_ref * (({raw_sum}) - {ref})"
+                    ref_exprs[ref] = raw_sum
                 formula = f"({numerator}) / max({ref}, {num(FC_FLOOR)})"
             if oid not in obs_rows:
                 if not log_model:

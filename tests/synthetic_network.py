@@ -111,7 +111,7 @@ import numpy as np
 from networkmodel.problem import load_problem
 
 rebuilt = load_problem(sys.argv[1])  # checks the objective at theta-hat against model_spec/fit.json (P2)
-problem = rebuilt.objective_problem()
+problem = rebuilt  # the Problem carries sys, loss_data and the objective (value) since the JAX removal
 s = problem.sys
 drive = getattr(s, "tf_drive", None)
 ld = problem.loss_data
@@ -123,7 +123,7 @@ json.dump({
                                             "values": np.asarray(drive.values).tolist()},
     "ic_policy": str(getattr(s, "ic_policy", "data")),
     "n_obs": {m: int(len(ld.get(f"obs_{k}", []))) for m, k in (("protein", "prot"), ("rna", "rna"), ("phospho", "pho"))},
-    "objective_at_theta0": float(problem.objective(rebuilt.theta_hat)),
+    "objective_at_theta0": float(rebuilt.value(rebuilt.theta_hat)),
 }, open(sys.argv[2], "w"))
 '''
 
