@@ -75,14 +75,16 @@ def test_likelihood_rows_exclude_baseline_ones_and_reject_nonpositive():
 
 
 def test_profiled_sigma_is_the_minimum_over_fixed_sigma():
-    from networkmodel.backend import log_fc_gaussian_nll
+    from networkmodel.backend import log_fc_gaussian_nll, profiled_log_fc_gaussian_nll
 
     rng = np.random.default_rng(0)
     z = rng.normal(size=12)
     rows = {"protein": {"index": np.arange(12), "z": z, "w": np.ones(12), "n": 12, "sum_log_w": 0.0}}
     pred = jnp.exp(jnp.asarray(z + rng.normal(scale=0.2, size=12)))
     preds = {"protein": (pred, None, None)}
-    prof, br = log_fc_gaussian_nll(preds, rows, noise_sigma="profiled")
+    prof, br = profiled_log_fc_gaussian_nll(preds, rows)
+    with pytest.raises(ValueError, match="estimated"):
+        log_fc_gaussian_nll(preds, rows, noise_sigma="profiled")  # no longer a noise treatment of the problem
     sig = float(br["sigma_protein"])
     assert sig == pytest.approx(np.sqrt(float(br["rss_protein"]) / 12))
     grid = sig * np.exp(np.linspace(-1, 1, 41))
@@ -101,7 +103,8 @@ def test_log_model_refuses_a_penalty_prior_and_evaluates():
     from networkmodel.priors import Prior
 
     ld, mode, times = _loss_data()
-    sys = SimpleNamespace(observation_model="log_fc_gaussian", noise_sigma="profiled", noise_delta={})
+    sys = SimpleNamespace(observation_model="log_fc_gaussian", noise_sigma="fixed",
+                          noise_delta={"protein": 0.1, "mrna": 0.1, "phospho": 0.1})
     width = int(np.max(np.asarray(ld["prot_map"])[:, 0] + 2 + np.asarray(ld["prot_map"])[:, 1]))
     penalty = Prior(rows=[{"parameter": "x", "group": "A_i", "entity": "", "family": "normal", "center": 1.0,
                            "width": 1.0, "scale": "linear", "pooling": "none"}], mode="penalty", strength=1.0,

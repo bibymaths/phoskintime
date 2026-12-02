@@ -160,7 +160,7 @@ class GlobalODEScalarObjective:
 
     def __init__(self, sys, slices, loss_data, defaults, lambdas, time_grid, xl, xu, fail_value=1e12,
                  data_mode: DataMode | None = None, pinn_config=None, pinn_spec=None, solver_config=None,
-                 optimizer: str = "projected_gradient", prior=None, **_):
+                 optimizer: str = "projected_gradient", prior=None, noise=None, noise_prior: bool = True, **_):
         """Initialize GlobalODEScalarObjective.
 
         Builds the objective (``make_simple_objective``) and a variant that also returns the per-term breakdown.
@@ -184,6 +184,8 @@ class GlobalODEScalarObjective:
             solver_config: ODE solver configuration or None for the default.
             optimizer (str): Optimizer name (case-insensitive), one of ``networkmodel.optimizers.OPTIMIZERS``.
             prior: A ``networkmodel.priors.Prior`` or None (data-only).
+            noise (networkmodel.noise.NoiseModel | None): The estimated σ_m on the tail of θ (log_fc_gaussian).
+            noise_prior (bool): Add the σ_m prior (False: the data-only objective).
             **_: Further keyword arguments, ignored.
 
         Raises:
@@ -198,6 +200,8 @@ class GlobalODEScalarObjective:
         self.loss_data = loss_data
         self.defaults = defaults
         self.prior = prior  # networkmodel.priors.Prior (PRIOR-A) or None (data-only)
+        self.noise = noise  # networkmodel.noise.NoiseModel: estimated σ_m on the tail of θ (log_fc_gaussian)
+        self.noise_prior = bool(noise_prior)
         self.lambdas = lambdas or {}
         self.time_grid = np.asarray(time_grid, dtype=np.float64)
         self.xl = np.asarray(xl, dtype=np.float64)
@@ -207,8 +211,10 @@ class GlobalODEScalarObjective:
         if slices:
             if "alpha" in slices or "beta" in slices:
                 raise ValueError("alpha/beta are network construction weights and must not be optimized in theta.")
-            # PRIOR-B: fitted prior hyperparameters (c_k partial pooling) sit on the tail of θ, outside the slices.
-            mechanistic_size = self.xl.size - (int(getattr(prior, "n_hyper", 0)) if prior is not None else 0)
+            # PRIOR-B: fitted prior hyperparameters (c_k partial pooling) and the estimated σ_m (networkmodel.noise)
+            # sit on the tail of θ, outside the slices.
+            mechanistic_size = self.xl.size - (int(getattr(prior, "n_hyper", 0)) if prior is not None else 0) - (
+                int(getattr(noise, "n", 0)) if noise is not None else 0)
             if pinn_config is not None and getattr(pinn_config, "enabled", False):
                 if pinn_spec is None:
                     raise ValueError("pinn_spec is required when PINN mode is enabled.")
@@ -252,11 +258,14 @@ class GlobalODEScalarObjective:
             pinn_config=pinn_config,
             pinn_spec=pinn_spec,
             solver_config=solver_config,
+            noise=noise,
+            noise_prior=noise_prior,
         )
         self._second_order_kwargs = dict(
             loss_data=loss_data, mode=self.data_mode, time_grid=self.time_grid, weights=objective_weights,
             defaults=self.defaults, prior_weight=float(self.lambdas.get("prior", 0.0)), prior=self.prior,
-            networkmodel_layout=True, y0=y0, sys=sys, slices=slices, solver_config=solver_config)
+            networkmodel_layout=True, y0=y0, sys=sys, slices=slices, solver_config=solver_config, noise=noise,
+            noise_prior=noise_prior)
         self._objective_raw = make_simple_objective(
             loss_data,
             self.data_mode,
@@ -273,6 +282,8 @@ class GlobalODEScalarObjective:
             pinn_config=pinn_config,
             pinn_spec=pinn_spec,
             solver_config=solver_config,
+            noise=noise,
+            noise_prior=noise_prior,
         )
         self.final_loss_breakdown = {}
         from networkmodel.optimizers import OPTIMIZERS

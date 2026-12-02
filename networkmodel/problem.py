@@ -321,6 +321,7 @@ class Problem:
         parameterisation (str): Raw ↔ physical transform ("softplus" or "log"), explicit from the settings.
         observation_model (str): "linear_fc_mse" or "log_fc_gaussian".
         prior: The ``networkmodel.priors.Prior`` (None before ``finalize`` / without a prior).
+        noise: The ``networkmodel.noise.NoiseModel`` (set by ``finalize``; the estimated σ_m on the tail of θ).
         finalized (bool): ``finalize`` has run (the θ layout is fixed).
         theta_hat (np.ndarray | None): The fitted θ (a rebuild after the fit).
         fit (dict | None): ``fit.json`` (a rebuild after the fit).
@@ -353,6 +354,7 @@ class Problem:
     parameterisation: str
     observation_model: str
     prior: Any = None
+    noise: Any = None
     finalized: bool = False
     theta_hat: np.ndarray | None = None
     fit: dict | None = None
@@ -399,11 +401,12 @@ class Problem:
         return networkmodel_solver_config()
 
     # ---- the objective -------------------------------------------------------------------------------------------
-    def make_objective(self, prior):
+    def make_objective(self, prior, *, noise_prior: bool = True):
         """THE objective constructor of PhosKinTime's fit and every rebuild (``GlobalODEScalarObjective``).
 
         Args:
             prior: A ``networkmodel.priors.Prior`` or None (data-only).
+            noise_prior (bool): Add the σ_m prior of an estimated noise (False: the data-only objective).
 
         Returns:
             GlobalODEScalarObjective: The objective over the current θ layout and bounds.
@@ -414,13 +417,14 @@ class Problem:
                                         defaults=self.net.defaults, lambdas=self.lambdas,
                                         time_grid=self.solver_times, xl=self.lower, xu=self.upper,
                                         data_mode=self.data_mode, solver_config=self.solver_config(),
-                                        optimizer=self.optimizer)
+                                        optimizer=self.optimizer, noise=self.noise, noise_prior=noise_prior)
 
     def objective_problem(self, *, prior_off: bool = False):
         """The finalised objective with the prior (``prior_off`` False) or the data-only objective (built once each).
 
-        The data-only objective has no prior term; with fitted prior hyperparameters (pooling fixed_tau) it keeps their
-        coordinates on the tail of θ (``Prior.without_term``).
+        The data-only objective has no prior term (neither the parameters' nor the σ_m prior of an estimated noise);
+        with fitted prior hyperparameters (pooling fixed_tau) it keeps their coordinates on the tail of θ
+        (``Prior.without_term``), and the estimated σ_m stay parameters (nuisance parameters of the profiles).
 
         Args:
             prior_off (bool): The data-only objective.
@@ -439,7 +443,7 @@ class Problem:
                 prior = self.prior.without_term() if self.n_hyper else None
             else:
                 prior = self.prior
-            self._objectives[key] = self.make_objective(prior)
+            self._objectives[key] = self.make_objective(prior, noise_prior=not prior_off)
         return self._objectives[key]
 
     def set_prior(self, prior) -> None:
@@ -526,8 +530,10 @@ class Problem:
                                                                                               "phospho")})
 
     def finalize(self, prior) -> "Problem":
-        """Fix the prior and with it the θ layout: fitted prior hyperparameters (pooling fixed_tau, exp(mu)) are
-        appended to θ in the parameterisation's raw coordinate, with their bounds and names.
+        """Fix the prior and with it the θ layout: fitted prior hyperparameters (pooling fixed_tau, exp(mu)) and then
+        the estimated σ_m of the observation model (``networkmodel.noise``: log_fc_gaussian with noise_sigma
+        "estimated"; start δ_m, bounds δ_m e^(∓5 sd), names ``sigma[<modality>]``) are appended to θ in the
+        parameterisation's raw coordinate, with their bounds and names.
 
         Args:
             prior: The ``networkmodel.priors.Prior`` (None: no prior).
@@ -536,6 +542,7 @@ class Problem:
             Problem: ``self``.
         """
         from networkmodel import parameterisation as P
+        from networkmodel.noise import NoiseModel
 
         if self.finalized:
             raise ModelSpecError("Problem.finalize ran twice")
@@ -549,6 +556,17 @@ class Problem:
             self.upper = np.concatenate([np.asarray(self.upper, float), P.to_raw_np(hu)])
             self.fixed_mask = np.concatenate([np.asarray(self.fixed_mask, bool), np.zeros(n_hyper, bool)])
             self.parameter_names = list(self.parameter_names) + [h["parameter"] for h in prior.hyper_rows]
+        opts = self.settings.get("options") or {}
+        self.noise = NoiseModel.from_options(opts, self.likelihood_rows() if self.observation_model ==
+                                             "log_fc_gaussian" else (), offset=len(self.lower))
+        if self.noise.n:
+            lo, hi = self.noise.bounds_physical()
+            self.theta_start = np.concatenate([np.asarray(self.theta_start, float),
+                                               P.to_raw_np(np.asarray(self.noise.start_physical()))])
+            self.lower = np.concatenate([np.asarray(self.lower, float), P.to_raw_np(np.asarray(lo))])
+            self.upper = np.concatenate([np.asarray(self.upper, float), P.to_raw_np(np.asarray(hi))])
+            self.fixed_mask = np.concatenate([np.asarray(self.fixed_mask, bool), np.zeros(self.noise.n, bool)])
+            self.parameter_names = list(self.parameter_names) + self.noise.names
         return self
 
 
@@ -792,20 +810,15 @@ def write_model_spec(problem: Problem, run_dir, *, inputs: dict, switches: dict,
 
 
 def noise_record(problem: Problem) -> dict:
-    """The noise treatment of the problem's observation model, as recorded in spec.json.
+    """The noise treatment of the problem's observation model (``networkmodel.noise``), as recorded in spec.json.
 
     Args:
-        problem (Problem): The problem.
+        problem (Problem): The finalised problem.
 
     Returns:
-        dict: observation_model and treatment (and the settings it uses).
+        dict: observation_model, treatment and, for estimated σ_m, their names, θ indices, prior and bounds.
     """
-    if problem.observation_model == "log_fc_gaussian":
-        opts = problem.settings.get("options") or {}
-        return {"observation_model": "log_fc_gaussian", "treatment": str(opts.get("noise_sigma", "")),
-                "delta": {m: opts.get(f"noise_delta_{m}") for m in ("protein", "mrna", "phospho")}}
-    return {"observation_model": "linear_fc_mse",
-            "treatment": "fixed weights: lambda_m * MSE_m per modality (no noise parameter)"}
+    return problem.noise.record()
 
 
 def write_fit(problem: Problem, run_dir, theta_hat, *, solutions=None) -> dict:
@@ -906,7 +919,7 @@ def load_problem(run_dir, *, prior_off: bool = False, check: bool = True, cores:
         raise ModelSpecError("Rebuilt parameter names differ from the model specification's.")
     if prior is not None:
         names = [r["parameter"] for r in prior.rows] + [h["parameter"] for h in prior.hyper_rows]
-        if names != list(problem.parameter_names):
+        if names != list(problem.parameter_names)[:len(problem.parameter_names) - problem.noise.n]:
             raise ModelSpecError("priors_resolved.csv parameters do not match the rebuilt parameter layout.")
     for key in ("lower", "upper"):
         if not np.array_equal(np.asarray(getattr(problem, key)), arrays[key]):

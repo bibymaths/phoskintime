@@ -10,7 +10,9 @@ the fit's objective, not a re-implementation of the config:
   observable cannot read a state at another time);
 - observables: protein total / its initial value, phospho site occupancy / its initial value (sequential: states
   j..n; combinatorial: patterns with bit j), mRNA R / R4. The fold-change floor 1e-12 is not encoded (checked inactive
-  at θ̂). Under observation_model "log_fc_gaussian": observableTransformation "log" with σ_m = sigma_<m> estimated;
+  at θ̂). Under observation_model "log_fc_gaussian": observableTransformation "log" with σ_m = sigma_<m> estimated
+  with the problem's prior ln σ_m ~ N(ln δ_m, sd) (parameterScaleNormal, the bounds and θ̂'s σ_m of networkmodel.noise),
+  or the fixed σ_m = δ_m under noise_sigma "fixed";
   under "linear_fc_mse": a normal noise with σ_m = sqrt(N_m / (2 λ_m)) (N_m the rows of the modality's MSE,
   baseline rows included), so the PEtab −log likelihood is the PhosKinTime data term plus a constant;
 - measurements: the loss rows that enter the data term, without the baseline rows (observed fold change exactly 1);
@@ -199,7 +201,12 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
             s = int(ld["s_pho"][r.Index]) if m == "phospho" else -1
             oid, formula = series_formula(plan, idx, y0, m, p, s)
             if oid not in obs_rows:
-                noise = f"sigma_{m}" if log_model else num(math.sqrt(n_m / (2.0 * float(lam[m]))))
+                if not log_model:
+                    noise = num(math.sqrt(n_m / (2.0 * float(lam[m]))))
+                elif m in problem_def.noise.modalities:
+                    noise = f"sigma_{m}"
+                else:  # noise_sigma "fixed"
+                    noise = num(float(problem_def.noise.delta[m]))
                 obs_rows[oid] = {"observableId": oid, "observableFormula": formula,
                                  "observableTransformation": "log" if log_model else "lin",
                                  "noiseFormula": noise, "noiseDistribution": "normal"}
@@ -239,11 +246,17 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
     phys = np.asarray(P.to_physical_np(theta[:n_model]), dtype=float)
     par["lowerBound"], par["upperBound"], par["nominalValue"] = lo, hi, phys
     par["estimate"] = (hi > lo).astype(int)
-    if log_model:
-        extra = [{"parameterId": f"sigma_{m}", "parameterName": f"sigma_{m}", "parameterScale": "log10",
-                  "lowerBound": 1e-4, "upperBound": 10.0,
-                  "nominalValue": float(problem._objective_raw(theta)[1][f"sigma_{m}"]), "estimate": 1}
-                 for m in tab]
+    nz = problem_def.noise
+    if nz.n:  # the estimated σ_m: the problem's bounds, θ̂'s value and its prior (networkmodel.noise)
+        lo_s, hi_s = nz.bounds_physical()
+        sig_hat = np.asarray(P.to_physical_np(theta[np.asarray(nz.index)]), dtype=float)
+        extra = [{"parameterId": f"sigma_{m}", "parameterName": f"sigma[{m}]", "parameterScale": "log",
+                  "lowerBound": lo_s[k], "upperBound": hi_s[k], "nominalValue": float(sig_hat[k]), "estimate": 1,
+                  "initializationPriorType": "parameterScaleUniform",
+                  "initializationPriorParameters": f"{math.log(lo_s[k])!r};{math.log(hi_s[k])!r}",
+                  "objectivePriorType": "parameterScaleNormal",
+                  "objectivePriorParameters": f"{math.log(nz.delta[m])!r};{float(nz.prior_sd)!r}"}
+                 for k, m in enumerate(nz.modalities)]
         par = pd.concat([par, pd.DataFrame(extra)], ignore_index=True)
     write_sbml(plan, out / "model.xml")
     pd.DataFrame(list(obs_rows.values())).to_csv(out / "observables.tsv", sep="\t", index=False)

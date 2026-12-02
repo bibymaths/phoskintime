@@ -102,7 +102,7 @@ def diagnostics_check(seed: int, warmup: int, samples: int) -> dict:
 def agreement_check(seed: int, warmup: int, samples: int) -> dict:
     import jax.numpy as jnp
 
-    from networkmodel.backend import log_fc_gaussian_nll
+    from networkmodel.backend import profiled_log_fc_gaussian_nll
     from networkmodel.bayes import prior_draws, run_chain
     from networkmodel.optimizers import minimize_bounded
 
@@ -116,7 +116,7 @@ def agreement_check(seed: int, warmup: int, samples: int) -> dict:
     rows = spec.rows
 
     def nll(x):  # x = ln θ
-        return log_fc_gaussian_nll({"mrna": (predict(jnp.exp(x))["mrna"], None, None)}, rows)[0]
+        return profiled_log_fc_gaussian_nll({"mrna": (predict(jnp.exp(x))["mrna"], None, None)}, rows)[0]
 
     lo, hi = np.log(spec.lower), np.log(spec.upper)
     best = minimize_bounded(nll, np.log(spec.center), lo, hi, optimizer="lbfgsb", diagnostics=False)

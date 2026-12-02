@@ -499,8 +499,9 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
                           "penalty (networkmodel.backend objective)"
                           if getattr(args, "observation_model", "linear_fc_mse") == "linear_fc_mse" else
                           "-log likelihood of ln fold changes, z ~ N(z_hat, sigma_m^2) per modality, sigma_m "
-                          f"{getattr(args, 'noise_sigma', 'profiled')} (networkmodel.backend.log_fc_gaussian_nll) + "
-                          "the priors file's -log density (mode 'likelihood'); LK-1"),
+                          f"{getattr(args, 'noise_sigma', 'estimated')} (networkmodel.noise; "
+                          "networkmodel.backend.log_fc_gaussian_nll) + the priors file's -log density (mode "
+                          "'likelihood') + the sigma_m prior when estimated; LK-1"),
         "lambdas": {"protein": float(args.lambda_protein), "rna": float(args.lambda_rna),
                     "phospho": float(args.lambda_phospho), "prior": float(args.lambda_prior)},
         "solver_fit": asdict(networkmodel_solver_config()),
@@ -1381,8 +1382,7 @@ def main():
     theta_best = X[I].astype(float)
     if nm_prior.n_hyper:
         _upd_meta(args.output_dir, {"priors_fitted_hyperparameters": {
-            h["parameter"]: float(_param.to_physical_np(theta_best[len(theta_best) - nm_prior.n_hyper + j],
-                                                        "logaddexp"))
+            h["parameter"]: float(_param.to_physical_np(theta_best[problem_def.n_model + j], "logaddexp"))
             for j, h in enumerate(nm_prior.hyper_rows)}})
     params = unpack_params(theta_best[: max(sl.stop for sl in slices.values())], slices)
 

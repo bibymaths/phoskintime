@@ -306,10 +306,12 @@ loss = 0
 # lambda_m * weighted MSE of the fold changes (objective units; prior files in mode "penalty").
 # "log_fc_gaussian": the -log likelihood of the ln fold changes, z ~ N(z_hat, sigma_m^2) per modality (protein, mRNA,
 # phospho), in nats; needs a priors file in mode "likelihood" (priors_likelihood.toml) or "none". The lambdas only
-# select modalities there (0 = left out). noise_sigma: "profiled" (sigma_m in closed form, sigma_m^2 = RSS_m / n_m) or
-# "fixed" (sigma_m = noise_delta_<m>, the per-modality delta, also the LK-2 sigma prior centre).
+# select modalities there (0 = left out). noise_sigma: "estimated" (sigma_m is a parameter of the problem, optimised
+# with theta in the fit and the profiles, with the prior ln sigma_m ~ N(ln noise_delta_<m>, bayes_sigma_prior_sd) that
+# LK-2 samples and PEtab estimates; networkmodel/noise.py) or "fixed" (sigma_m = noise_delta_<m>). linear_fc_mse has no
+# noise parameter (fixed weights lambda_m).
 observation_model = "linear_fc_mse"
-noise_sigma = "profiled"
+noise_sigma = "estimated"
 noise_delta_protein = 0.1
 noise_delta_mrna = 0.1
 noise_delta_phospho = 0.1

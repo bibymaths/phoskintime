@@ -51,6 +51,8 @@ def observable_function(problem, *, modalities=None):
         rows = {m: r for m, r in rows.items() if m in modalities}
     log_model = str(getattr(problem.sys, "observation_model", "linear_fc_mse")) == "log_fc_gaussian"
     free = np.asarray(problem.xu > problem.xl, dtype=bool)
+    if problem.slices:  # only the model block moves the observables (tails: prior hyperparameters, estimated σ_m)
+        free[max(int(sl.stop) for sl in problem.slices.values()):] = False
 
     def to_raw(theta_phys):
         return jnp.log(theta_phys) if P.is_log() else theta_phys + jnp.log(-jnp.expm1(-theta_phys))
