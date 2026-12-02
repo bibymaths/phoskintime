@@ -56,10 +56,14 @@ def _compare(out: Path, conf: Path) -> dict:
     return json.loads(done.stdout.strip().splitlines()[-1])
 
 
-@pytest.mark.parametrize("case", ["linear", "log"])
+SMOOTHING = ["--weight-smoothing-estimate", "true", "--weight-smoothing-kin", "0.3", "--weight-smoothing-tf", "0.2"]
+
+
+@pytest.mark.parametrize("case", ["linear", "log", "smoothing"])
 def test_the_numpy_objective_equals_the_jax_objective(tmp_path, case):
-    flags = [] if case == "linear" else ["--observation-model", "log_fc_gaussian",
-                                         "--prior-file", str(ROOT / "priors_likelihood.toml")]
+    """``smoothing``: weight_smoothing_estimate, λ_kin and λ_tf fitted (SBML parameters in the rate laws)."""
+    log = ["--observation-model", "log_fc_gaussian", "--prior-file", str(ROOT / "priors_likelihood.toml")]
+    flags = {"linear": [], "smoothing": SMOOTHING, "log": log}[case]
     out, conf, rc = run_networkmodel(tmp_path, flags=flags, max_iter=5)
     assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
     r = _compare(out, conf)

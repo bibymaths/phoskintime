@@ -473,15 +473,11 @@ class Problem:
         """Settings the numpy objective on the SBML model (``networkmodel.objective_np``) does not cover yet; empty
         when it covers the problem. Until each is ported (PHASE_FINAL_ADD6/ADD7), ``value`` and ``terms`` evaluate
         such problems with the JAX objective."""
-        from networkmodel.options import from_run
-
         why = []
         if str(getattr(self.sys, "ic_policy", "data")) != "data":
             why.append("initial_condition_policy steady_state_all")
         if self.n_hyper:
             why.append("fitted prior hyperparameters (pooling fixed_tau)")
-        if from_run(self.settings).get("weight_smoothing_estimate"):
-            why.append("weight_smoothing_estimate")
         return why
 
     def numpy_objective(self, *, prior_off: bool = False):

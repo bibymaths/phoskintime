@@ -214,7 +214,8 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
     event_targets = {target for _eid, _trigger, assigns in plan.events for target, _formula in assigns}
     for key, value in plan.parameters.items():
         if value is None:  # set by an assignment rule
-            unit = U.dimensionless if key.startswith(dimensionless_derived) or key == "tf_scale" else U.per_min
+            dimensionless = key.startswith(dimensionless_derived) or key in ("tf_scale", "lambda_kin", "lambda_tf")
+            unit = U.dimensionless if dimensionless else U.per_min
             parameters.append(Parameter(key, value=None, unit=unit, constant=False))
         elif key.startswith("ln_"):  # ℓ = ln θ, the estimated coordinate of a log-scale parameter (PEtab for sbmlsim)
             parameters.append(Parameter(key, value=float(value), unit=U.dimensionless, constant=True,
@@ -222,7 +223,7 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
         elif key in event_targets:
             parameters.append(Parameter(key, value=float(value), unit=U.dimensionless, constant=False))
         else:
-            unit = U.dimensionless if key == "tf_scale" else U.per_min
+            unit = U.dimensionless if key in ("tf_scale", "lambda_kin", "lambda_tf") else U.per_min
             parameters.append(Parameter(key, value=float(value), unit=unit, constant=True,
                                         sboTerm=SBO["kinetic_constant"]))
     # kinase activity Kt = c_k * K, one per kinase

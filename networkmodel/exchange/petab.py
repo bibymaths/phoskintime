@@ -25,7 +25,8 @@ conditions.tsv, parameters.tsv, problem.yaml, phoskintime_reference.tsv (PhosKin
 phoskintime_reference.json (objective at θ̂ term by term, the run's settings, the predicted constant offset).
 
 Refused (no PEtab v1 form here): initial_condition_policy steady_state_all (θ-dependent initial state),
-observable_scaling other than fold_change (T1.3), weight_smoothing_estimate (fitted λ), prior hyperparameters (pooling).
+observable_scaling other than fold_change (T1.3), prior hyperparameters (pooling). weight_smoothing_estimate exports:
+the fitted λ_kin, λ_tf are SBML parameters in the site-drive and TF-input rules (exchange.sbml.smoothing_expressions).
 tf_orphan_policy data_drive exports: a driven TF's activity is the TFD_<TF> PCHIP input of the model (N31), and its
 observations are not measurements (the fit's loss does not have them either).
 
@@ -57,7 +58,7 @@ def name_map(idx) -> dict[str, str]:
     Returns:
         dict[str, str]: Parameter name to SBML id.
     """
-    out = {"tf_scale": "tf_scale"}
+    out = {"tf_scale": "tf_scale", "lambda_kin": "lambda_kin", "lambda_tf": "lambda_tf"}
     for k in idx.kinases:
         out[f"c_k[{k}]"] = sid("ck", k)
     for i, g in enumerate(idx.proteins):
@@ -75,8 +76,6 @@ def refused_settings(eff: dict, opts: dict, prior) -> list[str]:
         why.append("initial_condition_policy steady_state_all (θ-dependent initial state)")
     if eff.get("observable_scaling", "fold_change") != "fold_change":
         why.append(f"observable_scaling {eff.get('observable_scaling')} (T1.3)")
-    if opts.get("weight_smoothing_estimate"):
-        why.append("weight_smoothing_estimate (fitted λ)")
     if prior is not None and prior.n_hyper:
         why.append("prior hyperparameters (pooling fixed_tau)")
     return why
@@ -375,7 +374,7 @@ def _to_log_parameters(plan, par, obs_rows):
         if pid in plan.parameters:                           # model parameter: θ = exp(ℓ) by an assignment rule
             plan.parameters[pid] = None
             plan.parameters[lid] = nom
-            unit = "" if pid == "tf_scale" else " * 1 per_min"
+            unit = "" if pid in ("tf_scale", "lambda_kin", "lambda_tf") else " * 1 per_min"
             plan.assignments[pid] = f"exp({lid}){unit}"
         else:                                                # a noise parameter σ_m of the observables
             for o in obs_rows.values():

@@ -35,6 +35,8 @@ CASES = {
     "drive_baseline": ("distributive", {"drive_extrapolation": '"baseline"'}, []),
     "steady_state_start": ("distributive", {}, ["--initial-condition-policy", "steady_state_all"]),
     "weight_smoothing": ("distributive", {}, ["--weight-smoothing-kin", "0.3", "--weight-smoothing-tf", "0.2"]),
+    "weight_smoothing_estimate": ("distributive", {}, ["--weight-smoothing-estimate", "true",
+                                                       "--weight-smoothing-kin", "0.3", "--weight-smoothing-tf", "0.2"]),
 }
 
 TOL = {"rhs": 1e-12, "traj": 1e-8, "obs": 1e-8}  # traj/obs: relative to each species' / observable's own scale

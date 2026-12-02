@@ -24,6 +24,9 @@ def _parameters(sys) -> dict:
     """The System's current parameters as the plan's dict."""
     out = {k: np.asarray(getattr(sys, k), dtype=float) for k in PARAM_KEYS if k != "tf_scale"}
     out["tf_scale"] = float(np.asarray(sys.tf_scale, dtype=float).reshape(-1)[0])
+    for lam in ("lambda_kin", "lambda_tf"):  # fitted weight smoothing: λ is an SBML parameter (make_plan)
+        if getattr(sys, "smoothing_targets", None) is not None and getattr(sys, f"fitted_{lam}", None) is not None:
+            out[lam] = float(getattr(sys, f"fitted_{lam}"))
     return out
 
 
@@ -48,6 +51,7 @@ class SbmlModel:
             shutil.rmtree(tmp, ignore_errors=True)
         self.rr = roadrunner.RoadRunner(self.sbml)
         self.state_map = list(plan.state_map)
+        self._lambdas = {lam for lam in ("lambda_kin", "lambda_tf") if lam in plan.parameters}
         fl = list(self.rr.model.getFloatingSpeciesIds())
         self._order = np.array([fl.index(s) for s in self.state_map], dtype=int)
         self._n_floating = len(fl)
@@ -64,6 +68,9 @@ class SbmlModel:
             for sid_, v in zip(ids, np.asarray(p[key], float).reshape(-1)):
                 m[sid_] = float(v)
         m["tf_scale"] = p["tf_scale"]
+        for lam in ("lambda_kin", "lambda_tf"):
+            if lam in p and lam in self._lambdas:
+                m[lam] = p[lam]
 
     def _set_state(self, y) -> None:
         state = np.empty(self._n_floating)

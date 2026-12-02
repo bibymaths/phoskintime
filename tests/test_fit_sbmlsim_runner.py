@@ -181,3 +181,17 @@ def test_pooling_in_the_posterior_stops_the_sbmlsim_run(tmp_path):
     _out, _conf, rc = _log_run(tmp_path, settings={"bayes_pooling": '"c_k"'})
     assert rc != 0
     assert "Laplace posterior" in (tmp_path / "run.log").read_text()
+
+
+def test_the_runner_fits_estimated_weight_smoothing_with_sbmlsim(tmp_path):
+    """weight_smoothing_estimate (λ_kin, λ_tf fitted; PHASE_FINAL_ADD7 item 4): the PEtab problem has λ as SBML
+    parameters in the rate laws; the fit runs and sbmlsim's cost differs from PhosKinTime's objective by one constant."""
+    out, _conf, rc = _run(tmp_path, 3, flags=["--weight-smoothing-estimate", "true", "--weight-smoothing-kin", "0.3",
+                                              "--weight-smoothing-tf", "0.2"])
+    assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
+    model = (out / "problem" / "petab_v1" / "model.xml").read_text()
+    assert 'id="ln_lambda_kin"' in model and "lambda_kin" in model
+    ok = pd.read_csv(out / "optimization" / "multistart_summary.csv").query("success")
+    assert len(ok) >= 1
+    offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
+    assert np.ptp(offset) <= 1e-5 * max(1.0, float(np.abs(offset).max())), offset

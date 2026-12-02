@@ -771,6 +771,8 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
                   "TF input uses TF @ P_vec with degree normalization and kinase/proxy driver mapping.",
                   "States and time are dimensionless in this SBML representation (fit uses normalized fold changes).",
                   "Do not reinterpret experimental kinase abundance proxies as measured catalytic activities."]
+    if getattr(sys_obj, "smoothing_targets", None) is not None and ("lambda_kin" in fitted or "lambda_tf" in fitted):
+        smoothing_expressions(plan, sys_obj, fitted)
     return plan
 
 
@@ -1531,3 +1533,54 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def smoothing_expressions(plan, sys_obj, fitted: dict) -> None:
+    """weight_smoothing_estimate (LK-1; PHASE_FINAL_ADD7 item 4): the fitted λ as SBML parameters in the rate laws.
+
+    With ``lambda_kin`` fitted, every site drive is S = Σ_k (w0 + lambda_kin (w1 − w0)) K_k over the edges of W0 and W1;
+    with ``lambda_tf`` fitted, every TF input is (Σ (t0 + lambda_tf (t1 − t0)) driver) / deg(λ), deg(λ) = Σ |t0 +
+    lambda_tf (t1 − t0)| (1 if < 1e-12), the drivers chosen as in ``make_plan``. These are the backend's W(λ), TF(λ)
+    and its row normalisation; the matrices of a λ that is not fitted stay as the System has them.
+
+    Args:
+        plan (ExportPlan): The plan of ``make_plan`` (changed in place).
+        sys_obj: The System (``smoothing_targets`` W0, W1, TF0, TF1).
+        fitted (dict): Physical parameters with ``lambda_kin`` and/or ``lambda_tf``.
+    """
+    T = sys_obj.smoothing_targets
+    idx = sys_obj.idx
+    genes = list(map(str, idx.proteins))
+    kinases = list(map(str, idx.kinases))
+    if "lambda_kin" in fitted and T.get("W1") is not None:
+        plan.parameters["lambda_kin"] = float(fitted["lambda_kin"])
+        W0, W1 = T["W0"].tocsr(), T["W1"].tocsr()
+        for i, gene in enumerate(genes):
+            for j, site in enumerate(idx.sites[i]):
+                row = int(idx.offset_s[i]) + j
+                r0, r1 = W0.getrow(row).toarray().ravel(), W1.getrow(row).toarray().ravel()
+                cols = np.flatnonzero((r0 != 0) | (r1 != 0))
+                terms = [f"({num(r0[k])} + lambda_kin * ({num(r1[k] - r0[k])})) * {sid('K', kinases[k])}"
+                         for k in cols]
+                plan.assignments[sid("S", gene, str(site))] = " + ".join(terms) if terms else "0"
+    if "lambda_tf" in fitted and T.get("TF1") is not None:
+        plan.parameters["lambda_tf"] = float(fitted["lambda_tf"])
+        TF0, TF1 = T["TF0"].tocsr(), T["TF1"].tocsr()
+        kinase_set = set(kinases)
+        proxies = dict(getattr(idx, "proxy_map", {}))
+        driven = {str(n): sid("TFD", n) for n in (getattr(getattr(sys_obj, "tf_drive", None), "names", None) or [])}
+        for i, gene in enumerate(genes):
+            r0, r1 = TF0.getrow(i).toarray().ravel(), TF1.getrow(i).toarray().ravel()
+            cols = np.flatnonzero((r0 != 0) | (r1 != 0))
+            if not cols.size:
+                continue
+            terms, dterms = [], []
+            for c in cols:
+                source = genes[int(c)]
+                kp = source if source in kinase_set else proxies.get(source)
+                drv = driven.get(source) or (sid("K", kp) if kp is not None else sid("Ptotal", source))
+                wexpr = f"({num(r0[c])} + lambda_tf * ({num(r1[c] - r0[c])}))"
+                terms.append(f"{wexpr} * {drv}")
+                dterms.append(f"abs{wexpr}")
+            deg = " + ".join(dterms)
+            plan.assignments[sid("TFinput", gene)] = f"({' + '.join(terms)}) / piecewise(1, lt({deg}, 1e-12), {deg})"
