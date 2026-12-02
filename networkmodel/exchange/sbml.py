@@ -766,6 +766,43 @@ class SavedKinaseInput:
         return KinaseDrive(self.grid, self.Kmat).evaluate(float(t))
 
 
+def fitted_plan(results):
+    """The reaction plan of a finished run at its fitted θ̂ (``make_plan``), rebuilt from its model specification.
+
+    ``networkmodel.problem.load_problem`` rebuilds the run and checks the rebuilt objective at θ̂ against the fit.
+
+    Args:
+        results (str | Path): The run folder.
+
+    Returns:
+        tuple: ``(plan, start, fitted, problem)``: the plan, the System at its data start (``simulate_sbml._DataStart``)
+        that the plan was made from, the fitted parameters by group and the rebuilt problem.
+
+    Raises:
+        ModelSpecError: If the fit has not finished.
+    """
+    from networkmodel import parameterisation as P
+    from networkmodel.params import unpack_params
+    from networkmodel.problem import ModelSpecError, load_problem
+    from networkmodel.run_settings import load_run_settings
+    from networkmodel.simulate_sbml import _DataStart
+
+    results = Path(results)
+    P.set_mode_from_run(results)
+    problem = load_problem(results)
+    if problem.theta_hat is None:
+        raise ModelSpecError(f"{results}: the fit has not finished (no model_spec/theta_hat.npy)")
+    eff = load_run_settings(results)
+    n_model = max(int(sl.stop) for sl in problem.slices.values())
+    fitted = unpack_params(np.asarray(problem.theta_hat, float)[:n_model], problem.slices)
+    sys_obj = problem.sys
+    sys_obj.update(**fitted)
+    start = _DataStart(sys_obj)
+    plan = make_plan(start, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
+                     drive_baseline_tau=eff.get("drive_baseline_tau"), model_code=int(eff.get("model_code", 0)))
+    return plan, start, fitted, problem
+
+
 def main(argv=None) -> int:
     """Command-line entry point: write the SBML model of a finished run at its fitted θ̂ (every model family).
 
@@ -794,25 +831,9 @@ def main(argv=None) -> int:
         ap.error(f"Results directory does not exist: {results}")
     if not args.check_only and xml_path.exists() and not args.overwrite:
         ap.error(f"Refusing to overwrite {xml_path}; use --overwrite explicitly")
-    from networkmodel import parameterisation as P
     from networkmodel.exchange import sbml_model as sm
-    from networkmodel.params import unpack_params
-    from networkmodel.problem import ModelSpecError, load_problem
-    from networkmodel.run_settings import load_run_settings
-    from networkmodel.simulate_sbml import _DataStart
 
-    P.set_mode_from_run(results)
-    problem = load_problem(results)
-    if problem.theta_hat is None:
-        raise ModelSpecError(f"{results}: the fit has not finished (no model_spec/theta_hat.npy)")
-    eff = load_run_settings(results)
-    n_model = max(int(sl.stop) for sl in problem.slices.values())
-    fitted = unpack_params(np.asarray(problem.theta_hat, float)[:n_model], problem.slices)
-    sys_obj = problem.sys
-    sys_obj.update(**fitted)
-    start = _DataStart(sys_obj)
-    plan = make_plan(start, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
-                     drive_baseline_tau=eff.get("drive_baseline_tau"), model_code=int(eff.get("model_code", 0)))
+    plan, start, fitted, _problem = fitted_plan(results)
     verified = verify_rhs(plan, start)
     print(json.dumps(metadata(plan, fitted, results, verified), indent=2))
     if args.check_only:

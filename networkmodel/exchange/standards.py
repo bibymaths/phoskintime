@@ -1,0 +1,288 @@
+"""The model of a finished run in the community standards, as one COMBINE archive (R1-R6, owner decision
+PHASE_FINAL_ADD4): ``phoskintime export standards --run <run> --out <dir>``.
+
+The archive ``<out>/<name>.omex`` (``networkmodel.exchange.combine``, pymetadata) holds:
+
+| location | content | tool |
+|---|---|---|
+| ``./model.xml`` (master) | the SBML model at θ̂, units, SBO terms, MIRIAM annotations, history | sbmlutils, pymetadata (R1, R2) |
+| ``./equations.md`` | its ordinary differential equations | sbmlode (R4) |
+| ``./diagrams/model_pd.sbgn``, ``model_af.sbgn`` | SBGN Process Description and Activity Flow | libsbgnpy (R3) |
+| ``./cellml/model.cellml`` (+ ``.rdf``) | the model in CellML | sbml2cellml, libcellml (R5) |
+| ``./experiments/*.json`` | the timecourse at θ̂ and design D5 as sbmlsim simulations | sbmlsim (R6) |
+| ``./sensitivity/global_<method>.csv`` (+ design) | a global sensitivity (Morris or Sobol) of the species | sbmlsim (R6) |
+| ``./petab/`` | the run's PEtab v2 problem at θ̂ (with the measurements) | PEtab, sbmlsim |
+| ``./README.md`` | what the files are, how to run them, the tool versions | |
+
+The export checks what it writes: libsbml consistency (all categories) of the SBML, every annotation against the
+identifiers.org registry, the SBGN maps (libsbgnpy), the CellML model (libcellml), the archive (read back), and every
+experiment run again in sbmlsim from the extracted archive alone. The checks are written next to the archive,
+``<out>/<name>_standards_report.json``; the command exits 1 if one fails.
+
+The PEtab problem contains the run's measurements: an archive of unpublished data is for local use (``--no-petab``
+leaves it out).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import tempfile
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+TOOLS = ("sbmlutils", "pymetadata", "libsbgnpy", "sbmlode", "sbml2cellml", "libcellml", "sbmlsim", "sbmlsim-core",
+         "libroadrunner", "python-libsbml", "petab")
+KINETIC_PREFIXES = ("ck_", "A_", "B_", "C_", "D_", "E_", "Dp_")
+
+
+def tool_versions() -> dict[str, str]:
+    """Installed versions of the standards tools."""
+    out = {}
+    for name in TOOLS:
+        try:
+            out[name] = version(name)
+        except PackageNotFoundError:
+            out[name] = "not installed"
+    return out
+
+
+def kinetic_parameters(sbml_path) -> list[str]:
+    """The model's rate parameters (``ck_*``, ``A_*`` ... ``Dp_*``, ``tf_scale``), which the fit estimates."""
+    from networkmodel.exchange.experiments import parameter_values
+
+    return [p for p in parameter_values(sbml_path) if p.startswith(KINETIC_PREFIXES) or p == "tf_scale"]
+
+
+def write_bundle(plan, start, out: Path, *, times, name: str = "model", provenance: dict | None = None,
+                 sensitivity: str = "morris", sensitivity_n: int = 16, seed: int = 0, petab_dir: Path | None = None,
+                 dense: int = 200) -> dict[str, Any]:
+    """Write every file of the archive into ``out/<name>/``, the archive ``out/<name>.omex``, and check them.
+
+    Args:
+        plan: The reaction plan (``networkmodel.exchange.sbml.make_plan``).
+        start: The System the plan was made from.
+        out (Path): Output folder.
+        times: Observation times of the timecourse and the design.
+        name (str): Archive name.
+        provenance (dict | None): Written into the SBML notes and the report.
+        sensitivity (str): ``"morris"``, ``"sobol"`` or ``"none"``.
+        sensitivity_n (int): Morris trajectories or the Sobol base sample (a power of two).
+        seed (int): Seed of the sensitivity design.
+        petab_dir (Path | None): A PEtab v2 folder to include as ``./petab/``.
+        dense (int): Points of the dense grid of the timecourse.
+
+    Returns:
+        dict: The report (also written as ``<out>/<name>_standards_report.json``); ``report["ok"]`` is False if a
+        check failed.
+    """
+    from networkmodel.exchange import cellml as cm
+    from networkmodel.exchange import combine as cb
+    from networkmodel.exchange import experiments as ex
+    from networkmodel.exchange import sbgn as sg
+    from networkmodel.exchange import sbml_model as sm
+
+    root = Path(out) / name
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir(parents=True)
+    report: dict[str, Any] = {"name": name, "tools": tool_versions(), "provenance": provenance or {}, "checks": {}}
+    checks = report["checks"]
+
+    # R1, R2: SBML with units, SBO terms and annotations
+    xml = root / "model.xml"
+    sbml_val = sm.write_sbml(plan, start, xml, provenance=provenance)
+    checks["sbml"] = {"errors": sbml_val["errors"], "warnings": sbml_val["warnings"],
+                      "ok": sbml_val["errors"] == 0}
+    ann = cb.annotation_report(xml)
+    checks["annotations"] = {**ann, "ok": not ann["invalid"]}
+
+    # R4: equations
+    from sbmlode import OdeSystem
+
+    (root / "equations.md").write_text(OdeSystem.from_sbml(str(xml)).render("markdown"), encoding="utf-8")
+
+    # R3: SBGN
+    sbgn = sg.write_sbgn(plan, root / "diagrams", stem="model")
+    checks["sbgn"] = {"errors": sbgn["errors"], "warnings": sbgn["warnings"], "ok": not sbgn["errors"]}
+
+    # R5: CellML
+    cell = cm.write_cellml(xml, root / "cellml" / "model.cellml")
+    checks["cellml"] = {"errors": cell["errors"], "warnings": len(cell["warnings"]),
+                        "unconverted": cell["unconverted"], "ok": not cell["errors"]}
+
+    # R6: experiments and global sensitivity
+    exp_dir = root / "experiments"
+    sims = {"timecourse": ex.timecourse(times, dense=dense), **ex.d5_simulations(xml, times)}
+    for key, sim in sims.items():
+        ex.write_simulation(sim, exp_dir / f"{key}.json")
+    reference = {key: ex.run_experiment(xml, exp_dir / f"{key}.json") for key in sims}
+    if sensitivity != "none":
+        params = kinetic_parameters(xml)
+        df, design = ex.global_sensitivity(xml, params, times, method=sensitivity, n=sensitivity_n, seed=seed)
+        (root / "sensitivity").mkdir()
+        df.to_csv(root / "sensitivity" / f"global_{sensitivity}.csv", index=False)
+        (root / "sensitivity" / f"global_{sensitivity}_design.json").write_text(json.dumps(design, indent=1,
+                                                                                            default=str))
+        report["sensitivity"] = {"method": sensitivity, "n": sensitivity_n, "parameters": len(params), "seed": seed,
+                                 "relative_range": 0.5, "rows": len(df)}
+
+    if petab_dir is not None:
+        shutil.copytree(petab_dir, root / "petab")
+
+    (root / "README.md").write_text(_readme(name, sims, sensitivity, petab_dir is not None, report["tools"]),
+                                    encoding="utf-8")
+
+    entries = []
+    for f in sorted(p for p in root.rglob("*") if p.is_file()):
+        loc = "./" + f.relative_to(root).as_posix()
+        fmt = None
+        if f.suffix == ".sbgn":
+            fmt = "SBGN"
+        elif f.suffix == ".xml" and f.parent.name != "petab" and f.name != "model.xml":
+            fmt = "XML"
+        elif f.parent.name == "petab" and f.suffix == ".xml":
+            fmt = "SBML_L3V2"
+        entries.append(cb.Entry(f, loc, fmt, master=(loc == "./model.xml")))
+    omex = cb.write_omex(Path(out) / f"{name}.omex", entries)
+
+    # the archive alone: read back, rerun every experiment from its extracted files in sbmlsim
+    checks["omex"] = cb.validate_omex(omex)
+    checks["omex"]["ok"] = not checks["omex"]["errors"]
+    with tempfile.TemporaryDirectory() as tmp:
+        from pymetadata.omex import Omex
+
+        o = Omex.from_omex(omex)
+        o.to_directory(Path(tmp))
+        o.close()
+        worst = 0.0
+        for key in sims:
+            cols, values = ex.run_experiment(Path(tmp) / "model.xml", Path(tmp) / "experiments" / f"{key}.json")
+            ref_cols, ref = reference[key]
+            if cols != ref_cols or values.shape != ref.shape:
+                worst = float("inf")
+                continue
+            worst = max(worst, float(np.max(np.abs(values - ref) / np.maximum(np.abs(ref), 1e-12))))
+        checks["experiments_from_archive"] = {"n": len(sims), "max_rel_diff": worst, "ok": worst <= 1e-12}
+        if petab_dir is not None:
+            checks["petab_from_archive"] = _petab_check(Path(tmp) / "petab" / "problem.yaml")
+
+    report["ok"] = all(c.get("ok", True) for c in checks.values())
+    report["archive"] = str(omex)
+    (Path(out) / f"{name}_standards_report.json").write_text(json.dumps(report, indent=2, default=str),
+                                                             encoding="utf-8")
+    return report
+
+
+def _petab_check(yaml_file: Path) -> dict[str, Any]:
+    """Read the archive's PEtab v2 problem with sbmlsim (``PetabReader``: a SimulationExperiment, as a SED-ML parser
+    builds one) and simulate each of its experiments."""
+    from sbmlsim.fit.petab_v2.reader import PetabReader
+    from sbmlsim.simulator import Simulator
+
+    try:
+        reader = PetabReader.from_yaml(yaml_file)
+        sims = reader.simulations()
+        model = reader.model_source(next(iter(reader.models())))
+        simulator = Simulator()
+        finite = all(bool(np.all(np.isfinite(np.asarray(simulator.simulate(model, sim).values, dtype=float))))
+                     for sim in sims.values())
+        return {"experiments": len(sims), "finite": finite, "ok": finite and len(sims) > 0}
+    except Exception as exc:  # noqa: BLE001 - reported, not raised: the report names the failure
+        return {"error": f"{type(exc).__name__}: {exc}", "ok": False}
+
+
+def _readme(name: str, sims: dict, sensitivity: str, petab: bool, tools: dict) -> str:
+    from networkmodel.exchange.credits import TOOLS as TOOLS_CITED
+    from networkmodel.exchange.credits import cite
+    from networkmodel.exchange.experiments import RUN_SNIPPET
+
+    lines = [
+        f"# {name}: a PhosKinTime model in the community standards",
+        "",
+        "| file | content |",
+        "|---|---|",
+        "| `model.xml` | the SBML Level 3 Version 2 model (master entry) |",
+        "| `equations.md` | its ordinary differential equations (sbmlode) |",
+        "| `diagrams/model_pd.sbgn`, `diagrams/model_af.sbgn` | SBGN Process Description and Activity Flow maps |",
+        "| `cellml/model.cellml` | the model in CellML 2.0 (sbml2cellml) |",
+        f"| `experiments/*.json` | {len(sims)} sbmlsim simulations: `timecourse` and design D5 (`d5_*`: one "
+        "parameter halved before the start) |",
+    ]
+    if sensitivity != "none":
+        lines.append(f"| `sensitivity/global_{sensitivity}.csv` | global sensitivity ({sensitivity}) of the species "
+                     "amounts, each rate parameter uniform within ±50 % of its value |")
+    if petab:
+        lines.append("| `petab/` | the PEtab v2 problem of the fit at θ̂, with the measurements; sbmlsim reads it "
+                     "(`sbmlsim.fit.petab_v2.reader.PetabReader.from_yaml`) |")
+    lines += [
+        "",
+        "## Running an experiment",
+        "",
+        "sbmlsim reads the simulations without PhosKinTime:",
+        "",
+        "```python",
+        RUN_SNIPPET.rstrip(),
+        "```",
+        "",
+        "## Tools and how to cite them",
+        "",
+        *[f"- {cite(dist)}" for dist in TOOLS_CITED],
+        "",
+        "Exported by PhosKinTime (`phoskintime export standards`).",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def export(run: Path, out: Path, *, sensitivity: str = "morris", sensitivity_n: int = 16, petab: bool = True,
+           overwrite: bool = False) -> dict[str, Any]:
+    """Export a finished run (see the module docstring).
+
+    Raises:
+        SystemExit: If the archive exists without ``overwrite``.
+    """
+    from networkmodel.exchange import petab as pt
+    from networkmodel.exchange.sbml import fitted_plan
+
+    run, out = Path(run).resolve(), Path(out).resolve()
+    name = "phoskintime_model"
+    if (out / f"{name}.omex").exists() and not overwrite:
+        raise SystemExit(f"{out / (name + '.omex')} exists; use --overwrite")
+    plan, start, _fitted, problem = fitted_plan(run)
+    times = sorted({float(t) for t in np.asarray(problem.solver_times, dtype=float)})
+    seed = int(getattr(problem, "seed", 0) or 0)
+    provenance = {"run": str(run)}
+    with tempfile.TemporaryDirectory() as tmp:
+        petab_dir = None
+        if petab:
+            v1 = Path(tmp) / "v1"
+            pt.export(run, v1, overwrite=True)
+            petab_dir = Path(tmp) / "petab"
+            pt.convert(v1, petab_dir)
+        return write_bundle(plan, start, out, times=times, name=name, provenance=provenance,
+                            sensitivity=sensitivity, sensitivity_n=sensitivity_n, seed=seed, petab_dir=petab_dir)
+
+
+def main(argv=None) -> int:
+    """Command-line entry point; prints the checks and the archive path. Exit code 1 if a check failed."""
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--run", required=True, type=Path)
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--sensitivity", choices=("morris", "sobol", "none"), default="morris")
+    ap.add_argument("--sensitivity-n", type=int, default=16,
+                    help="Morris trajectories, or the Sobol base sample (a power of two)")
+    ap.add_argument("--no-petab", action="store_true", help="leave the PEtab problem (with the measurements) out")
+    ap.add_argument("--overwrite", action="store_true")
+    args = ap.parse_args(argv)
+    rep = export(args.run, args.out, sensitivity=args.sensitivity, sensitivity_n=args.sensitivity_n,
+                 petab=not args.no_petab, overwrite=args.overwrite)
+    print(json.dumps({"archive": rep["archive"], "ok": rep["ok"],
+                      "checks": {k: v.get("ok") for k, v in rep["checks"].items()}}, indent=2))
+    return 0 if rep["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

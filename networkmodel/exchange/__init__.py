@@ -1,10 +1,15 @@
 """Exports of a finished run to exchange formats (``phoskintime export <format> ...``).
 
-- ``sbml``: the fitted model as SBML (the written SBML is checked against the reaction plan, verify_rhs). The command refuses runs
-  with MODEL other than 0 (distributive); ``networkmodel.exchange.sbml.make_plan`` itself builds plans for every
-  model family (0/1/2/4), which the PEtab export uses.
+- ``sbml``: the fitted model as SBML at θ̂, every model family (the written SBML is checked against the reaction plan,
+  verify_rhs).
 - ``petab``: a PEtab v1 problem (SBML, observables, measurements, parameters) for AMICI / pyPESTO
   (validation/petab/compare_amici.py).
+- ``standards``: one COMBINE archive with the SBML model, its equations, SBGN maps, CellML, sbmlsim experiments
+  (timecourse, design D5), a global sensitivity and the PEtab v2 problem, each checked
+  (``networkmodel.exchange.standards``).
+
+Writers used by them: ``sbml_model`` (sbmlutils), ``combine`` (pymetadata), ``sbgn`` (libsbgnpy), ``cellml``
+(sbml2cellml), ``experiments`` (sbmlsim).
 """
 from __future__ import annotations
 
@@ -12,6 +17,8 @@ from __future__ import annotations
 EXPORTS = {
     "sbml": ("networkmodel.exchange.sbml", "The fitted model as SBML, checked against its reaction plan."),
     "petab": ("networkmodel.exchange.petab", "A PEtab v1 problem for AMICI/pyPESTO (validation/petab)."),
+    "standards": ("networkmodel.exchange.standards",
+                  "One COMBINE archive: SBML, equations, SBGN, CellML, sbmlsim experiments, sensitivity, PEtab."),
 }
 
 
