@@ -45,8 +45,9 @@
 
 ::: networkmodel.OptimizationProblem
 ::: networkmodel.BayesianInference
+::: networkmodel.problem
+::: networkmodel.noise
 ::: networkmodel.PosteriorObjective
-::: networkmodel.PosteriorWorker
 ::: networkmodel.ProfileWorker
 ::: networkmodel.runner
 ::: networkmodel.scan

@@ -39,7 +39,7 @@ are unchanged (see the External tools page). New:
 | `optimizer` | `lbfgsb` (default) \| `projected_gradient` \| `scipy-slsqp` | `scipy-slsqp`: SciPy SLSQP with the exact JAX gradient (no finite differences), the raw box as hard bounds, as KinOpt 0.11.0 / TFOpt 0.2.0 |
 | `slsqp_ftol`, `slsqp_maxiter` | 1e-12, 20000 | SLSQP stopping criteria (KinOpt's values) |
 | `kkt_stationarity_tol` | 1e-5 | KKT verdict: max\|g − μ_l + μ_u\| / max(1, ‖g‖∞) |
-| `multistart_parallel` | `threads` (default) \| `processes` \| `sequential` | with cores > 1: one process with threads, spawned worker processes (XLA/OpenMP/BLAS limited to one thread each; each rebuilds the objective from the run's payload; results identical to sequential), or one start after another |
+| `multistart_parallel` | `threads` (default) \| `processes` \| `sequential` | with cores > 1: one process with threads, spawned worker processes (XLA/OpenMP/BLAS limited to one thread each; each rebuilds the problem from the run's `model_spec/` and checks the objective at θ_start; results identical to sequential), or one start after another |
 
 Every start of every optimizer records the KinOpt/TFOpt acceptance (`optimization/multistart_summary.csv`,
 `metadata.json` `multistart`): `optimizer_success`, `max_residual` (bound violation, accepted ≤ 1e-10), the KKT verdict
@@ -52,18 +52,30 @@ objective.
 | key | values | meaning |
 |---|---|---|
 | `observation_model` | `linear_fc_mse` (default) \| `log_fc_gaussian` | data term: Σ_m λ_m·MSE_m of the fold changes, or the −log likelihood of ln fold changes |
-| `noise_sigma` | `profiled` (default) \| `fixed` | `log_fc_gaussian`: σ_m in closed form (σ̂_m² = RSS_m/n_m), or σ_m = `noise_delta_<m>` |
-| `noise_delta_protein`, `noise_delta_mrna`, `noise_delta_phospho` | 0.1 | per-modality δ (sd of ln FC): the fixed σ and the centre of the LK-2 σ prior |
+| `noise_sigma` | `estimated` (default) \| `fixed` | `log_fc_gaussian`: σ_m is a parameter of the problem with the prior ln σ_m ~ N(ln δ_m, `bayes_sigma_prior_sd`), or σ_m = `noise_delta_<m>` (replaces the former `profiled`) |
+| `noise_delta_protein`, `noise_delta_mrna`, `noise_delta_phospho` | 0.1 | per-modality δ (sd of ln FC): the fixed σ and the centre of the σ prior |
 | `observable_reference` | `baseline_time` (default) \| `control` | data scaled to their first time and the model divided by its value there, or data as fold changes against the control as given (`scaling_method = "none"`) and the model divided by its pre-stimulus steady state (`initial_condition_policy = "steady_state_all"`) |
 | `n_eff_rule` | `rows` (default) \| `autocorrelation` | effective sample size behind the profile threshold; `autocorrelation`: n·(1 − ρ)/(1 + ρ) per modality from the lag-1 autocorrelation of the residuals (GP-smoothed MS means, N36) |
 | `profile_method` | `legacy` (default) \| `continuation` | `continuation`: warm starts from θ̂_fit and the data-only reference, an envelope check, early stop per side after `profile_stop_after` points above the threshold (N30) |
 
 With `log_fc_gaussian` the observations are z_r = ln obs_r ~ N(ln pred_r, σ_m² / w_r) per modality m (protein, mRNA,
-phospho), over the rows with weight > 0 except baseline rows whose observed fold change is exactly 1. Profiled:
-NLL = Σ_m (n_m/2)·ln(RSS_m/n_m) + (n_m/2)(1 + ln 2π) − ½ Σ ln w_r. The λ_m only select modalities (0 = left out). The
+phospho), over the rows with weight > 0 except baseline rows whose observed fold change is exactly 1:
+NLL = Σ_m [n_m ln σ_m + RSS_m/(2σ_m²) + (n_m/2) ln 2π − ½ Σ ln w_r]. The λ_m only select modalities (0 = left out). The
 priors file must be in mode `likelihood` (`priors_likelihood.toml`: the PRIOR-B centres and widths as log-normal
 densities) or `none`; a penalty-mode file is refused (units). Profile thresholds: the exact likelihood-ratio value
 χ²(1, 0.95)/2 = 1.92 nats (× n/n_eff under `autocorrelation`).
+
+**Noise, one treatment per observation model** (`networkmodel/noise.py`; owner decision 2026-12-02). `linear_fc_mse`
+has no noise parameter (fixed weights λ_m; PEtab states it as the fixed σ_m = sqrt(N_m / (2 λ_m))). `log_fc_gaussian`
+with `noise_sigma = "estimated"`: σ_m (one per modality with likelihood rows) is a parameter of the problem, appended to
+θ after the model parameters (and any prior hyperparameters) as `sigma[<modality>]`, in the same raw coordinate as the
+other positive parameters (softplus, or ln under `parameterisation = "log"`), start δ_m (multistart start 0; the
+other starts draw σ_m log-uniformly in its bounds), bounds δ_m·e^(∓5·sd). Its
+prior is LK-2's ln σ_m ~ N(ln δ_m, sd) (sd = `bayes_sigma_prior_sd`; the normal density on ln σ_m) and is part of the
+prior term. The fit and the profiles optimise σ_m jointly with θ; PEtab estimates σ_m with that prior; LK-2 samples
+it. The profiles use the data-only objective (no prior term, so no σ prior): at each profile point σ_m are nuisance
+parameters optimised with the other parameters, and their minimum is the closed-form profiled likelihood
+(σ̂_m² = RSS_m/n_m, the former `profiled` value), so the exact χ² threshold above is unchanged.
 
 ## Bayesian posterior (LK-2, `networkmodel/bayes.py`)
 
@@ -92,4 +104,6 @@ bulk ESS, the contraction of ln θ_j (1 − Var_post/Var_prior) and its band (> 
   `pixi run --manifest-path validation/petab/pixi.toml compare --problem <dir>/problem.yaml` (see
   `validation/petab/README.md`).
 
-Every run writes `posterior_payload/` (its rebuild payload) after the fit, so these tools work on any v0.7.0 run.
+Every run writes its model specification `model_spec/` (written once; θ̂ and `fit.json` after the fit), from which
+these tools rebuild the run's problem (`networkmodel.problem.load_problem`; it checks the inputs' sha256 and that the
+rebuilt objective at θ̂ equals the fit's within 1e-8 relative, else the step fails).

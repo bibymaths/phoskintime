@@ -33,7 +33,7 @@ This environment is not used by PhosKinTime's workflows; it holds only the cross
 ## VAL: cross-check of a PhosKinTime run (final phase)
 
 ```bash
-# 1. in the PhosKinTime environment: export a finished run (every model family; posterior_payload/ needed)
+# 1. in the PhosKinTime environment: export a finished run (every model family; model_spec/ needed)
 pixi run phoskintime export petab --run <run folder> --out <abs. path>/petab_<run>
 # 2. in this environment: AMICI forward check first, then the optimum (pyPESTO starts) and profiles
 pixi run --manifest-path validation/petab/pixi.toml compare --problem <abs. path>/petab_<run>/problem.yaml \

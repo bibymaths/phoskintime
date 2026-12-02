@@ -37,7 +37,9 @@ flowchart TD
         H["networkmodel/runner.py\n• data loading\n• topology assembly\n• orchestration"]
         I["networkmodel/OptimizationProblem.py\n• scalar objective wrapper"]
         J["networkmodel/backend.py\n• Diffrax Kvaerno ODE integration\n• jaxopt.ProjectedGradient\n• JAX float64 numeric path"]
-        K["networkmodel/BayesianInference.py\n(+ ProfileWorker.py, PosteriorWorker.py)\n• ThreadPoolExecutor multistart\n• profiles and posterior helpers"]
+        P["networkmodel/problem.py\n• one problem definition (objective, bounds, prior, noise)\n• model_spec/ written once; every rebuild"]
+        K["networkmodel/BayesianInference.py\n(+ ProfileWorker.py, multistart_workers.py)\n• multistart\n• profiles (rebuild through problem.py)"]
+        Q["networkmodel/bayes.py, bayes_run.py\n• LK-2 posterior (NUTS)"]
         L["networkmodel/sensitivity.py\n• trajectory-based perturbation"]
         N["networkmodel/export.py, common/bundle\n• tables and plots\n• run bundle (.pkt.zip) for phoskintime-vis"]
     end
@@ -50,10 +52,13 @@ flowchart TD
     prep --> D
     prep --> H
     D --> H
-    H --> I
+    H --> P
+    P --> I
     I --> J
     H --> K
-    K --> J
+    K --> P
+    H --> Q
+    Q --> P
     H --> L
     H --> N
     N --> M
