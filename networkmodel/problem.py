@@ -474,8 +474,6 @@ class Problem:
         when it covers the problem. Until each is ported (PHASE_FINAL_ADD6/ADD7), ``value`` and ``terms`` evaluate
         such problems with the JAX objective."""
         why = []
-        if str(getattr(self.sys, "ic_policy", "data")) != "data":
-            why.append("initial_condition_policy steady_state_all")
         if self.n_hyper:
             why.append("fitted prior hyperparameters (pooling fixed_tau)")
         return why

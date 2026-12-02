@@ -6,8 +6,7 @@ the observables, the data term and the prior term are the formulas of ``networkm
 multimodal_loss_from_trajectory, likelihood_rows / log_fc_gaussian_nll, prior_term_from_theta) and of
 ``networkmodel.noise`` (the σ_m prior) in numpy. ``tests/test_objective_np.py`` checks them against the JAX objective.
 
-Not covered (refused, as by the PEtab export): fitted prior hyperparameters (pooling fixed_tau) and fitted weight
-smoothing; initial_condition_policy "steady_state_all" needs the SBML pre-equilibration (pending).
+Not covered: fitted prior hyperparameters (pooling fixed_tau).
 
 Entry point: ``Objective`` (``Objective(problem).value(theta)``, ``.terms(theta)``).
 """
@@ -135,9 +134,9 @@ class Objective:
         self.P = P
         self.sys = problem.sys
         self.prior_off = bool(prior_off)
-        if getattr(self.sys, "ic_policy", "data") != "data":
-            raise NotImplementedError("initial_condition_policy 'steady_state_all': the SBML pre-equilibration is "
-                                      "not wired yet")
+        self.ic_policy = str(getattr(self.sys, "ic_policy", "data"))
+        if self.ic_policy not in ("data", "steady_state_all"):
+            raise ValueError(f"initial_condition_policy must be 'data' or 'steady_state_all', got {self.ic_policy!r}")
         prior = problem.prior
         if prior is not None and getattr(prior, "n_hyper", 0):
             raise NotImplementedError("fitted prior hyperparameters (pooling fixed_tau) have no numpy objective")
@@ -157,13 +156,25 @@ class Objective:
         self.tol = {"rtol": float(ODE_REL_TOL), "atol": float(ODE_ABS_TOL), "max_steps": int(ODE_MAX_STEPS)}
 
     def trajectory(self, theta):
-        """(solver times, the SBML trajectory on them) at raw ``theta``."""
+        """(solver times, the SBML trajectory on them) at raw ``theta``. Under initial_condition_policy
+        "steady_state_all" it starts at the accepted rest point under the drive held at the first solver time (as the
+        JAX objective), and the trajectory is all NaN when there is none."""
+        from common.initial_conditions import STEADY_STATE_TOL
         from networkmodel.params import unpack_params
-        from networkmodel.simulate_sbml import simulate
+        from networkmodel.simulate_sbml import simulate, steady_state
 
         theta = np.asarray(theta, dtype=float)
         self.sys.update(**unpack_params(theta[: self.n_model], self.p.slices))
-        return self.time_grid, simulate(self.sys, self.time_grid, **self.tol)
+        y0 = None
+        if self.ic_policy == "steady_state_all":
+            tol = getattr(self.sys, "steady_state_tol", None)
+            y0 = steady_state(self.sys, t0=float(self.time_grid[0]), guess=self.sys.data_y0(),
+                              tol=STEADY_STATE_TOL if tol is None else float(tol))
+            if y0 is None:
+                return self.time_grid, np.full((self.time_grid.size, self.sys.idx.state_dim), np.nan)
+        else:
+            y0 = self.sys.data_y0()
+        return self.time_grid, simulate(self.sys, self.time_grid, y0=y0, **self.tol)
 
     def terms(self, theta) -> dict:
         """objective, data_term, prior_term and the breakdown at raw ``theta``."""

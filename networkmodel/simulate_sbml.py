@@ -30,6 +30,20 @@ def _parameters(sys) -> dict:
     return out
 
 
+class _DataStart:
+    """The System with ``y0()`` = its data-built state: the initial amounts written into the SBML file (every
+    simulation sets its own initial state; under steady_state_all the rest point needs the model first)."""
+
+    def __init__(self, sys):
+        self._s = sys
+
+    def __getattr__(self, name):
+        return getattr(self._s, name)
+
+    def y0(self):
+        return self._s.data_y0()
+
+
 class SbmlModel:
     """The SBML model of a System in roadrunner, with the System's parameter ids (see the module docstring)."""
 
@@ -40,10 +54,11 @@ class SbmlModel:
         from networkmodel.exchange import sbml_model as sm
 
         self.model_code = int(model_code)
-        plan = ex.make_plan(sys, _parameters(sys), model_code=self.model_code)
+        start = _DataStart(sys)
+        plan = ex.make_plan(start, _parameters(sys), model_code=self.model_code)
         tmp = Path(tempfile.mkdtemp(prefix="phoskintime_sbml_"))
         try:
-            res = sm.write_sbml(plan, sys, tmp / "model.xml")
+            res = sm.write_sbml(plan, start, tmp / "model.xml")
             if res["errors"]:
                 raise RuntimeError(f"the SBML model of the System has {res['errors']} errors: {res['messages']}")
             self.sbml = (tmp / "model.xml").read_text(encoding="utf-8")
@@ -77,10 +92,11 @@ class SbmlModel:
         state[self._order] = np.asarray(y, dtype=float)
         self.rr.model.setFloatingSpeciesAmounts(state)
 
-    def simulate(self, sys, t_eval, *, rtol: float, atol: float, max_steps: int) -> np.ndarray:
-        """Trajectory from ``sys.y0()`` at ``t_eval`` (first time = start), rows in ``t_eval`` order, columns in
-        PhosKinTime's state order."""
+    def simulate(self, sys, t_eval, *, rtol: float, atol: float, max_steps: int, y0=None) -> np.ndarray:
+        """Trajectory from ``y0`` (default ``sys.y0()``) at ``t_eval`` (first time = start), rows in ``t_eval``
+        order, columns in PhosKinTime's state order."""
         t = np.asarray(t_eval, dtype=float)
+        y0 = np.asarray(sys.y0() if y0 is None else y0, dtype=float)
         rr = self.rr
         rr.reset()
         self.set_parameters(sys)
@@ -89,12 +105,41 @@ class SbmlModel:
         integ.absolute_tolerance = float(atol)
         integ.maximum_num_steps = int(max_steps)
         rr.model.setTime(float(t[0]))
-        self._set_state(sys.y0())
+        self._set_state(y0)
         if t.size == 1:
-            return np.asarray(sys.y0(), dtype=float)[None, :]
+            return y0[None, :]
         rr.timeCourseSelections = ["time"] + self.state_map
         out = np.asarray(rr.simulate(times=[float(x) for x in t]), dtype=float)
         return out[:, 1:]
+
+    def steady_state(self, sys, *, t0: float, guess, tol: float):
+        """Rest point under the drive held at ``t0`` (T1.2; the pre-stimulus drive) for the System's current
+        parameters, or None when it is not accepted.
+
+        roadrunner's steady-state solver (Newton, NLEQ2; no pre-simulation, so model time stays at ``t0``) from
+        ``guess``; accepted with PhosKinTime's rule (common.initial_conditions.nonlinear_steady_state): max |dy/dt| <=
+        ``tol``, every state >= −``tol`` and every eigenvalue of the Jacobian with a negative real part.
+        """
+        rr = self.rr
+        rr.reset()
+        self.set_parameters(sys)
+        rr.model.setTime(float(t0))
+        self._set_state(guess)
+        try:
+            solver = rr.getSteadyStateSolver()
+            if "allow_presimulation" in solver.getSettings():
+                solver.setValue("allow_presimulation", False)
+            rr.steadyState()
+        except Exception:
+            return None
+        rr.model.setTime(float(t0))
+        fl = np.asarray(rr.model.getFloatingSpeciesAmounts(), dtype=float)
+        y = fl[self._order]
+        resid = self.rates(sys, t0, y)
+        J = np.asarray(rr.getFullJacobian(), dtype=float)[np.ix_(self._order, self._order)]
+        ok = (np.all(np.isfinite(y)) and float(np.max(np.abs(resid))) <= tol and float(np.min(y)) >= -tol
+              and float(np.max(np.linalg.eigvals(J).real)) < 0.0)
+        return y if ok else None
 
     def rates(self, sys, t: float, y) -> np.ndarray:
         """dy/dt at (t, y) with the System's current parameters, in PhosKinTime's state order."""
@@ -118,9 +163,16 @@ def model_of(sys) -> SbmlModel:
     return m
 
 
-def simulate(sys, t_eval, *, rtol: float, atol: float, max_steps: int) -> np.ndarray:
-    """Trajectory of the System's SBML model from ``sys.y0()`` at ``t_eval`` (see ``SbmlModel.simulate``)."""
-    return model_of(sys).simulate(sys, t_eval, rtol=rtol, atol=atol, max_steps=max_steps)
+def simulate(sys, t_eval, *, rtol: float, atol: float, max_steps: int, y0=None) -> np.ndarray:
+    """Trajectory of the System's SBML model from ``y0`` (default ``sys.y0()``) at ``t_eval`` (see
+    ``SbmlModel.simulate``)."""
+    return model_of(sys).simulate(sys, t_eval, rtol=rtol, atol=atol, max_steps=max_steps, y0=y0)
+
+
+def steady_state(sys, *, t0: float, guess, tol: float):
+    """Accepted rest point of the System's SBML model under the drive held at ``t0``, or None (see
+    ``SbmlModel.steady_state``)."""
+    return model_of(sys).steady_state(sys, t0=t0, guess=guess, tol=tol)
 
 
 def rates(sys, t: float, y) -> np.ndarray:

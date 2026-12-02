@@ -164,8 +164,8 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
     Returns:
         sbmlutils.factory.Model: The model definition.
     """
-    from sbmlutils.factory import (AssignmentRule, Compartment, Event, Model, ModelUnits, Parameter, Reaction,
-                                   Species, UnitDefinition, Units)
+    from sbmlutils.factory import (AssignmentRule, Compartment, Event, Model, ModelUnits, Parameter, RateRule,
+                                   Reaction, Species, UnitDefinition, Units)
 
     from networkmodel.exchange.sbml import MODEL_NAMES, sid
 
@@ -174,6 +174,10 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
         per_min = UnitDefinition("per_min", "1/min")
 
     drives = drive_formulas or _kinase_drives(plan, sys_obj)
+    if getattr(plan, "drive_time", None):  # the drives read t_drive instead of time (pre-equilibration at t0)
+        import re as _re_t
+
+        drives = {k: _re_t.sub(r"\btime\b", plan.drive_time, f) for k, f in drives.items()}
     kinase_species = set(drives)
     family = MODEL_NAMES[plan.model_code]
     note_lines = list(plan.notes) + [
@@ -212,8 +216,15 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
     # parameters an event changes (e.g. R4_<gene>: R at the RNA reference time, written by the PEtab export) are
     # dimensionless stored states, not constants
     event_targets = {target for _eid, _trigger, assigns in plan.events for target, _formula in assigns}
+    explicit = dict(getattr(plan, "parameter_units", {}) or {})
+    rate_targets = set(getattr(plan, "rate_rules", {}) or {})
     for key, value in plan.parameters.items():
-        if value is None:  # set by an assignment rule
+        if key in explicit:  # pre-equilibration quantities (preeq_flag, t_drive, ref_*, k_ref)
+            unit = getattr(U, explicit[key])
+            constant = value is not None and key not in rate_targets and key not in event_targets
+            parameters.append(Parameter(key, value=None if value is None else float(value), unit=unit,
+                                        constant=constant))
+        elif value is None:  # set by an assignment rule
             dimensionless = key.startswith(dimensionless_derived) or key in ("tf_scale", "lambda_kin", "lambda_tf")
             unit = U.dimensionless if dimensionless else U.per_min
             parameters.append(Parameter(key, value=None, unit=unit, constant=False))
@@ -239,8 +250,13 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
         formula = expr
         for k in plan.kinases:
             formula = _replace_symbol(formula, sid("K", k), sid("Kt", k))
-        unit = U.dimensionless if target.startswith(dimensionless_derived) else U.per_min
+        if target in explicit:
+            unit = getattr(U, explicit[target])
+        else:
+            unit = U.dimensionless if target.startswith(dimensionless_derived) else U.per_min
         rules.append(AssignmentRule(target, _with_units(formula), unit=unit))
+    rate_rules = [RateRule(target, _with_units(expr), unit=U.per_min)
+                  for target, expr in (getattr(plan, "rate_rules", {}) or {}).items()]
 
     reactions = []
     for r in plan.reactions:
@@ -278,7 +294,8 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
                                length=U.dimensionless, area=U.dimensionless, volume=U.dimensionless),
         compartments=[Compartment("cell", value=1.0, unit=U.dimensionless, spatialDimensions=3, constant=True,
                                   name="cell (fold-change model, unit volume)")],
-        species=species, parameters=parameters, rules=rules, reactions=reactions, events=events,
+        species=species, parameters=parameters, rules=rules, rate_rules=rate_rules or None, reactions=reactions,
+        events=events,
     )
 
 

@@ -441,7 +441,9 @@ class System:
     def steady_state_y0(self) -> np.ndarray:
         """Return the rest point under the drive's first-knot value for the CURRENT parameters (T1.2).
 
-        Computed with `networkmodel.backend.network_steady_state` from the data-built state (the JAX RHS is cached).
+        Computed on the System's SBML model (``networkmodel.simulate_sbml.steady_state``: roadrunner's Newton solver
+        with time held at the first knot, accepted with PhosKinTime's residual, positivity and stability rule) from the
+        data-built state.
 
         Returns:
             np.ndarray: The steady state.
@@ -449,16 +451,12 @@ class System:
         Raises:
             RuntimeError: No accepted steady state for these parameters.
         """
-        from networkmodel.backend import make_networkmodel_rhs, network_steady_state
+        from common.initial_conditions import STEADY_STATE_TOL
+        from networkmodel.simulate_sbml import steady_state
 
-        rhs = getattr(self, "_cached_jax_rhs", None)
-        if rhs is None:
-            rhs = self._cached_jax_rhs = make_networkmodel_rhs(self)
-        params = (self.c_k, self.A_i, self.B_i, self.C_i, self.D_i, self.Dp_i, self.E_i,
-                  np.asarray([self.tf_scale], dtype=np.float64))
-        rest = np.asarray(network_steady_state(rhs, params, self.data_y0(), t0=float(self.kin.grid[0]),
-                                               tol=self.steady_state_tol), dtype=np.float64)
-        if not np.all(np.isfinite(rest)):
+        tol = STEADY_STATE_TOL if getattr(self, "steady_state_tol", None) is None else float(self.steady_state_tol)
+        rest = steady_state(self, t0=float(self.kin.grid[0]), guess=self.data_y0(), tol=tol)
+        if rest is None:
             raise RuntimeError("No accepted steady state (residual, positivity or stability) for these parameters; "
                                "initial_condition_policy = 'steady_state_all'.")
         return rest

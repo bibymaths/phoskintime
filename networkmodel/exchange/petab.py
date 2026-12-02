@@ -24,8 +24,8 @@ prediction of that row (relative 1e-10). Outputs in --out: model.xml, observable
 conditions.tsv, parameters.tsv, problem.yaml, phoskintime_reference.tsv (PhosKinTime's prediction per measurement row),
 phoskintime_reference.json (objective at θ̂ term by term, the run's settings, the predicted constant offset).
 
-Refused (no PEtab v1 form here): initial_condition_policy steady_state_all (θ-dependent initial state),
-observable_scaling other than fold_change (T1.3), prior hyperparameters (pooling). weight_smoothing_estimate exports:
+Refused (no PEtab v1 form here): observable_scaling other than fold_change (T1.3), prior hyperparameters (pooling).
+initial_condition_policy steady_state_all exports as pre-equilibration with the drive held at t0 (_pre_equilibration). weight_smoothing_estimate exports:
 the fitted λ_kin, λ_tf are SBML parameters in the site-drive and TF-input rules (exchange.sbml.smoothing_expressions).
 tf_orphan_policy data_drive exports: a driven TF's activity is the TFD_<TF> PCHIP input of the model (N31), and its
 observations are not measurements (the fit's loss does not have them either).
@@ -72,8 +72,6 @@ def name_map(idx) -> dict[str, str]:
 def refused_settings(eff: dict, opts: dict, prior) -> list[str]:
     """The run settings that have no PEtab v1 form here (see the module docstring); empty if the run exports."""
     why = []
-    if eff.get("initial_condition_policy", "data") != "data":
-        why.append("initial_condition_policy steady_state_all (θ-dependent initial state)")
     if eff.get("observable_scaling", "fold_change") != "fold_change":
         why.append(f"observable_scaling {eff.get('observable_scaling')} (T1.3)")
     if prior is not None and prior.n_hyper:
@@ -214,10 +212,19 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
     fitted = unpack_params(theta[:n_model], slices)
     sys_obj.update(**fitted)
     model_code = int(eff.get("model_code", 0))
-    plan = make_plan(sys_obj, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
+    # initial_condition_policy steady_state_all (PHASE_FINAL_ADD7 item 10): the model starts at the data-built state
+    # and every measurement is pre-equilibrated with the drive held at t0 (preeq_flag, t_drive; see _pre_equilibration)
+    steady = str(getattr(sys_obj, "ic_policy", "data")) == "steady_state_all"
+    if steady:
+        from networkmodel.simulate_sbml import _DataStart
+
+        plan_sys = _DataStart(sys_obj)
+    else:
+        plan_sys = sys_obj
+    plan = make_plan(plan_sys, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
                      drive_baseline_tau=eff.get("drive_baseline_tau"), model_code=model_code)
     verified = verify_rhs(plan, sys_obj, fitted)
-    y0 = np.asarray(sys_obj.y0(), dtype=float)
+    y0 = np.asarray(plan_sys.y0(), dtype=float)
     bt = dict(getattr(sys_obj, "baseline_times", None) or eff["baseline_times"])
     if abs(float(bt["protein"]) - float(problem.time_grid[0])) > 0 or abs(float(bt["phospho"]) -
                                                                          float(problem.time_grid[0])) > 0:
@@ -225,8 +232,12 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
     t_rna = float(bt["rna"])
     for g in idx.proteins:  # R4_<gene>: R at the RNA reference time, stored by one event
         plan.parameters[sid("R4", g)] = float(y0[int(idx.offset_y[idx.p2i[g]])])
-    plan.events.append(("ev_rna_reference", f"geq(time, {num(t_rna)})",
-                        [(sid("R4", g), sid("R", g)) for g in idx.proteins]))
+    trigger = f"geq(time, {num(t_rna)})"
+    if steady:
+        _pre_equilibration(plan, float(problem.time_grid[0]))
+        trigger = f"and({trigger}, lt(preeq_flag, 0.5))"  # not during the pre-equilibration
+    plan.events.append(("ev_rna_reference", trigger, [(sid("R4", g), sid("R", g)) for g in idx.proteins]))
+    ref_exprs = {}
 
     log_model = str(getattr(sys_obj, "observation_model", "linear_fc_mse")) == "log_fc_gaussian"
     tab = problem.residual_table(theta)
@@ -244,6 +255,15 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
             p = int(ld[f"p_{key}"][r.Index])
             s = int(ld["s_pho"][r.Index]) if m == "phospho" else -1
             oid, formula = series_formula(plan, idx, y0, m, p, s)
+            if steady and m != "mrna":  # the fold-change denominator: the sum at the rest point (a reference value)
+                numerator = formula.rsplit(" / ", 1)[0]
+                ref = f"ref_{oid}"
+                if ref not in plan.parameters:
+                    plan.parameters[ref] = 1.0
+                    plan.parameter_units[ref] = "dimensionless"
+                    plan.rate_rules[ref] = f"preeq_flag * k_ref * (({numerator}) - {ref})"
+                    ref_exprs[ref] = numerator
+                formula = f"({numerator}) / {ref}"
             if oid not in obs_rows:
                 if not log_model:
                     noise = num(math.sqrt(float(noise_variance) * n_m / float(lam[m])))
@@ -257,7 +277,8 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
                 formulas[oid] = formula
             t = float(times[int(r.time_index)])
             meas_rows.append({"observableId": oid, "simulationConditionId": "c0", "time": t,
-                              "measurement": float(r.obs)})
+                              "measurement": float(r.obs),
+                              **({"preequilibrationConditionId": "c_pre"} if steady else {})})
             ref_rows.append({"observableId": oid, "time": t, "measurement": float(r.obs),
                              "prediction": float(r.pred), "modality": m})
 
@@ -271,6 +292,9 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
         k = int(np.argmin(np.abs(times - row["time"])))
         env = {name: float(Y[k, j]) for j, name in enumerate(plan.state_map)}
         env.update({sid("R4", g): float(Y[rna_idx, int(idx.offset_y[i])]) for i, g in enumerate(idx.proteins)})
+        if ref_exprs:  # the reference values: the sums at the rest point (the trajectory's first row)
+            env0 = {name: float(Y[0, j]) for j, name in enumerate(plan.state_map)}
+            env.update({ref: _eval(expr, env0, _ast) for ref, expr in ref_exprs.items()})
         val = _eval(formulas[row["observableId"]], env, _ast)
         rel = abs(val - row["prediction"]) / max(abs(row["prediction"]), 1e-300)
         worst = max(worst, rel)
@@ -317,7 +341,11 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
         raise SystemExit(f"PEtab export: the SBML model has {sbml_check['errors']} errors: {sbml_check['messages']}")
     pd.DataFrame(list(obs_rows.values())).to_csv(out / "observables.tsv", sep="\t", index=False)
     pd.DataFrame(meas_rows).to_csv(out / "measurements.tsv", sep="\t", index=False)
-    pd.DataFrame({"conditionId": ["c0"]}).to_csv(out / "conditions.tsv", sep="\t", index=False)
+    if steady:
+        pd.DataFrame({"conditionId": ["c_pre", "c0"], "preeq_flag": [1.0, 0.0]}).to_csv(
+            out / "conditions.tsv", sep="\t", index=False)
+    else:
+        pd.DataFrame({"conditionId": ["c0"]}).to_csv(out / "conditions.tsv", sep="\t", index=False)
     par.to_csv(out / "parameters.tsv", sep="\t", index=False)
     (out / "problem.yaml").write_text(
         "format_version: 1\nparameter_file: parameters.tsv\nproblems:\n- condition_files: [conditions.tsv]\n"
@@ -344,6 +372,19 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
                                if not log_model else float(sum(math.log(r["measurement"]) for r in ref_rows)))}
     (out / "phoskintime_reference.json").write_text(json.dumps(ref, indent=2, default=float) + "\n", encoding="utf-8")
     return ref
+
+
+def _pre_equilibration(plan, t0: float) -> None:
+    """initial_condition_policy steady_state_all in PEtab (PHASE_FINAL_ADD7 item 10): ``preeq_flag`` (1 in the
+    pre-equilibration condition, 0 after), the drives read t_drive = t0 + (time − t0)(1 − preeq_flag), i.e. they are
+    held at t0 while the model is pre-equilibrated (PhosKinTime's rest point under the pre-stimulus drive; sbmlsim
+    integrates forward, which would otherwise use the late drive), and ``k_ref`` the rate of the reference values that
+    follow the fold-change denominators during the pre-equilibration (``export_problem``)."""
+    plan.parameters.update({"preeq_flag": 0.0, "t_zero": float(t0), "k_ref": 1.0, "t_drive": None})
+    plan.parameter_units.update({"preeq_flag": "dimensionless", "t_zero": "min", "k_ref": "per_min",
+                                 "t_drive": "min"})
+    plan.assignments["t_drive"] = "t_zero + (time - t_zero) * (1 - preeq_flag)"
+    plan.drive_time = "t_drive"
 
 
 def _to_log_parameters(plan, par, obs_rows):

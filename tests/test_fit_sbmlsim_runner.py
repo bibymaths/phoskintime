@@ -63,10 +63,10 @@ def test_the_runner_fits_with_sbmlsim_and_resumes(tmp_path):
 
 
 def test_a_setting_without_a_petab_form_stops_the_sbmlsim_fit(tmp_path):
-    _out, _conf, rc = _run(tmp_path, 2, flags=["--initial-condition-policy", "steady_state_all"], cores=1)
+    _out, _conf, rc = _run(tmp_path, 2, flags=["--observable-scaling", "analytic_scale"], cores=1)
     assert rc != 0
     log = (tmp_path / "run.log").read_text() if (tmp_path / "run.log").exists() else ""
-    assert "--fit-engine jax" in log and "steady_state_all" in log, log[-3000:]
+    assert "--fit-engine jax" in log and "observable_scaling" in log, log[-3000:]
 
 
 def test_the_runner_fits_a_data_drive_run_with_sbmlsim(tmp_path):
@@ -195,3 +195,19 @@ def test_the_runner_fits_estimated_weight_smoothing_with_sbmlsim(tmp_path):
     assert len(ok) >= 1
     offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
     assert np.ptp(offset) <= 1e-5 * max(1.0, float(np.abs(offset).max())), offset
+
+
+def test_the_runner_fits_steady_state_all_with_sbmlsim(tmp_path):
+    """initial_condition_policy steady_state_all (PHASE_FINAL_ADD7 item 10): the PEtab problem pre-equilibrates every
+    measurement with the drive held at t0 (preeq_flag, t_drive) and the fold-change denominators as reference values;
+    the fit runs, and sbmlsim's cost differs from PhosKinTime's objective (roadrunner rest point, PhosKinTime's
+    acceptance) by one constant."""
+    out, _conf, rc = _run(tmp_path, 3, flags=["--initial-condition-policy", "steady_state_all"])
+    assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
+    v1 = out / "problem" / "petab_v1"
+    assert "preequilibrationConditionId" in (v1 / "measurements.tsv").read_text()
+    assert "preeq_flag" in (v1 / "conditions.tsv").read_text()
+    ok = pd.read_csv(out / "optimization" / "multistart_summary.csv").query("success")
+    assert len(ok) >= 1
+    offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
+    assert np.ptp(offset) <= 1e-4 * max(1.0, float(np.abs(offset).max())), offset

@@ -116,6 +116,12 @@ class ExportPlan:
     # tf_orphan_policy "data_drive" (N31): species id -> (grid, values, extrapolation, tau) of a driven protein's
     # activity, the PCHIP drive through its own data that replaces its activity in the TF input
     tf_drives: dict = field(default_factory=dict)
+    # initial_condition_policy steady_state_all in PEtab (PHASE_FINAL_ADD7 item 10): rate rules {target: formula},
+    # explicit parameter units {id: "dimensionless" | "per_min" | "min"}, and the symbol the drives read instead of
+    # ``time`` (t_drive = t0 + (time - t0)(1 - preeq_flag): the drive held at t0 during pre-equilibration)
+    rate_rules: dict = field(default_factory=dict)
+    parameter_units: dict = field(default_factory=dict)
+    drive_time: str | None = None
 
 
 def sid(prefix: str, *parts: object) -> str:

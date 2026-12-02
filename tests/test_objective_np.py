@@ -59,11 +59,14 @@ def _compare(out: Path, conf: Path) -> dict:
 SMOOTHING = ["--weight-smoothing-estimate", "true", "--weight-smoothing-kin", "0.3", "--weight-smoothing-tf", "0.2"]
 
 
-@pytest.mark.parametrize("case", ["linear", "log", "smoothing"])
+@pytest.mark.parametrize("case", ["linear", "log", "smoothing", "steady_state"])
 def test_the_numpy_objective_equals_the_jax_objective(tmp_path, case):
-    """``smoothing``: weight_smoothing_estimate, λ_kin and λ_tf fitted (SBML parameters in the rate laws)."""
+    """``smoothing``: weight_smoothing_estimate, λ_kin and λ_tf fitted (SBML parameters in the rate laws);
+    ``steady_state``: initial_condition_policy steady_state_all (roadrunner's rest point under the drive held at t0,
+    accepted with PhosKinTime's rule, against the JAX Newton solve)."""
     log = ["--observation-model", "log_fc_gaussian", "--prior-file", str(ROOT / "priors_likelihood.toml")]
-    flags = {"linear": [], "smoothing": SMOOTHING, "log": log}[case]
+    flags = {"linear": [], "smoothing": SMOOTHING, "log": log,
+             "steady_state": ["--initial-condition-policy", "steady_state_all"]}[case]
     out, conf, rc = run_networkmodel(tmp_path, flags=flags, max_iter=5)
     assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
     r = _compare(out, conf)

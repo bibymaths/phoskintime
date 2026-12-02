@@ -161,6 +161,9 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
         raw = _raw_vector(problem_def, {c: r[c] for c in df.columns})
         success = bool(r.get("success", True)) and np.isfinite(float(r["cost"]))
         f = float(problem_def.value(raw)) if success else float("nan")
+        # PhosKinTime's own check of the repeat (PHASE_FINAL_ADD7 item 11): under steady_state_all the objective is
+        # NaN when the rest point fails PhosKinTime's residual, positivity or stability rule
+        success = success and np.isfinite(f)
         rows.append({"start_id": sid_, "seed": int(seed) + sid_, "final_objective": f,
                      "sbmlsim_cost": float(r["cost"]), "success": success,
                      "convergence_status": "converged" if success else "failed", "optimizer_success": success,
