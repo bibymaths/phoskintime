@@ -116,4 +116,4 @@ vulnerabilities: [SECURITY.md](SECURITY.md).
 
 **AI use:** code-by-intent ([doi:10.5281/zenodo.24626373](https://doi.org/10.5281/zenodo.24626373)).
 
-The JAX ecosystem, SciPy and experimental researchers inspired me to build an open-source framework to study post-translational modifications (PTMs) at the cellular level.
+The SBML ecosystem (libSBML, libroadrunner, sbmlsim, PEtab, AMICI and pyPESTO), SciPy and experimental researchers inspired me to build an open-source framework to study post-translational modifications (PTMs) at the cellular level: models written as plain mechanism files, exchanged as standard SBML and PEtab, and fitted with tools the community already trusts.
