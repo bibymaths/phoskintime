@@ -1194,9 +1194,7 @@ def main():
                                    dtype=np.float64)
         opt_state = None
         try:
-            objective_raw = getattr(problem, "objective_raw", problem._objective_raw)
-            _, breakdown = objective_raw(best_x)
-            problem.final_loss_breakdown = {k: float(v) for k, v in breakdown.items()}
+            problem.final_loss_breakdown = dict(problem_def.terms(best_x)["breakdown"])
         except Exception as e:
             logger.warning("Could not compute the loss breakdown at the sbmlsim optimum: %s", e)
     elif args.n_starts > 1:

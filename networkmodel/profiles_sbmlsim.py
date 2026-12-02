@@ -136,14 +136,18 @@ def _reference(problem_def, starts, *, out: Path, eff: dict, rtol, atol, cores) 
     yaml_file, _ = _petab(problem_def, theta_hat, out / "petab" / "reference", eff=eff)
     records, thetas = _refit(problem_def, yaml_file, starts, out=out, eff=eff, rtol=rtol, atol=atol, cores=cores)
     best = select_reference(records)
-    ctx = problem_def.context(out / "context", prior_off=True)
-    n_eff = int(ctx.n_eff or 0)
+    from networkmodel.utils import n_eff_from_loss_data
+
+    lam = problem_def.lambdas
+    n_eff = int(n_eff_from_loss_data(problem_def.loss_data, problem_def.data_mode,
+                                     weights={"protein": lam["protein"], "rna": lam["rna"], "phospho": lam["phospho"],
+                                              "prior": 0.0}) or 0)
     th_ref = thetas[best["start"]] if best is not None else theta_hat
     opts = from_run(problem_def.settings)
     obs_model = str(getattr(problem_def.sys, "observation_model", "linear_fc_mse"))
     n_eff_used, inflation, n_eff_ac = n_eff, 1.0, None
     if opts.get("n_eff_rule") == "autocorrelation" and best is not None:
-        tab = problem_def.objective_problem().residual_table(th_ref)
+        tab = problem_def.numpy_objective(prior_off=True).residual_table(th_ref)
         series = {m: [g.sort_values("time_index")["residual"].to_numpy()
                       for _, g in df[df["in_likelihood"]].groupby("series", sort=True)] for m, df in tab.items()}
         n_eff_ac = n_eff_autocorrelation(series)

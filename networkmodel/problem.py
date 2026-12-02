@@ -456,6 +456,7 @@ class Problem:
             raise ValueError("set_prior: the new prior changes the θ layout")
         self.prior = prior
         self._objectives.pop(False, None)
+        self._objectives.pop(("numpy", False), None)
 
     def objective(self, *, prior_off: bool = False):
         """The scalar objective callable (raw θ -> JAX scalar).
@@ -468,8 +469,40 @@ class Problem:
         """
         return self.objective_problem(prior_off=prior_off).objective
 
+    def numpy_unsupported(self) -> list[str]:
+        """Settings the numpy objective on the SBML model (``networkmodel.objective_np``) does not cover yet; empty
+        when it covers the problem. Until each is ported (PHASE_FINAL_ADD6/ADD7), ``value`` and ``terms`` evaluate
+        such problems with the JAX objective."""
+        from networkmodel.options import from_run
+
+        why = []
+        if str(getattr(self.sys, "ic_policy", "data")) != "data":
+            why.append("initial_condition_policy steady_state_all")
+        if self.n_hyper:
+            why.append("fitted prior hyperparameters (pooling fixed_tau)")
+        if from_run(self.settings).get("weight_smoothing_estimate"):
+            why.append("weight_smoothing_estimate")
+        return why
+
+    def numpy_objective(self, *, prior_off: bool = False):
+        """The objective on the SBML model (``networkmodel.objective_np.Objective``), built once each.
+
+        Args:
+            prior_off (bool): The data-only objective.
+
+        Returns:
+            networkmodel.objective_np.Objective: The objective.
+        """
+        from networkmodel.objective_np import Objective
+
+        key = ("numpy", bool(prior_off))
+        if key not in self._objectives:
+            self._objectives[key] = Objective(self, prior_off=prior_off)
+        return self._objectives[key]
+
     def value(self, theta, *, prior_off: bool = False) -> float:
-        """The objective at raw ``theta`` as a float (eager evaluation).
+        """The objective at raw ``theta`` as a float: the SBML model's (``networkmodel.objective_np``), or the JAX
+        objective for the settings of ``numpy_unsupported``.
 
         Args:
             theta (array-like): Raw θ.
@@ -478,12 +511,15 @@ class Problem:
         Returns:
             float: The value.
         """
+        if not self.numpy_unsupported():
+            return self.numpy_objective(prior_off=prior_off).value(theta)
         import jax.numpy as jnp
 
         return float(self.objective(prior_off=prior_off)(jnp.asarray(theta, dtype=jnp.float64)))
 
     def terms(self, theta) -> dict:
-        """Objective total, data term and prior term at raw ``theta`` (the prior-on objective's breakdown).
+        """Objective total, data term and prior term at raw ``theta`` (the prior-on objective's breakdown): the SBML
+        model's (``networkmodel.objective_np``), or the JAX objective's for the settings of ``numpy_unsupported``.
 
         Args:
             theta (array-like): Raw θ.
@@ -491,6 +527,10 @@ class Problem:
         Returns:
             dict: objective, data_term, prior_term and breakdown (floats).
         """
+        if not self.numpy_unsupported():
+            r = self.numpy_objective().terms(theta)
+            r["breakdown"] = {k: float(v) for k, v in r["breakdown"].items()}
+            return {k: (float(v) if k != "breakdown" else v) for k, v in r.items()}
         total, br = self.objective_problem()._objective_raw(np.asarray(theta, dtype=np.float64))
         br = {k: float(v) for k, v in br.items()}
         prior_term = float(br.get("prior", 0.0))

@@ -204,8 +204,10 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
     out.mkdir(parents=True, exist_ok=True)
     run = label
     opts = from_run(eff)
-    problem = problem_def.objective_problem()
-    prior = problem.prior
+    # the reference the problem is checked against: the objective on the SBML model (networkmodel.objective_np), or
+    # the JAX objective for the settings it does not cover yet (Problem.numpy_unsupported)
+    problem = problem_def.objective_problem() if problem_def.numpy_unsupported() else problem_def.numpy_objective()
+    prior = problem_def.prior
     _refuse(eff, opts, prior)
     sys_obj, idx, slices = problem.sys, problem.sys.idx, problem.slices
     theta = np.asarray(theta, dtype=float)

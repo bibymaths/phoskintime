@@ -253,7 +253,9 @@ def run_reference(*, run_dir: str | Path, starts_file: str | Path | None = None)
 
     payload = {
         "f_ref": float(best["f"]) if best is not None else float("nan"),
-        "f_at_theta_hat": float(objective_at(ctx.objective_fun, theta_hat)),
+        # the data term at θ̂ as fit.json records it (Problem.value: the objective on the SBML model where it covers
+        # the run), so the rebuild check compares like with like; f_ref and the profile points stay on ctx's objective
+        "f_at_theta_hat": float(problem_def.value(theta_hat, prior_off=True)),
         "status": best["status"] if best is not None else "not_usable",
         "usable": best is not None, "converged": best is not None,  # 'converged' kept for older readers
         "reference_start": best["start"] if best is not None else None,

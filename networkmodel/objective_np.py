@@ -149,21 +149,26 @@ class Objective:
         self.rows = likelihood_rows(problem.loss_data, problem.data_mode, self.weights) \
             if self.obs_model == "log_fc_gaussian" else None
         self.n_model = max(int(sl.stop) for sl in problem.slices.values())
+        # the interface of the JAX objective object (GlobalODEScalarObjective) that the PEtab export and the profiles
+        # read
+        self.slices, self.loss_data, self.data_mode = problem.slices, problem.loss_data, problem.data_mode
+        self.time_grid = np.asarray(problem.solver_times, float)
+        self.lambdas = dict(problem.lambdas)
         self.tol = {"rtol": float(ODE_REL_TOL), "atol": float(ODE_ABS_TOL), "max_steps": int(ODE_MAX_STEPS)}
 
     def trajectory(self, theta):
-        """The SBML trajectory on the solver grid at raw ``theta``."""
+        """(solver times, the SBML trajectory on them) at raw ``theta``."""
         from networkmodel.params import unpack_params
         from networkmodel.simulate_sbml import simulate
 
         theta = np.asarray(theta, dtype=float)
         self.sys.update(**unpack_params(theta[: self.n_model], self.p.slices))
-        return simulate(self.sys, np.asarray(self.p.solver_times, float), **self.tol)
+        return self.time_grid, simulate(self.sys, self.time_grid, **self.tol)
 
     def terms(self, theta) -> dict:
         """objective, data_term, prior_term and the breakdown at raw ``theta``."""
         theta = np.asarray(theta, dtype=float)
-        Y = self.trajectory(theta)
+        _, Y = self.trajectory(theta)
         preds = predict_observables(Y, self.p.loss_data, self.p.data_mode)
         sig = None
         if self.rows is None:
@@ -196,6 +201,38 @@ class Objective:
             br["prior"] = prior_term
         total = data + prior_term
         return {"objective": total, "data_term": data, "prior_term": prior_term, "breakdown": br}
+
+    def _objective_raw(self, theta):
+        """(objective, breakdown) at raw ``theta`` (the JAX objective object's form)."""
+        r = self.terms(theta)
+        return r["objective"], r["breakdown"]
+
+    def residual_table(self, theta) -> dict:
+        """Per-row residuals of the data term at raw ``theta``: {modality: DataFrame(series, time_index, obs, pred,
+        residual, in_likelihood)} (``GlobalODEScalarObjective.residual_table`` on the SBML trajectory)."""
+        import pandas as pd
+
+        from networkmodel.backend import OBS_KEYS, likelihood_rows
+        from networkmodel.baselines import FC_FLOOR
+
+        _, Y = self.trajectory(theta)
+        preds = predict_observables(Y, self.loss_data, self.data_mode)
+        rows = likelihood_rows(self.loss_data, self.data_mode, self.weights)
+        log_model = self.obs_model == "log_fc_gaussian"
+        out = {}
+        for m, (pred, obs, _w) in preds.items():
+            key = OBS_KEYS[m]
+            p = np.asarray(self.loss_data[f"p_{key}"])
+            series = [f"{int(a)}|{int(b)}" for a, b in zip(p, self.loss_data["s_pho"])] if m == "phospho" else \
+                [str(int(a)) for a in p]
+            keep = np.zeros(pred.size, bool)
+            if m in rows:
+                keep[rows[m]["index"]] = True
+            with np.errstate(divide="ignore", invalid="ignore"):
+                res = (np.log(obs) - np.log(np.maximum(pred, FC_FLOOR))) if log_model else (pred - obs)
+            out[m] = pd.DataFrame({"series": series, "time_index": np.asarray(self.loss_data[f"t_{key}"], int),
+                                   "obs": obs, "pred": pred, "residual": res, "in_likelihood": keep})
+        return out
 
     def value(self, theta) -> float:
         """The objective at raw ``theta``."""
