@@ -904,19 +904,26 @@ def main():
         logger.info("[Model] initial_condition_policy %s: the fit starts every solve at the steady state of its "
                     "parameters (tolerance %g).", sys.ic_policy, sys.steady_state_tol)
 
-    # 5) Precompute loss data on solver time grid
-    solver_times = np.unique(np.concatenate([args.time_points_protein, args.time_points_rna, args.time_points_phospho]))
+    # 2) The problem (networkmodel.problem.build_problem, the builder every rebuild uses too): loss data on the solver
+    # time grid with its baselines, the design bounds, the zero-influence mask (N24), the start θ and the names.
+    from networkmodel import problem as _pm
 
-    loss_data = prepare_fast_loss_data(idx, df_prot, df_rna, df_pho, solver_times)
-    from networkmodel.baselines import baseline_index  # baseline times defined once (N7)
-
-    loss_data["prot_base_idx"] = baseline_index(solver_times, "protein", sys.baseline_times)
-    loss_data["rna_base_idx"] = baseline_index(solver_times, "rna", sys.baseline_times)
-    loss_data["pho_base_idx"] = baseline_index(solver_times, "phospho", sys.baseline_times)
+    if args.scan:
+        # Compatibility stub (networkmodel.scan): logs a deprecation warning and returns the lambdas of args.
+        run_hyperparameter_scan(args, sys, None, defaults, None, None, None, None, None)
+    lambdas = {
+        "protein": args.lambda_protein,
+        "rna": args.lambda_rna,
+        "phospho": args.lambda_phospho,
+        "prior": args.lambda_prior
+    }
+    logger.info(f"[Scan] Using lambdas: {lambdas}")
+    problem_def = _pm.build_problem(net, live_settings(args), lambdas=lambdas, optimizer=args.optimizer,
+                                    max_iter=args.max_iter, tol=1e-6, seed=args.seed, log=logger)
+    loss_data, solver_times, mode = problem_def.loss_data, problem_def.solver_times, problem_def.data_mode
+    slices, custom_bounds = problem_def.slices, problem_def.custom_bounds
     args.baseline_times = dict(sys.baseline_times)  # recorded in effective_settings (rebuilds read the run's own)
     if str(getattr(args, "observable_scaling", "fold_change")) != "fold_change":  # T1.3
-        loss_data["observable_scaling"] = str(args.observable_scaling)
-        sys.observable_data = (loss_data, solver_times)  # the exports compute the same scales
         logger.info("[Observables] %s: scales are computed in closed form at every evaluation.",
                     args.observable_scaling)
     logger.info(
@@ -928,30 +935,9 @@ def main():
     if float(args.lambda_phospho) == 0.0 and int(loss_data.get("n_ph", 0)) > 0:
         logger.warning("[GlobalObjective] Phospho data are present but --lambda-phospho is zero.")
 
-    # 6) Decision vector bounds
+    from networkmodel.utils import WEIGHT_SET_NOTE, ZERO_INFLUENCE_LABEL
 
-    # Calculate optimal bounds based on network topology and data constraints
-    custom_bounds = calculate_bio_bounds(
-        idx, df_prot, df_rna, tf_mat, kin_in,
-        time_points={"protein": args.time_points_protein, "rna": args.time_points_rna,
-                     "phospho": args.time_points_phospho})
-
-    # Initialize raw params using these custom bounds for optimization.
-    # The theta layout intentionally excludes network alpha/beta construction weights.
-    theta0, slices, xl, xu = init_raw_params(defaults, custom_bounds=custom_bounds)
-
-    # N24 (P3 decision 4): parameters without data influence are fixed at their start value and reported.
-    from networkmodel.utils import (WEIGHT_SET_NOTE, ZERO_INFLUENCE_LABEL, apply_zero_influence_mask,
-                                    zero_influence_parameters)
-
-    _st = getattr(sys, "smoothing_targets", None)  # fitted λ: an edge counts if it has weight at λ = 0 or λ = 1
-    _zi = zero_influence_parameters(idx, W_global if _st is None else (abs(_st["W0"]) + abs(_st["W1"])),
-                                    tf_mat if _st is None else (abs(_st["TF0"]) + abs(_st["TF1"])),
-                                    edge_kinases=set(df_kin["kinase"]))
-    if tf_info["driven"]:
-        _zi["data_driven"] = sorted(tf_info["driven"])
-    _xl_design, _xu_design = np.array(xl, dtype=float, copy=True), np.array(xu, dtype=float, copy=True)
-    xl, xu, zero_influence_mask, _zi_names = apply_zero_influence_mask(_zi, idx, slices, theta0, xl, xu)
+    _zi, _zi_names = problem_def.zero_influence, problem_def.zero_influence["names"]
     for _n in _zi_names:
         _why = (f"all edge weights <= {_zi['threshold']:g}" if _n.startswith("c_k[")
                 else "protein without phosphosites; E_i acts only on site states")
@@ -970,9 +956,6 @@ def main():
         "set_by_kinopt_weight": [f"c_k[{k}]" for k in _zi["c_k_weight_set"]], "set_by_kinopt_weight_note": WEIGHT_SET_NOTE,
         "sites_without_kinase_inflow": _zi["sites_without_kinase_inflow"]}})
 
-    pinn_config = None
-    pinn_spec = None
-
     if args.enable_pinn:
         # Quarantined (KNOWN_ISSUES N12): no PINN/NeuralODE in mechanistic experiments; it can mask solver
         # failures. The code is kept under experimental/ and is not reachable from this workflow.
@@ -980,61 +963,18 @@ def main():
             "enable_pinn is not available in the networkmodel workflow: the PINN/NeuralODE path is quarantined "
             "under experimental/ (see KNOWN_ISSUES.md N12). Set enable_pinn = false."
         )
-        from experimental.pinn import PinnConfig, extend_theta_with_pinn
+    from types import SimpleNamespace
 
-        pinn_config = PinnConfig.from_args(args)
-        theta0, xl, xu, pinn_spec = extend_theta_with_pinn(
-            theta0=theta0,
-            xl=xl,
-            xu=xu,
-            sys=sys,
-            config=pinn_config,
-        )
+    # Mechanistic run: a plain "off" record; the PINN package is not imported (N12).
+    pinn_config = SimpleNamespace(enabled=False, mode="off")
+    pinn_spec = None
 
-        logger.info(
-            "[PINN] Enabled mode=%s hidden_size=%d depth=%d neural_params=%d total_theta=%d",
-            pinn_config.mode,
-            pinn_config.hidden_size,
-            pinn_config.depth,
-            pinn_spec.n_neural_params,
-            theta0.size,
-        )
-    else:
-        from types import SimpleNamespace
-
-        # Mechanistic run: a plain "off" record; the PINN package is not imported (N12).
-        pinn_config = SimpleNamespace(enabled=False, mode="off")
-
-    parameter_names = np.empty(theta0.shape[0], dtype=object)
-
-    for name, sl in slices.items():
-        if name == "c_k":
-            labels = [f"c_k[{k}]" for k in idx.kinases]
-        elif name == "Dp_i":
-            labels = [
-                f"Dp_i[{p}_{s}]"
-                for p, sites in zip(idx.proteins, idx.sites)
-                for s in sites
-            ]
-        elif name in ("tf_scale", "lambda_kin", "lambda_tf"):
-            labels = [name]
-        else:
-            labels = [f"{name}[{p}]" for p in idx.proteins]
-
-        parameter_names[sl] = labels
-
-    if pinn_spec is not None and getattr(pinn_spec, "n_neural_params", 0):
-        parameter_names[pinn_spec.nn_slice] = list(pinn_spec.parameter_names)
-
-    parameter_names = parameter_names.tolist()
-
+    theta0, xl, xu = problem_def.theta_start, problem_def.lower, problem_def.upper
     _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg)
 
     logger.info("[Optimizer] theta0.shape=%s xl.shape=%s xu.shape=%s", theta0.shape, xl.shape, xu.shape)
     if theta0.shape != xl.shape or theta0.shape != xu.shape:
         raise ValueError(f"theta0/xl/xu shape mismatch: {theta0.shape}, {xl.shape}, {xu.shape}")
-    if "alpha" in slices or "beta" in slices:
-        raise ValueError("alpha/beta are fixed network weights and must not be optimized")
     for _name, _sl in slices.items():
         logger.info("[Optimizer] theta group %-8s slice=(%d,%d) size=%d", _name, _sl.start, _sl.stop,
                     _sl.stop - _sl.start)
@@ -1056,138 +996,18 @@ def main():
             indent=2,
         )
 
-    # --- HYPERPARAMETER SCAN ---
-    if args.scan:
-
-        runner = None
-        pool = None
-        logger.warning(
-            "[Deprecated Config] Hyperparameter scan is retained for compatibility but runs without legacy evolutionary parallelization in JAXopt mode.")
-
-        # This function will run the loop, save Excel/PNGs, and return the best dict
-        best_lambdas = run_hyperparameter_scan(
-            args, sys, loss_data, defaults, solver_times, runner, slices, xl, xu
-        )
-
-        logger.info(f"[Runner] Adopting optimized hyperparameters: {best_lambdas}")
-        lambdas = {
-            "protein": best_lambdas["lambda_protein"],
-            "phospho": best_lambdas["lambda_phospho"],
-            "rna": best_lambdas["lambda_rna"],
-            "prior": best_lambdas["lambda_prior"]
-        }
-
-        if pool is not None:
-            pool.close()
-            pool.join()
-
-    else:
-        # Standard manual arguments
-        lambdas = {
-            "protein": args.lambda_protein,
-            "rna": args.lambda_rna,
-            "phospho": args.lambda_phospho,
-            "prior": args.lambda_prior
-        }
-
-    logger.info(f"[Scan] Using lambdas: {lambdas}")
-
     warn_deprecated_backend_options(vars(args), logger_obj=logger)
     args.solver = "jaxopt"
-    mode = detect_data_mode(loss_data=loss_data, logger_obj=logger)
-    # PRIOR-A: the objective prior from the priors file, resolved per parameter against the design bounds.
-    from networkmodel.priors import load_spec as _load_prior_spec, resolve as _resolve_prior, resolve_prior_path
-    from networkmodel.priors import noise_var_from_pilot as _noise_var_from_pilot
-    from networkmodel.priors import pseudo_observation_weight as _pseudo_obs_weight
-    from networkmodel.priors import resolve_noise_var as _resolve_noise_var
-
-    _prior_path = resolve_prior_path(getattr(args, "prior_file", ""), getattr(args, "resolved_config_path", None))
+    # PRIOR-A: the objective prior from the priors file, resolved per parameter against the design bounds and written
+    # to priors_resolved.csv (networkmodel.problem.fit_prior); it completes the θ layout (fitted hyperparameters).
+    nm_prior = _pm.fit_prior(problem_def, args, output_dir=args.output_dir, log=logger)
     from networkmodel import parameterisation as _param
 
-    _sp_np = lambda _x: _param.to_physical_np(_x, "logaddexp")  # noqa: E731  raw -> physical (T1.1-aware)
-    from networkmodel.priors import with_ck_centre as _with_ck_centre
-
-    _prior_spec = _with_ck_centre(_load_prior_spec(_prior_path), str(getattr(args, "ck_prior_centre", "kinopt_beta")))
-    # PRIOR-B: one pseudo-observation weighs what one data point weighs (kappa_1 = mean_m noise_var_m / N_m).
-    _n_obs = {"protein": int(np.sum(loss_data.get("w_prot", []))) if mode.fit_protein else 0,
-              "mrna": int(np.sum(loss_data.get("w_rna", []))) if mode.fit_mrna else 0,
-              "phospho": int(np.sum(loss_data.get("w_pho", []))) if mode.fit_phospho else 0}
-    _lam = {"protein": float(lambdas["protein"]), "mrna": float(lambdas["rna"]), "phospho": float(lambdas["phospho"])}
-    _pow, _calib = None, {}
-    if (_prior_spec.get("global") or {}).get("strength") == "pseudo_observation":
-        # DECISIONS_S2 item 2: noise_var rule (design_delta default | pilot | table); kappa_1 includes lambda_m.
-        _nv = _resolve_noise_var(_prior_spec)
-        _nv_values, _pilot = _nv["values"], None
-        if _nv["rule"] == "pilot":
-            # One prior-off fit, warm-started from the first multistart start (theta0 projected on the box).
-            from networkmodel.optimizers import minimize_bounded as _mb
-            from networkmodel.utils import n_eff_per_modality as _n_eff_m
-
-            _pp = GlobalODEScalarObjective(prior=None, sys=sys, slices=slices, loss_data=loss_data, defaults=defaults,
-                                           lambdas=lambdas, time_grid=solver_times, xl=xl, xu=xu, data_mode=mode,
-                                           pinn_config=pinn_config, pinn_spec=pinn_spec, optimizer=args.optimizer)
-            _pres = _mb(_pp.objective, theta0, xl, xu, optimizer="lbfgsb")
-            _, _pbrk = _pp._objective_raw(np.asarray(_pres.theta, dtype=float))
-            _loss = {m: float(_pbrk[m]) for m in ("protein", "mrna", "phospho") if m in _pbrk}
-            _wsum = {"protein": float(np.sum(loss_data.get("w_prot", []))),
-                     "mrna": float(np.sum(loss_data.get("w_rna", []))),
-                     "phospho": float(np.sum(loss_data.get("w_pho", [])))}
-            _neff = _n_eff_m(loss_data, mode, {"protein": _lam["protein"], "rna": _lam["mrna"],
-                                               "phospho": _lam["phospho"]})
-            _nv_values = _noise_var_from_pilot(_loss, _wsum, _neff)
-            if not _nv_values or not all(v > 0.0 for v in _nv_values.values()):  # review N2
-                raise RuntimeError(f"noise_var = 'pilot': non-positive or empty sigma²-hat {_nv_values}; use "
-                                   "'design_delta' or a table")
-            if _pres.status != "converged":
-                logger.warning("[Prior] pilot prior-off fit ended %s (KKT %.3g): sigma²-hat from a stalled fit",
-                               _pres.status, _pres.kkt_residual)
-            _pilot = {"status": _pres.status, "kkt_residual": float(_pres.kkt_residual),
-                      "objective": float(_pres.final_objective), "loss_terms": _loss, "n_eff": _neff}
-            logger.info("[Prior] pilot prior-off fit: %s, objective %.8g; noise_var %s", _pres.status,
-                        _pres.final_objective, _nv_values)
-        _pow = _pseudo_obs_weight(_nv_values, _n_obs, _lam)
-        _calib = {"noise_var_rule": _nv["rule"], "noise_var": _nv_values, "delta": _nv["delta"],
-                  "n_obs": _n_obs, "lambdas": _lam, "kappa_1": _pow, "pilot": _pilot}
-    nm_prior = _resolve_prior(_prior_spec, parameter_names, _sp_np(_xl_design), _sp_np(_xu_design),
-                              fixed=zero_influence_mask, kinopt_beta=kin_beta_map,
-                              regularization_lambda=float(lambdas["prior"]), pseudo_observation_weight=_pow,
-                              spec_path=_prior_path, calibration=_calib)
-    if nm_prior.n_hyper:
-        # c_k pooling fixed_tau: the fitted hyperparameter exp(mu) goes on the tail of θ, softplus coordinate.
-        _isp = _param.to_raw_np
-        _hl, _hu = nm_prior.hyper_bounds()
-        theta0 = np.concatenate([np.asarray(theta0, float), _isp(nm_prior.hyper_init())])
-        xl = np.concatenate([np.asarray(xl, float), _isp(_hl)])
-        xu = np.concatenate([np.asarray(xu, float), _isp(_hu)])
-        zero_influence_mask = np.concatenate([np.asarray(zero_influence_mask, bool), np.zeros(nm_prior.n_hyper, bool)])
-        parameter_names = list(parameter_names) + [h["parameter"] for h in nm_prior.hyper_rows]
-    _prior_sha = nm_prior.to_csv(os.path.join(args.output_dir, "priors_resolved.csv"))
-    _upd_meta(args.output_dir, {"priors": {**nm_prior.metadata(_prior_sha), "n_obs": _n_obs,
-                                           "pseudo_observation_weight": _pow,
-                                           "ck_prior_centre": str(getattr(args, "ck_prior_centre", "kinopt_beta"))}})
-    logger.info("[Prior] %s: mode %s, strength %g, aggregation %s, %d parameters + %d hyperparameters "
-                "(priors_resolved.csv); design-middle c_k centres: %s", _prior_path, nm_prior.mode,
-                nm_prior.strength, nm_prior.aggregation, nm_prior.n, nm_prior.n_hyper,
-                ", ".join(nm_prior.fallback_entities()) or "none")
-    def _make_problem(_prior):
-        """The run's ``GlobalODEScalarObjective`` with the given prior."""
-        return GlobalODEScalarObjective(
-            prior=_prior,
-            sys=sys,
-            slices=slices,
-            loss_data=loss_data,
-            defaults=defaults,
-            lambdas=lambdas,
-            time_grid=solver_times,
-            xl=xl,
-            xu=xu,
-            data_mode=mode,
-            pinn_config=pinn_config,
-            pinn_spec=pinn_spec,
-            optimizer=args.optimizer,
-        )
-
-    problem = _make_problem(nm_prior)
+    theta0, xl, xu = problem_def.theta_start, problem_def.lower, problem_def.upper
+    zero_influence_mask, parameter_names = problem_def.fixed_mask, problem_def.parameter_names
+    _n_obs = problem_def.prior_record["n_obs"]
+    _make_problem = problem_def.make_objective  # the one objective constructor (networkmodel.problem)
+    problem = problem_def.objective_problem()
 
     def _is_pinn_runtime() -> bool:
         """True when an enabled hybrid/neuralode PINN with neural parameters is in use."""
@@ -1270,29 +1090,35 @@ def main():
     if nm_prior.pools("empirical_bayes"):  # POOLING_GENERAL: mu, tau from the outer loop, then the usual fit
         nm_prior, theta_start = _empirical_bayes_pooling(args, nm_prior, _make_problem, theta0, xl, xu,
                                                          zero_influence_mask, mode, parameter_names)
-        problem = _make_problem(nm_prior)
-        _prior_sha = nm_prior.to_csv(os.path.join(args.output_dir, "priors_resolved.csv"))
-        _upd_meta(args.output_dir, {"priors": {**nm_prior.metadata(_prior_sha), "n_obs": _n_obs,
-                                               "pseudo_observation_weight": _pow}})
+        problem_def.set_prior(nm_prior)
+        problem = problem_def.objective_problem()
+        _pm.write_resolved_prior(problem_def, args.output_dir, with_centre=False)
+    problem_def.theta_start = np.asarray(theta_start, dtype=np.float64)
 
-    ctx = InferenceContext(
-        objective_fun=problem.objective,
-        theta0=theta_start,
-        lower=xl,
-        upper=xu,
-        mode=mode,
-        output_dir=args.output_dir,
-        parameter_names=parameter_names,
-        maxiter=args.max_iter,
-        tol=1e-6,
-        optimizer=args.optimizer,
-    )
+    # The model specification (model_spec/), written once before the fit: what every rebuild needs (the inputs with
+    # sha256, the recorded settings, bounds, mask, names, θ_start). Process-parallel multistart workers rebuild from it
+    # and check the objective at θ_start.
+    from networkmodel.run_settings import load_run_settings as _load_run_settings
+
+    _parallel = str(getattr(args, "multistart_parallel", "threads"))
+    _processes = args.n_starts > 1 and _parallel == "processes" and int(args.cores) > 1
+    _inputs = {k: getattr(args, k, "") for k in _pm.INPUT_KEYS
+               if k != "collectri" or getattr(args, "tf_sign_source", "beta") == "network"}
+    _spec_dir = _pm.write_model_spec(
+        problem_def, args.output_dir, inputs=_inputs, settings=_load_run_settings(args.output_dir),
+        switches={"normalize_fc_steady": args.normalize_fc_steady,
+                  "use_initial_condition_from_data": args.use_initial_condition_from_data},
+        preprocessed_kinase_net=getattr(args, "preprocessed_kinase_net", "") or None,
+        prior_file=problem_def.prior_file, cores=int(args.cores),
+        objective_at_start=problem_def.value(theta_start) if _processes else None)
+    logger.info("[Output] Model specification: %s", _spec_dir)
+
+    ctx = problem_def.context(args.output_dir, theta=theta_start)
     _ms_solutions = None  # DECISIONS_C1_FINAL item 2: kept multistart solutions for the profile reference
     if args.n_starts > 1:
         try:
-            _parallel = str(getattr(args, "multistart_parallel", "threads"))
             _payload = None
-            if _parallel == "processes" and int(args.cores) > 1:  # A4: workers rebuild the objective from the payload
+            if _processes:  # A4: workers rebuild the objective from the payload
                 _payload = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas,
                                                    output_dir=args.output_dir)
             ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores,
@@ -1372,20 +1198,12 @@ def main():
         data_mode=mode,
         loss_breakdown=dict(problem.final_loss_breakdown),
     )
+    # θ̂ and the objective, data term and prior term at θ̂ (model_spec/theta_hat.npy, fit.json), written once; every
+    # rebuild checks its objective against them (P2).
+    _pm.write_fit(problem_def, args.output_dir, best_x, solutions=_ms_solutions)
     # Replace the original ctx with a post-optimization version.
     # Only theta0 changes — everything else is identical.
-    ctx = InferenceContext(
-        objective_fun=problem.objective,
-        theta0=best_x,
-        lower=xl,
-        upper=xu,
-        mode=mode,
-        output_dir=args.output_dir,
-        parameter_names=parameter_names,
-        maxiter=args.max_iter,
-        tol=1e-6,
-        optimizer=args.optimizer,
-    )
+    ctx = problem_def.context(args.output_dir, theta=best_x)
 
     # Final phase: every run keeps its rebuild payload (θ̂, the raw box incl. masks, names, inputs), so later analyses
     # (milestone profiles, experiment design T1.6, posterior, PEtab export) can rebuild its objective.
