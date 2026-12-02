@@ -32,6 +32,6 @@ check = api.check_bundle(bundle)              # the bundle against contracts/pho
 The post-run analyses and exports are importable too: `networkmodel.analysis.ANALYSES` and `run_analysis(name, argv)`,
 `networkmodel.exchange.EXPORTS` and `run_export(name, argv)` (the same as `phoskintime analyze` / `export`).
 
-The model itself (data loading, the network, the JAX/Diffrax right-hand side, objectives, optimizers, profiles,
-posterior) is documented in the [API Reference](../reference.md) and on the
+The model itself (data loading, the network, the mechanism file and SBML model, the objective, the fit engines,
+profiles, posterior) is documented in the [API Reference](../reference.md) and on the
 [Global Network Model](global/README.md) page.

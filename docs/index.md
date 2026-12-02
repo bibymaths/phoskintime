@@ -10,9 +10,9 @@ hide:
 
 PhosKinTime models phosphoproteomics, proteomics and transcriptomics time series with one coupled ODE system: kinases
 drive the phosphorylation of their substrate sites, and transcription factors regulate the mRNA of their targets
-(the **network model**, `networkmodel/`). The fit runs on JAX and Diffrax (stiff solvers, exact gradients), with
-multistart optimization, data-only profile likelihoods, an optional Bayesian posterior and a check of every fit
-against the KKT conditions. The kinase-site and TF-target weights come from the separate tools KinOpt and TFOpt.
+(the **network model**, `networkmodel/`). The model starts from a mechanism file (`models/*.toml`): PhosKinTime builds
+an SBML model of the network from it and fits it as a PEtab problem in sbmlsim (or AMICI with pyPESTO), with multistart
+optimization, data-only profile likelihoods, and an optional Laplace or MCMC posterior. The kinase-site and TF-target weights come from the separate tools KinOpt and TFOpt.
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.15351017.svg)](https://doi.org/10.5281/zenodo.15351017)
 

@@ -29,28 +29,36 @@
 ::: networkmodel.config
 ::: networkmodel.io
 
-### Physics Kernels (JIT)
+### Mechanism files and the SBML model
+
+::: networkmodel.mechanism
+::: networkmodel.simulate_sbml
+::: networkmodel.exchange.sbml_model
+::: networkmodel.kinase_drive
+
+### Simulation and initial state
+
+::: networkmodel.simulate
+::: networkmodel.SteadyStateAnalysis
+::: networkmodel.InitialConditions
+::: networkmodel.baselines
+
+### Numba kernels
 
 ::: networkmodel.models
 ::: networkmodel.TimeBucket
 
-### Numerical Integration & Solvers
+### Problem, objective and fit
 
-::: networkmodel.simulate
-::: networkmodel.backend
-::: networkmodel.SteadyStateAnalysis
-::: networkmodel.InitialConditions
-
-### Optimization & Loss Functions
-
-::: networkmodel.OptimizationProblem
-::: networkmodel.BayesianInference
 ::: networkmodel.problem
+::: networkmodel.objective_np
+::: networkmodel.backend
 ::: networkmodel.noise
+::: networkmodel.parameterisation
 ::: networkmodel.PosteriorObjective
-::: networkmodel.ProfileWorker
+::: networkmodel.fit_sbmlsim
+::: networkmodel.fit_pypesto
 ::: networkmodel.runner
-::: networkmodel.scan
 
 ### Analysis & Visualization
 
@@ -75,16 +83,18 @@
 ::: networkmodel.exchange.sbml
 ::: networkmodel.exchange.petab
 
-## Options, optimizers, profiles and the posterior (v0.7.0)
+## Options, profiles and the posterior (v0.7.0)
 
 ::: networkmodel.options
-::: networkmodel.optimizers
-::: networkmodel.multistart_workers
+::: networkmodel.run_settings
+::: networkmodel.sections
 ::: networkmodel.priors
 ::: networkmodel.tf_orphans
-::: networkmodel.profile_walk
-::: networkmodel.bayes
-::: networkmodel.bayes_run
+::: networkmodel.profiles_sbmlsim
+::: networkmodel.posterior_sbmlsim
+::: networkmodel.posterior_zeus
+::: networkmodel.empirical_bayes
+::: networkmodel.empirical_bayes_sbmlsim
 ::: networkmodel.sensitivity_matrix
 ::: networkmodel.experiment_design
 ::: networkmodel.time_resolved

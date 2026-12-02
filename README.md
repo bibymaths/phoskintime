@@ -31,10 +31,11 @@
 PhosKinTime models phosphoproteomics, proteomics and transcriptomics time series with one coupled ODE system, the
 **network model**: kinases drive the phosphorylation of their substrate sites, and transcription factors regulate the
 mRNA of their targets. Four mechanisms of multisite phosphorylation are available: distributive (sites independent),
-sequential, combinatorial (every subset of sites a state) and saturation (saturating kinetics). The fit runs on JAX
-and Diffrax (stiff solvers, exact gradients) with multistart optimization (L-BFGS-B or SciPy SLSQP with hard bounds,
-every start checked against the KKT conditions), data-only profile likelihoods, an optional log fold-change
-likelihood and an optional Bayesian posterior (NUTS). The kinase–site and TF–target weights come from the separate
+sequential, combinatorial (every subset of sites a state) and saturation (saturating kinetics). Each mechanism is a
+file in `models/` (reactions and rate laws; a run may name its own, e.g. another PTM type). PhosKinTime builds an SBML
+model of the network from it and fits it as a PEtab problem in sbmlsim (or AMICI with pyPESTO), with multistart
+optimization, data-only profile likelihoods, an optional log fold-change likelihood and an optional Laplace or MCMC
+(zeus) posterior. The kinase–site and TF–target weights come from the separate
 tools [KinOpt](https://github.com/bibymaths/KinOpt) and [TFOpt](https://github.com/bibymaths/TFOpt); PhosKinTime reads
 their result workbooks ([External tools](https://bibymaths.github.io/phoskintime/Documentation/external_tools.html)).
 

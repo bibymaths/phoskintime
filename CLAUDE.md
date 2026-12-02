@@ -10,14 +10,16 @@ Library packages live at the repository root (no `src/`).
 - `config/` – the `phoskintime` command line (`config/cli.py`, typer: `example`, `validate`, `run`, `bundle`, `analyze`, `export`, `app`, `prep`, `clean`), paths (`constants.py`), logging setup.
 - `config_loader.py`, `config.toml` – networkmodel config loader and the single config file for all workflows.
 - `processing/` – preprocessing and mapping (`pixi run prep`).
-- `networkmodel/` – global network model, JAX backend, Bayesian inference (`pixi run phoskintime run`); also the
+- `models/` – mechanism files: the reactions and rate laws of each model family (`networkmodel/mechanism.py`).
+- `networkmodel/` – global network model: SBML model, PEtab fit (sbmlsim, pyPESTO), profiles, posterior
+  (`pixi run phoskintime run`); also the
   library interface (`api.py`), the example project (`example.py`), post-run analyses (`analysis/`,
   `phoskintime analyze`), SBML/PEtab exports (`exchange/`, `phoskintime export`) and the guided app (`app/`,
   `phoskintime app`).
 - `networkpruning/` – network pruning.
 - `common/bundle/` – the run bundle (`phoskintime bundle`); its contract is published to `contracts/phoskintime/`
   by `pixi run build-contract` (never edit the published copies by hand).
-- `tools/` – developer tools (`build_contract.py`, `build_brand.py`, LK-1/LK-2 entry checks).
+- `tools/` – developer tools (`build_contract.py`, `build_brand.py`, `build_tutorials.py`, `check_release.py`, `cbc_dec_26.py`).
 - `docs/provenance/egfr_cbc2026/` – EGFR inference and CBC 2026 poster scripts, kept unchanged as provenance (not
   entry points).
 - `notebooks/` – the tutorial notebooks `NN_*.ipynb` (00–11), rendered into the docs by `tools/build_tutorials.py`.

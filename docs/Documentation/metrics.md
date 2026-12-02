@@ -97,15 +97,19 @@ See the [Configuration Reference](configuration.md) for how to set `loss` (globa
 The KinOpt and TFOpt loss codes (`loss_type`) belong to those separate tools and are documented
 there; see [External tools](external_tools.md).
 
-### Global model loss terms (`networkmodel/backend.py`)
+### Network model data terms (`networkmodel/objective_np.py`)
 
-The current scalar JAX path reports weighted MSE terms from `multimodal_loss_from_trajectory`:
+The objective reports one data term per modality in its breakdown (`Problem.terms(theta)["breakdown"]`, and
+`picked_objectives.json` of a run):
 
-| Term | Description |
-|---|---|
-| `mrna_loss` | Weighted MSE on mRNA fold changes |
-| `protein_loss` | Weighted MSE on protein fold changes |
-| `phospho_loss` | Weighted MSE on phosphosite fold changes |
+| Term | `linear_fc_mse` | `log_fc_gaussian` |
+|---|---|---|
+| `protein` | weighted MSE on protein fold changes | −log likelihood of the protein ln fold changes |
+| `mrna` | weighted MSE on mRNA fold changes | −log likelihood of the mRNA ln fold changes |
+| `phospho` | weighted MSE on phosphosite fold changes | −log likelihood of the phosphosite ln fold changes |
+
+Under `linear_fc_mse` the data term is Σ_m λ_m·MSE_m; under `log_fc_gaussian` it is the sum of the modality terms, and
+the breakdown also gives σ_m, RSS_m and n_m per modality.
 
 ---
 

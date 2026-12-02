@@ -14,7 +14,11 @@ KinOpt and TFOpt are separate tools; their result workbooks are inputs to the ne
 ### Global (network-scale) workflow
 
 Solves a coupled ODE system spanning all genes, proteins, and kinases simultaneously. Calibrated
-against multi-omics time series (protein, mRNA, phospho). Uses JAX/JAXopt for deterministic scalar optimization and Diffrax Kvaerno solvers for ODE integration. The objective is mode-aware and includes only available mRNA, protein, and phospho observations.
+against multi-omics time series (protein, mRNA, phospho). The reactions come from a mechanism file
+([Mechanism files](mechanisms.md)); from it and the network PhosKinTime builds an SBML model, which libroadrunner
+solves for every evaluation. The fit is a PEtab problem of that model, fitted by sbmlsim (default) or by AMICI and
+pyPESTO; profiles, the Laplace posterior and empirical Bayes run in sbmlsim, and MCMC in zeus. The objective is
+mode-aware and includes only the available mRNA, protein and phospho observations.
 
 Packages involved: `processing`, `networkmodel`, `networkpruning`, `common` (including `common/frechet`).
 
@@ -35,11 +39,13 @@ flowchart TD
 
     subgraph global_wf ["Global Network Workflow"]
         H["networkmodel/runner.py\n• data loading\n• topology assembly\n• orchestration"]
-        I["networkmodel/OptimizationProblem.py\n• scalar objective wrapper"]
-        J["networkmodel/backend.py\n• Diffrax Kvaerno ODE integration\n• jaxopt.ProjectedGradient\n• JAX float64 numeric path"]
-        P["networkmodel/problem.py\n• one problem definition (objective, bounds, prior, noise)\n• model_spec/ written once; every rebuild"]
-        K["networkmodel/BayesianInference.py\n(+ ProfileWorker.py, multistart_workers.py)\n• multistart\n• profiles (rebuild through problem.py)"]
-        Q["networkmodel/bayes.py, bayes_run.py\n• LK-2 posterior (NUTS)"]
+        R["models/*.toml, networkmodel/mechanism.py\n• reactions and rate laws"]
+        S["networkmodel/exchange/sbml.py, simulate_sbml.py\n• the run's SBML model\n• libroadrunner (CVODE)"]
+        P["networkmodel/problem.py, objective_np.py\n• one problem definition (objective, bounds, prior, noise)\n• model_spec/ written once; every rebuild"]
+        I["networkmodel/exchange/petab.py\n• the PEtab problem"]
+        J["networkmodel/fit_sbmlsim.py, fit_pypesto.py\n• multistart fit (sbmlsim or AMICI + pyPESTO)"]
+        K["networkmodel/profiles_sbmlsim.py\n• profile likelihoods"]
+        Q["networkmodel/posterior_sbmlsim.py, posterior_zeus.py\n• Laplace posterior, MCMC (zeus)"]
         L["networkmodel/sensitivity.py\n• trajectory-based perturbation"]
         N["networkmodel/export.py, common/bundle\n• tables and plots\n• run bundle (.pkt.zip) for phoskintime-vis"]
     end
@@ -52,13 +58,13 @@ flowchart TD
     prep --> D
     prep --> H
     D --> H
-    H --> P
+    R --> S
+    H --> S
+    S --> P
     P --> I
     I --> J
-    H --> K
-    K --> P
-    H --> Q
-    Q --> P
+    P --> K
+    P --> Q
     H --> L
     H --> N
     N --> M
@@ -71,7 +77,8 @@ flowchart TD
 | Package | Role |
 |---|---|
 | `processing/` | Raw data cleaning and network mapping |
-| `networkmodel/` | Network-scale coupled ODE simulation and calibration |
+| `models/` | Mechanism files: the reactions and rate laws of each model family |
+| `networkmodel/` | Network-scale coupled ODE model: SBML model, PEtab problem, fit, profiles, posterior |
 | `networkpruning/` | Network preprocessing and pruning helpers |
 | `common/frechet/` | Discrete Fréchet distance metric (Numba JIT) |
 | `common/` | Shared helpers: result-directory provenance (`results.py`), the KinOpt/TFOpt result-file contract (`external_results.py`), utilities (`utils/`) |
@@ -102,12 +109,13 @@ phoskintime/
 ├── config/             CLI, constants, logging setup
 ├── config_loader.py    Shared config.toml loader
 ├── config.toml         Project configuration
+├── models/             Mechanism files (reactions and rate laws)
 ├── processing/         Data preprocessing and mapping
 ├── networkmodel/       Global coupled ODE pipeline
 ├── networkpruning/     Network preprocessing and pruning
 ├── common/             Shared helpers (Fréchet distance, result provenance, external result-file contract)
 ├── contracts/          Published run-bundle contract
-├── tools/              Developer tools (contract, brand, entry checks)
+├── tools/              Developer tools (contract, brand, tutorials, release checks)
 ├── notebooks/          Tutorial notebooks
 ├── tests/              Test suite
 └── docs/               Documentation sources

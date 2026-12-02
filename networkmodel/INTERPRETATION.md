@@ -1,7 +1,7 @@
 # Interpreting `networkmodel` Outputs
 
-This document describes how to read outputs that are currently produced by the integrated `networkmodel` scalar JAXopt
-workflow. It covers fitted trajectories, scalar objective diagnostics, parameter summaries, sensitivity outputs,
+This document describes how to read outputs that are currently produced by the `networkmodel`
+workflow (the run's SBML model fitted as a PEtab problem in sbmlsim or pyPESTO). It covers fitted trajectories, scalar objective diagnostics, parameter summaries, sensitivity outputs,
 inference outputs, and the run bundle written by the implemented modules in this package.
 
 ## What this module does not do
@@ -49,7 +49,7 @@ Interpret objective outputs as follows:
 
 | Output         | Meaning                                                                                    |
 |----------------|--------------------------------------------------------------------------------------------|
-| `scalar_total` | Total scalar value minimized by `jaxopt.ProjectedGradient`.                                |
+| `scalar_score` | Total objective of the kept fit (`picked_objectives.json`): data term plus prior term.      |
 | protein loss   | Contribution from protein observations when protein data are available.                    |
 | RNA loss       | Contribution from RNA observations when RNA data are available.                            |
 | phospho loss   | Contribution from phospho observations when phospho data are available.                    |
@@ -118,21 +118,13 @@ biological necessity, and they depend on the chosen perturbation size, trajector
 
 ## Inference outputs
 
-Optional inference helpers are controlled by these configuration constants:
+The analyses after the fit are set in `config.toml`: `n_starts` (multistart repeats), `profile_likelihood` and
+`profile_indices` (profiles), and `[networkmodel.posterior]` `method` (`none`, `laplace` or `mcmc`).
 
-```text
-N_STARTS
-PROFILE_LIKELIHOOD
-PROFILE_INDICES
-PROFILE_GRID_SIZE
-POSTERIOR_SAMPLING
-POSTERIOR_NUM_WARMUP
-POSTERIOR_NUM_SAMPLES
-```
-
-Multistart summaries compare solutions from multiple bounded starting vectors. Profile-likelihood outputs sweep selected
-raw parameter indices and re-evaluate objective behavior across a grid. Posterior sampling uses the optional NumPyro
-path in `inference.py` when that dependency is available.
+`optimization/multistart_summary.csv` records every repeat of the fit and which one was kept. The profiles
+(`profiles/`) are sbmlsim's profile likelihoods of the data-only objective; `parameter_status.csv` labels each parameter
+from them. The Laplace posterior (`posterior/`) is a normal approximation at the fit on ln θ; MCMC (`mcmc/<protein>/`)
+samples it with zeus. Both need `observation_model = "log_fc_gaussian"`.
 
 ## Run bundle
 
