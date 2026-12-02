@@ -46,6 +46,8 @@ MCMC = {
                  "(conditional posterior) | network: every estimated parameter jointly", choices=("protein", "network")),
     "walkers_per_dim": Key("int", 4, "walkers = max(2, this) × dimension, rounded up to even", low=1),
     "chains": Key("int", 2, "independent chains (MPI: the processes are split into this many chains)", low=1),
+    "processes": Key("int", 1, "without MPI: walker evaluations in a pool of this many processes (multiprocessing, "
+                     "spawned; 1 = this process)", low=1),
     "start_scale": Key("float", 0.1, "start ball: Laplace mean ± start_scale × Laplace sd (ln θ)", low=0.0),
     "light_mode": Key("bool", True, "zeus light_mode (no expansions after tuning)"),
     "moves": Key("choice", "differential", "differential | differential+global (GlobalMove after burn-in)",

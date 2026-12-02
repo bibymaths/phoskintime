@@ -167,7 +167,7 @@ def test_log_model_fit_profiles_and_laplace_posterior_in_sbmlsim(tmp_path):
     assert sig and set(sig) <= set(summary["parameter"])
     assert (summary["q2.5"] <= summary["median"]).all() and (summary["median"] <= summary["q97.5"]).all()
     samples = pd.read_csv(post / "posterior_samples.csv")
-    assert sorted(samples["chain"].unique()) == [0, 1] and len(samples) == 100
+    assert sorted(samples["chain"].unique()) == [0] and len(samples) == 100  # laplace_draws independent draws
     # the median of the Laplace log-normal is the MAP (the kept repeat)
     theta_hat = np.load(out / "model_spec" / "theta_hat.npy")
     from networkmodel import parameterisation as P

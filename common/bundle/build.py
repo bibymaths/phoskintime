@@ -38,6 +38,8 @@ PROVENANCE_FILES = ("metadata.json", "command.txt", "console.log", "config_resol
                     "mode_metadata.json", "fitted_params_picked.json", "parameter_status.csv",
                     "profiles/profile_reference.json", "posterior/posterior_diagnostics.json",
                     "posterior/posterior_summary.csv")
+#: Files of each MCMC job (mcmc/<job>/) copied to provenance/mcmc/<job>/ (plus its corner*.png).
+MCMC_FILES = ("posterior_summary.csv", "laplace_vs_mcmc.csv", "diagnostics.json", "state.json")
 NOT_PRODUCED = "not produced by the network model"
 #: Units of table columns (written to manifest.files[].columns[].unit; time is in minutes, values are fold changes).
 COLUMN_UNITS = {"trajectories": {"time": "min", "value_obs": "fold change", "value_pred": "fold change"},
@@ -617,6 +619,11 @@ def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0
         p = run / rel
         if p.is_file():
             files[f"provenance/{rel}"] = (p.read_bytes(), {"kind": "provenance"})
+    # the MCMC posterior per job (networkmodel.posterior_zeus): summaries, the Laplace comparison, diagnostics and the
+    # corner plots (the draws stay in the run folder; the bundle's posterior_draws are the Laplace draws)
+    for p in sorted((run / "mcmc").glob("*/*")) if (run / "mcmc").is_dir() else []:
+        if p.is_file() and p.name in MCMC_FILES or (p.is_file() and p.name.startswith("corner") and p.suffix == ".png"):
+            files[f"provenance/mcmc/{p.parent.name}/{p.name}"] = (p.read_bytes(), {"kind": "provenance"})
     cfg = run / "config_resolved.yaml"
     if not cfg.is_file():
         raise BundleError(f"{run}: config_resolved.yaml not found")
@@ -654,7 +661,7 @@ def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0
 
     params = built.tables["parameters"]
     best = params[params["sample_id"] == "best"]
-    groups = sorted({g for g in best["group"] if g})
+    groups = sorted({g for g in best["group"] if isinstance(g, str) and g})  # sigma[<m>] has no group (NaN)
     issues, issues_source = known_issues(Path(code_provenance().get("code_root") or Path(__file__).resolve()
                                               .parents[2]))
     file_entries = [{"path": p, "sha256": _sha256(d), "bytes": len(d), **info} for p, (d, info) in
@@ -678,7 +685,8 @@ def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0
         "parameter_order_sha256": order_sha256(best["name"]),
         "state_order_sha256": order_sha256(built.tables["state_index"]["state"]),
         "layers": _layers(metadata),
-        "parameters": [{"name": n, "label": None, "group": g, "unit": None, "description": None}
+        "parameters": [{"name": n, "label": None, "group": g if isinstance(g, str) and g else None, "unit": None,
+                        "description": None}
                        for n, g in builtins.zip(best["name"], best["group"])],
         "parameter_groups": [{"id": g, "label": None, "unit": None, "description": None} for g in groups],
         "inputs": inputs,

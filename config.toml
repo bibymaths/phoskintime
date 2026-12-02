@@ -492,6 +492,8 @@ scope = "protein"
 walkers_per_dim = 4
 # independent chains (MPI: the processes are split into this many chains)
 chains = 2
+# without MPI: walker evaluations in a pool of this many processes (multiprocessing, spawned; 1 = this process)
+processes = 1
 # start ball: Laplace mean ± start_scale × Laplace sd (ln θ)
 start_scale = 0.1
 # zeus light_mode (no expansions after tuning)
