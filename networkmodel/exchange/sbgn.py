@@ -59,7 +59,8 @@ _COL = 220.0
 _ROW = 110.0
 _UNIT_W, _UNIT_H = 60.0, 16.0
 
-_TERM = re.compile(r"\(\s*([-+0-9.eE]+)\s*\)\s*\*\s*([A-Za-z_][A-Za-z0-9_]*)")
+# "(w) * id", or "(w) * (K_<kinase> * tf_activity_time)" / "(w) * (K_<kinase> / ck_<kinase>)" for a kinase-driven TF
+_TERM = re.compile(r"\(\s*([-+0-9.eE]+)\s*\)\s*\*\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def _lib():

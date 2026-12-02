@@ -3,8 +3,9 @@ sbml2cellml and validated by libcellml (Validator + Analyser), on the synthetic 
 
 Every construct of the SBML model converts (the PCHIP drive as piecewise, the boundary species K, the assignment
 rules; the model has no events). libcellml reports no error. Its warnings are of two documented kinds only:
-- KNOWN_ISSUES V33: a TF that is also a kinase enters TFinput with its activity c_k·K (1/min), summed with the
-  dimensionless protein of other TFs; the SBML model reproduces this exactly, and CellML's unit check sees it too;
+- a TF that is also a kinase enters TFinput with its activity on a 1-min time scale, Kt·tf_activity_time
+  (KNOWN_ISSUES V33): per_min × min, dimensionless, which libcellml reports as "not equivalent" with a multiplier of
+  10^(~1e-15), a floating-point rounding of 1 (the same unit-definition artifact as the next item; V38);
 - the rate variables of the reactions are in ``dimensionless_per_min`` (sbml2cellml's extent per time of the
   dimensionless substance unit) while their formulas are in ``per_min``: the same unit (both 1/min), which
   libcellml's Analyser still reports as "not equivalent" because the two unit definitions are built differently.
@@ -21,7 +22,11 @@ from tests.test_export_petab import Sys  # noqa: E402
 
 
 def _known_warning(text: str) -> bool:
-    v33 = "TFinput_" in text and "'dimensionless' while" in text and "'per_min'" in text
+    import re
+
+    m = re.search(r"\(i\.e\. '10\^([-+0-9.eE]+)'\)", text)
+    v33 = ("TFinput_" in text and "'dimensionless' while" in text and "'min x per_min'" in text
+           and m is not None and abs(float(m.group(1))) < 1e-12)
     rate_units = "is in 'dimensionless_per_min'" in text and "in 'per_min'" in text and text.split("'")[1].startswith("rx_")
     return v33 or rate_units
 
@@ -37,7 +42,7 @@ def test_cellml_of_every_family_is_valid(model, tmp_path):
     assert res["unconverted"] == []
     unexplained = [w for w in res["warnings"] if not _known_warning(w)]
     assert unexplained == []
-    assert sum("TFinput_" in w for w in res["warnings"]) == 2  # V33: EGFR and MAPK1 are TFs and kinases here
+    assert sum("TFinput_" in w for w in res["warnings"]) == 2  # EGFR and MAPK1 are TFs and kinases here (V33, V38)
     text = (tmp_path / "model.cellml").read_text()
     assert "<piecewise>" in text  # the PCHIP kinase drive converted, not dropped
     for sid in plan.state_map:

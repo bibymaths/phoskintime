@@ -38,6 +38,7 @@ are unchanged (see the External tools page). New:
 |---|---|---|
 | `fit_engine` | `sbmlsim` (default) \| `pypesto` | sbmlsim's least-squares fit (trust-region reflective) on the run's PEtab problem (`networkmodel/fit_sbmlsim.py`), or AMICI forward/adjoint sensitivities with pyPESTO's fides optimizer (`networkmodel/fit_pypesto.py`; the `amici` environment) |
 | `fit_tolerance` | `1e-12` (default) | `ftol`, `xtol`, `gtol` of sbmlsim's least squares in every fit; runs made before the option used sbmlsim's default, max(relative_tolerance, 1e-8) (KNOWN_ISSUES V40) |
+| `tf_kinase_input` | `activity` (default) \| `drive` | a TF that is a kinase enters its targets' TF input with its activity c_k·K on a 1-min time scale (the fitted model; units consistent) or with its dimensionless drive K (KNOWN_ISSUES V33) |
 | `mechanism` | path (default empty) | the mechanism file of the model's reactions ([Mechanism files](../mechanisms.md)); empty: `models/<default_model>.toml` |
 
 `n_starts` repeats run on `cores` processes, with start values drawn log-uniformly in the bounds (a Latin hypercube in

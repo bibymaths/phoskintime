@@ -249,6 +249,7 @@ def build_run_system(args, cfg: dict, run_eff: dict, *, preprocess=None, log=Non
 
     sys_obj.mechanism = _mechanism.for_run(str(opts.get("mechanism", "") or ""),
                                            int(run_eff.get("model_code", _MODEL)))
+    sys_obj.tf_kinase_input = str(opts["tf_kinase_input"])  # V33: activity (c_k*K x 1 min) | drive (K)
     sys_obj.ic_policy = str(run_eff.get("initial_condition_policy", "data"))
     sys_obj.steady_state_tol = float(run_eff.get("steady_state_tol", 1e-8))
     sys_obj.observable_reference = str(opts["observable_reference"])

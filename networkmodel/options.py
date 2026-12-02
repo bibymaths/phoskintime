@@ -77,6 +77,10 @@ OPTIONS: tuple[Option, ...] = (
          "reference refits, empirical Bayes); sbmlsim's own default is max(relative_tolerance, 1e-8), which stops "
          "above the minimum (Part E, owner decision 2026-12-02). Runs made before the option used sbmlsim's default.",
          low=0.0, run_default=1e-8),
+    _opt("tf_kinase_input", "choice", "activity",
+         "How a TF that is a kinase (or proxied by one) enters its targets' TF input: activity (legacy: its kinase "
+         "activity c_k*K, read on a 1-min time scale, tf_activity_time) | drive (its dimensionless drive K, without "
+         "c_k; KNOWN_ISSUES V33).", choices=("activity", "drive")),
     _opt("mechanism", "path", "",
          "Mechanism file of the model's reactions (models/*.toml format; relative to the config file's folder, then "
          "the repository); empty = PhosKinTime's own file of default_model (models/<default_model>.toml)."),

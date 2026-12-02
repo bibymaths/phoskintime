@@ -223,6 +223,22 @@ def _species_ids(genes: list[str], sites: dict[str, list[str]], kinases: list[st
 MODEL_NAMES = {0: "distributive", 1: "sequential", 2: "combinatorial", 4: "saturation"}
 
 
+def kinase_tf_driver(plan, sys_obj, kinase: str) -> str:
+    """The TF-input term of a TF that is the kinase ``kinase`` (or proxied by it), KNOWN_ISSUES V33.
+
+    In the plan ``K_<kinase>`` is the kinase activity c_k·K (1/min); the TF input is dimensionless.
+    ``tf_kinase_input = "activity"`` (default, the fitted model): the activity read on a 1-min time scale,
+    ``K_<kinase> * tf_activity_time`` with the constant tf_activity_time = 1 min (numerically unchanged; the units
+    are consistent). ``"drive"``: the dimensionless drive ``K_<kinase> / ck_<kinase>`` (c_k no longer scales
+    transcription).
+    """
+    if str(getattr(sys_obj, "tf_kinase_input", "activity")) == "drive":
+        return f"({sid('K', kinase)} / {sid('ck', kinase)})"
+    plan.parameters["tf_activity_time"] = 1.0
+    plan.parameter_units["tf_activity_time"] = "min"
+    return f"({sid('K', kinase)} * tf_activity_time)"
+
+
 def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | None = None,
               drive_baseline_tau: float | None = None, model_code: int = 0, mechanism=None) -> ExportPlan:
     """Build reaction and assignment definitions from the System's topology and a mechanism file.
@@ -423,8 +439,8 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
             elif kinase_proxy is not None:
                 if kinase_proxy not in kinase_set:
                     raise ValueError(f"Invalid kinase proxy {source} => {kinase_proxy}")
-                driver_expr = sid("K", kinase_proxy)
-                regulators.append(driver_expr)
+                driver_expr = kinase_tf_driver(plan, sys_obj, kinase_proxy)
+                regulators.append(sid("K", kinase_proxy))
             else:
                 driver_expr = sid("Ptotal", source)
                 regulators.extend(protein_states[source])
@@ -902,7 +918,8 @@ def smoothing_expressions(plan, sys_obj, fitted: dict) -> None:
             for c in cols:
                 source = genes[int(c)]
                 kp = source if source in kinase_set else proxies.get(source)
-                drv = driven.get(source) or (sid("K", kp) if kp is not None else sid("Ptotal", source))
+                drv = driven.get(source) or (kinase_tf_driver(plan, sys_obj, kp) if kp is not None
+                                             else sid("Ptotal", source))
                 wexpr = f"({num(r0[c])} + lambda_tf * ({num(r1[c] - r0[c])}))"
                 terms.append(f"{wexpr} * {drv}")
                 dterms.append(f"abs{wexpr}")
