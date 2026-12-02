@@ -55,7 +55,8 @@ Every analysis reads finished runs or the KinOpt/TFOpt workbooks and writes into
 | `accumulators` | `--trajectories RUN/model_trajectories.csv` | proteins whose predicted level rises while their mRNA does not |
 
 The time-resolved export of a finished run (every model quantity on a continuous grid, no refit) is
-`pixi run time-resolved --run-dir <run> [--t-end] [--export-fluxes]`, or `--export-time-resolved` on the run.
+`pixi run time-resolved --run-dir <run> [--t-end] [--export-fluxes]` (written to `<run>/analysis/time_resolved/`), or
+`--export-time-resolved` on the run (written to `<run>/time_resolved/`).
 
 ## Exit codes
 

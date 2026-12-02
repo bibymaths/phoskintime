@@ -613,7 +613,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--run-dir", required=True, help="A finished networkmodel run folder (with model_spec/).")
     ap.add_argument("--t-end", type=float, default=None, help="End of the continuous grid (default: last knot).")
     ap.add_argument("--export-fluxes", action="store_true", help="Also write per-reaction fluxes (fluxes.csv).")
-    ap.add_argument("--out-dir", default=None, help="Output folder (default: <run-dir>/time_resolved).")
+    ap.add_argument("--out-dir", default=None, help="Output folder (default: <run-dir>/analysis/time_resolved; a "
+                                                    "finished run is not changed).")
     return ap
 
 
@@ -628,7 +629,10 @@ def main(argv=None) -> int:
     """
     a = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    out = export_time_resolved(a.run_dir, out_dir=a.out_dir, t_end=a.t_end, export_fluxes=a.export_fluxes)
+    from common.posthoc import output_dir
+
+    out = export_time_resolved(a.run_dir, out_dir=output_dir("time_resolved", runs=[a.run_dir], out=a.out_dir),
+                               t_end=a.t_end, export_fluxes=a.export_fluxes)
     print(out)
     return 0
 
