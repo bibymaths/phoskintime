@@ -204,3 +204,13 @@ def test_report_table_and_verdicts():
     unusable = _report(_inputs(usable=False, status="not_converged"))
     assert unusable["fit_inside_interval"] is None and "not usable" in unusable["note"]
     assert _report(_inputs(data_fit=1.2))["fit_inside_interval"] is False
+
+
+def test_runner_uses_the_shared_report():
+    from pathlib import Path
+
+    import networkmodel.runner as runner
+
+    src = Path(runner.__file__).read_text(encoding="utf-8")
+    assert "identifiability_report(" in src
+    assert "identifiability_from_profile" not in src and "UNSTABLE_REFERENCE_LABEL" not in src
