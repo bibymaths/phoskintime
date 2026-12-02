@@ -454,6 +454,7 @@ def run_profile_likelihood_standalone_processes(
         grid_size: int = 5,
         max_workers: int = 1,
         timeout_seconds: int | None = None,
+        out_dir: str | Path | None = None,
 ) -> dict:
     """Run profile likelihood in standalone subprocesses.
 
@@ -469,12 +470,16 @@ def run_profile_likelihood_standalone_processes(
 
     Args:
         run_dir (str | Path): The run folder: its ``model_spec/`` defines the problem (every worker rebuilds it with
-            ``networkmodel.problem.load_problem``), and the outputs go there.
+            ``networkmodel.problem.load_problem``).
         parameter_indices (Sequence[int]): Indices of the profiled parameters.
         grid_size (int): Grid size passed to each worker.
         max_workers (int): Parallel parameter workers.
         timeout_seconds (int | None): Timeout of the reference worker; None or 0 reads
             ``PROFILE_WORKER_TIMEOUT_SECONDS`` (0 = none).
+        out_dir (str | Path | None): Folder of the outputs (``profiles/``, ``profile_workers/``,
+            ``plots/profile_likelihood/``, ``profile_checkpoints/``). None: ``run_dir`` (the runner's in-run
+            profiles); a post-hoc profile run (``phoskintime analyze profiles``) passes a folder under
+            ``<run>/analysis/profiles/`` or outside the run, so a finished run is not changed (D2 P6).
 
     Returns:
         dict: summary (all profile points), worker_status, output_dir, reference and refinement.
@@ -482,7 +487,8 @@ def run_profile_likelihood_standalone_processes(
     Raises:
         RuntimeError: If the reference worker fails or every parameter worker fails.
     """
-    output_dir = Path(run_dir)
+    run_dir = Path(run_dir)
+    output_dir = run_dir if out_dir is None else Path(out_dir)
 
     worker_root = output_dir / "profile_workers"
     out = output_dir / "profiles"
@@ -517,8 +523,10 @@ def run_profile_likelihood_standalone_processes(
             "-m",
             "networkmodel.ProfileWorker",
             "--run-dir",
-            str(output_dir),
+            str(run_dir),
         ]
+        if out_dir is not None:  # post hoc: the outputs go to out_dir, the run folder is only read
+            cmd += ["--out-dir", str(output_dir)]
         if param_idx >= 0:
             cmd += ["--parameter-index", str(param_idx), "--grid-size", str(int(grid_size))]
         else:  # DECISIONS_C1 item 1: data-only reference optimum and threshold, before any parameter
@@ -554,7 +562,7 @@ def run_profile_likelihood_standalone_processes(
     # DECISIONS_S4 item 2: finished workers are checkpointed; a restarted run does not launch them again.
     from networkmodel import profile_checkpoint as checkpoint
 
-    run_hash = checkpoint.run_fingerprint(output_dir)
+    run_hash = checkpoint.run_fingerprint(run_dir)
 
     def _reference(starts_file: Path | None = None) -> dict:
         """The data-only reference: from its checkpoint, or by running the reference worker (and checkpointing it)."""
@@ -582,7 +590,7 @@ def run_profile_likelihood_standalone_processes(
 
     def _unchanged() -> bool:
         """Inputs and source as at the start: otherwise a result is not stored under that fingerprint."""
-        return checkpoint.run_fingerprint(output_dir) == run_hash
+        return checkpoint.run_fingerprint(run_dir) == run_hash
 
     def _parameter_key(param_idx: int, reference: dict) -> str:
         """Checkpoint key of one parameter worker (grid size and reference centre included)."""

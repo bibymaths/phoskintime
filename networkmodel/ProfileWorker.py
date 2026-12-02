@@ -175,7 +175,8 @@ def select_reference(records):
     return min(usable, key=lambda r: float(r["f"])) if usable else None
 
 
-def run_reference(*, run_dir: str | Path, starts_file: str | Path | None = None) -> dict:
+def run_reference(*, run_dir: str | Path, starts_file: str | Path | None = None,
+                  out_dir: str | Path | None = None) -> dict:
     """Write <output_dir>/profiles/profile_reference.json: the data-only reference and the profile threshold.
 
     DECISIONS_C1_FINAL item 2: the data-only objective is refitted from theta-hat and from the best kept multistart
@@ -188,9 +189,11 @@ def run_reference(*, run_dir: str | Path, starts_file: str | Path | None = None)
     reference (N36). Logs go to ``<output_dir>/profile_workers/reference``.
 
     Args:
-        run_dir (str | Path): The run folder (``model_spec/``; outputs go there too).
+        run_dir (str | Path): The run folder (``model_spec/``).
         starts_file (str | Path | None): With a file, refit only from the raw starts it holds (rows of a ``.npy``
             array; refinement round, DECISIONS_C1_REFINE A) instead of theta-hat and the kept multistart solutions.
+        out_dir (str | Path | None): Output folder; None: ``run_dir`` (in-run profiles). Post-hoc profiles pass a
+            folder outside the run's own files (D2 P6).
 
     Returns:
         dict: The payload written to ``profile_reference.json`` (f_ref, status, usable, theta_ref, theta_hat,
@@ -198,11 +201,12 @@ def run_reference(*, run_dir: str | Path, starts_file: str | Path | None = None)
     """
     from networkmodel.utils import PROFILE_RULE, profile_threshold
 
-    out_dir = Path(run_dir).resolve()
+    run_dir = Path(run_dir).resolve()
+    out_dir = run_dir if out_dir is None else Path(out_dir).resolve()
     work = out_dir / "profile_workers" / "reference"
     work.mkdir(parents=True, exist_ok=True)
     logger = setup_logger(log_dir=work)
-    problem_def = load_problem(out_dir, prior_off=True, log=logger)  # P2: data term at θ̂ is the fit's
+    problem_def = load_problem(run_dir, prior_off=True, log=logger)  # P2: data term at θ̂ is the fit's
     ctx = problem_def.context(work, prior_off=True)
     theta_hat = np.asarray(ctx.theta0, dtype=np.float64)
     starts = [("theta_hat", theta_hat)]
@@ -285,6 +289,7 @@ def run_one_parameter_profile(
         run_dir: str | Path,
         parameter_index: int,
         grid_size: int,
+        out_dir: str | Path | None = None,
 ) -> dict:
     """Data-only profile of one parameter (DECISIONS_C1 items 1-2).
 
@@ -299,9 +304,11 @@ def run_one_parameter_profile(
     after every grid point, then annotated by ``BayesianInference.annotate_profile``) and ``profile_status.json``.
 
     Args:
-        run_dir (str | Path): The run folder (``model_spec/``; outputs go there too).
+        run_dir (str | Path): The run folder (``model_spec/``).
         parameter_index (int): Index of the profiled parameter in the raw parameter vector.
         grid_size (int): Requested number of grid points (split over the two sides as above).
+        out_dir (str | Path | None): Output folder (it holds the reference, ``profiles/profile_reference.json``);
+            None: ``run_dir`` (in-run profiles).
 
     Returns:
         dict: The final status (parameter_index, pid, success, state, failure_reason, result_csv, parameter_name,
@@ -312,7 +319,8 @@ def run_one_parameter_profile(
     """
     from networkmodel.utils import profile_grid_physical
 
-    base_output_dir = Path(run_dir).resolve()
+    run_dir = Path(run_dir).resolve()
+    base_output_dir = run_dir if out_dir is None else Path(out_dir).resolve()
     param_out = base_output_dir / "profile_workers" / f"param_{int(parameter_index):04d}"
     param_out.mkdir(parents=True, exist_ok=True)
 
@@ -336,7 +344,7 @@ def run_one_parameter_profile(
         with open(reference_path(base_output_dir)) as f:
             ref = json.load(f)
 
-        problem_def = load_problem(base_output_dir, prior_off=True, log=logger)  # P2 check inside
+        problem_def = load_problem(run_dir, prior_off=True, log=logger)  # P2 check inside
         ctx = problem_def.context(param_out, prior_off=True)
 
         names = _param_names(len(ctx.theta0), ctx.parameter_names)
@@ -460,7 +468,8 @@ def main() -> None:
     """Command-line entry point: ``--reference`` runs ``run_reference``, otherwise ``run_one_parameter_profile``.
 
     Arguments: ``--run-dir`` (required), ``--parameter-index`` (required without ``--reference``),
-    ``--grid-size`` (default 10), ``--reference`` and ``--starts-file`` (with ``--reference`` only).
+    ``--grid-size`` (default 10), ``--reference``, ``--starts-file`` (with ``--reference`` only) and ``--out-dir``
+    (output folder; default the run folder).
     """
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-dir", required=True, help="the run folder (its model_spec/)")
@@ -470,10 +479,12 @@ def main() -> None:
                         help="compute the data-only reference optimum and threshold (run before the parameters)")
     parser.add_argument("--starts-file", default=None,
                         help="with --reference: refit only from these raw starts (.npy rows; refinement round)")
+    parser.add_argument("--out-dir", default=None,
+                        help="output folder (default: the run folder; post-hoc profiles write outside the run)")
     args = parser.parse_args()
 
     if args.reference:
-        run_reference(run_dir=args.run_dir, starts_file=args.starts_file)
+        run_reference(run_dir=args.run_dir, starts_file=args.starts_file, out_dir=args.out_dir)
         return
     if args.parameter_index < 0:
         parser.error("--parameter-index is required without --reference")
@@ -481,6 +492,7 @@ def main() -> None:
         run_dir=args.run_dir,
         parameter_index=args.parameter_index,
         grid_size=args.grid_size,
+        out_dir=args.out_dir,
     )
 
 
