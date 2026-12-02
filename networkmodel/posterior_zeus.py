@@ -30,7 +30,8 @@ building its own roadrunner model; zeus's multiprocessing route), and the chains
 ``zeus.ChainManager(chains)`` splits the processes into ``chains`` chains, each with a pool of walker evaluations.
 
 **Outputs** (``<run>/mcmc/<job>/``): posterior_samples.csv (θ and ℓ = ln θ, after burn-in and thinning, a ``chain``
-column), posterior_summary.csv (the Laplace summary's columns plus ess, act, split_r), laplace_vs_mcmc.csv,
+column), posterior_summary.csv (the Laplace summary's columns plus ess, act, split_r), laplace_vs_mcmc.csv
+(against the Laplace normal of the same target: conditional on the parameters held at θ̂ under scope "protein"),
 diagnostics.json, corner.pdf/.png (ℓ; the Laplace 95 % ellipses on the 2-D panels; one figure per parameter group above
 12 parameters), state.json. Entry points: ``run_mcmc``, ``main``.
 """
@@ -201,6 +202,26 @@ def laplace(run_dir: Path, lay: Layout, problem) -> tuple[np.ndarray, np.ndarray
     return mean, cov
 
 
+def conditional_laplace(mean_all, cov_all, index, lay: Layout) -> tuple[np.ndarray, np.ndarray, str]:
+    """The Laplace normal of a job's parameters J as the sampler targets them: conditional on every other estimated
+    parameter K at θ̂ (scope "protein": μ_J + Σ_JK Σ_KK⁻¹ (ℓ̂_K − μ_K), Σ_JJ − Σ_JK Σ_KK⁻¹ Σ_KJ), or the joint one when
+    J holds every covered parameter (scope "network"). Returns (mean, cov, "conditional" | "joint")."""
+    index = list(index)
+    covered = [i for i in range(len(lay.names)) if lay.free[i] and np.isfinite(mean_all[i])]
+    K = [i for i in covered if i not in set(index)]
+    mean, cov = mean_all[index].copy(), cov_all[np.ix_(index, index)].copy()
+    if not K:
+        return mean, cov, "joint"
+    J = [i for i in index if np.isfinite(mean_all[i])]
+    pos = [index.index(i) for i in J]
+    S_JK, S_KK = cov_all[np.ix_(J, K)], cov_all[np.ix_(K, K)]
+    A = np.linalg.lstsq(S_KK, S_JK.T, rcond=None)[0].T  # Σ_JK Σ_KK⁻¹
+    mean[pos] = mean_all[J] + A @ (lay.ell_hat[K] - mean_all[K])
+    cov[np.ix_(pos, pos)] = cov_all[np.ix_(J, J)] - A @ S_JK.T
+    cov = 0.5 * (cov + cov.T)
+    return mean, cov, "conditional"
+
+
 def start_ball(target, mean, cov, lower, upper, nwalkers: int, scale: float, rng) -> tuple[np.ndarray, np.ndarray]:
     """Walkers from N(mean, scale² cov) inside the bounds with a finite density (``target`` evaluated)."""
     d = mean.size
@@ -331,6 +352,8 @@ def summarize(folder: Path, names: list, chains: list[np.ndarray], mean_l, cov_l
         lap = {"mean": math.exp(mu + s * s / 2), "sd": math.sqrt((math.exp(s * s) - 1) * math.exp(2 * mu + s * s)),
                "q2.5": math.exp(mu - z * s), "q97.5": math.exp(mu + z * s)}
         cmp_rows.append({"parameter": nme, **{f"laplace_{k}": v for k, v in lap.items()},
+                         "laplace_ln_mean": mu, "laplace_ln_sd": s, "mcmc_ln_mean": float(flat[:, j].mean()),
+                         "mcmc_ln_sd": float(flat[:, j].std()),
                          "mcmc_mean": float(th.mean()), "mcmc_sd": float(th.std()), "mcmc_q2.5": float(q[0]),
                          "mcmc_q97.5": float(q[2]),
                          "sd_ratio_mcmc_over_laplace": float(th.std() / lap["sd"]) if lap["sd"] > 0 else float("nan")})
@@ -451,7 +474,7 @@ def run_mcmc(run_dir, settings: dict, *, log=None, chainmanager=None, pool=None,
         d = len(index)
         nwalkers = max(2, int(settings["walkers_per_dim"])) * d
         nwalkers += nwalkers % 2
-        mean, cov = mean_all[index], cov_all[np.ix_(index, index)]
+        mean, cov, laplace_form = conditional_laplace(mean_all, cov_all, index, lay)
         if not np.all(np.isfinite(mean)):  # parameters the Laplace posterior did not cover: start at θ̂, small ball
             bad = ~np.isfinite(mean)
             mean[bad] = lay.ell_hat[index][bad]
@@ -511,7 +534,10 @@ def run_mcmc(run_dir, settings: dict, *, log=None, chainmanager=None, pool=None,
         figs = corner(folder, names, flat, mean, cov, lay.ell_hat[index])
         diag.update({"job": job, "parameters": names, "nwalkers": nwalkers, "chains": runs,
                      "steps_per_chain": [int(c.shape[0]) for c in chains], "seconds_per_evaluation": per,
-                     "figures": figs, "settings": dict(settings), "target": "−objective at θ = exp ℓ (normal prior on "
+                     "figures": figs, "settings": dict(settings), "laplace_form": laplace_form,
+                     "laplace_note": "the Laplace comparison, the start and the corner ellipses use the Laplace normal "
+                                     "conditional on the parameters held at θ̂ (scope protein) or the joint one "
+                                     "(scope network)", "target": "−objective at θ = exp ℓ (normal prior on "
                      "ℓ, no Jacobian; KNOWN_ISSUES V28)", "self_check": {"objective_at_theta_hat": f_hat,
                                                                         "recorded_best": f_best}})
         (folder / "diagnostics.json").write_text(json.dumps(diag, indent=1, default=float), encoding="utf-8")

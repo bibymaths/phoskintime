@@ -144,3 +144,19 @@ def test_the_runner_samples_with_zeus_and_resumes(tmp_path):
                           env={**os.environ, "PYTHONPATH": str(ROOT), "PHOSKINTIME_NETWORKMODEL_CONFIG": str(conf)})
     assert done.returncode == 0, done.stderr[-3000:]
     assert (copy / "mcmc" / "A" / "chain_0_seg0.h5").is_file() and (copy / "mcmc" / "A" / "chain_1_seg0.h5").is_file()
+
+
+def test_the_laplace_comparison_of_a_protein_job_is_the_conditional_normal():
+    """Scope "protein" samples p(ℓ_J | ℓ_K = ℓ̂_K): its Laplace counterpart is the conditional normal (Schur complement),
+    narrower than the joint marginal when J and K are correlated."""
+    names = ["A_i[G]", "B_i[G]", "c_k[K]"]
+    lay = pz.Layout(names, np.array([0.1, 0.2, 0.3]), np.full(3, -5.0), np.full(3, 5.0), np.ones(3, bool), np.zeros(3))
+    mu = np.array([0.0, 0.0, 0.0])
+    cov = np.array([[1.0, 0.0, 0.8], [0.0, 1.0, 0.0], [0.8, 0.0, 1.0]])
+    m, c, form = pz.conditional_laplace(mu, cov, [0, 1], lay)
+    assert form == "conditional"
+    np.testing.assert_allclose(c, [[1 - 0.64, 0.0], [0.0, 1.0]], atol=1e-12)
+    np.testing.assert_allclose(m, [0.8 * 0.3, 0.0], atol=1e-12)
+    m, c, form = pz.conditional_laplace(mu, cov, [0, 1, 2], lay)
+    assert form == "joint"
+    np.testing.assert_allclose(c, cov)
