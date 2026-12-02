@@ -65,6 +65,10 @@ def _opt(key, kind, default, help, *, choices=(), low=None, high=None, **kw):
 NOISE_MODALITIES = ("protein", "mrna", "phospho")
 
 OPTIONS: tuple[Option, ...] = (
+    # --- the model's reactions (networkmodel.mechanism; PHASE_FINAL_ADD5) ---------------------------------------
+    _opt("mechanism", "path", "",
+         "Mechanism file of the model's reactions (models/*.toml format; relative to the config file's folder, then "
+         "the repository); empty = PhosKinTime's own file of default_model (models/<default_model>.toml)."),
     # --- regulators (N31, N32), moved here from config_loader / runner (same keys and defaults) -------------------
     _opt("tf_orphan_policy", "choice", "proxy",
          "TFs that are not proteins with phosphosites: proxy (legacy, N31) | state | data_drive | drop.",

@@ -47,6 +47,8 @@ class ReactionDef:
         formula (str): Kinetic law in SBML L3 infix syntax.
         reversible (bool): SBML ``reversible`` flag; set for phosphorylation reactions of a site whose fitted drive
             is negative somewhere on the kinase grid.
+        sbo (str | None): SBO term of the reaction (from the mechanism file).
+        go (str | None): GO biological process of the reaction (from the mechanism file).
     """
     id: str
     name: str
@@ -55,6 +57,8 @@ class ReactionDef:
     modifiers: tuple[str, ...]
     formula: str
     reversible: bool = False
+    sbo: str | None = None  # the mechanism file's SBO term and GO process of the reaction kind
+    go: str | None = None
 
 
 @dataclass
@@ -109,6 +113,8 @@ class ExportPlan:
     rate_rules: dict = field(default_factory=dict)
     parameter_units: dict = field(default_factory=dict)
     drive_time: str | None = None
+    # the mechanism file the reactions come from (networkmodel.mechanism): name, family, path, sha256, ptm name
+    mechanism: dict = field(default_factory=dict)
 
 
 def sid(prefix: str, *parts: object) -> str:
@@ -218,14 +224,15 @@ MODEL_NAMES = {0: "distributive", 1: "sequential", 2: "combinatorial", 4: "satur
 
 
 def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | None = None,
-              drive_baseline_tau: float | None = None, model_code: int = 0) -> ExportPlan:
-    """Build reaction and assignment definitions directly from System topology.
+              drive_baseline_tau: float | None = None, model_code: int = 0, mechanism=None) -> ExportPlan:
+    """Build reaction and assignment definitions from the System's topology and a mechanism file.
 
-    ``model_code`` (VAL): 0 distributive (the former only case), 1 sequential (state j+1 = "exactly j+1 sites
-    phosphorylated", residue order; species X_<gene>_<site j>), 2 combinatorial (one species M_<gene>_<mask> per
-    phosphorylation pattern), 4 saturation (as distributive with C·R/(1+R) translation and S·P/(1+P)
-    phosphorylation). Every family mirrors networkmodel.backend.make_networkmodel_rhs term by term; verify_rhs checks
-    it against that RHS.
+    ``model_code`` selects the state layout: 0 distributive (species R, P, X_<gene>_<site>), 1 sequential (state j+1 =
+    "exactly j+1 sites modified", residue order; species X_<gene>_<site j>), 2 combinatorial (one species
+    M_<gene>_<mask> per modification pattern), 4 saturation (the distributive layout). The reactions and their rate
+    laws come from the mechanism (``networkmodel.mechanism``): ``mechanism`` (a Mechanism or a file), else the System's
+    ``mechanism`` attribute, else PhosKinTime's own file of the model (``models/<family>.toml``); its family must be
+    the model code's.
 
     Kinase inputs become boundary species set by an assignment ``c_k * <PCHIP drive>``; site drives ``S`` are
     assignments ``sum(w * K)`` over the row of ``W_global``; TF input, its squashed form ``q`` and the synthesis rate
@@ -239,6 +246,7 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
         drive_baseline_tau (float | None): Time constant for the ``"baseline"`` extrapolation, passed to
             ``KinaseDrive``.
         model_code (int): Model family, one of ``MODEL_NAMES``.
+        mechanism (Mechanism | str | Path | None): The mechanism file (see above).
 
     Returns:
         ExportPlan: The complete plan, with ``state_map`` and ``counts`` filled.
@@ -249,12 +257,20 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
     """
     if model_code not in MODEL_NAMES:
         raise ValueError(f"Unknown model code {model_code}; supported {sorted(MODEL_NAMES)}")
+    from networkmodel import mechanism as _mech
+
+    mech = mechanism if mechanism is not None else getattr(sys_obj, "mechanism", None)
+    mech = mech if isinstance(mech, _mech.Mechanism) else _mech.for_run(str(mech) if mech else "", model_code)
+    if mech.model_code != int(model_code):
+        raise ValueError(f"mechanism {mech.name!r} (family {mech.family}) is not model code {model_code}")
     idx = sys_obj.idx
     genes = list(map(str, idx.proteins))
     kinases = list(map(str, idx.kinases))
     sites = {str(g): list(map(str, idx.sites[i])) for i, g in enumerate(genes)}
     _species_ids(genes, sites, kinases)
-    plan = ExportPlan(genes, sites, kinases, model_code=int(model_code))
+    plan = ExportPlan(genes, sites, kinases, model_code=int(model_code),
+                      mechanism={"name": mech.name, "family": mech.family, "path": mech.path, "sha256": mech.sha256,
+                                 "ptm": mech.ptm["name"]})
     grid = np.asarray(sys_obj.kin.grid, dtype=float)
     Kmat = np.asarray(sys_obj.kin.Kmat, dtype=float)
     if Kmat.shape != (len(kinases), len(grid)):
@@ -291,7 +307,7 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
         plan.assignments[key] = expr
 
     def add_reaction(kind: str, label: str, reactants: list[str], products: list[str],
-                     modifiers: list[str], formula: str, reversible: bool = False):
+                     modifiers: list[str], formula: str, reversible: bool = False, sbo=None, go=None):
         rid = sid("rx", kind, label)
         if any(r.id == rid for r in plan.reactions):
             raise ValueError(f"Duplicate SBML reaction: {rid}")
@@ -300,7 +316,8 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
         if unknown:
             raise ValueError(f"Reaction {rid} references unknown species {unknown}")
         plan.reactions.append(ReactionDef(rid, f"{kind} {label}", tuple(reactants),
-                                          tuple(products), tuple(dict.fromkeys(modifiers)), formula, reversible))
+                                          tuple(products), tuple(dict.fromkeys(modifiers)), formula, reversible,
+                                          sbo, go))
 
     # Observed kinase-input time series are boundary species (not inferred states), encoded as the same PCHIP drive
     # as the fit (N17), with the run's extrapolation policy after the last knot.
@@ -423,55 +440,58 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
                  f"{sid('A',gene)} / (1 + tf_scale * abs({qid})))")
         add_assignment(sid("synth", gene), synth)
 
-        R = sid("R", gene)
-        B, C, D, E = (sid(t, gene) for t in ("B", "C", "D", "E"))
-        add_reaction("transcription", gene, [], [R], regulators, sid("synth", gene))
-        add_reaction("mrna_decay", gene, [R], [], [], f"{B} * {R}")
-        site_ids = [(site, sid("S", gene, site), sid("Dp", gene, site),
-                     bool(np.any(all_drives[int(idx.offset_s[i]) + j] < -1e-10)))
-                    for j, site in enumerate(sites[gene])]
+        # The reactions of the mechanism file (networkmodel.mechanism), scope by scope in file order.
+        base = {"gene": gene, "R": sid("R", gene), "synth": sid("synth", gene),
+                **{s: sid(s, gene) for s in ("A", "B", "C", "D", "E")}}
         if model_code == 2:
-            # Combinatorial (backend MODEL == 2): translation into the unphosphorylated pattern; pattern m decays at
-            # D + Σ_{j in m} Dp_j (N9); site j is phosphorylated at S_j from patterns without bit j and
-            # dephosphorylated at E from patterns with it.
-            M = protein_states[gene]
-            add_reaction("translation", gene, [], [M[0]], [R], f"{C} * {R}")
-            for m, Mm in enumerate(M):
-                dps = [Dp for j, (_s, _S, Dp, _sg) in enumerate(site_ids) if m & (1 << j)]
-                add_reaction("decay", f"{gene}_m{m}", [Mm], [], [], f"({' + '.join([D] + dps)}) * {Mm}")
-                for j, (site, S, _Dp, signed_drive) in enumerate(site_ids):
-                    bit = 1 << j
-                    if m & bit:
-                        add_reaction("dephosphorylation", f"{gene}_{site}_m{m}", [Mm], [M[m ^ bit]], [], f"{E} * {Mm}")
-                    else:
-                        add_reaction("phosphorylation", f"{gene}_{site}_m{m}", [Mm], [M[m | bit]],
-                                     site_modifiers[(gene, site)], f"{S} * {Mm}", reversible=signed_drive)
-        elif model_code == 1:
-            # Sequential (backend MODEL == 1): P0 -> X_0 -> X_1 ... in residue order; step j at S_j from the previous
-            # state; E returns X_j to the previous state; X_j decays at D + Dp_j.
-            P = sid("P", gene)
-            add_reaction("translation", gene, [], [P], [R], f"{C} * {R}")
-            add_reaction("protein_decay", gene, [P], [], [], f"{D} * {P}")
-            prev = P
-            for site, S, Dp, signed_drive in site_ids:
-                X = sid("X", gene, site)
-                add_reaction("phosphorylation", f"{gene}_{site}", [prev], [X], site_modifiers[(gene, site)],
-                             f"{S} * {prev}", reversible=signed_drive)
-                add_reaction("dephosphorylation", f"{gene}_{site}", [X], [prev], [], f"{E} * {X}")
-                add_reaction("phospho_decay", f"{gene}_{site}", [X], [], [], f"({D} + {Dp}) * {X}")
-                prev = X
+            base["M0"] = protein_states[gene][0]
         else:
-            # Distributive (0) and saturation (4: C·R/(1+R) translation, S·P/(1+P) phosphorylation).
-            P = sid("P", gene)
-            sat = model_code == 4
-            add_reaction("translation", gene, [], [P], [R], f"{C} * {R} / (1 + {R})" if sat else f"{C} * {R}")
-            add_reaction("protein_decay", gene, [P], [], [], f"{D} * {P}")
-            for site, S, Dp, signed_drive in site_ids:
+            base["P"] = sid("P", gene)
+
+        def emit(rx, label, env, site=None):
+            def ids(names):
+                return [env[n] for n in names]
+            if rx.modifiers == "regulators":
+                mods = list(regulators)
+            elif rx.modifiers == "site_kinases":
+                mods = list(site_modifiers[(gene, site)])
+            else:
+                mods = ids(rx.modifiers)
+            signed = bool(site is not None and rx.reversible_if_signed_drive and signed_sites[site])
+            add_reaction(rx.kind, label, ids(rx.reactants), ids(rx.products), mods, rx.rate.format(**env),
+                         reversible=signed, sbo=rx.sbo, go=rx.go)
+
+        signed_sites = {site: bool(np.any(all_drives[int(idx.offset_s[i]) + j] < -1e-10))
+                        for j, site in enumerate(sites[gene])}
+        for rx in mech.scope("protein"):
+            emit(rx, gene, base)
+        if model_code == 2:
+            # one form per pattern m; state_site: site j of pattern m (bit_clear: modified to m | bit; bit_set:
+            # demodified to m ^ bit); a pattern decays at D + the Dp of its modified sites (N9)
+            M = protein_states[gene]
+            for m, Mm in enumerate(M):
+                dps = [sid("Dp", gene, s) for j, s in enumerate(sites[gene]) if m & (1 << j)]
+                env_m = {**base, "m": m, "M": Mm, "D_state": " + ".join([base["D"]] + dps)}
+                for rx in mech.scope("state"):
+                    emit(rx, f"{gene}_m{m}", env_m)
+                for j, site in enumerate(sites[gene]):
+                    bit = 1 << j
+                    is_set = bool(m & bit)
+                    env_ms = {**env_m, "site": site, "S": sid("S", gene, site), "Dp": sid("Dp", gene, site),
+                              "M_to": M[m ^ bit] if is_set else M[m | bit]}
+                    for rx in mech.scope("state_site"):
+                        if (rx.when == "bit_set") == is_set:
+                            emit(rx, f"{gene}_{site}_m{m}", env_ms, site=site)
+        else:
+            # one form X per site; sequential: the chain P -> X_1 -> X_2 ... ({prev} = the previous form)
+            prev = base["P"]
+            for site in sites[gene]:
                 X = sid("X", gene, site)
-                add_reaction("phosphorylation", f"{gene}_{site}", [P], [X], site_modifiers[(gene, site)],
-                             f"{S} * {P} / (1 + {P})" if sat else f"{S} * {P}", reversible=signed_drive)
-                add_reaction("dephosphorylation", f"{gene}_{site}", [X], [P], [], f"{E} * {X}")
-                add_reaction("phospho_decay", f"{gene}_{site}", [X], [], [], f"({D} + {Dp}) * {X}")
+                env_s = {**base, "site": site, "X": X, "S": sid("S", gene, site), "Dp": sid("Dp", gene, site),
+                         "prev": prev if model_code == 1 else base["P"]}
+                for rx in mech.scope("site"):
+                    emit(rx, f"{gene}_{site}", env_s, site=site)
+                prev = X
 
     plan.counts = {"genes": len(genes), "kinases": len(kinases),
                    "sites": sum(map(len, sites.values())), "species": len(plan.species),
@@ -483,7 +503,9 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
     if any(v is None for v in state_map):
         raise ValueError("Not every state of the model has an SBML species")
     plan.state_map = state_map
-    plan.notes += [f"Exported from fitted PhosKinTime networkmodel (MODEL={model_code} {MODEL_NAMES[model_code]}).",
+    plan.notes += [f"Exported from fitted PhosKinTime networkmodel (MODEL={model_code} {MODEL_NAMES[model_code]}); "
+                   f"reactions from the mechanism file {Path(mech.path).name} ({mech.name}, PTM {mech.ptm['name']}, "
+                   f"sha256 {mech.sha256[:12]}).",
                   "Every reaction and modifier is explicit for reaction graph visualization.",
                   "Fitted physical parameters are read from fitted_params_picked.json.",
                   "Kinase inputs: the PCHIP drive through the observed kinase fold changes, times the fitted gains c_k.",

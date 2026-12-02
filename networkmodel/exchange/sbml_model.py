@@ -268,10 +268,13 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
         formula = r.formula
         for k in plan.kinases:
             formula = _replace_symbol(formula, sid("K", k), sid("Kt", k))
+        # the mechanism file's SBO term and GO process of the reaction (networkmodel.mechanism); the built-in tables
+        # for plans without them
+        go = [(_bqb().IS_VERSION_OF, f"go/{r.go}")] if getattr(r, "go", None) else _GO.get(kind)
         reactions.append(Reaction(r.id, equation=f"{lhs} {arrow} {rhs}{mods}".strip(),
                                   formula=(_with_units(formula), U.per_min), reversible=r.reversible,
-                                  sboTerm=_REACTION_SBO.get(kind), name=r.name, compartment="cell",
-                                  annotations=_GO.get(kind)))
+                                  sboTerm=getattr(r, "sbo", None) or _REACTION_SBO.get(kind), name=r.name,
+                                  compartment="cell", annotations=go))
 
     events = []
     for eid, trigger, assigns in plan.events:

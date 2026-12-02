@@ -45,7 +45,7 @@ SPEC_DIR = "model_spec"
 SPEC_FILE = "spec.json"
 FIT_FILE = "fit.json"
 SPEC_FORMAT = "phoskintime.model_spec/1"
-INPUT_KEYS = ("kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "collectri")
+INPUT_KEYS = ("kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "collectri", "mechanism")
 ARRAY_FILES = {"lower": "lower.npy", "upper": "upper.npy", "fixed_mask": "fixed_mask.npy",
                "theta_start": "theta_start.npy"}
 THETA_HAT_FILE = "theta_hat.npy"

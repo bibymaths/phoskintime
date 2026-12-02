@@ -243,6 +243,12 @@ def build_run_system(args, cfg: dict, run_eff: dict, *, preprocess=None, log=Non
             if df_tf_model is not None and len(df_tf_model) else tf_mat * 0.0}
 
     # T1.2: the run's own initial-condition policy (missing = "data").
+    # the reactions of the model (networkmodel.mechanism): the run's file or PhosKinTime's own file of the model
+    from networkmodel import mechanism as _mechanism
+    from networkmodel.config import MODEL as _MODEL
+
+    sys_obj.mechanism = _mechanism.for_run(str(opts.get("mechanism", "") or ""),
+                                           int(run_eff.get("model_code", _MODEL)))
     sys_obj.ic_policy = str(run_eff.get("initial_condition_policy", "data"))
     sys_obj.steady_state_tol = float(run_eff.get("steady_state_tol", 1e-8))
     sys_obj.observable_reference = str(opts["observable_reference"])

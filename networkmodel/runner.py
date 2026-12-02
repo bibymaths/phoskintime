@@ -562,6 +562,10 @@ def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
     from networkmodel.config import RESULTS_DIR
 
     args.output_dir = str(ensure_result_dir(args.output_dir)["root"])
+    if getattr(args, "mechanism", ""):  # an absolute path, recorded as the run uses it (networkmodel.mechanism)
+        from networkmodel.mechanism import resolve_path
+
+        args.mechanism = resolve_path(args.mechanism, getattr(args, "resolved_config_path", None))
     # Module file logs (setup_logger(log_dir=RESULTS_DIR)) go next to this run's own log,
     # not to the configured default folder (X11). A no-op when --output-dir is the default.
     redirect_file_logs(args.output_dir, [RESULTS_DIR])
