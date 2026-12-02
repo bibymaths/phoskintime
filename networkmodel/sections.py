@@ -1,6 +1,7 @@
 """The configuration sections of the posterior and the analyses (owner decision UPSTREAM_ZEUS_MCMC_PLAN section 2).
 
-Sections and their keys (defaults equal ``config.toml``'s; ``tests/test_sections.py`` compares them):
+Sections and their keys (defaults equal ``config.toml``'s; ``tests/test_sections.py`` compares them; the
+``[analysis.cbc_dec_26]`` section is not in ``config.toml`` since v0.7.0: its defaults are the tool's):
 
 - ``[networkmodel.posterior]``: ``method`` ("none" | "laplace" | "mcmc"), ``laplace_draws``;
 - ``[networkmodel.posterior.mcmc]``: the zeus sampler (``networkmodel.posterior_zeus``);

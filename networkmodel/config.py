@@ -135,7 +135,7 @@ SENSITIVITY_METRIC = getattr(cfg, "sensitivity_metric", "total_signal")
 # ENABLE_HYPEREDGE_PREPROCESSING: bool; default False; enables optional hyperedge/network preprocessing (numpy) before model construction.
 ENABLE_HYPEREDGE_PREPROCESSING = _as_bool(getattr(cfg, "enable_hyperedge_preprocessing", False))
 # HYPEREDGE_PREPROCESSING_OUTPUT_SUBDIR: str; output subdirectory for preprocessing tables/plots under standard result folders.
-HYPEREDGE_PREPROCESSING_OUTPUT_SUBDIR = str(getattr(cfg, "hyperedge_preprocessing_output_subdir", "networkpruning"))
+HYPEREDGE_PREPROCESSING_OUTPUT_SUBDIR = str(getattr(cfg, "hyperedge_preprocessing_output_subdir", "network_preprocessing"))
 # HYPEREDGE_DISCOVERY_THRESHOLD: float; minimum score threshold used for discovered hyperedges.
 HYPEREDGE_DISCOVERY_THRESHOLD = float(getattr(cfg, "hyperedge_discovery_threshold", 0.0))
 # HYPEREDGE_PRUNING_THRESHOLD: float; minimum score threshold used when pruning retained triplets.

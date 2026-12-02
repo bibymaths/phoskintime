@@ -54,7 +54,8 @@ def test_config_rejects_an_unknown_policy(tmp_path):
     from config_loader import load_config_toml
 
     text = Path("config.toml").read_text()
-    bad = text.replace("[networkmodel]\n", '[networkmodel]\ninitial_condition_policy = "pre"\n', 1)
+    bad = text.replace('initial_condition_policy = "data"', 'initial_condition_policy = "pre"', 1)
+    assert bad != text
     (tmp_path / "c.toml").write_text(bad)
     with pytest.raises(ValueError, match="initial_condition_policy"):
         load_config_toml(tmp_path / "c.toml")

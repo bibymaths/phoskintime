@@ -48,10 +48,8 @@ def test_fc_start_skips_bad_baselines_and_counts_them():
     assert report["skipped_series"] == 3 and report["baseline_time"] == 0.0
 
 
-def test_near_zero_threshold_is_a_config_key():
-    from config_loader import load_config_toml
-
+def test_near_zero_threshold_is_a_code_constant():
+    """The key fc_baseline_near_zero was removed in v0.7.0; the threshold is 1e-12, the value in effect since N7."""
     import networkmodel.baselines as nb
 
-    assert load_config_toml(ROOT / "config.toml").fc_baseline_near_zero == 1e-12
-    assert isinstance(nb.DATA_BASELINE_NEAR_ZERO, float)
+    assert nb.DATA_BASELINE_NEAR_ZERO == 1e-12

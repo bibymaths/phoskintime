@@ -15,8 +15,11 @@ CONFIG = Path(__file__).resolve().parents[1] / "config.toml"
 def test_config_toml_holds_every_key_with_the_codes_default():
     doc = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
     tables = {"posterior": doc["networkmodel"]["posterior"], "mcmc": doc["networkmodel"]["posterior"]["mcmc"],
-              "ensemble": doc["analysis"]["ensemble"], "cbc_dec_26": doc["analysis"]["cbc_dec_26"]}
-    schemas = {"posterior": S.POSTERIOR, "mcmc": S.MCMC, "ensemble": S.ENSEMBLE, "cbc_dec_26": S.CBC_DEC_26}
+              "ensemble": doc["analysis"]["ensemble"]}
+    schemas = {"posterior": S.POSTERIOR, "mcmc": S.MCMC, "ensemble": S.ENSEMBLE}
+    # [analysis.cbc_dec_26] left config.toml in v0.7.0: its defaults are the tool's, and reading the file gives them
+    assert "cbc_dec_26" not in doc["analysis"]
+    assert S.read(CONFIG)["cbc_dec_26"] == {k: key.default for k, key in S.CBC_DEC_26.items()}
     for name, schema in schemas.items():
         table = {k: v for k, v in tables[name].items() if k != "mcmc"}
         assert set(table) == set(schema), name

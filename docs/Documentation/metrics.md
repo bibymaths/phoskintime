@@ -92,7 +92,8 @@ to contextualize individual scores.
 
 ## Loss Functions (Optimization)
 
-See the [Configuration Reference](configuration.md) for how to set `loss` (global).
+The network model has one loss, the weighted mean squared error per modality (KNOWN_ISSUES N3); it is not
+configurable.
 
 The KinOpt and TFOpt loss codes (`loss_type`) belong to those separate tools and are documented
 there; see [External tools](external_tools.md).

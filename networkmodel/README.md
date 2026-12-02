@@ -305,7 +305,7 @@ Reproducibility:
 
 `[networkmodel] initial_condition_policy` (`--initial-condition-policy`) selects how a solve starts:
 
-- `"data"` (default): the state built from the data (`use_initial_condition_from_data`): mRNA at its first observed
+- `"data"` (default): the state built from the data: mRNA at its first observed
   value, protein and phosphosites from the t = 0 data. It does not depend on the parameters and is generally not a
   rest point of the model.
 - `"steady_state_all"`: pre-equilibration. Every state starts at the steady state of the current parameters under the
@@ -316,6 +316,8 @@ Reproducibility:
   without kinase inflow rests at 0, so its predicted fold change stays 1. The run records the policy, the rest point
   (`initial_conditions_steady_state.csv`) and |f| at both states (`metadata.json` `pre_equilibration`); rebuilds use
   the run's own policy.
+- `"model_defaults"`: the fixed default state (mRNA and the unmodified protein 1.0, every other state 0.01) instead of
+  the data; formerly `use_initial_condition_from_data = false`.
 
 ## Observables
 
@@ -438,9 +440,13 @@ linear and 400 log-spaced points (from the first positive knot) plus all knot-se
 identical. The states agree with the fit's own solve to solver accuracy (one combined solve, so not bit for bit). Times after the last knot are marked `extrapolated = True`; the policy is recorded in
 `time_resolved/metadata.json`.
 
-**Rebuild check.** The model is rebuilt from the run's own files (network exports, `fitted_params_picked.json`,
-`metadata.json` effective settings, `diagnostics/dense_trajectories.csv`). The export refuses to run unless the
-rebuilt model reproduces the run's saved dense trajectories (`rebuild_check` in `time_resolved/metadata.json`).
+**The run's own model.** The export rebuilds the run from its model specification (`fitted_plan` → `load_problem`,
+which checks the rebuilt objective at θ̂ against the fit) and evaluates the SBML model the fit solved, so every model
+family, mechanism file and the data-driven TFs are exported as fitted. Its states at the observation times are compared
+with the fit's own solve (`fit_check` in `time_resolved/metadata.json`): accepted within 5e-8 of the largest state
+(about five solver tolerances; owner decision 2026-12-02), and the export stops above 1e-5. Fluxes are the model's
+reaction rates, one row per reaction, with the mechanism's reaction kind in `flux`. The drives of data-driven TFs are
+in `tf_data_drive.csv`.
 
 | File | Content |
 |---|---|

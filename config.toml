@@ -17,14 +17,6 @@
 # Most workflow-specific input paths are resolved relative to this directory.
 data_dir = ""
 
-# Main output directory for result tables, plots, fitted parameters,
-# diagnostic files, and workflow metadata.
-results_dir = ""
-
-# Directory for log files.
-# Keep this inside results_dir so logs stay attached to the corresponding run.
-logs_dir = ""
-
 
 # ============================================================
 # NETWORK MODEL
@@ -32,13 +24,6 @@ logs_dir = ""
 # ============================================================
 
 [networkmodel]
-app_name = "Phoskintime-Global"
-version = "0.4.0"
-parent_package = "phoskintime"
-citation = "Abhinav Mishra. (2025). bibymaths/phoskintime: v0.5.0. Zenodo."
-doi = "https://10.5281/zenodo.15351017"
-github_url = "https://github.com/bibymaths/phoskintime"
-docs_url = "https://bibymaths.github.io/phoskintime/"
 
 # ------------------------------------------------------------
 # INPUT FILES
@@ -196,19 +181,6 @@ fit_tolerance = 1e-12
 
 
 # ------------------------------------------------------------
-# LOSS FUNCTION
-# ------------------------------------------------------------
-# Loss function used to compare predicted and observed trajectories.
-#
-#   0 = weighted mean squared error per modality (protein, RNA, phospho), each term
-#       divided by the sum of its weights, plus lambda_prior times the prior penalty.
-#
-# This is the only loss the network model implements (KNOWN_ISSUES N3). Any other
-# value is rejected at start-up. Earlier configs set loss = 2 (Pseudo-Huber), but no
-# fit ever used it: the robust-loss module had no callers.
-loss = 0
-
-# ------------------------------------------------------------
 # LOSS WEIGHTS
 # ------------------------------------------------------------
 # These weights control how strongly each loss component contributes
@@ -284,18 +256,11 @@ lambda_phospho = 1.0
 #   Use only when baseline-relative comparison is required.
 normalize_fc_steady = false
 
-# Use observed baseline data to initialize model states.
-#
-# true:
-#   Initial conditions are inferred from available t=0 / baseline observations.
-#
-# false:
-#   Initial conditions use model defaults.
-#
-# Recommended:
-#   true when baseline observations are reliable.
-#   false when baseline data are missing, sparse, or noisy.
-use_initial_condition_from_data = true
+# Initial state of the model:
+#   "data" (default): built from the baseline observations (mRNA at its first time, protein and sites at t = 0);
+#   "steady_state_all": the pre-stimulus steady state of the parameters (every solve starts there);
+#   "model_defaults": the fixed default state (mRNA and the unmodified protein 1.0, every other state 0.01).
+initial_condition_policy = "data"
 
 
 # ------------------------------------------------------------
@@ -342,11 +307,6 @@ use_initial_condition_from_data = true
 # or missing baseline are skipped and counted (logged, metadata.json "scaling"). Previously "raw".
 scaling_method = "fc_start"
 
-# fc_start: a data series whose value at the baseline time is not finite or has |value| below
-# this threshold is skipped (counted in the log and in metadata.json "scaling"), never divided
-# by. 1e-12 is the value in effect since N7; fold-change data are of order 1.
-fc_baseline_near_zero = 1e-12
-
 # Kinase drive after the last measured time point (the drive is a PCHIP curve through the
 # measured kinase fold changes; KNOWN_ISSUES N17):
 #   "hold"     (default) keep the last measured value. Justified for this dataset: the
@@ -356,16 +316,6 @@ fc_baseline_near_zero = 1e-12
 # the policy is recorded in metadata.json.
 drive_extrapolation = "hold"
 drive_baseline_tau = 60.0
-
-
-# ------------------------------------------------------------
-# DATA WEIGHTING
-# ------------------------------------------------------------
-# Time-point weighting per modality. Only "uniform" (all time points weigh the same)
-# is implemented; any other value is rejected at start-up (KNOWN_ISSUES N4).
-weighting_method_protein = "uniform"
-weighting_method_rna     = "uniform"
-weighting_method_phospho = "uniform"
 
 
 # ------------------------------------------------------------
@@ -392,9 +342,6 @@ sensitivity_trajectories = 100
 # Number of discretization levels for Morris sensitivity sampling.
 # Higher values give finer parameter perturbation resolution.
 sensitivity_levels = 40
-
-# Number of highest-sensitivity curves to include in plots/reports.
-sensitivity_top_curves = 20
 
 # Metric used to summarize trajectory sensitivity.
 #
@@ -535,10 +482,6 @@ max_hours = 24.0
 #        kinase network to downstream model construction.
 enable_hyperedge_preprocessing = false
 
-# Subdirectory name used under standard run result folders, e.g.
-# tables/networkpruning and plots/networkpruning.
-output_subdir = "network_preprocessing"
-
 # Minimum score used during discovery/reporting. Must be >= 0.0.
 hyperedge_discovery_threshold = 0.0
 
@@ -558,17 +501,6 @@ identifiability_preprocessing = true
 # Optional maximum number of retained triplets for memory safety.
 # Use 0 for no explicit cap. Negative values are invalid.
 max_triplets = 0
-
-# Batch size of the chunked preprocessing kernels. Must be positive.
-batch_size = 65536
-
-# Save diagnostic plots for score distributions, motifs, sparsity, and
-# identifiability.
-plot_generation = true
-
-# Save labelled CSV/JSON tables for discovered/pruned triplets, motifs,
-# identifiability diagnostics, and summary statistics.
-csv_export = true
 
 
 
@@ -626,14 +558,8 @@ rna = [4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
 # ------------------------------------------------------------
 # Model families (the state layout of each protein). default_model selects the family of the run; its reactions and
 # rate laws come from models/<default_model>.toml, or from the file in [networkmodel] mechanism.
-#
-# Options:
-#   "distributive"
-#   "sequential"
-#   "combinatorial"
-#   "saturation"
+# Values: "distributive", "sequential", "combinatorial", "saturation".
 [networkmodel.models]
-available_models = ["distributive", "sequential", "combinatorial", "saturation"]
 default_model = "distributive"
 
 
@@ -689,19 +615,3 @@ outputs = ["bands", "phase", "flux", "smoothing", "equations"]
 chunk_points = 10000
 # seed of the draw selection
 seed = 0
-
-
-# The CBC Dec 2026 poster figures for any protein of the run (pixi run cbc-dec-26 --run <run folder>).
-[analysis.cbc_dec_26]
-# proteins of the run
-proteins = ["EGFR"]
-# sites, or "all"
-sites = "all"
-# points of the PCHIP curves
-dense_points = 10000
-# folder under the run
-output = "cbc_dec_26"
-# figure names, or "all"
-figures = "all"
-# also write PNG previews
-preview_png = false

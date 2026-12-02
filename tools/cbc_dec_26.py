@@ -3,13 +3,14 @@
 
 Usage::
 
-    python tools/cbc_dec_26.py --run <run folder> [--conf config.toml]      (pixi task: cbc-dec-26)
+    python tools/cbc_dec_26.py --run <run folder> [--proteins NAME ...] [--sites all|NAME ...] [--dense-points N]
+        [--output cbc_dec_26] [--figures all|name ...] [--preview-png] [--conf config.toml]     (pixi task: cbc-dec-26)
 
-Settings: ``[analysis.cbc_dec_26]`` of ``--conf`` (default: the repository's config.toml), read by
-``networkmodel.sections``: ``proteins`` (a list or "all"), ``sites`` ("all" or a list of site names as in the
-run's tables),
+Settings: ``proteins`` (a list or "all"), ``sites`` ("all" or a list of site names as in the run's tables),
 ``dense_points`` (points of the PCHIP curves), ``output`` (folder under the run), ``figures`` ("all" or a list of the
-names in ``FIGURES``) and ``preview_png``.
+names in ``FIGURES``) and ``preview_png``. Their defaults are ``networkmodel.sections.CBC_DEC_26`` (the section was
+removed from config.toml in v0.7.0); a ``--conf`` file with an ``[analysis.cbc_dec_26]`` section, and then the
+command-line options, override them.
 
 Inputs: only the run's own files. Tables are looked up in ``<run>/tables/`` first and then in the run folder itself
 (both layouts exist); the steady-state tables in ``<run>/steady_state_summary/``, the multistart table in
@@ -977,14 +978,31 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="CBC 2026 poster figures of a networkmodel run ([analysis.cbc_dec_26]).")
     p.add_argument("--run", required=True, type=Path, help="the run folder")
     p.add_argument("--conf", type=Path, default=None,
-                   help="config file with [analysis.cbc_dec_26] (default: the repository's config.toml)")
+                   help="config file (default: the repository's config.toml); an [analysis.cbc_dec_26] section in it "
+                        "overrides the defaults")
+    p.add_argument("--proteins", nargs="+", default=None,
+                   help='proteins of the run, or "all" (default: networkmodel.sections.CBC_DEC_26)')
+    p.add_argument("--sites", nargs="+", default=None, help='sites, or "all" (default)')
+    p.add_argument("--dense-points", type=int, default=None, help="points of the PCHIP curves (default 10000)")
+    p.add_argument("--output", default=None, help="folder under the run (default cbc_dec_26)")
+    p.add_argument("--figures", nargs="+", default=None, help='figure names, or "all" (default)')
+    p.add_argument("--preview-png", action="store_true", default=None, help="also write PNG previews")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     log.setLevel(logging.INFO)
     from networkmodel import sections
 
     conf = a.conf or REPO / "config.toml"
-    manifest = draw(a.run, sections.read(conf)["cbc_dec_26"], conf)
+    cfg = dict(sections.read(conf)["cbc_dec_26"])
+    for key in ("proteins", "sites", "figures"):
+        v = getattr(a, key)
+        if v is not None:
+            cfg[key] = v[0] if v in (["all"],) else v
+    for key in ("dense_points", "output", "preview_png"):
+        if getattr(a, key) is not None:
+            cfg[key] = getattr(a, key)
+    cfg = sections.parse(cfg, sections.CBC_DEC_26, "analysis.cbc_dec_26")
+    manifest = draw(a.run, cfg, conf)
     print(f"Created {len(manifest['files'])} file(s) in {manifest['output']}; "
           f"{len(manifest['figures_skipped'])} figure(s) skipped.")
     return 0

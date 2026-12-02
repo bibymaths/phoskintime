@@ -36,7 +36,7 @@ def test_hyperedge_preprocessing_defaults_are_disabled_for_missing_section(tmp_p
     cfg = load_config_toml(conf)
 
     assert cfg.enable_hyperedge_preprocessing is False
-    assert cfg.hyperedge_preprocessing_output_subdir == "networkpruning"
+    assert cfg.hyperedge_preprocessing_output_subdir == "network_preprocessing"  # a code constant since v0.7.0
     assert cfg.hyperedge_discovery_threshold == pytest.approx(0.0)
     assert cfg.hyperedge_pruning_threshold == pytest.approx(0.0)
     assert cfg.hyperedge_motif_detection is True
@@ -74,27 +74,29 @@ csv_export = false
 
     cfg = load_config_toml(conf)
     assert cfg.enable_hyperedge_preprocessing is True
-    assert cfg.hyperedge_preprocessing_output_subdir == "hyperedge_outputs"
+    # output_subdir, batch_size, plot_generation and csv_export are code constants since v0.7.0: an old config's
+    # values are ignored
+    assert cfg.hyperedge_preprocessing_output_subdir == "network_preprocessing"
     assert cfg.hyperedge_discovery_threshold == pytest.approx(0.2)
     assert cfg.hyperedge_pruning_threshold == pytest.approx(0.7)
     assert cfg.hyperedge_motif_detection is False
     assert cfg.hyperedge_sparse_tensor_export is False
     assert cfg.hyperedge_identifiability_preprocessing is False
     assert cfg.hyperedge_max_triplets == 25
-    assert cfg.hyperedge_batch_size == 128
-    assert cfg.hyperedge_plot_generation is False
-    assert cfg.hyperedge_csv_export is False
+    assert cfg.hyperedge_batch_size == 65536
+    assert cfg.hyperedge_plot_generation is True
+    assert cfg.hyperedge_csv_export is True
 
     args, _ = runner.parse_runtime_args(["--conf", str(conf)])
     assert args.enable_network_preprocessing is True
-    assert args.network_preprocessing_output_subdir == "hyperedge_outputs"
+    assert args.network_preprocessing_output_subdir == "network_preprocessing"
     assert args.network_preprocessing_min_score == pytest.approx(0.7)
     assert args.network_preprocessing_max_triplets == 25
-    assert args.network_preprocessing_batch_size == 128
+    assert args.network_preprocessing_batch_size == 65536
     assert args.network_preprocessing_enable_motifs is False
     assert args.network_preprocessing_export_sparse_tensor is False
-    assert args.network_preprocessing_generate_plots is False
-    assert args.network_preprocessing_export_csv is False
+    assert args.network_preprocessing_generate_plots is True
+    assert args.network_preprocessing_export_csv is True
 
 
 @pytest.mark.parametrize(
@@ -103,7 +105,6 @@ csv_export = false
         ("hyperedge_discovery_threshold", "-0.1", "hyperedge_discovery_threshold must be non-negative"),
         ("hyperedge_pruning_threshold", "-0.1", "hyperedge_pruning_threshold must be non-negative"),
         ("max_triplets", "-1", "max_triplets must be non-negative"),
-        ("batch_size", "0", "batch_size must be positive"),
     ],
 )
 def test_hyperedge_preprocessing_invalid_values_raise_clear_errors(tmp_path, field, value, message):

@@ -43,7 +43,7 @@ decisions (archived with the phase records).
 | Standards export: a reproducible COMBINE archive (.omex: validated, annotated SBML + SED-ML experiments incl. the T1.6 D5 scenario + PEtab + metadata) with a round-trip check against sbmlsim/libroadrunner and AMICI/pyPESTO, in a separate environment | [#89](https://github.com/bibymaths/phoskintime/issues/89) |
 | Extend the kinase network with kinase → TF phosphosite edges; model TFs as substrates in networkmodel | [#87](https://github.com/bibymaths/phoskintime/issues/87) |
 | Epic: phoskintime-sim and interactive in-silico experiments (core → fit bundle → sim → experiment bundle → vis; one model definition; browser runtime B and local server runtime C); sub-issues S1–S8 #90–#97, S6 after the declarative-mechanisms spike | [#98](https://github.com/bibymaths/phoskintime/issues/98) |
-| Later: everything else marked "later" (SQUAREM, Hessian-free Laplace variances, A/B reparameterisation, dynestyx SDE variant, ensembles across files, β-based drives, per-start checkpointing, X9, V15) | [#85](https://github.com/bibymaths/phoskintime/issues/85) |
+| Later: everything else marked "later" (SQUAREM, Hessian-free Laplace variances, A/B reparameterisation, ensembles across files, β-based drives, per-start checkpointing, X9, V15) | [#85](https://github.com/bibymaths/phoskintime/issues/85) |
 
 Order (owner, ROADMAP): NATIVE and MULTI-CONDITION may run in parallel after VAL; the S7 input
 refactor precedes NV2 and MULTI-CONDITION.

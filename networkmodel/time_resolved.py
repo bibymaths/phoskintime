@@ -39,10 +39,11 @@ N_LOG = 400
 N_LIN = 600
 MAX_FLUX_STATES = 64  # model 2: per-state fluxes only for proteins with <= 64 states
 # The exported states come from one solve over the union of both time sets, so they agree with the fit's own solve to
-# solver accuracy, not bit for bit. Accepted bound, relative to the largest state (owner decision 2026-12-02; it
+# solver accuracy, not bit for bit (both integrate at rtol 1e-8 on different time grids). Accepted bound: 5e-8, relative
+# to the largest state, about five solver tolerances (owner decision 2026-12-02; it
 # replaces Q0's 2e-7 absolute of DECISIONS_M2, which did not scale with the states: the real B4 run, states up to
 # ~200, agrees to 1.8e-9 relative = 3.5e-7 absolute).
-FIT_AGREEMENT_REL = 1e-8
+FIT_AGREEMENT_REL = 5e-8
 # A disagreement beyond this, relative to the largest state, is a defect (not solver accuracy): the export stops.
 FIT_CHECK_REL = 1e-5
 MODEL_NAMES = {0: "distributive", 1: "sequential", 2: "combinatorial", 4: "saturation"}

@@ -24,10 +24,9 @@ KinOpt and TFOpt are separate tools with their own configuration; PhosKinTime re
 | key | default | meaning |
 |---|---|---|
 | `data_dir` | `"data"` when empty | input data folder |
-| `results_dir` | `"results"` when empty | results folder of the stand-alone tools |
-| `logs_dir` | empty | log folder |
 
-A network-model run writes into its own `output_dir` (below), not into `results_dir`.
+A network-model run writes into its own `output_dir` (below), its logs included; the stand-alone tools write to
+`results/` and log to `results/logs/`.
 
 ## `[networkmodel]`
 
@@ -87,7 +86,6 @@ successful ones is kept. Profiles, the posterior and empirical Bayes run in sbml
 
 | key | default | meaning |
 |---|---|---|
-| `loss` | `0` | weighted mean squared error per modality; the only loss implemented (KNOWN_ISSUES N3) |
 | `observation_model` | `linear_fc_mse` | `linear_fc_mse`: Σ_m λ_m·MSE_m of the fold changes \| `log_fc_gaussian`: −log likelihood of ln fold changes, z ~ N(ẑ, σ_m²) |
 | `noise_sigma` | `estimated` | `log_fc_gaussian` only: σ_m is fitted with the prior ln σ_m ~ N(ln δ_m, `sigma_prior_sd`) \| `fixed` at δ_m |
 | `noise_delta_protein`, `noise_delta_mrna`, `noise_delta_phospho` | `0.1` | δ_m: the fixed σ_m and the centre of the σ_m prior |
@@ -102,15 +100,14 @@ successful ones is kept. Profiles, the posterior and empirical Bayes run in sbml
 | key | default in `config.toml` | meaning |
 |---|---|---|
 | `scaling_method` | `fc_start` | `fc_start` (each series divided by its value at the baseline time), `robust_fc`, `max_scale`, `mean_scale`, `l2_norm`, `raw` / `none` |
-| `fc_baseline_near_zero` | `1e-12` | `fc_start`: a series with a smaller baseline is skipped and counted |
 | `normalize_fc_steady` | `false` | re-normalise protein and phospho series to t = 0 after loading |
-| `use_initial_condition_from_data` | `true` | initial states from the baseline observations |
+| `initial_condition_policy` | `data` | the initial state: `data` (from the baseline observations) \| `steady_state_all` (the pre-stimulus steady state of the parameters) \| `model_defaults` (the fixed default state: mRNA and the unmodified protein 1.0, every other state 0.01) |
 | `drive_extrapolation` | `hold` | kinase drive after the last measured time: `hold` \| `baseline` (decay to 1 with `drive_baseline_tau` minutes) |
-| `weighting_method_protein`, `_rna`, `_phospho` | `uniform` | the only time-point weighting implemented (KNOWN_ISSUES N4) |
 
-`parameterisation` (`softplus` \| `log`), `initial_condition_policy` (`data` \| `steady_state_all`) and
-`steady_state_tol` are also read from `[networkmodel]`; `config.toml` leaves them at their defaults (`softplus`,
-`data`, `1e-8`).
+`parameterisation` (`softplus` \| `log`) and `steady_state_tol` are also read from `[networkmodel]`; `config.toml`
+leaves them at their defaults (`softplus`, `1e-8`). The loss is the weighted mean squared error per modality and the
+time-point weighting is uniform (KNOWN_ISSUES N3, N4); a fold-change series whose baseline is below 1e-12 in
+magnitude is skipped and counted. These are not configurable.
 
 ### Profiles
 
@@ -130,13 +127,12 @@ The profiles are sbmlsim's profile likelihood (`networkmodel.profiles_sbmlsim`),
 | `sensitivity_perturbation` | `0.05` | relative perturbation |
 | `sensitivity_trajectories` | `100` | Morris trajectories |
 | `sensitivity_levels` | `40` | Morris grid levels |
-| `sensitivity_top_curves` | `20` | curves shown in the plots |
 | `sensitivity_metric` | `l2_norm` | `total_signal` \| `mean` \| `variance` \| `l2_norm` |
 
 ### Metadata
 
-`app_name`, `version`, `parent_package`, `citation`, `doi`, `github_url` and `docs_url` are copied into the run's
-metadata and reports. They do not change the fit.
+The run records PhosKinTime's name, version, citation, DOI and URLs from the installed package and CITATION.cff
+(`config_loader.project_info`); they are not configurable.
 
 ## `[networkmodel.posterior]` and `[networkmodel.posterior.mcmc]`
 
@@ -171,9 +167,9 @@ Long chains on a finished fit run over MPI: `MCMC_NP=8 pixi run posterior-mcmc -
 ## `[networkmodel.hyperedge_preprocessing]`
 
 Optional network pruning before the model is built (`networkpruning/`, [Network pruning](pruning/README.md)). Off by
-default (`enable_hyperedge_preprocessing = false`). Keys: `output_subdir`, `hyperedge_discovery_threshold`,
+default (`enable_hyperedge_preprocessing = false`). Keys: `hyperedge_discovery_threshold`,
 `hyperedge_pruning_threshold`, `motif_detection`, `sparse_tensor_export`, `identifiability_preprocessing`,
-`max_triplets`, `batch_size`, `plot_generation`, `csv_export`.
+`max_triplets`. The output folder (`network_preprocessing`), batch size (65536), plots and tables are fixed.
 
 ## `[networkmodel.timepoints]`
 
@@ -194,8 +190,7 @@ D_i, E_i, Dp_i, c_k and `tf_scale` are computed from the time grids and the data
 
 | key | values |
 |---|---|
-| `available_models` | `["distributive", "sequential", "combinatorial", "saturation"]` |
-| `default_model` | the model family of the run (default `distributive`) |
+| `default_model` | the model family of the run: `distributive` (default), `sequential`, `combinatorial` or `saturation` |
 
 ## `[networkmodel.solver]`
 
@@ -225,10 +220,12 @@ dense time grid.
 | `chunk_points` | `10000` | points per simulation chunk |
 | `seed` | `0` | seed of the draw selection |
 
-## `[analysis.cbc_dec_26]`
+## CBC December 2026 poster figures
 
-Read by `pixi run cbc-dec-26 --run <run folder>` (`tools/cbc_dec_26.py`): the CBC December 2026 poster figures for any
-protein of a run. Keys: `proteins`, `sites`, `dense_points`, `output`, `figures`, `preview_png`.
+`pixi run cbc-dec-26 --run <run folder>` (`tools/cbc_dec_26.py`) draws the poster figures for any protein of a run.
+Its settings are command-line options (`--proteins`, `--sites`, `--dense-points`, `--output`, `--figures`,
+`--preview-png`; defaults the EGFR protein, all sites, 10000 points, `cbc_dec_26`, all figures, no PNG); a config file given with
+`--conf` may still hold an `[analysis.cbc_dec_26]` section with the same keys.
 
 ## Removed keys
 

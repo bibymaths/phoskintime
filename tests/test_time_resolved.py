@@ -139,7 +139,7 @@ def test_signs_and_constants(model_id, tmp_path):
 @pytest.mark.parametrize("model_id", MODELS, ids=IDS)
 def test_states_at_observation_times_match_the_fit_solve(model_id, tmp_path):
     """States at the observation times agree with the fit's own solve (on the fit grid) to solver accuracy:
-    max |dy| <= FIT_AGREEMENT_REL = 1e-8 of the largest state (owner decision 2026-12-02; formerly Q0, 2e-7
+    max |dy| <= FIT_AGREEMENT_REL = 5e-8 of the largest state (owner decision 2026-12-02; formerly Q0, 2e-7
     absolute, which the combinatorial toy missed at 2.06e-7)."""
     from networkmodel.time_resolved import FIT_AGREEMENT_REL
 
