@@ -25,8 +25,9 @@ conditions.tsv, parameters.tsv, problem.yaml, phoskintime_reference.tsv (PhosKin
 phoskintime_reference.json (objective at θ̂ term by term, the run's settings, the predicted constant offset).
 
 Refused (no PEtab v1 form here): initial_condition_policy steady_state_all (θ-dependent initial state),
-observable_scaling other than fold_change (T1.3), tf_orphan_policy data_drive (TF data drive), weight_smoothing_estimate
-(fitted λ), prior hyperparameters (pooling).
+observable_scaling other than fold_change (T1.3), weight_smoothing_estimate (fitted λ), prior hyperparameters (pooling).
+tf_orphan_policy data_drive exports: a driven TF's activity is the TFD_<TF> PCHIP input of the model (N31), and its
+observations are not measurements (the fit's loss does not have them either).
 
 Usage: pixi run phoskintime export petab --run <run folder> --out <folder>
 Then:  pixi run --manifest-path validation/petab/pixi.toml compare -- --problem <folder>/problem.yaml
@@ -74,8 +75,6 @@ def refused_settings(eff: dict, opts: dict, prior) -> list[str]:
         why.append("initial_condition_policy steady_state_all (θ-dependent initial state)")
     if eff.get("observable_scaling", "fold_change") != "fold_change":
         why.append(f"observable_scaling {eff.get('observable_scaling')} (T1.3)")
-    if opts.get("tf_orphan_policy") == "data_drive":
-        why.append("tf_orphan_policy data_drive (TF data drive)")
     if opts.get("weight_smoothing_estimate"):
         why.append("weight_smoothing_estimate (fitted λ)")
     if prior is not None and prior.n_hyper:
@@ -284,6 +283,14 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
     phys = np.asarray(P.to_physical_np(theta[:n_model]), dtype=float)
     par["lowerBound"], par["upperBound"], par["nominalValue"] = lo, hi, phys
     par["estimate"] = (hi > lo).astype(int)
+    # A fixed parameter (equal bounds, e.g. the synthesis of a data-driven TF, N31) has no prior in the table: its prior
+    # is a constant of the objective, and a prior truncated to one point has no density (PEtab v2 / sbmlsim refuse it).
+    fixed = par["estimate"] == 0
+    for col in ("objectivePriorType", "objectivePriorParameters", "initializationPriorType",
+                "initializationPriorParameters"):
+        if col in par.columns:
+            par[col] = par[col].astype(object)
+            par.loc[fixed, col] = None
     nz = problem_def.noise
     if nz.n:  # the estimated σ_m: the problem's bounds, θ̂'s value and its prior (networkmodel.noise)
         lo_s, hi_s = nz.bounds_physical()

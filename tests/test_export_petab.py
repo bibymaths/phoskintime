@@ -102,3 +102,42 @@ def test_petab_export_end_to_end(tmp_path):
         assert (tmp_path / "petab" / f).is_file()
     meas = pd.read_csv(tmp_path / "petab" / "measurements.tsv", sep="\t")
     assert len(meas) == ref["n_measurements"] and not ((meas["time"] == 0.0) & (meas["measurement"] == 1.0)).any()
+
+
+@pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1", reason="end-to-end runner runs: set PHOSKINTIME_E2E=1")
+def test_petab_export_of_a_data_drive_run(tmp_path):
+    """tf_orphan_policy "data_drive" (N31) exports: the driven TF's activity is a TFD_<TF> PCHIP input of the SBML
+    model, its observations are not measurements (they are the drive's knots, removed from the fit's loss), the
+    observables reproduce PhosKinTime's predictions at θ̂, and sbmlsim's log-likelihood of the problem equals
+    -(PhosKinTime's data term + the PEtab constant)."""
+    import json
+
+    import pandas as pd
+    from sbmlsim.fit.petab_v2.conversion import convert_v1
+    from sbmlsim.fit.petab_v2.likelihood import log_likelihood
+
+    from networkmodel.exchange.petab import export
+    from tests.synthetic_network import run_networkmodel
+
+    out, _conf, rc = run_networkmodel(tmp_path / "run", flags=["--tf-orphan-policy", "data_drive"])
+    assert rc == 0, (tmp_path / "run" / "run.log").read_text()[-4000:]
+    driven = sorted(json.loads((out / "metadata.json").read_text())["regulators"]["data_driven"])
+    assert driven, "the synthetic network has no data-driven TF"
+    ref = export(out, tmp_path / "petab")
+    assert ref["observable_self_check_max_rel"] <= 1e-10 and ref["rhs_check"]["max_abs_rhs_error"] < 1e-8
+    model = (tmp_path / "petab" / "model.xml").read_text()
+    for tf in driven:
+        assert f'id="TFD_{tf}"' in model
+    obs = pd.read_csv(tmp_path / "petab" / "observables.tsv", sep="\t")
+    meas = pd.read_csv(tmp_path / "petab" / "measurements.tsv", sep="\t")
+    measured = set(meas["observableId"])
+    for tf in driven:
+        own = [o for o in obs["observableId"] if o.split("__")[-1].split("_")[1:2] == [tf] or o.endswith(f"_{tf}")]
+        assert not measured.intersection(own), (tf, sorted(measured.intersection(own)))
+
+    convert_v1(tmp_path / "petab" / "problem.yaml", tmp_path / "petab_v2")
+    par = pd.read_csv(tmp_path / "petab" / "parameters.tsv", sep="\t")
+    values = {r.parameterId: float(r.nominalValue) for r in par.itertuples() if int(r.estimate) == 1}
+    llh = log_likelihood(tmp_path / "petab_v2" / "problem.yaml", values)
+    expected = ref["data_term"] + ref["constant_offset"]
+    assert abs(-llh - expected) <= 1e-7 * max(1.0, abs(expected)), (llh, expected)

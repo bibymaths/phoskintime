@@ -67,3 +67,16 @@ def test_a_setting_without_a_petab_form_stops_the_sbmlsim_fit(tmp_path):
     assert rc != 0
     log = (tmp_path / "run.log").read_text() if (tmp_path / "run.log").exists() else ""
     assert "--fit-engine jax" in log and "steady_state_all" in log, log[-3000:]
+
+
+def test_the_runner_fits_a_data_drive_run_with_sbmlsim(tmp_path):
+    """tf_orphan_policy "data_drive" (N31): the driven TF's activity is an input of the PEtab problem; the fit runs and
+    sbmlsim's cost differs from PhosKinTime's objective by one constant on every repeat."""
+    out, _conf, rc = _run(tmp_path, 3, flags=["--tf-orphan-policy", "data_drive"])
+    assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["regulators"]["data_driven"] and meta["multistart"]["engine"] == "sbmlsim"
+    ok = pd.read_csv(out / "optimization" / "multistart_summary.csv").query("success")
+    assert len(ok) >= 1
+    offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
+    assert np.ptp(offset) <= 1e-5 * max(1.0, float(np.abs(offset).max())), offset
