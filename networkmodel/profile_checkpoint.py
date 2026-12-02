@@ -110,8 +110,8 @@ def worker_key(run_hash: str, name: str, *parts: bytes) -> str:
     return f"{name}_{h.hexdigest()[:24]}"
 
 
-def save(output_dir: str | Path, key: str, payload: dict) -> None:
-    """Write ``payload`` as JSON to ``<output_dir>/profile_checkpoints/<key>.json`` atomically.
+def save(output_dir: str | Path, key: str, payload: dict, *, subdir: str = CHECKPOINT_DIR) -> None:
+    """Write ``payload`` as JSON to ``<output_dir>/<subdir>/<key>.json`` atomically.
 
     The JSON goes to a temporary file in the same folder first, which is then renamed onto the target.
 
@@ -119,25 +119,27 @@ def save(output_dir: str | Path, key: str, payload: dict) -> None:
         output_dir (str | Path): The run's output folder.
         key (str): The checkpoint key from ``worker_key``.
         payload (dict): The JSON-serialisable worker result.
+        subdir (str): The checkpoint folder (default ``profile_checkpoints``).
     """
-    d = Path(output_dir) / CHECKPOINT_DIR
+    d = Path(output_dir) / subdir
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / f".{key}.{os.getpid()}.tmp"
     tmp.write_text(json.dumps(payload), encoding="utf-8")
     os.replace(tmp, d / f"{key}.json")
 
 
-def load(output_dir: str | Path, key: str) -> dict | None:
-    """Read the checkpoint ``key`` from ``<output_dir>/profile_checkpoints``.
+def load(output_dir: str | Path, key: str, *, subdir: str = CHECKPOINT_DIR) -> dict | None:
+    """Read the checkpoint ``key`` from ``<output_dir>/<subdir>``.
 
     Args:
         output_dir (str | Path): The run's output folder.
         key (str): The checkpoint key from ``worker_key``.
+        subdir (str): The checkpoint folder (default ``profile_checkpoints``).
 
     Returns:
         dict | None: The saved payload, or None when the file is absent or is not valid JSON.
     """
-    path = Path(output_dir) / CHECKPOINT_DIR / f"{key}.json"
+    path = Path(output_dir) / subdir / f"{key}.json"
     if not path.is_file():
         return None
     try:

@@ -128,6 +128,13 @@ uses corrected inputs.
   repeats the fit and takes finished profiles from there. A checkpoint is used only if the fit, inputs, settings,
   configuration, library source, package versions and grid size are unchanged; parameters with failed grid points
   are computed again. Profile results are unchanged; worker summaries are now ordered by parameter index.
+- networkmodel: a restarted multistart fit resumes (P4). Every start that finishes is checkpointed at once in
+  `<output_dir>/multistart_checkpoints/` (start id, seed label, start vector, summary row and θ; written atomically),
+  for `multistart_parallel` "threads", "processes" and sequential runs; rerunning the same command into the same
+  output folder computes only the missing starts. A checkpoint is used only if the inputs, priors, recorded
+  settings, configuration, library source, package versions, start vector, bounds, optimizer settings, number of
+  starts, seed and parallel mode are unchanged; failed starts are computed again. Outputs and the selected start
+  equal those of an uninterrupted run.
 - networkmodel: the right-hand side's intermediates (K_raw, Kt, S, driver activity, TF input, effective synthesis)
   come from one function, `rhs_aux`, which `rhs` calls. Fitted outputs bit-identical (B2, B4–B7).
 - New, off by default: time-resolved export (`--export-time-resolved`, `pixi run time-resolved --run-dir <run>`):

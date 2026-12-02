@@ -376,7 +376,8 @@ def select_best_start(summary: pd.DataFrame, optimizer: str) -> tuple[int, str]:
 
 
 def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, max_workers: int = 1,
-                   parallel: str = "threads", payload: str | Path | None = None) -> dict:
+                   parallel: str = "threads", payload: str | Path | None = None,
+                   checkpoint: str | None = None) -> dict:
     """Run ``n_starts`` fits from the starts of generate_multistart_initials and keep one (select_best_start).
 
     ``parallel`` (multistart_parallel; used when max_workers > 1): "threads" (the former behaviour, one process),
@@ -387,6 +388,11 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
     Writes ``optimization/multistart_summary.csv``, ``multistart_parameters.csv`` and ``best_fit.csv`` under
     ``ctx.output_dir`` and plots under ``plots/multistart``. Start ``i`` uses seed ``seed + i``.
 
+    With ``checkpoint`` (a run fingerprint, ``multistart_checkpoint.run_fingerprint``), every start that finishes
+    successfully is saved at once under ``<output_dir>/multistart_checkpoints`` (P4), and starts already saved there
+    under the same key are taken from the checkpoint instead of being solved again; the outputs and the selected start
+    are those of an uninterrupted run. Without it nothing is checkpointed.
+
     Args:
         ctx (InferenceContext): The objective and settings.
         n_starts (int): Number of starts.
@@ -394,10 +400,11 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
         max_workers (int): Parallel workers; 1 runs sequentially.
         parallel (str): "threads", "processes" or "sequential".
         payload (str | Path | None): The run's ``posterior_run_config.json`` (required for "processes").
+        checkpoint (str | None): Run fingerprint for per-start checkpoints; None disables them.
 
     Returns:
-        dict: summary, parameters, best (DataFrames), best_start_id, output_dir, selection_rule and parallel (the
-        mode used).
+        dict: summary, parameters, best (DataFrames), best_start_id, output_dir, selection_rule, parallel (the
+        mode used) and resumed (sorted ids of the starts taken from checkpoints).
 
     Raises:
         ValueError: If ``parallel`` is unknown, or "processes" is used without ``payload``.
@@ -413,33 +420,50 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
     n_tail = sum(1 for _n in (getattr(ctx, "parameter_names", None) or []) if "_hyper[" in str(_n))  # PRIOR-B pooling
     starts = generate_multistart_initials(ctx.theta0, ctx.lower, ctx.upper, n_starts, seed, ctx.fixed_mask,
                                           ctx.fixed_values, n_tail=n_tail)
-    rows: list[dict] = []
-    params_by_start: list[np.ndarray] = []
     workers = strategy["effective_workers"]
     mode = "sequential" if workers <= 1 else parallel
-    if mode == "processes":
-        if payload is None:
-            raise ValueError("multistart_parallel = 'processes' needs the run's payload (posterior_run_config.json)")
+    if mode == "processes" and payload is None:
+        raise ValueError("multistart_parallel = 'processes' needs the run's payload (posterior_run_config.json)")
+    # P4: finished starts are checkpointed as they finish; a rerun takes them from there.
+    done: dict[int, tuple[dict, np.ndarray]] = {}
+    keys: dict[int, str] = {}
+    if checkpoint is not None:
+        from networkmodel import multistart_checkpoint as ms_ckpt
+
+        for i, theta in enumerate(starts):
+            keys[i] = ms_ckpt.start_key(checkpoint, ctx, n_starts=n_starts, seed=seed, parallel=mode, start_id=i,
+                                        theta_start=theta)
+            saved = ms_ckpt.load(ctx.output_dir, keys[i], start_id=i, theta_start=theta)
+            if saved is not None:
+                done[i] = saved
+    resumed = sorted(done)
+    if resumed:
+        logger.info("[Inference] %d of %d starts taken from checkpoints (%s).", len(resumed), len(starts),
+                    Path(ctx.output_dir) / "multistart_checkpoints")
+
+    def _finished(row: dict, params: np.ndarray) -> None:
+        """Keep one finished start; checkpoint it at once when it succeeded."""
+        sid = int(row["start_id"])
+        done[sid] = (row, params)
+        if checkpoint is not None and row.get("success"):
+            ms_ckpt.save(ctx.output_dir, keys[sid], start_id=sid, seed=int(row["seed"]), theta_start=starts[sid],
+                         row=row, theta=params)
+
+    todo = [(i, seed + i, starts[i]) for i in range(len(starts)) if i not in done]
+    if todo and mode == "processes":
         from networkmodel.multistart_workers import solve_starts_in_processes
 
-        for row, params in solve_starts_in_processes(payload, [(i, seed + i, starts[i]) for i in range(len(starts))],
-                                                     n_workers=min(workers, len(starts))):
-            rows.append(row)
-            params_by_start.append((row["start_id"], params))
-    elif mode == "threads":
+        solve_starts_in_processes(payload, todo, n_workers=min(workers, len(todo)), on_result=_finished)
+    elif todo and mode == "threads":
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = [ex.submit(_run_one_start, ctx, i, seed + i, starts[i]) for i in range(len(starts))]
+            futs = [ex.submit(_run_one_start, ctx, i, s, theta) for i, s, theta in todo]
             for fut in as_completed(futs):
-                row, params = fut.result()
-                rows.append(row)
-                params_by_start.append((row["start_id"], params))
+                _finished(*fut.result())
     else:
-        for i, theta in enumerate(starts):
-            row, params = _run_one_start(ctx, i, seed + i, theta)
-            rows.append(row)
-            params_by_start.append((row["start_id"], params))
-    rows = sorted(rows, key=lambda r: r["start_id"])
-    param_map = {sid: params for sid, params in params_by_start}
+        for i, s, theta in todo:
+            _finished(*_run_one_start(ctx, i, s, theta))
+    rows = [done[i][0] for i in sorted(done)]
+    param_map = {sid: params for sid, (_row, params) in done.items()}
     names = _param_names(len(ctx.theta0), ctx.parameter_names)
     summary = pd.DataFrame(rows)
     success = summary[summary["success"]]
@@ -469,7 +493,7 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
     best_df.to_csv(out / "best_fit.csv", index=False)
     _plot_multistart(summary, param_df, names, plot_dir)
     return {"summary": summary, "parameters": param_df, "best": best_df, "best_start_id": best_start, "output_dir": out,
-            "selection_rule": selection_rule, "parallel": mode}
+            "selection_rule": selection_rule, "parallel": mode, "resumed": resumed}
 
 
 def _plot_multistart(summary: pd.DataFrame, params: pd.DataFrame, names: Sequence[str], plot_dir: Path) -> None:

@@ -82,7 +82,7 @@ def _solve(item):
     return _run_one_start(_CTX, int(start_id), int(seed), theta)
 
 
-def solve_starts_in_processes(payload, items, *, n_workers: int, threads: int = 1):
+def solve_starts_in_processes(payload, items, *, n_workers: int, threads: int = 1, on_result=None):
     """Solve every start in ``items`` in a "spawn" process pool and return the results in the order of ``items``.
 
     The pool uses ``min(n_workers, len(items))`` processes (at least 1), started under `thread_limited_env`.
@@ -92,6 +92,8 @@ def solve_starts_in_processes(payload, items, *, n_workers: int, threads: int = 
         items (Iterable): ``(start_id, seed, theta)`` per start.
         n_workers (int): Maximum worker processes.
         threads (int): Thread limit per worker.
+        on_result (Callable | None): Called in the parent as ``on_result(row, params)`` as soon as a start finishes
+            (P4: per-start checkpoints), in completion order.
 
     Returns:
         list: ``(row, params)`` per start (the return value of ``BayesianInference._run_one_start``), in the order of
@@ -109,6 +111,8 @@ def solve_starts_in_processes(payload, items, *, n_workers: int, threads: int = 
         out = [None] * len(items)
         for k, res in pool.imap_unordered(_solve_indexed, list(enumerate(items)), chunksize=1):
             out[k] = res
+            if on_result is not None:
+                on_result(*res)
         return out
     finally:
         pool.close()
