@@ -123,5 +123,5 @@ def test_every_figure_for_a_non_egfr_protein_of_a_synthetic_run(tmp_path):
     assert {w["figure"] for w in man["figures_written"]} == set(_module().FIGURES)
     assert {f"{n}.pdf" for n in expected} <= set(man["files"])
     assert "mcmc/A/posterior_samples.csv" in man["inputs_sha256"]
-    assert "posterior/posterior_summary.csv" in man["inputs_sha256"]
+    assert "mcmc/A/laplace_vs_mcmc.csv" in man["inputs_sha256"]  # the Laplace marginal the protein's MCMC targets
     assert man["model_config_file"] == str(conf.resolve()) or Path(man["model_config_file"]).name == "config.toml"

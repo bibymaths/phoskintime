@@ -137,8 +137,13 @@ class Tables:
 
 def load_tables(run: Run) -> Tables:
     """Read the core tables and check them against each other: the kinase contributions W·(c_k u_k) sum to the
-    exported drive S of every site at every time, and the observations and predictions are finite."""
+    exported drive S of every site at every time, the predictions are finite and so are the observations. Only
+    observed rows are kept in ``x``."""
     x = run.read("model_trajectories.csv")
+    if not np.isfinite(x["fc_pred"]).all():
+        raise ValueError("Nonfinite predictions.")
+    # rows with a prediction but no observation (e.g. data-driven TFs, whose series are inputs) carry no residual
+    x = x[x.fc_obs.notna()].copy()
     x["residual"] = x.fc_pred - x.fc_obs
     x["e2"] = x.residual ** 2
     s = run.read("S_rates_picked.csv")
@@ -153,8 +158,8 @@ def load_tables(run: Run) -> Tables:
     np.testing.assert_allclose(times, m.columns.to_numpy(dtype=float), err_msg="kinase input and S times differ")
     contrib = w.to_numpy()[:, :, None] * activity.to_numpy()[None, :, :]
     np.testing.assert_allclose(contrib.sum(axis=1), m.reindex(w.index), err_msg="W·(c_k u_k) does not sum to S")
-    if not np.isfinite(x[["fc_obs", "fc_pred"]]).all().all():
-        raise ValueError("Nonfinite observations or predictions.")
+    if not np.isfinite(x["fc_obs"]).all():
+        raise ValueError("Nonfinite observations.")
     return Tables(x, s, m, w, activity, times, contrib)
 
 

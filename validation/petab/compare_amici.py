@@ -30,6 +30,19 @@ import numpy as np
 import pandas as pd
 
 
+def _crossing(xs, drop, start: int, step: int, threshold: float) -> float:
+    """Walk the profile path from ``start`` in direction ``step`` to the first point whose −ln ratio exceeds
+    ``threshold`` and interpolate the crossing linearly; the outermost point if none does."""
+    i = start
+    while 0 <= i + step < len(xs):
+        j = i + step
+        if drop[j] > threshold:
+            w = (threshold - drop[i]) / (drop[j] - drop[i])
+            return float(xs[i] + w * (xs[j] - xs[i]))
+        i = j
+    return float(xs[i])
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--problem", required=True, type=Path)
@@ -146,11 +159,14 @@ def main(argv=None) -> int:
                 pr = prof.profile_result.list[0][k]
                 xs = np.asarray(pr.x_path)[k]
                 ratio = np.asarray(pr.ratio_path)
-                inside = xs[ratio >= math.exp(-3.841458820694124 / 2)]
+                # 95 % interval as PhosKinTime's: per side the first crossing of χ²(1)/2 walking outward from the optimum,
+                # interpolated linearly in the parameter scale; a side that never crosses ends at its outermost point
+                drop = -np.log(np.maximum(ratio, 1e-300))
+                ends = [_crossing(xs, drop, int(np.argmin(drop)), step, 3.841458820694124 / 2) for step in (-1, 1)]
                 pid = pp.x_names[k]
                 tr = (lambda v: 10 ** v) if scale.get(pid) == "log10" else (np.exp if scale.get(pid) == "log" else
                                                                            (lambda v: v))
-                iv = [float(tr(inside.min())), float(tr(inside.max()))] if inside.size else [float("nan")] * 2
+                iv = [float(tr(v)) for v in ends]
                 entry = {"pypesto_interval": iv}
                 if labels is not None and pname.get(pid) in labels.index:
                     lab = labels.loc[pname[pid]]
