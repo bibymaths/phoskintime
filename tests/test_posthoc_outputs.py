@@ -127,3 +127,25 @@ def test_posthoc_leaves_the_run_unchanged(tmp_path):
     after = snap()
     assert {k: v for k, v in after.items() if k in before} == before
     assert all(k.parts[:2] == ("analysis", "design") for k in set(after) - set(before))
+
+
+def test_design_report_finds_the_profile_reference(tmp_path):
+    """T1.6 reads the in-run reference (profiles/), else the post-hoc one (analysis/profiles/<run>/profiles/), else
+    the one under --profiles-dir; the file used is reported."""
+    from networkmodel.analysis.design_report import profile_reference_file
+
+    run = _run(tmp_path / "run")
+    assert profile_reference_file(run) is None
+    post = run / "analysis" / "profiles" / "run" / "profiles" / "profile_reference.json"
+    post.parent.mkdir(parents=True)
+    post.write_text("{}")
+    assert profile_reference_file(run) == post
+    other = tmp_path / "ms" / "run" / "profiles" / "profile_reference.json"
+    other.parent.mkdir(parents=True)
+    other.write_text("{}")
+    assert profile_reference_file(run, profiles_dir=tmp_path / "ms") == other
+    inrun = run / "profiles" / "profile_reference.json"
+    inrun.parent.mkdir()
+    inrun.write_text("{}")
+    assert profile_reference_file(run) == inrun
+    assert profile_reference_file(run, profiles_dir=tmp_path / "ms") == other  # an explicit folder wins

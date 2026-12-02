@@ -2,21 +2,25 @@
 
 For each run folder (it needs model_spec/ with fit.json, written by every fit): rebuild the run's problem
 (networkmodel.problem.load_problem, which checks the rebuilt objective at θ̂ against the fit),
-then at θ̂, at the data-only profile reference (profiles/profile_reference.json, if present) and at ``--points``
+then at θ̂, at the data-only profile reference (``profile_reference_file``: the run's in-run profiles/, else the
+post-hoc profiles of ``phoskintime analyze profiles`` under --profiles-dir or <run>/analysis/profiles/; the file used is
+recorded) and at ``--points``
 seeded log-uniform draws in the design box: the sensitivity matrix of the standardised observables, its spectrum and
 near-null directions, the predicted labels, and the scores of designs D1–D6. Noise per modality: the LK-1 σ̂_m at θ̂
 (observation_model log_fc_gaussian), else the PROFILE_RULE approximation σ_m² = f·n_m / (λ_m·n_eff) of the legacy data
 term (f its value at θ̂; stated in the report).
 
-Writes <out>/<run name>/experiment_design.json and <out>/experiment_design_report.md (one table per run: designs ×
-rank, Δ log det F, smallest eigenvalue on the flat subspace, predicted two-sided count; the near-null combinations).
+Writes <out>/<run name>/experiment_design.json, <out>/experiment_design_report.md (one table per run: designs ×
+rank, Δ log det F, smallest eigenvalue on the flat subspace, predicted two-sided count; the near-null combinations)
+and <out>/record.json. <out> defaults to <run>/analysis/design/ for a single run; any other folder must lie outside
+every run folder (D2 P6: a finished run is not changed).
 
 Entry points: ``main`` (command line), ``analyse_run`` (one run), ``report_lines`` (its Markdown section).
 
 Usage:
 
-    pixi run phoskintime analyze design --runs <run1> [<run2> ...] --out <folder>
-             [--points 10] [--seed 0] [--rank-tol 1e-6]
+    pixi run phoskintime analyze design --runs <run1> [<run2> ...] [--out <folder>]
+             [--points 10] [--seed 0] [--rank-tol 1e-6] [--profiles-dir <analyze profiles --out>]
 """
 from __future__ import annotations
 
@@ -54,7 +58,28 @@ def _noise(problem, theta_raw) -> tuple[dict, str]:
     return out, "PROFILE_RULE approximation sigma_m^2 = f n_m / (lambda_m n_eff) (legacy data term; fold-change scale)"
 
 
-def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -> dict:
+def profile_reference_file(run: Path, profiles_dir: Path | None = None) -> Path | None:
+    """The data-only profile reference of a run that T1.6 evaluates (D2 P6: post-hoc profiles are not in the run).
+
+    Order: ``<profiles_dir>/<run name>/profiles/profile_reference.json`` when ``profiles_dir`` is given (the
+    ``--out`` of ``phoskintime analyze profiles``); else the run's in-run ``profiles/profile_reference.json``; else
+    the default post-hoc location ``<run>/analysis/profiles/<run name>/profiles/profile_reference.json``.
+
+    Args:
+        run (Path): Run folder.
+        profiles_dir (Path | None): Output folder of a post-hoc profile run.
+
+    Returns:
+        Path | None: The file, None if there is none.
+    """
+    run = Path(run)
+    cands = ([Path(profiles_dir) / run.name / "profiles"] if profiles_dir is not None else
+             [run / "profiles", run / "analysis" / "profiles" / run.name / "profiles"])
+    return next((c / "profile_reference.json" for c in cands if (c / "profile_reference.json").is_file()), None)
+
+
+def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float,
+                profiles_dir: Path | None = None) -> dict:
     """Score the experiment designs for one finished run and write ``<out>/experiment_design.json``.
 
     Evaluates ``networkmodel.experiment_design.score_designs`` at θ̂, at the profile reference (if present) and at
@@ -68,9 +93,11 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -
         points (int): Number of random draws.
         seed (int): Seed of the draws.
         rank_tol (float): Relative rank tolerance passed to ``score_designs``.
+        profiles_dir (Path | None): Output folder of a post-hoc profile run (see ``profile_reference_file``).
 
     Returns:
-        dict: ``run``, ``sigma``, ``sigma_rule`` and ``points`` (label to scores).
+        dict: ``run``, ``sigma``, ``sigma_rule``, ``reference_file`` (the profile reference used, or None) and
+        ``points`` (label to scores).
 
     Raises:
         FileNotFoundError: If the run has no model specification.
@@ -94,8 +121,8 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -
     theta_hat = np.asarray(problem_def.theta_hat, dtype=float)
     sigma, sigma_rule = _noise(problem, theta_hat)
     pts = {"theta_hat": theta_hat}
-    ref = run / "profiles" / "profile_reference.json"
-    if ref.is_file():
+    ref = profile_reference_file(run, profiles_dir)
+    if ref is not None:
         pts["reference"] = np.asarray(json.loads(ref.read_text())["theta_ref"], dtype=float)
     rng = np.random.default_rng(seed)
     lo, hi = np.asarray(problem_def.lower, float), np.asarray(problem_def.upper, float)
@@ -103,7 +130,8 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -
     for k in range(points):
         phys = np.exp(rng.uniform(np.log(lo_p), np.log(hi_p)))
         pts[f"draw{k + 1}"] = np.clip(P.to_raw_np(phys), lo, hi)
-    res = {"run": str(run), "sigma": sigma, "sigma_rule": sigma_rule, "points": {}}
+    res = {"run": str(run), "sigma": sigma, "sigma_rule": sigma_rule,
+           "reference_file": None if ref is None else str(ref), "points": {}}
     for label, th in pts.items():
         try:
             res["points"][label] = score_designs(problem, th, sigma, names=names, prior_precision=pp,
@@ -160,15 +188,34 @@ def main(argv=None) -> int:
     Returns:
         int: Exit code 0.
     """
+    from common.posthoc import PostHoc
+
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--runs", nargs="+", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", default=None,
+                    help="output folder (default with one run: <run>/analysis/design; never inside a run otherwise)")
     ap.add_argument("--points", type=int, default=10)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--rank-tol", type=float, default=1e-6)
+    ap.add_argument("--profiles-dir", default=None,
+                    help="output folder of 'phoskintime analyze profiles' whose reference to use (default: the "
+                         "run's in-run profiles/, else <run>/analysis/profiles/)")
     args = ap.parse_args(argv)
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
+    try:
+        ph = PostHoc("design", runs=args.runs, out=args.out,
+                     settings={"points": args.points, "seed": args.seed, "rank_tol": args.rank_tol,
+                               "profiles_dir": args.profiles_dir})
+    except ValueError as exc:
+        ap.error(str(exc))
+    with ph:
+        _report(args, ph)
+    return 0
+
+
+def _report(args, ph) -> None:
+    """Analyse every run of ``args.runs`` into ``ph.dir`` (see ``main``)."""
+    out = ph.dir
+    profiles_dir = None if args.profiles_dir is None else Path(args.profiles_dir)
     lines = ["# T1.6 experiment-design report (local Fisher information; report only)", "",
              "Designs: D1 denser early protein/phospho sampling; D2 1440 and 2880 min; D3 RNA at t = 0; D4 absolute "
              "mRNA and protein levels; D5 the strongest single perturbation (a kinase inhibited to 50 % or a "
@@ -176,15 +223,17 @@ def main(argv=None) -> int:
              "on a flat, multimodal landscape (N29); compare with the profile labels.", ""]
     for run in args.runs:
         run = Path(run)
-        sub = out / run.name
+        sub = ph.path(run.name)
         sub.mkdir(parents=True, exist_ok=True)
         try:
-            lines += report_lines(run.name, analyse_run(run, sub, args.points, args.seed, args.rank_tol))
+            res = analyse_run(run, sub, args.points, args.seed, args.rank_tol, profiles_dir=profiles_dir)
+            lines += report_lines(run.name, res)
+            ph.result.setdefault("runs", {})[run.name] = {"status": "ok", "reference_file": res["reference_file"]}
         except Exception as exc:
             lines += [f"## {run.name}", "", f"failed: {exc!r}", ""]
-    (out / "experiment_design_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            ph.result.setdefault("runs", {})[run.name] = {"status": "failed", "error": repr(exc)}
+    ph.path("experiment_design_report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"[experiment_design] wrote {out / 'experiment_design_report.md'}")
-    return 0
 
 
 if __name__ == "__main__":
