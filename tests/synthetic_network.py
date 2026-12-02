@@ -48,14 +48,19 @@ def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, 
 
 
 def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", flat_kinases: bool = False,
-                     max_iter: int = 5, until_payload: bool = False, timeout: int = 3000):
+                     max_iter: int = 5, until_payload: bool = False, timeout: int = 3000,
+                     optimizer: str | None = "projected_gradient", cores: int = 1, profile: bool = False,
+                     profile_grid_size: int = 3):
     """Run the networkmodel runner on the synthetic inputs in a fresh process; returns (output dir, config path,
     return code). Small settings: projected gradient, ``max_iter`` iterations, 2 starts.
 
     ``until_payload``: profiles on (parameter 0), and the run is stopped once it has written the rebuild payload
     (posterior_payload/, written after the fit and before the profile workers start); profile refits take minutes per
     grid point. The fit's outputs written up to then: network_*.csv, observations_scaled/, optimization/,
-    metadata.json (regulators, effective_settings)."""
+    metadata.json (regulators, effective_settings).
+
+    ``optimizer`` None keeps the config's optimizer (lbfgsb); ``cores`` > 1 runs the multistart in parallel;
+    ``profile`` runs the profiles of parameter 0 to the end (``profile_grid_size`` points)."""
     import os
     import signal
     import subprocess
@@ -63,12 +68,13 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
     import time
 
     p = write_inputs(folder / "in", flat_kinases=flat_kinases)
-    conf = write_config(folder / "config.toml", model=model, profile=until_payload)
+    conf = write_config(folder / "config.toml", model=model, profile=until_payload or profile,
+                        profile_grid_size=profile_grid_size)
     out = folder / "out"
     cmd = [sys.executable, "-m", "networkmodel.runner", "--conf", str(conf), "--kinase-net", str(p["kinase_net"]),
            "--tf-net", str(p["tf_net"]), "--ms", str(p["ms"]), "--rna", str(p["rna"]),
-           "--kinopt", str(p["kinopt"]), "--tfopt", str(p["tfopt"]), "--output-dir", str(out), "--cores", "1",
-           "--max-iter", str(max_iter), "--optimizer", "projected_gradient", *flags]
+           "--kinopt", str(p["kinopt"]), "--tfopt", str(p["tfopt"]), "--output-dir", str(out), "--cores", str(cores),
+           "--max-iter", str(max_iter), *(["--optimizer", optimizer] if optimizer else []), *flags]
     env = dict(os.environ, MPLBACKEND="Agg")
     log = open(folder / "run.log", "w", encoding="utf-8")
     proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
