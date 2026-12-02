@@ -6,6 +6,15 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **Standards archive** `phoskintime export standards --run <run> --out <dir>` (R1–R6, `networkmodel/exchange/standards.py`):
+  one COMBINE archive (pymetadata) with the SBML model at θ̂ (sbmlutils), its equations (sbmlode), SBGN PD and AF maps
+  (libsbgnpy, `exchange/sbgn.py`), CellML (sbml2cellml, `exchange/cellml.py`), sbmlsim experiments (the timecourse and
+  design D5, `exchange/experiments.py`), a global sensitivity (Morris or Sobol) and the PEtab v2 problem; every part is
+  validated and the experiments rerun from the extracted archive. sbmlsim 0.63 has no SED-ML: the experiments are
+  sbmlsim simulations as JSON (KNOWN_ISSUES V37). Annotations are checked against the identifiers.org registry
+  (`exchange/combine.py`).
+- **Generated model equations** in the docs (`tools/build_equations.py`, sbmlode; run by `docs-build`), and the page
+  "Standards and tools" with each tool's role and citation (`networkmodel/exchange/credits.py`; THIRD_PARTY.md).
 - **Mechanism files** (`models/*.toml`, format `phoskintime-mechanism/1`, `networkmodel/mechanism.py`): the reactions
   and rate laws of PhosKinTime's four models are files; a run can name its own (`[networkmodel] mechanism`,
   `--mechanism`), for another PTM type or other rate laws (example: `models/examples/acetylation_mm.toml`). The four
@@ -48,6 +57,14 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- **`phoskintime analyze temporal` runs in sbmlsim** (R7): Sobol indices of every protein's total amount over time on
+  the run's SBML model, in one scan; it varies c_k and each TF's A, B, C, D and tf_scale (the A5 set, which was never
+  committed: the former script varied the TFs' E_i, KNOWN_ISSUES V36). Tables `gsa_<protein>.csv` next to the
+  heatmaps; `--samples` must be a power of two; `--seed`. The engine agrees with the former SALib implementation
+  within 0.011 in the total-order indices (models 0/1/2/4, synthetic).
+- Exported SBML models cite sbmlutils, pymetadata and libSBML with the release DOI of the installed version.
+- Docs math: `pymdownx.arithmatex` in generic mode with `\( \)` and `\[ \]` delimiters for KaTeX (the former
+  settings were not arithmatex options, so no math was protected from Markdown).
 - `scripts/` is gone: the user-facing analyses are `networkmodel/analysis/` (`phoskintime analyze`), the SBML and
   PEtab exports `networkmodel/exchange/` (`phoskintime export`), `common/utils/tables.py` is
   `phoskintime analyze kinopt-tables`; the LK-1/LK-2 entry checks moved to `tools/`; the EGFR/CBC 2026 poster scripts

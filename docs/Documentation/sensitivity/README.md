@@ -4,6 +4,10 @@ The network model's sensitivity analysis (`networkmodel/sensitivity.py`) uses Mo
 rank the influence of the global model's parameters on the simulated trajectories. (The per-protein protwise
 sensitivity analysis was removed with protwise in v0.7.0.)
 
+Two further analyses run in sbmlsim on the run's SBML model ([Standards and tools](../standards.md)): the temporal
+Sobol indices of every protein (`phoskintime analyze temporal`) and the global sensitivity of the standards archive
+(`phoskintime export standards`).
+
 ---
 
 ## `networkmodel/sensitivity.py` — Global Sensitivity

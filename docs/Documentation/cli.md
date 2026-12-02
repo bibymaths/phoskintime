@@ -27,7 +27,7 @@ pixi run phoskintime bundle inspect my-project/results/results.pkt.zip
 | `bundle verify <bundle>` | Checks a bundle (folder or `.pkt.zip`) against the contract. |
 | `bundle inspect <bundle>` | Summarises a bundle: producer, model, tables, arrays, missing artifacts. |
 | `analyze <name> [options]` | Post-run analyses (below); `analyze --list`, `analyze <name> --help`. |
-| `export sbml\|petab [options]` | The fitted model as SBML, or a PEtab v1 problem for AMICI/pyPESTO ([validation](https://github.com/bibymaths/phoskintime/tree/global/validation/petab)). |
+| `export sbml\|petab\|standards [options]` | The fitted model as SBML, a PEtab v1 problem for AMICI/pyPESTO ([validation](https://github.com/bibymaths/phoskintime/tree/global/validation/petab)), or one COMBINE archive with the SBML model, its equations, SBGN maps, CellML, sbmlsim experiments, a global sensitivity and the PEtab v2 problem ([Standards and tools](standards.md)). |
 | `app [--port 8765] [--no-browser] [--workspace DIR]` | The [guided app](app.md) in the browser (local only). |
 | `prep` | Preprocessing of the raw inputs (`processing.cleanup`): writes `input1.csv` … `input4.csv` to `data/` ([Processing](processing/README.md)). |
 | `clean` | Removes Python/Numba caches and build artifacts (never `.pixi/` or `.git/`). |
@@ -45,7 +45,7 @@ Every analysis reads finished runs or the KinOpt/TFOpt workbooks and writes into
 | `profiles` | `--runs RUN …` | data-only profile likelihoods of every free parameter, labels, intervals and the fit-inside verdict (`--out DIR`) |
 | `design` | `--runs RUN …` | experiment-design report: local Fisher information, near-null directions, designs D1–D6 (`--out DIR`) |
 | `insights` | `--output-dir RUN` | mechanistic discovery on the fitted run |
-| `temporal` | `--results-dir RUN` | global sensitivity over time (Saltelli/Sobol) |
+| `temporal` | `--results-dir RUN [--samples 128] [--seed 0]` | Sobol indices of every protein over time, in sbmlsim (`global_sensitivity_analysis/gsa_<protein>.csv` and `.html`) |
 | `kinopt-ensemble` | `--conf`, `--kinopt`, `--kinopt-run-dir`, `--out` | one fit per accepted KinOpt start and the spread of parameters and labels |
 | `counts` | `--kinopt-xlsx`, `--tfopt-xlsx` | kinase and TF counts and weights from the workbooks |
 | `similarity` | `--kinopt-xlsx`, `--tfopt-xlsx` | Fréchet distance between the workbooks' Observed and Estimated curves |
