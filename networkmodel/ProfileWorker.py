@@ -2,9 +2,13 @@
 
 Run as:
     python -m networkmodel.ProfileWorker \
-        --run-config results/.../posterior_payload/posterior_run_config.json \
+        --run-dir results/<run> \
         --parameter-index 88 \
         --grid-size 7
+
+Every worker rebuilds the run's data-only problem from ``<run>/model_spec/`` (``networkmodel.problem.load_problem``
+with ``prior_off``), which checks the rebuilt data term at θ̂ against the fit's (``model_spec/fit.json``, P2) and
+fails the worker on a mismatch.
 
 Data-only (DECISIONS_C1 items 1-2): run once with ``--reference`` first (writes profiles/profile_reference.json),
 then once per parameter.
@@ -35,9 +39,9 @@ os.environ.setdefault(
 import numpy as np
 import pandas as pd
 
-from networkmodel.PosteriorObjective import build_networkmodel_posterior_context, run_directories
 from networkmodel.BayesianInference import _param_names
 from networkmodel.optimizers import minimize_bounded
+from networkmodel.problem import load_problem
 from config.logconf import setup_logger
 
 
@@ -152,7 +156,6 @@ def reference_refit(objective, theta_hat, lower, upper, *, fixed_mask, maxiter, 
             "optimizer": res.label}
 
 
-REFERENCE_STARTS_FILE = "profile_reference_starts.npy"  # payload: up to 5 best kept multistart solutions (raw)
 
 
 def select_reference(records):
@@ -172,11 +175,11 @@ def select_reference(records):
     return min(usable, key=lambda r: float(r["f"])) if usable else None
 
 
-def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None = None) -> dict:
+def run_reference(*, run_dir: str | Path, starts_file: str | Path | None = None) -> dict:
     """Write <output_dir>/profiles/profile_reference.json: the data-only reference and the profile threshold.
 
     DECISIONS_C1_FINAL item 2: the data-only objective is refitted from theta-hat and from the best kept multistart
-    solutions (payload file profile_reference_starts.npy, up to 5; duplicates of theta-hat skipped); the best usable
+    solutions (model_spec/multistart_solutions.npy, up to 5; duplicates of theta-hat skipped); the best usable
     refit (converged or near_converged) is the reference. No usable refit -> threshold NaN, every label
     'not assessed'.
 
@@ -185,7 +188,7 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
     reference (N36). Logs go to ``<output_dir>/profile_workers/reference``.
 
     Args:
-        run_config_path (str | Path): The payload's run configuration JSON (``posterior_run_config.json``).
+        run_dir (str | Path): The run folder (``model_spec/``; outputs go there too).
         starts_file (str | Path | None): With a file, refit only from the raw starts it holds (rows of a ``.npy``
             array; refinement round, DECISIONS_C1_REFINE A) instead of theta-hat and the kept multistart solutions.
 
@@ -195,23 +198,20 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
     """
     from networkmodel.utils import PROFILE_RULE, profile_threshold
 
-    run_config_path = Path(run_config_path)
-    with open(run_config_path) as f:
-        run_cfg = json.load(f)
-    out_dir, payload_dir = run_directories(run_config_path, run_cfg)
+    out_dir = Path(run_dir).resolve()
     work = out_dir / "profile_workers" / "reference"
     work.mkdir(parents=True, exist_ok=True)
     logger = setup_logger(log_dir=work)
-    ctx = build_networkmodel_posterior_context(run_config_path=run_config_path, chain_output_dir=work,
-                                               prior_off=True)
+    problem_def = load_problem(out_dir, prior_off=True, log=logger)  # P2: data term at θ̂ is the fit's
+    ctx = problem_def.context(work, prior_off=True)
     theta_hat = np.asarray(ctx.theta0, dtype=np.float64)
     starts = [("theta_hat", theta_hat)]
-    extra = payload_dir / REFERENCE_STARTS_FILE
+    extra = problem_def.multistart_solutions
     if starts_file is not None:  # DECISIONS_C1_REFINE A: refinement round, only the given starts
         starts = [(f"refine_start{k + 1}", np.asarray(th, dtype=np.float64))
                   for k, th in enumerate(np.atleast_2d(np.load(starts_file)))]
-    elif extra.exists():
-        for k, th in enumerate(np.atleast_2d(np.load(extra))[:5]):
+    elif extra is not None:
+        for k, th in enumerate(np.atleast_2d(extra)[:5]):
             th = np.asarray(th, dtype=np.float64)
             if th.shape == theta_hat.shape and not any(np.array_equal(th, s[1]) for s in starts):
                 starts.append((f"multistart_rank{k + 1}", th))
@@ -236,10 +236,9 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
     # LK-1: the run's observation model sets the threshold rule; n_eff_rule "autocorrelation" (N36) adjusts n_eff
     # from the lag-1 autocorrelation of the residuals at the reference.
     from networkmodel.options import from_run
-    from networkmodel.run_settings import load_run_settings
     from networkmodel.utils import PROFILE_RULE_LIKELIHOOD, n_eff_autocorrelation
 
-    opts = from_run(load_run_settings(out_dir))
+    opts = from_run(problem_def.settings)
     problem = getattr(ctx.objective_fun, "__self__", None)
     obs_model = str(getattr(getattr(problem, "sys", None), "observation_model", "linear_fc_mse"))
     n_eff_used, inflation, n_eff_ac = n_eff, 1.0, None
@@ -283,7 +282,7 @@ def run_reference(*, run_config_path: str | Path, starts_file: str | Path | None
 
 def run_one_parameter_profile(
         *,
-        run_config_path: str | Path,
+        run_dir: str | Path,
         parameter_index: int,
         grid_size: int,
 ) -> dict:
@@ -300,7 +299,7 @@ def run_one_parameter_profile(
     after every grid point, then annotated by ``BayesianInference.annotate_profile``) and ``profile_status.json``.
 
     Args:
-        run_config_path (str | Path): The payload's run configuration JSON (``posterior_run_config.json``).
+        run_dir (str | Path): The run folder (``model_spec/``; outputs go there too).
         parameter_index (int): Index of the profiled parameter in the raw parameter vector.
         grid_size (int): Requested number of grid points (split over the two sides as above).
 
@@ -313,12 +312,7 @@ def run_one_parameter_profile(
     """
     from networkmodel.utils import profile_grid_physical
 
-    run_config_path = Path(run_config_path)
-
-    with open(run_config_path) as f:
-        run_cfg = json.load(f)
-
-    base_output_dir, _ = run_directories(run_config_path, run_cfg)
+    base_output_dir = Path(run_dir).resolve()
     param_out = base_output_dir / "profile_workers" / f"param_{int(parameter_index):04d}"
     param_out.mkdir(parents=True, exist_ok=True)
 
@@ -342,11 +336,8 @@ def run_one_parameter_profile(
         with open(reference_path(base_output_dir)) as f:
             ref = json.load(f)
 
-        ctx = build_networkmodel_posterior_context(
-            run_config_path=run_config_path,
-            chain_output_dir=param_out,
-            prior_off=True,
-        )
+        problem_def = load_problem(base_output_dir, prior_off=True, log=logger)  # P2 check inside
+        ctx = problem_def.context(param_out, prior_off=True)
 
         names = _param_names(len(ctx.theta0), ctx.parameter_names)
 
@@ -390,9 +381,8 @@ def run_one_parameter_profile(
 
         from networkmodel.options import from_run
         from networkmodel.profile_walk import walk_profile
-        from networkmodel.run_settings import load_run_settings
 
-        opts = from_run(load_run_settings(base_output_dir))
+        opts = from_run(problem_def.settings)
         method = str(opts.get("profile_method", "legacy"))
 
         def _write(partial):
@@ -469,11 +459,11 @@ def run_one_parameter_profile(
 def main() -> None:
     """Command-line entry point: ``--reference`` runs ``run_reference``, otherwise ``run_one_parameter_profile``.
 
-    Arguments: ``--run-config`` (required), ``--parameter-index`` (required without ``--reference``),
+    Arguments: ``--run-dir`` (required), ``--parameter-index`` (required without ``--reference``),
     ``--grid-size`` (default 10), ``--reference`` and ``--starts-file`` (with ``--reference`` only).
     """
     parser = argparse.ArgumentParser()
-    parser.add_argument("--run-config", required=True)
+    parser.add_argument("--run-dir", required=True, help="the run folder (its model_spec/)")
     parser.add_argument("--parameter-index", type=int, default=-1)
     parser.add_argument("--grid-size", type=int, default=10)
     parser.add_argument("--reference", action="store_true",
@@ -483,12 +473,12 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.reference:
-        run_reference(run_config_path=args.run_config, starts_file=args.starts_file)
+        run_reference(run_dir=args.run_dir, starts_file=args.starts_file)
         return
     if args.parameter_index < 0:
         parser.error("--parameter-index is required without --reference")
     run_one_parameter_profile(
-        run_config_path=args.run_config,
+        run_dir=args.run_dir,
         parameter_index=args.parameter_index,
         grid_size=args.grid_size,
     )

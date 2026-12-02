@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Export a finished networkmodel run as a PEtab v1 problem (VAL / T1.5 Stage 1; no new dependency).
 
-The run is rebuilt from its own payload (posterior_payload/: the fit's network, settings, priors and θ̂), so the
-exported problem is the fit's objective, not a re-implementation of the config:
+The run is rebuilt from its own model specification (model_spec/, networkmodel.problem.load_problem: the fit's
+network, settings, priors and θ̂; the rebuilt objective at θ̂ is checked against the fit's), so the exported problem is
+the fit's objective, not a re-implementation of the config:
 
 - SBML (networkmodel.exchange.sbml.make_plan, every model family 0/1/2/4, checked against the JAX RHS with
   verify_rhs) plus one event at the first RNA time that stores R_<gene> in R4_<gene> (the RNA reference: a PEtab
@@ -127,8 +128,8 @@ def series_formula(plan, idx, y0, modality: str, p: int, s: int) -> tuple[str, s
 def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
     """Export a finished run as a PEtab v1 problem (see the module docstring for the content).
 
-    Rebuilds the posterior context from ``<run>/posterior_payload/posterior_run_config.json`` (intermediate files in
-    ``<out>/rebuild``), writes the PEtab files and the two ``phoskintime_reference`` files to ``out``.
+    Rebuilds the run's problem from ``<run>/model_spec/`` (``networkmodel.problem.load_problem``), writes the PEtab
+    files and the two ``phoskintime_reference`` files to ``out``.
 
     Args:
         run (Path): Finished networkmodel run folder.
@@ -143,9 +144,9 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
             protein/phospho reference time is not the first time, or the observable self-check fails.
     """
     from networkmodel import parameterisation as P
-    from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
     from networkmodel.options import from_run
     from networkmodel.params import unpack_params
+    from networkmodel.problem import ModelSpecError, load_problem
     from networkmodel.run_settings import load_run_settings
 
     run, out = Path(run), Path(out)
@@ -155,13 +156,14 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
     P.set_mode_from_run(run)
     eff = load_run_settings(run)
     opts = from_run(eff)
-    ctx = build_networkmodel_posterior_context(run / "posterior_payload" / "posterior_run_config.json",
-                                               out / "rebuild", prior_off=False)
-    problem = ctx.objective_fun.__self__
+    problem_def = load_problem(run)  # P2: the rebuilt objective at θ̂ equals the fit's
+    if problem_def.theta_hat is None:
+        raise ModelSpecError(f"{run}: the fit has not finished (no model_spec/theta_hat.npy)")
+    problem = problem_def.objective_problem()
     prior = problem.prior
     _refuse(eff, opts, prior)
     sys_obj, idx, slices = problem.sys, problem.sys.idx, problem.slices
-    theta = np.asarray(ctx.theta0, dtype=float)
+    theta = np.asarray(problem_def.theta_hat, dtype=float)
     n_model = max(sl.stop for sl in slices.values())
     fitted = unpack_params(theta[:n_model], slices)
     sys_obj.update(**fitted)
@@ -224,7 +226,7 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
     if worst > 1e-10:
         raise SystemExit(f"PEtab self-check failed: observable formulas differ from PhosKinTime by {worst:.3g}")
 
-    names = list(ctx.parameter_names)
+    names = list(problem_def.parameter_names)
     nmap = name_map(idx)
     if prior is not None:
         par = prior.to_petab()
@@ -232,8 +234,8 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
     else:
         par = pd.DataFrame({"parameterId": [nmap[n] for n in names[:n_model]], "parameterName": names[:n_model],
                             "parameterScale": "log"})
-    lo = np.asarray(P.to_physical_np(ctx.lower[:n_model]), dtype=float)
-    hi = np.asarray(P.to_physical_np(ctx.upper[:n_model]), dtype=float)
+    lo = np.asarray(P.to_physical_np(problem_def.lower[:n_model]), dtype=float)
+    hi = np.asarray(P.to_physical_np(problem_def.upper[:n_model]), dtype=float)
     phys = np.asarray(P.to_physical_np(theta[:n_model]), dtype=float)
     par["lowerBound"], par["upperBound"], par["nominalValue"] = lo, hi, phys
     par["estimate"] = (hi > lo).astype(int)

@@ -137,7 +137,7 @@ def validation_report(config: Path, timeout: float = 900.0) -> dict:
 #: take workbooks or networks and stay on the command line (``phoskintime analyze``).
 RUN_ANALYSES = {
     "summary": ("analysis", ("scalar_objective.csv",), "analysis/summary/summary.md and .csv"),
-    "profiles": ("analysis", ("posterior_payload/posterior_run_config.json",),
+    "profiles": ("analysis", ("model_spec/fit.json",),
                  "the run's profiles/ (refits) and analysis/profiles/"),
     "design": ("analysis", ("scalar_objective.csv",), "analysis/design/"),
     "insights": ("analysis", ("fitted_params_picked.json",), "the run folder"),

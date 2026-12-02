@@ -64,19 +64,18 @@ def _fake(root, launched, *, kill_at=None, fail=(), beat_rounds=()):
 
 
 def _setup(root):
-    rc = root / "posterior_payload" / "posterior_run_config.json"
-    rc.parent.mkdir(parents=True)
-    rc.write_text("{}")
-    np.save(rc.parent / "posterior_theta0.npy", np.array([0.0, 0.0]))
-    return rc
+    spec = root / "model_spec" / "spec.json"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("{}")
+    np.save(spec.parent / "theta_hat.npy", np.array([0.0, 0.0]))
+    return spec
 
 
 def _run(root, monkeypatch, launched, *, indices=(0, 1, 2), grid_size=2, **fake):
     monkeypatch.setattr(bi.subprocess, "Popen", _fake(root, launched, **fake))
     monkeypatch.setattr(bi.time, "sleep", lambda s: None)
     return bi.run_profile_likelihood_standalone_processes(
-        run_config_path=root / "posterior_payload" / "posterior_run_config.json", output_dir=root,
-        parameter_indices=list(indices), grid_size=grid_size, max_workers=1)
+        run_dir=root, parameter_indices=list(indices), grid_size=grid_size, max_workers=1)
 
 
 def _interrupted(root, monkeypatch, **fake):
@@ -116,7 +115,7 @@ def test_checkpoint_is_not_reused_for_a_different_grid_or_a_different_fit(tmp_pa
     _run(tmp_path, monkeypatch, grid, grid_size=4)
     assert grid == [0, 1, 2]  # the reference does not depend on the grid size
 
-    np.save(tmp_path / "posterior_payload" / "posterior_theta0.npy", np.array([0.0, 1.0]))
+    np.save(tmp_path / "model_spec" / "theta_hat.npy", np.array([0.0, 1.0]))
     fit = []
     _run(tmp_path, monkeypatch, fit)
     assert fit == [-1, 0, 1, 2]
@@ -155,8 +154,7 @@ def test_restart_in_a_refinement_round_reuses_both_rounds(tmp_path, monkeypatch)
     monkeypatch.setattr(bi.time, "sleep", lambda s: None)
     with pytest.raises(Killed):
         bi.run_profile_likelihood_standalone_processes(
-            run_config_path=part / "posterior_payload" / "posterior_run_config.json", output_dir=part,
-            parameter_indices=[0, 1, 2], grid_size=2, max_workers=1)
+            run_dir=part, parameter_indices=[0, 1, 2], grid_size=2, max_workers=1)
     assert launched == [-1, 0, 1, 2, -1, 0, 1]
 
     resumed = []

@@ -1,6 +1,7 @@
 """T1.6 experiment-design report for finished networkmodel runs (report only; networkmodel.experiment_design).
 
-For each run folder (it needs posterior_payload/, written by every run since v0.7.0): rebuild the run's objective,
+For each run folder (it needs model_spec/ with fit.json, written by every fit): rebuild the run's problem
+(networkmodel.problem.load_problem, which checks the rebuilt objective at θ̂ against the fit),
 then at θ̂, at the data-only profile reference (profiles/profile_reference.json, if present) and at ``--points``
 seeded log-uniform draws in the design box: the sensitivity matrix of the standardised observables, its spectrum and
 near-null directions, the predicted labels, and the scores of designs D1–D6. Noise per modality: the LK-1 σ̂_m at θ̂
@@ -62,8 +63,8 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -
     ``1 / width**2``.
 
     Args:
-        run (Path): Finished run folder with ``posterior_payload/posterior_run_config.json``.
-        out (Path): Output folder for this run (rebuild files go to ``<out>/rebuild``).
+        run (Path): Finished run folder with ``model_spec/`` (``fit.json`` included).
+        out (Path): Output folder for this run.
         points (int): Number of random draws.
         seed (int): Seed of the draws.
         rank_tol (float): Relative rank tolerance passed to ``score_designs``.
@@ -72,32 +73,32 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -
         dict: ``run``, ``sigma``, ``sigma_rule`` and ``points`` (label to scores).
 
     Raises:
-        FileNotFoundError: If the run has no rebuild payload.
+        FileNotFoundError: If the run has no model specification.
+        networkmodel.problem.ModelSpecError: If the run has not finished its fit, or the rebuild is not the fit.
     """
     from networkmodel import parameterisation as P
-    from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
     from networkmodel.experiment_design import score_designs
+    from networkmodel.problem import ModelSpecError, load_problem
 
     P.set_mode_from_run(run)
-    payload = run / "posterior_payload" / "posterior_run_config.json"
-    if not payload.is_file():
-        raise FileNotFoundError(f"{payload} not found: the run predates the rebuild payload (v0.7.0)")
-    ctx = build_networkmodel_posterior_context(payload, out / "rebuild", prior_off=False)
-    problem = ctx.objective_fun.__self__
-    names = list(ctx.parameter_names or [])
+    problem_def = load_problem(run)  # P2: the rebuilt objective at θ̂ equals the fit's
+    if problem_def.theta_hat is None:
+        raise ModelSpecError(f"{run}: the fit has not finished (no model_spec/theta_hat.npy)")
+    problem = problem_def.objective_problem()
+    names = list(problem_def.parameter_names)
     prior = problem.prior
     pp = None
     if prior is not None:
         pp = np.array([1.0 / r["width"] ** 2 if r["family"] == "lognormal" and np.isfinite(r["width"]) else 0.0
                        for r in prior.rows] + [0.0] * (len(names) - prior.n))
-    theta_hat = np.asarray(ctx.theta0, dtype=float)
+    theta_hat = np.asarray(problem_def.theta_hat, dtype=float)
     sigma, sigma_rule = _noise(problem, theta_hat)
     pts = {"theta_hat": theta_hat}
     ref = run / "profiles" / "profile_reference.json"
     if ref.is_file():
         pts["reference"] = np.asarray(json.loads(ref.read_text())["theta_ref"], dtype=float)
     rng = np.random.default_rng(seed)
-    lo, hi = np.asarray(ctx.lower, float), np.asarray(ctx.upper, float)
+    lo, hi = np.asarray(problem_def.lower, float), np.asarray(problem_def.upper, float)
     lo_p, hi_p = P.to_physical_np(np.minimum(lo, hi)), P.to_physical_np(np.maximum(lo, hi))
     for k in range(points):
         phys = np.exp(rng.uniform(np.log(lo_p), np.log(hi_p)))

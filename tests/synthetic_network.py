@@ -54,9 +54,9 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
     """Run the networkmodel runner on the synthetic inputs in a fresh process; returns (output dir, config path,
     return code). Small settings: projected gradient, ``max_iter`` iterations, 2 starts.
 
-    ``until_payload``: profiles on (parameter 0), and the run is stopped once it has written the rebuild payload
-    (posterior_payload/, written after the fit and before the profile workers start); profile refits take minutes per
-    grid point. The fit's outputs written up to then: network_*.csv, observations_scaled/, optimization/,
+    ``until_payload``: profiles on (parameter 0), and the run is stopped once it has written its model specification
+    (model_spec/ with theta_hat.npy and fit.json, written after the fit and before the profile workers start); profile
+    refits take minutes per grid point. The fit's outputs written up to then: network_*.csv, observations_scaled/, optimization/,
     metadata.json (regulators, effective_settings).
 
     ``optimizer`` None keeps the config's optimizer (lbfgsb); ``cores`` > 1 runs the multistart in parallel;
@@ -98,10 +98,10 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
 REBUILD_SCRIPT = r'''
 import json, sys
 import numpy as np
-from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
+from networkmodel.problem import load_problem
 
-ctx = build_networkmodel_posterior_context(sys.argv[1], sys.argv[2], prior_off=False)
-problem = ctx.objective_fun.__self__
+rebuilt = load_problem(sys.argv[1])  # checks the objective at theta-hat against model_spec/fit.json (P2)
+problem = rebuilt.objective_problem()
 s = problem.sys
 drive = getattr(s, "tf_drive", None)
 ld = problem.loss_data
@@ -113,23 +113,22 @@ json.dump({
                                             "values": np.asarray(drive.values).tolist()},
     "ic_policy": str(getattr(s, "ic_policy", "data")),
     "n_obs": {m: int(len(ld.get(f"obs_{k}", []))) for m, k in (("protein", "prot"), ("rna", "rna"), ("phospho", "pho"))},
-    "objective_at_theta0": float(ctx.objective_fun(ctx.theta0)),
-}, open(sys.argv[3], "w"))
+    "objective_at_theta0": float(problem.objective(rebuilt.theta_hat)),
+}, open(sys.argv[2], "w"))
 '''
 
 
 def rebuild(out: Path, conf: Path, dest: Path, timeout: int = 1800) -> dict:
-    """Rebuild the run's objective the way profile/posterior workers do (PosteriorObjective) and dump its network."""
+    """Rebuild the run's problem the way profile/posterior workers do (networkmodel.problem.load_problem) and dump
+    its network."""
     import json
     import os
     import subprocess
     import sys
 
     env = dict(os.environ, PHOSKINTIME_NETWORKMODEL_CONFIG=str(conf), MPLBACKEND="Agg")
-    payload = out / "posterior_payload" / "posterior_run_config.json"
-    proc = subprocess.run([sys.executable, "-c", REBUILD_SCRIPT, str(payload), str(dest / "rebuild_chain"),
-                           str(dest / "rebuild.json")], cwd=ROOT, env=env, capture_output=True, text=True,
-                          timeout=timeout)
+    proc = subprocess.run([sys.executable, "-c", REBUILD_SCRIPT, str(out), str(dest / "rebuild.json")], cwd=ROOT,
+                          env=env, capture_output=True, text=True, timeout=timeout)
     (dest / "rebuild.log").write_text(proc.stdout + proc.stderr, encoding="utf-8")
     assert proc.returncode == 0, proc.stderr[-3000:]
     return json.loads((dest / "rebuild.json").read_text())

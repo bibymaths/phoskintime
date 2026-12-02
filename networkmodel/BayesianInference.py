@@ -381,8 +381,8 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
 
     ``parallel`` (multistart_parallel; used when max_workers > 1): "threads" (the former behaviour, one process),
     "processes" (spawned worker processes, each with XLA/OpenMP/BLAS limited to one thread; each worker rebuilds the
-    objective from the run's payload, ``payload`` = posterior_run_config.json, so its results are those of the
-    sequential path), or "sequential".
+    problem from the run's model specification, ``payload`` = the run folder holding model_spec/, so its results are
+    those of the sequential path), or "sequential".
 
     Writes ``optimization/multistart_summary.csv``, ``multistart_parameters.csv`` and ``best_fit.csv`` under
     ``ctx.output_dir`` and plots under ``plots/multistart``. Start ``i`` uses seed ``seed + i``.
@@ -393,7 +393,7 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
         seed (int): Base seed.
         max_workers (int): Parallel workers; 1 runs sequentially.
         parallel (str): "threads", "processes" or "sequential".
-        payload (str | Path | None): The run's ``posterior_run_config.json`` (required for "processes").
+        payload (str | Path | None): The run folder with ``model_spec/`` (required for "processes").
 
     Returns:
         dict: summary, parameters, best (DataFrames), best_start_id, output_dir, selection_rule and parallel (the
@@ -419,7 +419,7 @@ def run_multistart(ctx: InferenceContext, *, n_starts: int = 4, seed: int = 0, m
     mode = "sequential" if workers <= 1 else parallel
     if mode == "processes":
         if payload is None:
-            raise ValueError("multistart_parallel = 'processes' needs the run's payload (posterior_run_config.json)")
+            raise ValueError("multistart_parallel = 'processes' needs the run folder with model_spec/")
         from networkmodel.multistart_workers import solve_starts_in_processes
 
         for row, params in solve_starts_in_processes(payload, [(i, seed + i, starts[i]) for i in range(len(starts))],
@@ -503,8 +503,7 @@ def _plot_multistart(summary: pd.DataFrame, params: pd.DataFrame, names: Sequenc
 
 def run_profile_likelihood_standalone_processes(
         *,
-        run_config_path: str | Path,
-        output_dir: str | Path,
+        run_dir: str | Path,
         parameter_indices: Sequence[int],
         grid_size: int = 5,
         max_workers: int = 1,
@@ -523,8 +522,8 @@ def run_profile_likelihood_standalone_processes(
     still beat it are recorded as unstable in ``profile_reference_refinement.json``.
 
     Args:
-        run_config_path (str | Path): The payload's ``posterior_run_config.json``.
-        output_dir (str | Path): The run's output folder.
+        run_dir (str | Path): The run folder: its ``model_spec/`` defines the problem (every worker rebuilds it with
+            ``networkmodel.problem.load_problem``), and the outputs go there.
         parameter_indices (Sequence[int]): Indices of the profiled parameters.
         grid_size (int): Grid size passed to each worker.
         max_workers (int): Parallel parameter workers.
@@ -537,8 +536,7 @@ def run_profile_likelihood_standalone_processes(
     Raises:
         RuntimeError: If the reference worker fails or every parameter worker fails.
     """
-    run_config_path = Path(run_config_path)
-    output_dir = Path(output_dir)
+    output_dir = Path(run_dir)
 
     worker_root = output_dir / "profile_workers"
     out = output_dir / "profiles"
@@ -572,8 +570,8 @@ def run_profile_likelihood_standalone_processes(
             sys.executable,
             "-m",
             "networkmodel.ProfileWorker",
-            "--run-config",
-            str(run_config_path),
+            "--run-dir",
+            str(output_dir),
         ]
         if param_idx >= 0:
             cmd += ["--parameter-index", str(param_idx), "--grid-size", str(int(grid_size))]
@@ -610,7 +608,7 @@ def run_profile_likelihood_standalone_processes(
     # DECISIONS_S4 item 2: finished workers are checkpointed; a restarted run does not launch them again.
     from networkmodel import profile_checkpoint as checkpoint
 
-    run_hash = checkpoint.run_fingerprint(run_config_path, output_dir)
+    run_hash = checkpoint.run_fingerprint(output_dir)
 
     def _reference(starts_file: Path | None = None) -> dict:
         """The data-only reference: from its checkpoint, or by running the reference worker (and checkpointing it)."""
@@ -638,7 +636,7 @@ def run_profile_likelihood_standalone_processes(
 
     def _unchanged() -> bool:
         """Inputs and source as at the start: otherwise a result is not stored under that fingerprint."""
-        return checkpoint.run_fingerprint(run_config_path, output_dir) == run_hash
+        return checkpoint.run_fingerprint(output_dir) == run_hash
 
     def _parameter_key(param_idx: int, reference: dict) -> str:
         """Checkpoint key of one parameter worker (grid size and reference centre included)."""

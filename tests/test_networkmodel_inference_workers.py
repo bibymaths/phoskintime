@@ -35,9 +35,8 @@ def _ctx(tmp_path) -> InferenceContext:
 
 
 def test_profile_likelihood_standalone_processes_merges_worker_outputs(tmp_path, monkeypatch):
-    run_config = tmp_path / "posterior_payload" / "posterior_run_config.json"
-    run_config.parent.mkdir()
-    run_config.write_text("{}")
+    (tmp_path / "model_spec").mkdir()
+    (tmp_path / "model_spec" / "spec.json").write_text("{}")
 
     class FakeProfileProcess:
         def __init__(self, cmd, stdout=None, stderr=None, cwd=None, env=None):
@@ -78,8 +77,7 @@ def test_profile_likelihood_standalone_processes_merges_worker_outputs(tmp_path,
 
     monkeypatch.setattr(bi.subprocess, "Popen", FakeProfileProcess)
     result = bi.run_profile_likelihood_standalone_processes(
-        run_config_path=run_config,
-        output_dir=tmp_path,
+        run_dir=tmp_path,
         parameter_indices=[0, 2],
         grid_size=2,
         max_workers=2,

@@ -66,14 +66,14 @@ def _fake(tmp_path, beat_rounds, beat_param=0):
 
 
 def _run(tmp_path, monkeypatch, beat_rounds):
-    rc = tmp_path / "posterior_payload" / "posterior_run_config.json"
-    rc.parent.mkdir()
-    rc.write_text("{}")
+    spec = tmp_path / "model_spec" / "spec.json"
+    spec.parent.mkdir()
+    spec.write_text("{}")
     P, calls = _fake(tmp_path, beat_rounds)
     monkeypatch.setattr(bi.subprocess, "Popen", P)
     monkeypatch.setattr(bi.time, "sleep", lambda s: None)
-    out = bi.run_profile_likelihood_standalone_processes(run_config_path=rc, output_dir=tmp_path,
-                                                         parameter_indices=[0, 1], grid_size=2, max_workers=2)
+    out = bi.run_profile_likelihood_standalone_processes(run_dir=tmp_path, parameter_indices=[0, 1], grid_size=2,
+                                                         max_workers=2)
     return out, calls
 
 

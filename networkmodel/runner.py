@@ -856,10 +856,10 @@ def main():
                                       "inputs_report": {**dict(_nm_io.INPUT_REPORT), **net.report},
                                       "scaling": {k: dict(v) for k, v in _nm_io.SCALING_REPORT.items()},
                                       "regulators": run_record(net.tf_info)})
-    idx, df_kin, df_tf_model, tf_info = net.idx, net.df_kin, net.df_tf_model, net.tf_info
+    idx, df_kin, df_tf_model = net.idx, net.df_kin, net.df_tf_model
     df_prot, df_rna, df_pho, kin_in = net.df_prot, net.df_rna, net.df_pho, net.kin_in
-    W_global, tf_mat, tf_deg, defaults, sys = net.W_global, net.tf_mat, net.tf_deg, net.defaults, net.sys
-    kin_beta_map, tf_beta_map, weight_cfg = net.kin_beta_map, net.tf_beta_map, net.weight_cfg
+    W_global, tf_mat, defaults, sys = net.W_global, net.tf_mat, net.defaults, net.sys
+    weight_cfg = net.weight_cfg
 
     # N7: the scaled observations used by the fit are saved with the run (raw input files are untouched).
     _obs_dir = os.path.join(args.output_dir, "observations_scaled")
@@ -920,7 +920,7 @@ def main():
     logger.info(f"[Scan] Using lambdas: {lambdas}")
     problem_def = _pm.build_problem(net, live_settings(args), lambdas=lambdas, optimizer=args.optimizer,
                                     max_iter=args.max_iter, tol=1e-6, seed=args.seed, log=logger)
-    loss_data, solver_times, mode = problem_def.loss_data, problem_def.solver_times, problem_def.data_mode
+    loss_data, mode = problem_def.loss_data, problem_def.data_mode
     slices, custom_bounds = problem_def.slices, problem_def.custom_bounds
     args.baseline_times = dict(sys.baseline_times)  # recorded in effective_settings (rebuilds read the run's own)
     if str(getattr(args, "observable_scaling", "fold_change")) != "fold_change":  # T1.3
@@ -1117,12 +1117,9 @@ def main():
     _ms_solutions = None  # DECISIONS_C1_FINAL item 2: kept multistart solutions for the profile reference
     if args.n_starts > 1:
         try:
-            _payload = None
-            if _processes:  # A4: workers rebuild the objective from the payload
-                _payload = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas,
-                                                   output_dir=args.output_dir)
+            # A4: process workers rebuild the problem from model_spec/ (written above).
             ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores,
-                                parallel=_parallel, payload=_payload)
+                                parallel=_parallel, payload=args.output_dir if _processes else None)
             # P3 decision 6: the status of every start and the start kept (lowest objective) in metadata.json.
             from common.results import update_metadata as _upd_ms
 
@@ -1205,11 +1202,6 @@ def main():
     # Only theta0 changes — everything else is identical.
     ctx = problem_def.context(args.output_dir, theta=best_x)
 
-    # Final phase: every run keeps its rebuild payload (θ̂, the raw box incl. masks, names, inputs), so later analyses
-    # (milestone profiles, experiment design T1.6, posterior, PEtab export) can rebuild its objective.
-    _run_payload = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas, output_dir=args.output_dir)
-    logger.info("[Output] Rebuild payload: %s", _run_payload)
-
     profile_summary = None  # pre-merge item 5: profile results feed the identifiability labels
     profile_reference = None  # DECISIONS_C1 item 1: data-only reference optimum and threshold
     profile_refinement = None  # DECISIONS_C1_REFINE A: reference refinement rounds
@@ -1219,20 +1211,10 @@ def main():
 
             profile_indices = [int(x) for x in args.profile_indices.split(",") if x.strip()]
 
-            profile_run_config_path = write_posterior_payload(
-                ctx=ctx,
-                runner_args=args,
-                lambdas=lambdas,
-                output_dir=args.output_dir,
-            )
-            if _ms_solutions is not None and len(_ms_solutions):
-                from networkmodel.ProfileWorker import REFERENCE_STARTS_FILE
-
-                np.save(Path(profile_run_config_path).parent / REFERENCE_STARTS_FILE, _ms_solutions)
-
+            # The workers rebuild the data-only problem from model_spec/ (θ̂, fit.json, the kept multistart
+            # solutions as reference starts; written once above).
             profile_result = run_profile_likelihood_standalone_processes(
-                run_config_path=profile_run_config_path,
-                output_dir=args.output_dir,
+                run_dir=args.output_dir,
                 parameter_indices=profile_indices,
                 grid_size=args.profile_grid_size,
                 max_workers=int(os.environ.get("PHOSKINTIME_PROFILE_WORKERS", "1")),  # parallel profile workers (default 1)
@@ -1257,11 +1239,9 @@ def main():
 
             logger.info("[Posterior] LK-2 NUTS: %d chains, warmup %d, samples %d, pooling %s.", args.bayes_chains,
                         args.posterior_num_warmup, args.posterior_num_samples, args.bayes_pooling)
-            run_config_path = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas,
-                                                      output_dir=args.output_dir)
             _brk = dict(problem.final_loss_breakdown)
             posterior_result = run_posterior(
-                run_config_path, Path(args.output_dir) / "posterior", chains=int(args.bayes_chains),
+                args.output_dir, Path(args.output_dir) / "posterior", chains=int(args.bayes_chains),
                 warmup=int(args.posterior_num_warmup), samples=int(args.posterior_num_samples), seed=int(args.seed),
                 pooling=str(args.bayes_pooling), tau_scale=float(args.bayes_tau_scale),
                 sigma_prior_sd=float(args.bayes_sigma_prior_sd), noise_delta=_noise_delta(vars(args)),

@@ -1,8 +1,9 @@
 """LK-2 posterior of a networkmodel run: NUTS chains in spawned worker processes, outputs and diagnostics.
 
-``run_posterior(payload, out_dir, ...)``: every worker rebuilds the run's objective from its payload
-(PosteriorObjective.build_networkmodel_posterior_context, prior on), builds the PosteriorSpec (networkmodel.bayes
-network_spec) and runs one chain from the MAP (the payload's θ). Threads are limited as for the multistart workers.
+``run_posterior(run_dir, out_dir, ...)``: every worker rebuilds the run's problem from its model specification
+(networkmodel.problem.load_problem, prior on; the rebuilt objective at θ̂ is checked against the fit's), builds the
+PosteriorSpec (networkmodel.bayes network_spec) and runs one chain from the MAP (θ̂ of model_spec/). Threads are limited
+as for the multistart workers.
 Writes to ``out_dir``:
 
 - posterior_samples.csv: θ (physical) of the free parameters, ln σ_m and the pooled μ, τ per draw and chain;
@@ -33,37 +34,39 @@ def _pooling_groups(mode: str, names_groups) -> tuple:
     return tuple(sorted({g for g in names_groups if g not in ("tf_scale", "lambda_kin", "lambda_tf")}))
 
 
-def _build(payload: str, settings: dict):
-    """Rebuild the run's objective from the payload (prior on, float64) and return ``(spec, theta_map, problem)``.
+def _build(run_dir: str, settings: dict):
+    """Rebuild the run's problem from its model specification (prior on, float64) and return
+    ``(spec, theta_map, problem)``.
 
-    ``theta_map`` is the physical value of the payload's θ for the spec's parameters.
+    ``theta_map`` is the physical value of θ̂ for the spec's parameters.
     """
     import jax
 
     jax.config.update("jax_enable_x64", True)
     from networkmodel import parameterisation as P
-    from networkmodel.PosteriorObjective import build_networkmodel_posterior_context
     from networkmodel.bayes import network_spec
+    from networkmodel.problem import ModelSpecError, load_problem
 
-    work = Path(payload).parent / "bayes_worker"
-    work.mkdir(parents=True, exist_ok=True)
-    ctx = build_networkmodel_posterior_context(payload, work, prior_off=False)
-    problem = ctx.objective_fun.__self__
+    problem_def = load_problem(run_dir)  # P2: the rebuilt objective at θ̂ equals the fit's
+    if problem_def.theta_hat is None:
+        raise ModelSpecError(f"{run_dir}: the fit has not finished (no model_spec/theta_hat.npy)")
+    problem = problem_def.objective_problem()
     prior = problem.prior
+    theta_hat = np.asarray(problem_def.theta_hat)
     groups = [r["group"] for r in prior.rows] if prior is not None else []
     spec = network_spec(problem, prior, noise_delta=settings["noise_delta"],
                         pooling=_pooling_groups(settings["pooling"], groups), tau_scale=settings["tau_scale"],
-                        sigma_prior_sd=settings["sigma_prior_sd"], theta_raw=np.asarray(ctx.theta0))
-    theta_map = np.asarray(P.to_physical_np(np.asarray(ctx.theta0)[:len(spec.names)]), dtype=float)
+                        sigma_prior_sd=settings["sigma_prior_sd"], theta_raw=theta_hat)
+    theta_map = np.asarray(P.to_physical_np(theta_hat[:len(spec.names)]), dtype=float)
     return spec, theta_map, problem
 
 
-def _init_worker(payload: str, settings: dict, config_path: str | None):
+def _init_worker(run_dir: str, settings: dict, config_path: str | None):
     """Worker initializer: set the run's config (if given) and store `_build`'s result in the module global."""
     global _SPEC
     if config_path:
         os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = config_path
-    _SPEC = _build(payload, settings)
+    _SPEC = _build(run_dir, settings)
 
 
 def _chain(args):
@@ -81,7 +84,7 @@ def _chain(args):
     return res
 
 
-def run_posterior(payload, out_dir, *, chains: int = 4, warmup: int = 1000, samples: int = 1000, seed: int = 0,
+def run_posterior(run_dir, out_dir, *, chains: int = 4, warmup: int = 1000, samples: int = 1000, seed: int = 0,
                   pooling: str = "none", tau_scale: float = 1.0, sigma_prior_sd: float = 1.0,
                   noise_delta: dict | None = None, target_accept: float = 0.9, max_tree_depth: int = 10,
                   sigma_map: dict | None = None, prior_draw_count: int = 2000, processes: bool = True) -> dict:
@@ -92,7 +95,7 @@ def run_posterior(payload, out_dir, *, chains: int = 4, warmup: int = 1000, samp
     ``seed + 10000``.
 
     Args:
-        payload (str | Path): The run's payload.
+        run_dir (str | Path): The run folder (its ``model_spec/``).
         out_dir (str | Path): Output folder (created).
         chains (int): Number of chains.
         warmup (int): Warm-up iterations per chain.
@@ -128,15 +131,15 @@ def run_posterior(payload, out_dir, *, chains: int = 4, warmup: int = 1000, samp
         ctx = mp.get_context("spawn")
         with thread_limited_env(1):
             pool = ctx.Pool(processes=int(chains), initializer=_init_worker,
-                            initargs=(str(payload), settings, config_path))
+                            initargs=(str(run_dir), settings, config_path))
         try:
             results = pool.map(_chain, tasks, chunksize=1)
         finally:
             pool.close()
             pool.join()
-        spec = _build(str(payload), settings)[0]
+        spec = _build(str(run_dir), settings)[0]
     else:
-        _init_worker(str(payload), settings, config_path)
+        _init_worker(str(run_dir), settings, config_path)
         results = [_chain(t) for t in tasks]
         spec = _SPEC[0]
     prior = prior_draws(spec, prior_draw_count, seed + 10_000)

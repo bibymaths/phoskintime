@@ -117,14 +117,13 @@ def test_m8_an_input_changed_while_a_worker_ran_is_not_checkpointed(tmp_path, mo
     class P(base):
         def poll(self):
             if self.idx == 1:
-                np.save(tmp_path / "posterior_payload" / "posterior_theta0.npy", np.array([9.0, 9.0]))
+                np.save(tmp_path / "model_spec" / "theta_hat.npy", np.array([9.0, 9.0]))
             return super().poll()
 
     monkeypatch.setattr(bi.subprocess, "Popen", P)
     monkeypatch.setattr(bi.time, "sleep", lambda s: None)
     bi.run_profile_likelihood_standalone_processes(
-        run_config_path=tmp_path / "posterior_payload" / "posterior_run_config.json", output_dir=tmp_path,
-        parameter_indices=[0, 1], grid_size=2, max_workers=1)
+        run_dir=tmp_path, parameter_indices=[0, 1], grid_size=2, max_workers=1)
     saved = sorted(p.name[:10] for p in (tmp_path / "profile_checkpoints").glob("param_*.json"))
     assert saved == ["param_0000"]
 
@@ -146,8 +145,7 @@ def test_m9_a_profile_with_failed_points_is_run_again(tmp_path, monkeypatch):
     monkeypatch.setattr(bi.subprocess, "Popen", P)
     monkeypatch.setattr(bi.time, "sleep", lambda s: None)
     bi.run_profile_likelihood_standalone_processes(
-        run_config_path=tmp_path / "posterior_payload" / "posterior_run_config.json", output_dir=tmp_path,
-        parameter_indices=[0, 1], grid_size=2, max_workers=1)
+        run_dir=tmp_path, parameter_indices=[0, 1], grid_size=2, max_workers=1)
     launched = []
     _run(tmp_path, monkeypatch, launched, indices=(0, 1))
     assert launched == [1]
@@ -174,8 +172,7 @@ def test_a_stale_status_file_does_not_count_for_a_worker_that_died(tmp_path, mon
     monkeypatch.setattr(bi.subprocess, "Popen", P)
     monkeypatch.setattr(bi.time, "sleep", lambda s: None)
     out = bi.run_profile_likelihood_standalone_processes(
-        run_config_path=tmp_path / "posterior_payload" / "posterior_run_config.json", output_dir=tmp_path,
-        parameter_indices=[0, 1], grid_size=2, max_workers=1)
+        run_dir=tmp_path, parameter_indices=[0, 1], grid_size=2, max_workers=1)
     assert "old" not in set(out["summary"]["parameter_name"])
 
 
@@ -196,7 +193,6 @@ def test_summary_order_follows_the_requested_indices_after_a_parallel_resume(tmp
     monkeypatch.setattr(bi.subprocess, "Popen", _fake(tmp_path, []))
     monkeypatch.setattr(bi.time, "sleep", lambda s: None)
     out = bi.run_profile_likelihood_standalone_processes(
-        run_config_path=tmp_path / "posterior_payload" / "posterior_run_config.json", output_dir=tmp_path,
-        parameter_indices=[0, 1, 2], grid_size=2, max_workers=3)
+        run_dir=tmp_path, parameter_indices=[0, 1, 2], grid_size=2, max_workers=3)
     assert list(out["worker_status"]["parameter_index"]) == [0, 1, 2]
     assert math.isfinite(out["summary"]["objective_value"].sum())
