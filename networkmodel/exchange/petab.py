@@ -166,7 +166,8 @@ def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
                           label=str(run))
 
 
-def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "", log_parameters: bool = False) -> dict:
+def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "", log_parameters: bool = False,
+                   noise_variance: float = 0.5) -> dict:
     """Write the PEtab v1 problem of a ``networkmodel.problem.Problem`` with nominal values ``theta`` (raw).
 
     The same content as ``export`` (see the module docstring); the SBML model is written with sbmlutils
@@ -185,6 +186,11 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
             and sbmlsim define every prior as a density on the parameter's own value (their ``log-normal`` includes
             the 1/θ Jacobian), so this is how the fit in sbmlsim keeps PhosKinTime's prior, the normal density on
             ln θ (V28, owner decision), and its MAP in log coordinates (networkmodel.fit_sbmlsim).
+        noise_variance (float): observation_model "linear_fc_mse": the residual variance s of the noise,
+            σ_m = sqrt(s N_m / λ_m), so that the PEtab −llh is data term / (2 s) + constant. The default ½ gives
+            −llh = data term + constant. The profiles (networkmodel.profiles_sbmlsim) set s = σ̂² = f_ref / n_eff,
+            so that the likelihood-ratio threshold χ²(1, 0.95)/2 of sbmlsim is PhosKinTime's profile threshold
+            χ²(1, 0.95) f_ref / n_eff (DECISIONS_C1 item 1) on the data term.
 
     Returns:
         dict: The content of ``phoskintime_reference.json``.
@@ -239,7 +245,7 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
             oid, formula = series_formula(plan, idx, y0, m, p, s)
             if oid not in obs_rows:
                 if not log_model:
-                    noise = num(math.sqrt(n_m / (2.0 * float(lam[m]))))
+                    noise = num(math.sqrt(float(noise_variance) * n_m / float(lam[m])))
                 elif m in problem_def.noise.modalities:
                     noise = f"sigma_{m}"
                 else:  # noise_sigma "fixed"
@@ -324,11 +330,15 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
            "data_term": float(total) - br.get("prior", 0.0), "prior_term": br.get("prior", 0.0),
            "n_measurements": len(meas_rows), "rhs_check": verified, "observable_self_check_max_rel": worst,
            "rna_reference_time": t_rna, "parameterisation": P.get_mode(),
-           "constant_offset_note": ("PEtab −llh = data term + Σ_rows [ln σ_m + ½ ln 2π] (linear model)" if not
+           "constant_offset_note": ("PEtab −llh = data_term_factor × data term + Σ_rows [ln σ_m + ½ ln 2π] (linear model; "
+                                    "data_term_factor = 1/(2 noise_variance), 1 at the default ½)" if not
                                     log_model else "PEtab −llh (log transformation) = PhosKinTime NLL at the same σ "
                                     "+ Σ_rows ln(measurement) (the log-normal Jacobian)"),
-           "constant_offset": (sum(math.log(math.sqrt(sum(np.asarray(ld[f'w_{OBS_KEYS[m]}'], float)) /
-                                                      (2.0 * float(lam[m])))) + 0.5 * math.log(2 * math.pi)
+           "noise_variance": float(noise_variance) if not log_model else None,
+           "data_term_factor": 1.0 / (2.0 * float(noise_variance)) if not log_model else 1.0,
+           "constant_offset": (sum(math.log(math.sqrt(float(noise_variance) *
+                                                      sum(np.asarray(ld[f'w_{OBS_KEYS[m]}'], float)) /
+                                                      float(lam[m]))) + 0.5 * math.log(2 * math.pi)
                                    for m in (r["modality"] for r in ref_rows))
                                if not log_model else float(sum(math.log(r["measurement"]) for r in ref_rows)))}
     (out / "phoskintime_reference.json").write_text(json.dumps(ref, indent=2, default=float) + "\n", encoding="utf-8")

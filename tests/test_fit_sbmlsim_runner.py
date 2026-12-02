@@ -80,3 +80,43 @@ def test_the_runner_fits_a_data_drive_run_with_sbmlsim(tmp_path):
     assert len(ok) >= 1
     offset = (ok["sbmlsim_cost"] - ok["final_objective"]).to_numpy()
     assert np.ptp(offset) <= 1e-5 * max(1.0, float(np.abs(offset).max())), offset
+
+
+def test_the_runner_profiles_with_sbmlsim(tmp_path):
+    """profile_likelihood with fit_engine "sbmlsim" (networkmodel.profiles_sbmlsim): the profile files the
+    identifiability report and the bundle read; the threshold rule of the run (linear_fc_mse: chi2(1, .95) f_ref /
+    n_eff); every point's objective is PhosKinTime's data term at the point's parameters; each profiled parameter
+    gets a label; sbmlsim's own result is kept."""
+    from scipy.stats import chi2
+
+    from networkmodel.problem import load_problem
+
+    out, _conf, rc = run_networkmodel(tmp_path, fit_engine="sbmlsim", optimizer=None, cores=4, profile=True,
+                                      settings={"n_starts": 3, "profile_indices": '"0,1,5"'}, flags=["--seed", "3"])
+    assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
+    prof = out / "profiles"
+    ref = json.loads((prof / "profile_reference.json").read_text())
+    assert ref["engine"] == "sbmlsim" and ref["usable"] and ref["observation_model"] == "linear_fc_mse"
+    assert np.isclose(ref["threshold"], chi2.ppf(0.95, 1) * ref["f_ref"] / ref["n_eff"], rtol=1e-12)
+    refinement = json.loads((prof / "profile_reference_refinement.json").read_text())
+    assert refinement["rounds"] <= refinement["max_rounds"]
+    s = pd.read_csv(prof / "profile_likelihood_summary.csv")
+    assert set(s["parameter_index"]) <= {0, 1, 5} and len(s) > 3
+    assert (prof / "sbmlsim_identifiability.json").is_file()
+
+    pb = load_problem(out, prior_off=True, check=False)
+    for _, r in s[s["success"]].iterrows():
+        f = pb.value(np.asarray(json.loads(r["optimized_free_parameters"]), float), prior_off=True)
+        assert abs(f - r["objective_value"]) <= 1e-6 * max(1.0, abs(f)), (r["parameter_name"], f, r["objective_value"])
+    # after the refinement, no point beats the reference by more than the tolerance, except on unstable parameters
+    beat = s[s["delta_objective"] < -refinement["tolerance"]]
+    assert set(beat["parameter_name"]) <= set(refinement["unstable_parameters"]), beat
+
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["profiles"]["engine"] == "sbmlsim"
+    labels = meta["parameter_status"]["identifiability"]
+    assert labels and labels.get("profiles_run", True)
+    table = pd.read_csv(out / "parameter_status.csv")
+    profiled = set(s["parameter_name"])
+    assert profiled <= set(table["parameter"])
+    assert table[table["parameter"].isin(profiled)]["label"].notna().all()

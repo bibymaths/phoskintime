@@ -96,3 +96,16 @@ def test_milestone_main_writes_the_report_table_and_verdicts(tmp_path, monkeypat
     assert (tab.set_index("parameter").loc[["p1", "p3"], "label"] == "not assessed (reference unstable)").all()
     md = (out / "milestone_profiles.md").read_text()
     assert "| rebuild check | fit inside interval |" in md and "| ok | True |" in md
+
+
+def test_the_profile_engine_follows_the_runs_fit_engine(tmp_path):
+    """A run fitted with sbmlsim is profiled in sbmlsim; a run without the setting (made before it existed) was
+    fitted in JAX and keeps the profile workers."""
+    import json
+
+    from networkmodel.analysis.milestone_profiles import fit_engine
+
+    for engine, expected in (("sbmlsim", "sbmlsim"), ("jax", "jax"), (None, "jax")):
+        eff = {"model": "distributive"} | ({"fit_engine": engine} if engine else {})
+        (tmp_path / "metadata.json").write_text(json.dumps({"effective_settings": eff}))
+        assert fit_engine(tmp_path) == expected

@@ -1335,14 +1335,27 @@ def main():
 
             profile_indices = [int(x) for x in args.profile_indices.split(",") if x.strip()]
 
-            # The workers rebuild the data-only problem from model_spec/ (θ̂, fit.json, the kept multistart
-            # solutions as reference starts; written once above).
-            profile_result = run_profile_likelihood_standalone_processes(
-                run_dir=args.output_dir,
-                parameter_indices=profile_indices,
-                grid_size=args.profile_grid_size,
-                max_workers=int(os.environ.get("PHOSKINTIME_PROFILE_WORKERS", "1")),  # parallel profile workers (default 1)
-            )
+            if _engine == "sbmlsim":
+                # PHASE_FINAL_ADD4: the profiles in sbmlsim (adaptive walk, PhosKinTime's reference, threshold and
+                # refinement rules; networkmodel.profiles_sbmlsim). profile_grid_size is not used: sbmlsim's walk
+                # chooses its own steps.
+                from networkmodel.profiles_sbmlsim import run_profiles as _run_profiles_sbmlsim
+
+                profile_result = _run_profiles_sbmlsim(args.output_dir, profile_indices, cores=int(args.cores))
+                _update_metadata(args.output_dir, {"profiles": {
+                    "engine": "sbmlsim", "settings": "sbmlsim ProfileSettings defaults (alpha set so that its "
+                    "likelihood-ratio threshold is PhosKinTime's threshold on the data term)",
+                    "refinement_rounds": profile_result["refinement"]["rounds"],
+                    "sbmlsim_result": "profiles/sbmlsim_identifiability.json"}})
+            else:
+                # The workers rebuild the data-only problem from model_spec/ (θ̂, fit.json, the kept multistart
+                # solutions as reference starts; written once above).
+                profile_result = run_profile_likelihood_standalone_processes(
+                    run_dir=args.output_dir,
+                    parameter_indices=profile_indices,
+                    grid_size=args.profile_grid_size,
+                    max_workers=int(os.environ.get("PHOSKINTIME_PROFILE_WORKERS", "1")),  # parallel workers (default 1)
+                )
 
             logger.info(
                 "[Profile] Profile likelihood complete | rows=%d | output_dir=%s",

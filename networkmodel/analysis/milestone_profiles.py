@@ -8,7 +8,10 @@ runner's own): labels with the unstable-reference override (profiles/profile_ref
 the rebuild check (data term at θ̂ from the rebuild vs the fit's, model_spec/fit.json; a mismatch -> every label
 "not assessed") and the exact fit-inside-interval verdict (DECISIONS_S3 1: data(θ̂_fit) − f_ref <= threshold holds
 for every free parameter or for none; evaluated only with a passing rebuild check and a usable reference). The profile
-settings (profile_method, n_eff_rule, observation model) are the run's own (metadata.json).
+settings (profile_method, n_eff_rule, observation model) are the run's own (metadata.json). A run fitted with
+fit_engine "sbmlsim" is profiled in sbmlsim (networkmodel.profiles_sbmlsim: the same reference, threshold and
+refinement rules, sbmlsim's adaptive walk; ``--grid-size`` and ``--workers`` are not used, ``--cores`` are sbmlsim-core
+threads); a run without the setting (made before it existed) was fitted in JAX and keeps the profile workers.
 
 Writes <run>/profiles/ (as the runner does) and <out>/<run name>_labels.csv, <out>/milestone_profiles.md.
 
@@ -17,7 +20,7 @@ Entry points: ``main`` (command line), ``report`` / ``labels`` (report / label t
 Usage:
 
     pixi run phoskintime analyze profiles --runs <run1> [<run2> ...] --out <folder>
-             [--grid-size 10] [--workers 1] [--indices 0,3,5]
+             [--grid-size 10] [--workers 1] [--cores 1] [--indices 0,3,5]
 """
 from __future__ import annotations
 
@@ -141,6 +144,16 @@ def labels(run: Path, summary: pd.DataFrame, reference: dict, refinement: dict |
     return report(run, summary, reference, refinement)["table"]
 
 
+def fit_engine(run: Path) -> str:
+    """The run's fit engine (effective settings): "sbmlsim", or "jax" for a run made before the setting existed (or
+    without metadata.json)."""
+    path = Path(run) / "metadata.json"
+    if not path.is_file():  # no recorded settings: not an sbmlsim fit
+        return "jax"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    return str((meta.get("effective_settings") or {}).get("fit_engine", "jax"))
+
+
 def main(argv=None) -> int:
     """Command-line entry point: profile every run and write the label CSVs and ``milestone_profiles.md``.
 
@@ -158,6 +171,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--grid-size", type=int, default=10)
     ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--cores", type=int, default=1, help="sbmlsim-core threads (runs fitted with sbmlsim)")
     ap.add_argument("--indices", default="")
     args = ap.parse_args(argv)
     out = Path(args.out)
@@ -170,8 +184,13 @@ def main(argv=None) -> int:
     for run in map(Path, args.runs):
         P.set_mode_from_run(run)
         idx = [int(i) for i in args.indices.split(",") if i.strip()] or free_indices(run)
-        res = run_profile_likelihood_standalone_processes(run_dir=run, parameter_indices=idx,
-                                                          grid_size=args.grid_size, max_workers=args.workers)
+        if fit_engine(run) == "sbmlsim":
+            from networkmodel.profiles_sbmlsim import run_profiles
+
+            res = run_profiles(run, idx, cores=args.cores)
+        else:
+            res = run_profile_likelihood_standalone_processes(run_dir=run, parameter_indices=idx,
+                                                              grid_size=args.grid_size, max_workers=args.workers)
         ref = res.get("reference") or json.loads((run / "profiles" / "profile_reference.json").read_text())
         rep = report(run, res["summary"], ref, res.get("refinement"))
         tab = rep["table"]
