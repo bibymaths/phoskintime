@@ -39,6 +39,10 @@ All notable changes to this project are documented here.
   to `docs/provenance/egfr_cbc2026/` (provenance, not entry points).
 - The docs deployment builds with the pinned Zensical of the pixi docs environment and deploys from `global`
   (it was set to `main`).
+- networkmodel: a failed multistart is an error (P4). The silent fallback to one start from the default parameters
+  is gone; the run exits non-zero and `metadata.json["multistart"]` records `requested`, `status: "failed"` and the
+  error. A finished multistart records `requested`, `completed` (successful starts), `failed`, `resumed` and
+  `resumed_start_ids` (starts taken from checkpoints) next to the existing per-start record.
 
 ### Removed
 

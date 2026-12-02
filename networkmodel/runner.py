@@ -764,6 +764,81 @@ def _import_runtime_dependencies() -> None:
         run_trajectory_feature_export,
     )
 
+def _run_fit_multistart(ctx, args, *, payload=None, pooled_start: bool = False) -> dict:
+    """The main fit's multistart, with per-start checkpoints, recorded in ``metadata.json["multistart"]`` (P4).
+
+    Finished starts are checkpointed under ``<output_dir>/multistart_checkpoints`` (``networkmodel.multistart_checkpoint``;
+    the run fingerprint covers the input files, priors, recorded settings, configuration, source and versions), so a
+    rerun of the same command into the same output folder computes only the missing starts. The record holds the
+    status of every start, the start kept (P3 decision 6), and ``requested`` / ``completed`` (successful starts) /
+    ``failed`` / ``resumed`` (taken from checkpoints). A failed multistart is recorded (``status`` "failed", ``error``)
+    and re-raised: there is no single-start fallback.
+
+    Args:
+        ctx (InferenceContext): The fit's context.
+        args (argparse.Namespace): The run's arguments (output_dir, n_starts, seed, cores, optimizer,
+            multistart_parallel, input paths).
+        payload (str | Path | None): The run's payload (needed for multistart_parallel "processes").
+        pooled_start (bool): Start 0 is the last empirical-Bayes optimum (only changes the recorded start rule).
+
+    Returns:
+        dict: The result of ``BayesianInference.run_multistart``.
+
+    Raises:
+        Exception: Whatever the multistart raised (e.g. RuntimeError when every start failed).
+    """
+    import pandas as pd
+
+    from common.results import update_metadata
+    from networkmodel import multistart_checkpoint
+
+    parallel = str(getattr(args, "multistart_parallel", "threads"))
+    inputs = [getattr(args, k, None) for k in ("kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt")]
+    if getattr(args, "tf_sign_source", "beta") == "network":
+        inputs.append(getattr(args, "collectri", None))
+    fingerprint = multistart_checkpoint.run_fingerprint(args.output_dir, inputs)
+    try:
+        ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores, parallel=parallel,
+                            payload=payload, checkpoint=fingerprint)
+    except BaseException as exc:
+        update_metadata(args.output_dir, {"multistart": {
+            "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
+            "requested": int(args.n_starts), "status": "failed", "error": f"{type(exc).__name__}: {exc}",
+            "checkpoints": multistart_checkpoint.CHECKPOINT_DIR}})
+        logger.error("[Multistart] failed (%s: %s); finished starts are kept in %s for a rerun.",
+                     type(exc).__name__, exc, multistart_checkpoint.CHECKPOINT_DIR)
+        raise
+    # P3 decision 6: the status of every start and the start kept (lowest objective) in metadata.json.
+    ms_cols = ["start_id", "convergence_status", "final_objective", "kkt_residual",
+               "number_of_iterations", "stop_reason", "selected_best", "restarts", "status_before_restart",
+               "optimizer_success", "max_residual", "kkt_stationarity", "kkt_passed", "accepted",
+               "runtime_seconds"]
+    ms_rows = ms["summary"].reindex(columns=ms_cols).to_dict(orient="records")
+    n_ok = int(ms["summary"]["success"].astype(bool).sum())
+    resumed = [int(i) for i in ms.get("resumed", [])]
+    update_metadata(args.output_dir, {"multistart": {
+        "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
+        "requested": int(args.n_starts), "completed": n_ok, "failed": int(len(ms["summary"]) - n_ok),
+        "resumed": len(resumed), "resumed_start_ids": resumed, "status": "complete",
+        "checkpoints": multistart_checkpoint.CHECKPOINT_DIR,
+        "start_rule": ("start 0 = the last empirical-Bayes optimum (metadata pooling); " if pooled_start
+                       else "start 0 = default parameters; ") + "start i >= 1 = the i-th log-uniform draw in physical space "
+                      "(softplus of the raw box; DECISIONS_C1 item 3) from "
+                      "numpy.random.default_rng(seed) (one stream; the per-start 'seed' column of "
+                      "multistart_summary.csv is a label, not the stream seed)",
+        "best_start_id": int(ms["best_start_id"]), "starts": ms_rows,
+        "selection_rule": ms.get("selection_rule", "lowest objective"), "parallel": ms.get("parallel"),
+        "accepted_starts": int(ms["summary"].get("accepted", pd.Series(dtype=bool)).fillna(False).sum()),
+        "acceptance_rule": "optimizer success, bound residual <= 1e-10, KKT verdict passed "
+                           "(networkmodel.optimizers.kkt_box)",
+        "status_counts": ms["summary"]["convergence_status"].value_counts().to_dict()}})
+    for r in ms_rows:
+        logger.info("[Multistart] start %s: %s, objective %.10g, KKT %.3g%s", r["start_id"],
+                    r["convergence_status"], r["final_objective"], r.get("kkt_residual", float("nan")),
+                    " (kept)" if r["selected_best"] else "")
+    return ms
+
+
 def main():
     """Run the networkmodel entry point.
 
@@ -1289,63 +1364,34 @@ def main():
     )
     _ms_solutions = None  # DECISIONS_C1_FINAL item 2: kept multistart solutions for the profile reference
     if args.n_starts > 1:
+        # P4: a failed multistart is an error (no single-start fallback); _run_fit_multistart records it.
+        _parallel = str(getattr(args, "multistart_parallel", "threads"))
+        _payload = None
+        if _parallel == "processes" and int(args.cores) > 1:  # A4: workers rebuild the objective from the payload
+            _payload = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas,
+                                               output_dir=args.output_dir)
+        ms = _run_fit_multistart(ctx, args, payload=_payload, pooled_start=_pooled_start)
+        best_row = ms["best"].drop(
+            columns=["start_id", "seed", "success", "selected_best"],
+            errors="ignore",
+        ).iloc[0]
+        best_x = np.asarray(best_row.values, dtype=np.float64)
+        best_f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
+        # DECISIONS_C1_FINAL item 2: the best kept multistart solutions (up to 5, by objective) seed the
+        # data-only profile reference.
+        _ok = ms["summary"][ms["summary"]["success"].astype(bool)].sort_values("final_objective")
+        _pars = ms["parameters"].set_index("start_id").drop(columns=["seed", "success", "selected_best"],
+                                                             errors="ignore")
+        _ms_solutions = np.asarray([_pars.loc[int(_sid)].to_numpy(dtype=np.float64)[: best_x.size]
+                                    for _sid in _ok["start_id"].head(5)], dtype=np.float64)
+        opt_state = None
+        # Repopulate problem.final_loss_breakdown from the winning parameters.
         try:
-            _parallel = str(getattr(args, "multistart_parallel", "threads"))
-            _payload = None
-            if _parallel == "processes" and int(args.cores) > 1:  # A4: workers rebuild the objective from the payload
-                _payload = write_posterior_payload(ctx=ctx, runner_args=args, lambdas=lambdas,
-                                                   output_dir=args.output_dir)
-            ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores,
-                                parallel=_parallel, payload=_payload)
-            # P3 decision 6: the status of every start and the start kept (lowest objective) in metadata.json.
-            from common.results import update_metadata as _upd_ms
-
-            _ms_cols = ["start_id", "convergence_status", "final_objective", "kkt_residual",
-                        "number_of_iterations", "stop_reason", "selected_best", "restarts", "status_before_restart",
-                        "optimizer_success", "max_residual", "kkt_stationarity", "kkt_passed", "accepted",
-                        "runtime_seconds"]
-            _ms_rows = ms["summary"].reindex(columns=_ms_cols).to_dict(orient="records")
-            _upd_ms(args.output_dir, {"multistart": {
-                "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
-                "start_rule": ("start 0 = the last empirical-Bayes optimum (metadata pooling); " if _pooled_start
-                               else "start 0 = default parameters; ") + "start i >= 1 = the i-th log-uniform draw in physical space "
-                              "(softplus of the raw box; DECISIONS_C1 item 3) from "
-                              "numpy.random.default_rng(seed) (one stream; the per-start 'seed' column of "
-                              "multistart_summary.csv is a label, not the stream seed)",
-                "best_start_id": int(ms["best_start_id"]), "starts": _ms_rows,
-                "selection_rule": ms.get("selection_rule", "lowest objective"), "parallel": ms.get("parallel"),
-                "accepted_starts": int(ms["summary"].get("accepted", pd.Series(dtype=bool)).fillna(False).sum()),
-                "acceptance_rule": "optimizer success, bound residual <= 1e-10, KKT verdict passed "
-                                   "(networkmodel.optimizers.kkt_box)",
-                "status_counts": ms["summary"]["convergence_status"].value_counts().to_dict()}})
-            for _r in _ms_rows:
-                logger.info("[Multistart] start %s: %s, objective %.10g, KKT %.3g%s", _r["start_id"],
-                            _r["convergence_status"], _r["final_objective"], _r.get("kkt_residual", float("nan")),
-                            " (kept)" if _r["selected_best"] else "")
-            best_row = ms["best"].drop(
-                columns=["start_id", "seed", "success", "selected_best"],
-                errors="ignore",
-            ).iloc[0]
-            best_x = np.asarray(best_row.values, dtype=np.float64)
-            best_f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
-            # DECISIONS_C1_FINAL item 2: the best kept multistart solutions (up to 5, by objective) seed the
-            # data-only profile reference.
-            _ok = ms["summary"][ms["summary"]["success"].astype(bool)].sort_values("final_objective")
-            _pars = ms["parameters"].set_index("start_id").drop(columns=["seed", "success", "selected_best"],
-                                                                 errors="ignore")
-            _ms_solutions = np.asarray([_pars.loc[int(_sid)].to_numpy(dtype=np.float64)[: best_x.size]
-                                        for _sid in _ok["start_id"].head(5)], dtype=np.float64)
-            opt_state = None
-            # Repopulate problem.final_loss_breakdown from the winning parameters.
-            try:
-                objective_raw = getattr(problem, "objective_raw", problem._objective_raw)
-                _, breakdown = objective_raw(best_x)
-                problem.final_loss_breakdown = {k: float(v) for k, v in breakdown.items()}
-            except Exception as e:
-                logger.warning("Could not repopulate loss breakdown after multistart: %s", e)
-        except RuntimeError:
-            logger.warning("Multistart failed; falling back to single-start solve.")
-            best_x, opt_state, best_f = problem.solve(theta_start, maxiter=args.max_iter)
+            objective_raw = getattr(problem, "objective_raw", problem._objective_raw)
+            _, breakdown = objective_raw(best_x)
+            problem.final_loss_breakdown = {k: float(v) for k, v in breakdown.items()}
+        except Exception as e:
+            logger.warning("Could not repopulate loss breakdown after multistart: %s", e)
     else:
         best_x, opt_state, best_f = problem.solve(theta_start, maxiter=args.max_iter)
 
