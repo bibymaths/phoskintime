@@ -179,65 +179,6 @@ seed = 42
 
 
 # ------------------------------------------------------------
-# OPTIONAL PINN / NEURALODE EXTENSION
-# ------------------------------------------------------------
-# Optional Equinox-based NeuralODE extension for networkmodel.
-#
-# false:
-#   Use the existing mechanistic ODE model only.
-#
-# true:
-#   Enable either hybrid mechanistic + neural correction RHS
-#   or pure NeuralODE RHS depending on pinn_mode.
-enable_pinn = false
-
-# PINN / NeuralODE mode.
-#
-# Options:
-#   "off"
-#     Existing mechanistic ODE only.
-#
-#   "hybrid"
-#     Existing mechanistic ODE RHS + Equinox neural correction RHS.
-#
-#   "neuralode"
-#     Pure Equinox neural ODE RHS.
-pinn_mode = "off"
-
-# Width of hidden layers in the Equinox MLP.
-pinn_hidden_size = 32
-
-# Number of hidden layers in the Equinox MLP.
-pinn_depth = 2
-
-# Activation function used by the Equinox MLP.
-#
-# Supported by the proposed module:
-#   "tanh"
-#   "relu"
-#   "gelu"
-#   "swish" / "silu"
-#   "softplus"
-pinn_activation = "tanh"
-
-# Scale applied to the neural RHS output.
-# Small default keeps the neural correction conservative.
-pinn_output_scale = 0.01
-
-# Bound applied to appended neural parameters in theta0/xl/xu.
-pinn_weight_bound = 0.25
-
-# L2 penalty on neural parameters.
-pinn_l2_regularization = 1e-6
-
-# Input normalization constants for neural RHS.
-pinn_t_scale = 1.0
-pinn_y_scale = 1.0
-
-# Random seed for Equinox neural parameter initialization.
-pinn_seed = 42
-
-# ------------------------------------------------------------
 # OPTIMIZATION SETTINGS
 # ------------------------------------------------------------
 # Iteration limit of the ProjectedGradient optimizer (its maxiter).

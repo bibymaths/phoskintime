@@ -59,9 +59,9 @@ def _transcription_gain(ode_sys, idx, time_grid):
         np.ndarray: One gain per protein.
     """
     from networkmodel.backend import make_networkmodel_rhs
-    from networkmodel.simulate import simulate_diffrax
+    from networkmodel.simulate import simulate_trajectory
 
-    Y = simulate_diffrax(ode_sys, time_grid)
+    Y = simulate_trajectory(ode_sys, time_grid)
     rhs = make_networkmodel_rhs(ode_sys)
     params = (ode_sys.c_k, ode_sys.A_i, ode_sys.B_i, ode_sys.C_i, ode_sys.D_i, ode_sys.Dp_i, ode_sys.E_i,
               np.asarray([ode_sys.tf_scale], dtype=np.float64))

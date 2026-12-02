@@ -1,5 +1,6 @@
 """N5 (option A): one solver config ([networkmodel.solver]: rtol = atol = 1e-8, one max_steps) for the fit, the
-export, the steady-state run, sensitivity and the posterior/profile rebuild."""
+export, the steady-state run, sensitivity and the posterior/profile rebuild. The export and the steady-state run
+simulate the System's SBML model in roadrunner (networkmodel.simulate_sbml) with these tolerances."""
 import inspect
 
 import pytest
@@ -49,7 +50,7 @@ def test_one_config_everywhere():
     name, rtol, atol, max_steps = d["cfg"]
     assert [rtol, atol, max_steps] == d["nc"]
     for s in (d["export"], d["steady"]):
-        assert [s["rtol"], s["atol"], s["max_steps"]] == d["nc"] and s["solver_name"] == name
+        assert [s["rtol"], s["atol"], s["max_steps"]] == d["nc"] and s["solver"] == "roadrunner CVODE (SBML model)"
 
 
 def test_fit_objective_passes_the_config():

@@ -217,17 +217,6 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "hyperedge_batch_size": int(getattr(config, "hyperedge_batch_size", 65536)),
         "hyperedge_plot_generation": _as_bool(getattr(config, "hyperedge_plot_generation", True)),
         "hyperedge_csv_export": _as_bool(getattr(config, "hyperedge_csv_export", True)),
-        "enable_pinn": _as_bool(getattr(config, "enable_pinn", False)),
-        "pinn_mode": str(getattr(config, "pinn_mode", "off")),
-        "pinn_hidden_size": int(getattr(config, "pinn_hidden_size", 32)),
-        "pinn_depth": int(getattr(config, "pinn_depth", 2)),
-        "pinn_activation": str(getattr(config, "pinn_activation", "tanh")),
-        "pinn_output_scale": float(getattr(config, "pinn_output_scale", 1e-2)),
-        "pinn_weight_bound": float(getattr(config, "pinn_weight_bound", 0.25)),
-        "pinn_l2_regularization": float(getattr(config, "pinn_l2_regularization", 1e-6)),
-        "pinn_t_scale": float(getattr(config, "pinn_t_scale", 1.0)),
-        "pinn_y_scale": float(getattr(config, "pinn_y_scale", 1.0)),
-        "pinn_seed": int(getattr(config, "pinn_seed", getattr(config, "seed", 0))),
         "raw_config": config,
     }
 
@@ -343,20 +332,6 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         help="Prune triplets missing phosphosite or kinase observation support when preprocessing is enabled.")
     parser.add_argument("--network-preprocessing-keep-self-loops", action="store_true", default=False,
                         help="Keep kinase self-loop triplets during optional network preprocessing.")
-    parser.add_argument("--enable-pinn", action="store_true", default=config_defaults["enable_pinn"],
-                        help="Enable optional networkmodel PINN/NeuralODE objective.")
-    parser.add_argument("--pinn-mode", choices=["off", "hybrid", "neuralode"],
-                        default=config_defaults["pinn_mode"],
-                        help="PINN mode: off, hybrid, or neuralode.")
-    parser.add_argument("--pinn-hidden-size", type=int, default=config_defaults["pinn_hidden_size"])
-    parser.add_argument("--pinn-depth", type=int, default=config_defaults["pinn_depth"])
-    parser.add_argument("--pinn-activation", type=str, default=config_defaults["pinn_activation"])
-    parser.add_argument("--pinn-output-scale", type=float, default=config_defaults["pinn_output_scale"])
-    parser.add_argument("--pinn-weight-bound", type=float, default=config_defaults["pinn_weight_bound"])
-    parser.add_argument("--pinn-l2-regularization", type=float, default=config_defaults["pinn_l2_regularization"])
-    parser.add_argument("--pinn-t-scale", type=float, default=config_defaults["pinn_t_scale"])
-    parser.add_argument("--pinn-y-scale", type=float, default=config_defaults["pinn_y_scale"])
-    parser.add_argument("--pinn-seed", type=int, default=config_defaults["pinn_seed"])
     parser.add_argument("--export-time-resolved", action="store_true", default=False,
                         help="Also write <output-dir>/time_resolved/: every model quantity at the knot times and on a "
                              "continuous grid (networkmodel.time_resolved; off by default).")
@@ -452,17 +427,6 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
             "hyperedge_batch_size": args.network_preprocessing_batch_size,
             "hyperedge_plot_generation": args.network_preprocessing_generate_plots,
             "hyperedge_csv_export": args.network_preprocessing_export_csv,
-            "enable_pinn": args.enable_pinn,
-            "pinn_mode": args.pinn_mode,
-            "pinn_hidden_size": args.pinn_hidden_size,
-            "pinn_depth": args.pinn_depth,
-            "pinn_activation": args.pinn_activation,
-            "pinn_output_scale": args.pinn_output_scale,
-            "pinn_weight_bound": args.pinn_weight_bound,
-            "pinn_l2_regularization": args.pinn_l2_regularization,
-            "pinn_t_scale": args.pinn_t_scale,
-            "pinn_y_scale": args.pinn_y_scale,
-            "pinn_seed": args.pinn_seed,
         },
     }
 
@@ -541,7 +505,7 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         "weight_smoothing_tf": float(getattr(args, "weight_smoothing_tf", 0.0)),
         # every registered run option as the run uses it (networkmodel.options); rebuilds read them from here
         "options": __import__("networkmodel.options", fromlist=["x"]).effective(args),
-        "seeds": {"seed": int(args.seed), "pinn_seed": int(getattr(args, "pinn_seed", args.seed))},
+        "seeds": {"seed": int(args.seed)},
         "optimizer": str(getattr(args, "optimizer", "projected_gradient")),
         "optimizer_criteria": (
             __import__("networkmodel.optimizers", fromlist=["x"]).criteria_record(
@@ -722,7 +686,7 @@ def _import_runtime_dependencies() -> None:
     global np, pd, run_hyperparameter_scan, run_sensitivity_analysis
     global _dump_y0, build_W_parallel, build_tf_matrix, prepare_fast_loss_data, load_data
     global Index, KinaseInput, System, GlobalODEScalarObjective, build_weight_functions
-    global init_raw_params, unpack_params, simulate_and_measure, simulate_pinn_and_measure, simulate_pinn_diffrax, normalize_fc_to_t0, _base_idx
+    global init_raw_params, unpack_params, simulate_and_measure, normalize_fc_to_t0, _base_idx
     global calculate_bio_bounds, get_optimized_sets, export_pareto_front_to_excel, plot_goodness_of_fit
     global export_results, save_gene_timeseries_plots, export_S_rates, plot_s_rates_report
     global export_kinase_activities, export_param_correlations, export_residuals, export_parameter_distributions
@@ -766,7 +730,7 @@ def _import_runtime_dependencies() -> None:
     from networkmodel.params import init_raw_params, unpack_params
     from networkmodel.scan import run_hyperparameter_scan
     from networkmodel.sensitivity import run_sensitivity_analysis
-    from networkmodel.simulate import simulate_and_measure, simulate_pinn_diffrax, simulate_pinn_and_measure
+    from networkmodel.simulate import simulate_and_measure
     from networkmodel.utils import _base_idx, calculate_bio_bounds, get_optimized_sets, normalize_fc_to_t0
     from networkmodel.Insights import (
         run_network_diagnostics,
@@ -1087,19 +1051,6 @@ def main():
         "set_by_kinopt_weight": [f"c_k[{k}]" for k in _zi["c_k_weight_set"]], "set_by_kinopt_weight_note": WEIGHT_SET_NOTE,
         "sites_without_kinase_inflow": _zi["sites_without_kinase_inflow"]}})
 
-    if args.enable_pinn:
-        # Quarantined (KNOWN_ISSUES N12): no PINN/NeuralODE in mechanistic experiments; it can mask solver
-        # failures. The code is kept under experimental/ and is not reachable from this workflow.
-        raise ValueError(
-            "enable_pinn is not available in the networkmodel workflow: the PINN/NeuralODE path is quarantined "
-            "under experimental/ (see KNOWN_ISSUES.md N12). Set enable_pinn = false."
-        )
-    from types import SimpleNamespace
-
-    # Mechanistic run: a plain "off" record; the PINN package is not imported (N12).
-    pinn_config = SimpleNamespace(enabled=False, mode="off")
-    pinn_spec = None
-
     theta0, xl, xu = problem_def.theta_start, problem_def.lower, problem_def.upper
     _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg)
 
@@ -1140,31 +1091,8 @@ def main():
     _make_problem = problem_def.make_objective  # the one objective constructor (networkmodel.problem)
     problem = problem_def.objective_problem()
 
-    def _is_pinn_runtime() -> bool:
-        """True when an enabled hybrid/neuralode PINN with neural parameters is in use."""
-        return (
-                pinn_config is not None
-                and getattr(pinn_config, "enabled", False)
-                and str(getattr(pinn_config, "mode", "off")).lower() in {"hybrid", "neuralode"}
-                and pinn_spec is not None
-                and getattr(pinn_spec, "n_neural_params", 0) > 0
-        )
-
     def _simulate_current(theta):
-        """Measured output tables at the current parameters (PINN simulation when in use)."""
-        if _is_pinn_runtime():
-            return simulate_pinn_and_measure(
-                sys=sys,
-                idx=idx,
-                theta=theta,
-                slices=slices,
-                pinn_config=pinn_config,
-                pinn_spec=pinn_spec,
-                t_points_p=args.time_points_protein,
-                t_points_r=args.time_points_rna,
-                t_points_pho=args.time_points_phospho,
-            )
-
+        """Measured output tables at the current parameters."""
         return simulate_and_measure(
             sys,
             idx,
@@ -1457,14 +1385,9 @@ def main():
     for i in range(len(X)):
         theta = X[i].astype(float)
 
-        if _is_pinn_runtime():
-            # For hybrid, mechanistic parameters are used by the PINN RHS through theta.
-            # For neuralode, they are inactive compatibility values.
-            dfp_temp, dfr_temp, dfph_temp = _simulate_current(theta)
-        else:
-            params_temp = unpack_params(theta, slices)
-            sys.update(**params_temp)
-            dfp_temp, dfr_temp, dfph_temp = _simulate_current(theta)
+        params_temp = unpack_params(theta, slices)
+        sys.update(**params_temp)
+        dfp_temp, dfr_temp, dfph_temp = _simulate_current(theta)
 
         detailed_scores = {"prot": {}, "rna": {}, "phospho": {}}
 
@@ -1544,68 +1467,7 @@ def main():
             for j, h in enumerate(nm_prior.hyper_rows)}})
     params = unpack_params(theta_best[: max(sl.stop for sl in slices.values())], slices)
 
-    is_pinn_runtime = (
-            pinn_config is not None
-            and getattr(pinn_config, "enabled", False)
-            and str(getattr(pinn_config, "mode", "off")).lower() in {"hybrid", "neuralode"}
-            and pinn_spec is not None
-            and getattr(pinn_spec, "n_neural_params", 0) > 0
-    )
-
-    if is_pinn_runtime:
-        from experimental.pinn.diagnostics import (
-            write_pinn_parameter_reports,
-            write_pinn_rhs_reports,
-        )
-
-        pinn_times = np.unique(
-            np.concatenate(
-                [
-                    args.time_points_protein,
-                    args.time_points_rna,
-                    args.time_points_phospho,
-                ]
-            ).astype(np.float64)
-        )
-
-        pinn_Y = simulate_pinn_diffrax(
-            sys=sys,
-            theta=theta_best,
-            slices=slices,
-            pinn_config=pinn_config,
-            pinn_spec=pinn_spec,
-            t_eval=pinn_times,
-            rtol=1e-5,
-            atol=1e-7,
-            max_steps=5000,
-        )
-
-        write_pinn_parameter_reports(
-            theta=theta_best,
-            theta0=theta0,
-            lower=xl,
-            upper=xu,
-            spec=pinn_spec,
-            output_dir=args.output_dir,
-            logger=logger,
-        )
-
-        write_pinn_rhs_reports(
-            theta=theta_best,
-            spec=pinn_spec,
-            pinn_config=pinn_config,
-            idx=idx,
-            time_grid=pinn_times,
-            trajectory=pinn_Y,
-            output_dir=args.output_dir,
-            logger=logger,
-            model_code=args.model_code,
-            jacobian_stride=1,
-            max_jacobian_timepoints=25,
-        )
-
-    if not _is_pinn_runtime() or str(pinn_config.mode).lower() == "hybrid":
-        sys.update(**params)
+    sys.update(**params)
 
     if getattr(sys, "ic_policy", "data") == "steady_state_all":
         _record_pre_equilibration(args.output_dir, sys, idx)
@@ -1791,10 +1653,6 @@ def main():
     t_check, Y_check = simulate_until_steady(
         sys,
         t_max=24 * 14 * 60,
-        theta=theta_best,
-        slices=slices,
-        pinn_config=pinn_config,
-        pinn_spec=pinn_spec,
     )
 
     # Log for each protein whether it approximately reached steady state (N11: Y_check is
@@ -1812,7 +1670,6 @@ def main():
         sys,
         idx,
         output_dir=args.output_dir,
-        pinn_config=pinn_config,
     )
 
     logger.info("[Simulate] Check complete. Inspect 'steady_state_plots' folder.")

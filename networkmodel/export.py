@@ -216,7 +216,7 @@ def export_pareto_front_to_excel(
 
         # ----- trajectories (optional / top-K) -----
         if sol_id in sol_ids_for_traj:
-            # use your existing measurement function (calls simulate_diffrax internally)
+            # the measurement function (simulates the System's SBML model)
             dfp, dfr, dfph = simulate_and_measure(sys, idx, t_points_p, t_points_r, t_points_ph)
 
             if dfp is not None and not dfp.empty:
@@ -1549,7 +1549,7 @@ def export_dense_diagnostics(sys, idx, output_dir, n_points=1001):
         output_dir (str): Run output folder.
         n_points (int): Number of evenly spaced points.
     """
-    from networkmodel.simulate import simulate_diffrax
+    from networkmodel.simulate import simulate_trajectory
 
     grid = np.asarray(sys.kin.grid, dtype=float)
     t = np.unique(np.concatenate([np.linspace(grid[0], grid[-1], int(n_points)), grid]))
@@ -1558,7 +1558,7 @@ def export_dense_diagnostics(sys, idx, output_dir, n_points=1001):
     drive = np.stack([np.asarray(sys.kin.eval(float(ti)), dtype=float) for ti in t], axis=0) * np.asarray(sys.c_k)
     pd.DataFrame(drive, columns=list(idx.kinases)).assign(time=t)[["time", *idx.kinases]].to_csv(
         os.path.join(out, "dense_kinase_drive.csv"), index=False)
-    Y = simulate_diffrax(sys, t)
+    Y = simulate_trajectory(sys, t)
     names = []
     for i, p in enumerate(idx.proteins):
         st = int(idx.offset_y[i])

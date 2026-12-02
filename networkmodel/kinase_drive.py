@@ -11,7 +11,7 @@ Extrapolation after the last knot (``[networkmodel] drive_extrapolation``, owner
 - "baseline": K(t) = 1 + (K(t_last) − 1)·exp(−(t − t_last)/τ), a decay to fold change 1 with time constant
   τ = ``[networkmodel] drive_baseline_tau`` (minutes).
 
-Before the first knot the first value is held. Simulations past the last knot log a WARNING (simulate_diffrax).
+Before the first knot the first value is held. Simulations past the last knot log a WARNING (simulate_trajectory).
 """
 from __future__ import annotations
 

@@ -1232,7 +1232,7 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
     parameterisation's raw coordinate) and, with ``noise_prior``, adds LK-2's prior −log N(ln σ_m; ln δ_m, sd) to the
     prior term (breakdown "noise_prior", included in "prior"); "fixed" uses σ_m = ``sys.noise_delta``. Under
     ``sys.ic_policy = "steady_state_all"`` each evaluation starts from the network steady state at θ, and the objective
-    is NaN when none is accepted. An enabled ``pinn_config`` returns the experimental PINN objective instead.
+    is NaN when none is accepted. An enabled ``pinn_config`` is refused (the PINN was removed in v0.7.0).
 
     Args:
         loss_data (Mapping): The loss arrays.
@@ -1267,23 +1267,7 @@ def make_simple_objective(loss_data: Mapping, mode: DataMode, time_grid: Sequenc
     """
     validate_loss_data(loss_data, mode)
     if pinn_config is not None and getattr(pinn_config, "enabled", False):
-        from experimental.pinn.objective import make_pinn_objective
-
-        return make_pinn_objective(
-            loss_data=loss_data,
-            mode=mode,
-            time_grid=time_grid,
-            weights=weights,
-            defaults=defaults,
-            prior_weight=prior_weight,
-            networkmodel_layout=networkmodel_layout,
-            return_breakdown=return_breakdown,
-            y0=y0,
-            sys=sys,
-            slices=slices,
-            pinn_config=pinn_config,
-            pinn_spec=pinn_spec,
-        )
+        raise ValueError("the PINN/NeuralODE objective was removed in v0.7.0 (PHASE_FINAL_ADD6)")
     t = jnp.asarray(time_grid, dtype=jnp.float64)
     prot_map = np.asarray(loss_data["prot_map"])
     if len(prot_map):

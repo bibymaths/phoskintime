@@ -7,8 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHIPPED = ["networkmodel", "networkpruning", "common", "config", "processing", "config_loader.py"]
-OWN = {"networkmodel", "networkpruning", "common", "config", "processing", "config_loader", "experimental"}  # experimental: lazy, not shipped
-DIST = {"SALib": "salib", "libsbml": "python-libsbml", "yaml": "pyyaml"}  # import name -> distribution
+OWN = {"networkmodel", "networkpruning", "common", "config", "processing", "config_loader"}
+DIST = {"SALib": "salib", "libsbml": "python-libsbml", "yaml": "pyyaml", "roadrunner": "libroadrunner"}  # import name -> distribution
 EXTRA = {"openpyxl", "xlsxwriter", "tabulate", "jinja2"}  # read by pandas (Excel, markdown, LaTeX), not imported by name
 
 

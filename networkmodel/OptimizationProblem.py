@@ -435,7 +435,7 @@ class GlobalODEScalarObjective:
     def solve(self, theta0, maxiter=50, tol=1e-6):
         """Run the scalar bounded optimization with self.optimizer (networkmodel.optimizers; default ProjectedGradient).
 
-        In PINN "neuralode" mode the experimental Optax solver is used instead. Afterwards the per-group parameter
+        Afterwards the per-group parameter
         movement is logged, ``final_loss_breakdown`` is set from the breakdown objective at the result, and
         ``last_optimizer_result`` holds the ``OptimizerResult`` (not in Optax mode).
 
@@ -458,44 +458,6 @@ class GlobalODEScalarObjective:
 
         if theta0.shape != self.xl.shape or theta0.shape != self.xu.shape:
             raise ValueError(f"theta0/xl/xu shape mismatch: {theta0.shape}, {self.xl.shape}, {self.xu.shape}")
-
-        if (
-            self.pinn_config is not None
-            and getattr(self.pinn_config, "enabled", False)
-            and str(getattr(self.pinn_config, "mode", "off")).lower() == "neuralode"
-        ):
-            from experimental.pinn.neuralsolver import solve_neuralode_optax
-
-            logger.info("[GlobalObjective] Using Optax solver for pure NeuralODE mode.")
-
-            params, state, value = solve_neuralode_optax(
-                problem=self,
-                theta0=theta0,
-                xl=self.xl,
-                xu=self.xu,
-                pinn_spec=self.pinn_spec,
-                maxiter=maxiter,
-                learning_rate=float(getattr(self.pinn_config, "optax_learning_rate", 1e-3)),
-                clip_norm=float(getattr(self.pinn_config, "optax_clip_norm", 1.0)),
-                weight_decay=float(getattr(self.pinn_config, "optax_weight_decay", 1e-6)),
-                optimizer=str(getattr(self.pinn_config, "optax_optimizer", "adamw")),
-                logger=logger,
-            )
-
-            for name, sl in self.slices.items():
-                delta = np.max(np.abs(params[sl] - theta0[sl])) if (sl.stop - sl.start) else 0.0
-                logger.info("[Optimizer] Parameter group movement %s: max_abs_delta=%.8g", name, float(delta))
-
-            if self.pinn_spec is not None and getattr(self.pinn_spec, "n_neural_params", 0):
-                sl = self.pinn_spec.nn_slice
-                delta = np.max(np.abs(params[sl] - theta0[sl])) if (sl.stop - sl.start) else 0.0
-                logger.info("[Optimizer] Parameter group movement PINN_NN: max_abs_delta=%.8g", float(delta))
-
-            raw_val, breakdown = self._objective_raw(jnp.asarray(params, dtype=jnp.float64))
-            self.final_loss_breakdown = {k: float(v) for k, v in breakdown.items()}
-            logger.info("[GlobalObjective] Final per-modality loss: %s", self.final_loss_breakdown)
-
-            return params, state, value
 
         from networkmodel.optimizers import minimize_bounded
 
