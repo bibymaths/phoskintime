@@ -1,0 +1,204 @@
+"""The main fit in sbmlsim (owner decision PHASE_FINAL_ADD4: fitting moves to the SBML ecosystem).
+
+PhosKinTime builds the problem; sbmlsim fits it:
+
+1. ``networkmodel.exchange.petab.export_problem`` writes the run's problem as PEtab v1 at θ_start: the SBML model of
+   ``networkmodel.exchange.sbml_model`` (sbmlutils, the fit's right-hand side; Gate 1), the fold-change observables,
+   the measurements, the noise of the observation model and the parameter table (bounds, log scale, priors).
+2. ``sbmlsim.fit.petab_v2.conversion.convert_v1`` converts it to PEtab v2 and ``from_petab`` reads it as an sbmlsim
+   ``OptimizationProblem``.
+3. ``sbmlsim.fit.runner.run_optimization`` runs ``n_starts`` repeats (trust region reflective least squares with the
+   Jacobian of sbmlsim-core, log-uniform Latin hypercube starts in the bounds, ``cores`` threads); the objective is
+   the negative log posterior when the run has an active prior, the negative log-likelihood otherwise. Every repeat
+   is written to ``optimization/sbmlsim_runs/`` as it finishes, and a rerun into the same folder runs only the
+   repeats that are missing (resumable, D2 P4).
+4. Every repeat is mapped back to PhosKinTime's parameter vector and evaluated with PhosKinTime's own objective, so
+   ``optimization/multistart_summary.csv``, ``multistart_parameters.csv`` and ``best_fit.csv`` keep their meaning
+   (``final_objective`` is PhosKinTime's objective; ``sbmlsim_cost`` is sbmlsim's, which differs from it by the
+   PEtab constant).
+
+The likelihood of the PEtab problem equals PhosKinTime's data term plus a constant (``phoskintime_reference.json``,
+``constant_offset``); the posterior adds the prior in its PEtab form (``networkmodel.priors.Prior.to_petab``).
+
+Entry point: ``fit``.
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from config.logconf import setup_logger
+
+logger = setup_logger()
+
+PETAB_V1 = "problem/petab_v1"
+PETAB_V2 = "problem/petab_v2"
+RUNS_DIR = "optimization/sbmlsim_runs"
+
+
+def write_problem(problem_def, theta_start, output_dir: Path, *, eff: dict) -> tuple[Path, dict]:
+    """Write the run's PEtab v1 and v2 problems (once; an existing v2 problem is kept for a resumed fit).
+
+    Returns:
+        tuple[Path, dict]: The PEtab v2 YAML file and the PEtab export's reference record.
+    """
+    import json
+
+    from sbmlsim.fit.petab_v2.conversion import convert_v1
+
+    from networkmodel.exchange.petab import export_problem
+
+    out = Path(output_dir)
+    v1, v2 = out / PETAB_V1, out / PETAB_V2
+    if (v2 / "problem.yaml").is_file() and (v1 / "phoskintime_reference.json").is_file():
+        return v2 / "problem.yaml", json.loads((v1 / "phoskintime_reference.json").read_text())
+    ref = export_problem(problem_def, np.asarray(theta_start, dtype=float), v1, eff=eff, label=str(out),
+                         log_parameters=True)
+    if v2.exists() and any(v2.iterdir()):
+        import shutil
+
+        shutil.rmtree(v2)
+    convert_v1(v1 / "problem.yaml", v2)
+    return v2 / "problem.yaml", ref
+
+
+def unsupported(problem_def, eff: dict) -> list[str]:
+    """The run settings the sbmlsim fit cannot take (those the PEtab export refuses); empty if it can fit the run."""
+    from networkmodel.exchange.petab import refused_settings
+    from networkmodel.options import from_run
+
+    return refused_settings(eff, from_run(eff), problem_def.prior)
+
+
+def _raw_vector(problem_def, values: dict[str, float]) -> np.ndarray:
+    """PhosKinTime's raw parameter vector of sbmlsim's fitted values: ``ln_<id>`` (ℓ = ln θ, the estimated
+    coordinate, see ``export_problem(log_parameters=True)``) or ``<id>`` (θ); fixed parameters stay at θ_start."""
+    from networkmodel import parameterisation as P
+    from networkmodel.exchange.petab import name_map
+
+    nm = name_map(problem_def.idx)
+    raw = np.array(problem_def.theta_start, dtype=float)
+    for k, name in enumerate(problem_def.parameter_names):
+        pid = nm.get(name) or (f"sigma_{name[6:-1]}" if name.startswith("sigma[") else None)
+        if pid is None:
+            continue
+        if f"ln_{pid}" in values:
+            theta = float(np.exp(float(values[f"ln_{pid}"])))
+        elif pid in values:
+            theta = float(values[pid])
+        else:
+            continue
+        raw[k] = float(np.asarray(P.to_raw_np(np.asarray([theta], dtype=float)))[0])
+    return raw
+
+
+def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int, seed: int, cores: int,
+        rtol: float | None = None, atol: float | None = None) -> dict:
+    """Fit the run's problem with sbmlsim and record it as PhosKinTime's multistart (see the module docstring).
+
+    Args:
+        problem_def: The finalised ``networkmodel.problem.Problem``.
+        theta_start (np.ndarray): Raw start vector (nominal values of the PEtab table, the export's self-check).
+        output_dir (Path): The run folder.
+        eff (dict): The run's effective settings.
+        n_starts (int): Repeats of the fit.
+        seed (int): Seed of the start values.
+        cores (int): Threads of sbmlsim-core.
+        rtol (float | None): Relative tolerance of the integration (default: the run's ``[networkmodel.solver]``
+            relative_tolerance, the tolerance of the JAX fit; sbmlsim's own default is 1e-6).
+        atol (float | None): Absolute tolerance (default: the run's ``absolute_tolerance``).
+
+    Returns:
+        dict: ``summary``, ``parameters``, ``best`` (DataFrames), ``best_start_id``, ``output_dir``,
+        ``selection_rule``, ``parallel``, ``resumed``, ``objective``, ``petab`` (the v2 YAML file) and
+        ``reference`` (the PEtab export's record), as ``BayesianInference.run_multistart`` returns them.
+
+    Raises:
+        RuntimeError: If no repeat succeeded.
+    """
+    from dataclasses import replace
+
+    from sbmlsim.fit.options import ObjectiveType
+    from sbmlsim.fit.petab_v2.reader import from_petab
+    from sbmlsim.fit.result import OptimizationResult
+    from sbmlsim.fit.runner import run_optimization
+
+    out = Path(output_dir)
+    yaml_file, ref = write_problem(problem_def, theta_start, out, eff=eff)
+    problem, settings = from_petab(yaml_file)
+    prior_on = problem_def.prior is not None and bool(getattr(problem_def.prior, "active", False))
+    objective = ObjectiveType.POSTERIOR if prior_on else ObjectiveType.LIKELIHOOD
+    if rtol is None or atol is None:
+        from networkmodel.config import ODE_ABS_TOL, ODE_REL_TOL
+
+        rtol = float(ODE_REL_TOL) if rtol is None else rtol
+        atol = float(ODE_ABS_TOL) if atol is None else atol
+    settings = replace(settings, objective=objective, relative_tolerance=float(rtol), absolute_tolerance=float(atol))
+    runs = out / RUNS_DIR
+    runs.mkdir(parents=True, exist_ok=True)
+    done_before = set()
+    if any(runs.glob("*_run_*.json")):
+        prev = OptimizationResult.from_directory(runs)
+        done_before = {int(r) for r in prev.df_fits["run"]}
+    missing = [k for k in range(int(n_starts)) if k not in done_before]
+    t0 = time.perf_counter()
+    if missing:
+        logger.info("[Fit] sbmlsim: %d repeats (%d taken from %s), %s, %d threads.", len(missing),
+                    len(done_before), runs, objective.value, cores)
+        run_optimization(problem, settings, size=int(n_starts), seed=int(seed), n_cores=int(cores),
+                         show_progress=False, runs_dir=runs, indices=missing)
+    result = OptimizationResult.from_directory(runs)
+    df = result.df_fits.sort_values("run").reset_index(drop=True)
+    runtime = time.perf_counter() - t0
+
+    names = list(problem_def.parameter_names)
+    rows, prow = [], []
+    for _, r in df.iterrows():
+        sid_ = int(r["run"])
+        raw = _raw_vector(problem_def, {c: r[c] for c in df.columns})
+        success = bool(r.get("success", True)) and np.isfinite(float(r["cost"]))
+        f = float(problem_def.value(raw)) if success else float("nan")
+        rows.append({"start_id": sid_, "seed": int(seed) + sid_, "final_objective": f,
+                     "sbmlsim_cost": float(r["cost"]), "success": success,
+                     "convergence_status": "converged" if success else "failed", "optimizer_success": success,
+                     "accepted": success, "runtime_seconds": float(r.get("duration", float("nan"))),
+                     "number_of_iterations": float("nan"), "stop_reason": "sbmlsim least_squares"})
+        rec = {"start_id": sid_, "seed": int(seed) + sid_, "success": success}
+        rec.update({name: float(raw[k]) for k, name in enumerate(names)})
+        prow.append(rec)
+    summary, params = pd.DataFrame(rows), pd.DataFrame(prow)
+    ok = summary[summary["success"]]
+    optim = out / "optimization"
+    optim.mkdir(parents=True, exist_ok=True)
+    if ok.empty:
+        summary.to_csv(optim / "multistart_summary.csv", index=False)
+        raise RuntimeError(f"All {len(summary)} sbmlsim repeats failed; see {runs}.")
+    best = int(ok.sort_values("final_objective").iloc[0]["start_id"])
+    summary["selected_best"] = summary["start_id"] == best
+    params["selected_best"] = params["start_id"] == best
+    best_df = params[params["selected_best"]].copy()
+    summary.to_csv(optim / "multistart_summary.csv", index=False)
+    params.to_csv(optim / "multistart_parameters.csv", index=False)
+    best_df.to_csv(optim / "best_fit.csv", index=False)
+    logger.info("[Fit] sbmlsim: %d/%d repeats succeeded in %.1f s; best start %d, objective %.10g.", len(ok),
+                len(summary), runtime, best, float(summary.loc[summary["selected_best"], "final_objective"].iloc[0]))
+    return {"summary": summary, "parameters": params, "best": best_df, "best_start_id": best, "output_dir": optim,
+            "selection_rule": "lowest PhosKinTime objective", "parallel": f"sbmlsim-core threads ({cores})",
+            "resumed": sorted(done_before), "objective": objective.value, "petab": str(yaml_file),
+            "reference": ref, "runs_dir": str(runs), "tolerances": {"relative": float(rtol), "absolute": float(atol)},
+            "versions": _versions()}
+
+
+def _versions() -> dict:
+    from importlib.metadata import PackageNotFoundError, version
+
+    out = {}
+    for pkg in ("sbmlsim", "sbmlsim-core", "sbmlutils", "libroadrunner"):
+        try:
+            out[pkg] = version(pkg)
+        except PackageNotFoundError:
+            out[pkg] = None
+    return out

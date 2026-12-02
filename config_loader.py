@@ -213,6 +213,9 @@ class PhosKinConfig:
 
     # Inference / post-optimization analyses
     n_starts: int = 5
+    # Engine of the main fit (owner decision PHASE_FINAL_ADD4): "sbmlsim" (the PEtab problem in sbmlsim,
+    # networkmodel.fit_sbmlsim) or "jax" (PhosKinTime's own multistart with ``optimizer``).
+    fit_engine: str = "sbmlsim"
     optimizer: str = "lbfgsb"
     # Optional L-BFGS-B stopping criteria (None = networkmodel.optimizers.LBFGSB_DEFAULTS).
     lbfgsb_maxiter: int | None = None
@@ -357,7 +360,7 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "app_name", "version", "parent_package", "citation", "doi", "github_url", "docs_url", "cores", "seed",
     "kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "output_dir", "output_directory",
     "normalize_fc_steady", "use_initial_condition_from_data", "hyperparam_scan", "max_iter", "n_gen", "loss", "n_starts",
-    "optimizer", "lbfgsb_maxiter", "lbfgsb_maxfun", "lbfgsb_ftol", "lbfgsb_pgtol", "lbfgsb_maxcor", "lbfgsb_maxls",
+    "fit_engine", "optimizer", "lbfgsb_maxiter", "lbfgsb_maxfun", "lbfgsb_ftol", "lbfgsb_pgtol", "lbfgsb_maxcor", "lbfgsb_maxls",
     "profile_likelihood", "profile_indices", "profile_grid_size", "posterior_sampling", "posterior_num_warmup",
     "posterior_num_samples", "scaling_method", "weighting_method_protein", "weighting_method_rna",
     "weighting_method_phospho", "sensitivity_analysis", "sensitivity_levels", "sensitivity_metric",
@@ -506,6 +509,9 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
 
     # Inference / post-optimization analyses
     n_starts = int(cfg.get("n_starts", 5))
+    fit_engine = str(cfg.get("fit_engine", "sbmlsim")).strip().lower()
+    if fit_engine not in ("sbmlsim", "jax"):
+        raise ValueError(f"[networkmodel] fit_engine must be 'sbmlsim' or 'jax', got {fit_engine!r}.")
     optimizer = str(cfg.get("optimizer", "lbfgsb")).strip().lower().replace("scipy_slsqp", "scipy-slsqp")
     if optimizer not in ("projected_gradient", "lbfgsb", "scipy-slsqp"):
         raise ValueError("[networkmodel] optimizer must be 'projected_gradient', 'lbfgsb' or 'scipy-slsqp', got "
@@ -685,6 +691,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
         hyperparam_scan=hyp_scan,
 
         n_starts=n_starts,
+        fit_engine=fit_engine,
         optimizer=optimizer,
         lbfgsb_maxiter=lbfgsb["maxiter"],
         lbfgsb_maxfun=lbfgsb["maxfun"],

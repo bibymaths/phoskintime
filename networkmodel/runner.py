@@ -196,6 +196,7 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "weighting_method_rna": getattr(config, "weighting_method_rna", "uniform"),
         "sensitivity_metric": getattr(config, "sensitivity_metric", "total_signal"),
         "n_starts": int(getattr(config, "n_starts", 1)),
+        "fit_engine": str(getattr(config, "fit_engine", "sbmlsim")),
         "optimizer": str(getattr(config, "optimizer", "projected_gradient")),
         "profile_likelihood": _as_bool(getattr(config, "profile_likelihood", False)),
         "profile_indices": str(getattr(config, "profile_indices", "")),
@@ -288,6 +289,10 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
                         default=config_defaults["scan"])
     parser.add_argument("--sensitivity", action="store_true", help="Run a sensitivity analysis after optimization.",
                         default=config_defaults["sensitivity"])
+    parser.add_argument("--fit-engine", type=lambda s: str(s).strip().lower(), choices=["sbmlsim", "jax"],
+                        default=config_defaults["fit_engine"],
+                        help="Engine of the main fit: sbmlsim (default; the run's PEtab problem fitted in sbmlsim, "
+                             "networkmodel.fit_sbmlsim) or jax (PhosKinTime's own multistart with --optimizer).")
     parser.add_argument("--optimizer", type=lambda s: str(s).strip().lower().replace("scipy_slsqp", "scipy-slsqp"),
                         choices=["projected_gradient", "lbfgsb", "scipy-slsqp"],
                         default=config_defaults["optimizer"],
@@ -432,6 +437,7 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
             "time_points_rna": args.time_points_rna,
             "time_points_phospho": args.time_points_phospho,
             "n_starts": args.n_starts,
+            "fit_engine": args.fit_engine,
             "optimizer": args.optimizer,
             "profile_likelihood": args.profile_likelihood,
             "posterior_sampling": args.posterior_sampling,
@@ -762,6 +768,52 @@ def _import_runtime_dependencies() -> None:
         run_parameter_diagnostics,
         run_trajectory_feature_export,
     )
+
+def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
+    """The main fit in sbmlsim (``networkmodel.fit_sbmlsim``), recorded in ``metadata.json["multistart"]``.
+
+    The repeats are resumable (``optimization/sbmlsim_runs``); a failed fit is recorded (``status`` "failed") and
+    re-raised, without a fallback to the JAX fit.
+
+    Returns:
+        dict: The result of ``networkmodel.fit_sbmlsim.fit``.
+    """
+    from common.results import update_metadata
+    from networkmodel import fit_sbmlsim
+    from networkmodel.run_settings import load_run_settings
+
+    eff = load_run_settings(args.output_dir)
+    base = {"engine": "sbmlsim", "n_starts": int(args.n_starts), "seed": int(args.seed),
+            "requested": int(args.n_starts), "runs_dir": fit_sbmlsim.RUNS_DIR}
+    try:
+        ms = fit_sbmlsim.fit(problem_def, theta_start, output_dir=Path(args.output_dir), eff=eff,
+                             n_starts=int(args.n_starts), seed=int(args.seed), cores=int(args.cores))
+    except BaseException as exc:
+        update_metadata(args.output_dir, {"multistart": {**base, "status": "failed",
+                                                         "error": f"{type(exc).__name__}: {exc}"}})
+        logger.error("[Fit] sbmlsim failed (%s: %s); finished repeats are kept in %s for a rerun.",
+                     type(exc).__name__, exc, fit_sbmlsim.RUNS_DIR)
+        raise
+    s = ms["summary"]
+    n_ok = int(s["success"].astype(bool).sum())
+    cols = ["start_id", "convergence_status", "final_objective", "sbmlsim_cost", "selected_best", "optimizer_success",
+            "accepted", "runtime_seconds", "stop_reason"]
+    update_metadata(args.output_dir, {"multistart": {
+        **base, "status": "complete", "completed": n_ok, "failed": int(len(s) - n_ok),
+        "resumed": len(ms["resumed"]), "resumed_start_ids": [int(i) for i in ms["resumed"]],
+        "objective": ms["objective"], "petab": f"{fit_sbmlsim.PETAB_V2}/problem.yaml",
+        "tolerances": ms["tolerances"], "versions": ms["versions"],
+        "algorithm": "sbmlsim least_squares (trust region reflective, sbmlsim-core Jacobian)",
+        "start_rule": "log-uniform Latin hypercube in the bounds of ln θ (sbmlsim SamplingType.LOGUNIFORM_LHS), "
+                      "seeded with seed",
+        "best_start_id": int(ms["best_start_id"]), "starts": s.reindex(columns=cols).to_dict(orient="records"),
+        "selection_rule": ms["selection_rule"], "parallel": ms["parallel"],
+        "accepted_starts": n_ok, "acceptance_rule": "sbmlsim reports success and a finite cost",
+        "constant_offset": "sbmlsim_cost - final_objective is the PEtab normalisation constant of the likelihood "
+                           "and the prior (problem/petab_v1/phoskintime_reference.json)",
+        "status_counts": s["convergence_status"].value_counts().to_dict()}})
+    return ms
+
 
 def _run_fit_multistart(ctx, args, *, payload=None, pooled_start: bool = False) -> dict:
     """The main fit's multistart, with per-start checkpoints, recorded in ``metadata.json["multistart"]`` (P4).
@@ -1189,7 +1241,32 @@ def main():
 
     ctx = problem_def.context(args.output_dir, theta=theta_start)
     _ms_solutions = None  # DECISIONS_C1_FINAL item 2: kept multistart solutions for the profile reference
-    if args.n_starts > 1:
+    _engine = str(getattr(args, "fit_engine", "sbmlsim"))
+    if _engine == "sbmlsim":
+        from networkmodel import fit_sbmlsim as _fs
+        from networkmodel.run_settings import load_run_settings as _lrs
+
+        _why = _fs.unsupported(problem_def, _lrs(args.output_dir))
+        if _why:
+            raise SystemExit("fit_engine 'sbmlsim' cannot fit this run (" + "; ".join(_why) + "). Use "
+                             "--fit-engine jax (or fit_engine = \"jax\" in [networkmodel]) for these settings.")
+    if _engine == "sbmlsim":
+        ms = _run_fit_sbmlsim(problem_def, theta_start, args)
+        _names = list(problem_def.parameter_names)
+        best_x = ms["best"][_names].iloc[0].to_numpy(dtype=np.float64)
+        best_f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
+        _ok = ms["summary"][ms["summary"]["success"].astype(bool)].sort_values("final_objective")
+        _pars = ms["parameters"].set_index("start_id")[_names]
+        _ms_solutions = np.asarray([_pars.loc[int(_sid)].to_numpy(dtype=np.float64) for _sid in _ok["start_id"].head(5)],
+                                   dtype=np.float64)
+        opt_state = None
+        try:
+            objective_raw = getattr(problem, "objective_raw", problem._objective_raw)
+            _, breakdown = objective_raw(best_x)
+            problem.final_loss_breakdown = {k: float(v) for k, v in breakdown.items()}
+        except Exception as e:
+            logger.warning("Could not compute the loss breakdown at the sbmlsim optimum: %s", e)
+    elif args.n_starts > 1:
         # P4: a failed multistart is an error (no single-start fallback); _run_fit_multistart records it.
         _parallel = str(getattr(args, "multistart_parallel", "threads"))
         # A4: process workers rebuild the problem from model_spec/ (written above).

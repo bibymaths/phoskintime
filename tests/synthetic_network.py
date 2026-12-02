@@ -54,7 +54,8 @@ def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, 
 def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", flat_kinases: bool = False,
                      max_iter: int = 5, until_payload: bool = False, timeout: int = 3000,
                      optimizer: str | None = "projected_gradient", cores: int = 1, profile: bool = False,
-                     profile_grid_size: int = 3, settings: dict | None = None):
+                     profile_grid_size: int = 3, settings: dict | None = None, fit_engine: str = "jax",
+                     rerun: bool = False):
     """Run the networkmodel runner on the synthetic inputs in a fresh process; returns (output dir, config path,
     return code). Small settings: projected gradient, ``max_iter`` iterations, 2 starts.
 
@@ -63,25 +64,35 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
     refits take minutes per grid point. The fit's outputs written up to then: network_*.csv, observations_scaled/, optimization/,
     metadata.json (regulators, effective_settings).
 
-    ``optimizer`` None keeps the config's optimizer (lbfgsb); ``cores`` > 1 runs the multistart in parallel;
+    ``fit_engine``: "jax" (default here: these tests exercise PhosKinTime's own fit and its settings) or "sbmlsim"
+    (the runner's default, networkmodel.fit_sbmlsim). ``optimizer`` None keeps the config's optimizer (lbfgsb); ``cores`` > 1 runs the multistart in parallel;
     ``profile`` runs the profiles of parameter 0 to the end (``profile_grid_size`` points); ``settings``: further
-    config.toml values (``write_config``)."""
+    config.toml values (``write_config``). ``rerun``: run the same command again on the inputs and configuration
+    already in ``folder`` (not rewritten: their bytes, which the model specification records, stay the same; the log
+    goes to run_rerun.log)."""
     import os
     import signal
     import subprocess
     import sys
     import time
 
-    p = write_inputs(folder / "in", flat_kinases=flat_kinases)
-    conf = write_config(folder / "config.toml", model=model, profile=until_payload or profile,
-                        profile_grid_size=profile_grid_size, settings=settings)
+    if rerun:
+        names = {"kinase_net": "kinase_net.csv", "tf_net": "tf_net.csv", "ms": "ms.csv", "rna": "rna.csv",
+                 "kinopt": "kinopt_results.xlsx", "tfopt": "tfopt_results.xlsx"}
+        p = {k: folder / "in" / v for k, v in names.items()}
+        conf = folder / "config.toml"
+    else:
+        p = write_inputs(folder / "in", flat_kinases=flat_kinases)
+        conf = write_config(folder / "config.toml", model=model, profile=until_payload or profile,
+                            profile_grid_size=profile_grid_size, settings=settings)
     out = folder / "out"
     cmd = [sys.executable, "-m", "networkmodel.runner", "--conf", str(conf), "--kinase-net", str(p["kinase_net"]),
            "--tf-net", str(p["tf_net"]), "--ms", str(p["ms"]), "--rna", str(p["rna"]),
            "--kinopt", str(p["kinopt"]), "--tfopt", str(p["tfopt"]), "--output-dir", str(out), "--cores", str(cores),
-           "--max-iter", str(max_iter), *(["--optimizer", optimizer] if optimizer else []), *flags]
+           "--max-iter", str(max_iter), *(["--optimizer", optimizer] if optimizer else []),
+           "--fit-engine", fit_engine, *flags]
     env = dict(os.environ, MPLBACKEND="Agg")
-    log = open(folder / "run.log", "w", encoding="utf-8")
+    log = open(folder / ("run_rerun.log" if rerun else "run.log"), "w", encoding="utf-8")
     proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     t0 = time.time()
     try:

@@ -113,6 +113,8 @@ HYPERPARAM_SCAN = _as_bool(getattr(cfg, "hyperparam_scan", False))
 
 # N_STARTS: int; default 5 (P3 decision 6); controls multistart optimization count.
 N_STARTS = int(getattr(cfg, "n_starts", 5))
+# FIT_ENGINE: "sbmlsim" (default, PHASE_FINAL_ADD4: the PEtab problem fitted in sbmlsim) | "jax"; see networkmodel.fit_sbmlsim.
+FIT_ENGINE = str(getattr(cfg, "fit_engine", "sbmlsim"))
 # OPTIMIZER: "lbfgsb" (default since P3 decision 6, scipy L-BFGS-B) | "projected_gradient" (jaxopt); see networkmodel.optimizers (O01).
 OPTIMIZER = str(getattr(cfg, "optimizer", "lbfgsb"))
 # LBFGSB_CRITERIA: optional [networkmodel] lbfgsb_* overrides of networkmodel.optimizers.LBFGSB_DEFAULTS (None = default).
