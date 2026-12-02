@@ -12,7 +12,7 @@
   <a href="https://github.com/bibymaths/phoskintime/actions/workflows/deploy-docs.yml"><img alt="Docs workflow" src="https://github.com/bibymaths/phoskintime/actions/workflows/deploy-docs.yml/badge.svg"></a>
   <a href="https://bibymaths.github.io/phoskintime/"><img alt="Documentation" src="https://img.shields.io/badge/docs-bibymaths.github.io%2Fphoskintime-1f2a44"></a>
   <a href="https://pixi.sh"><img alt="Pixi" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/prefix-dev/pixi/main/assets/badge/v0.json"></a>
-  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3a8fd6">
+  <img alt="Python 3.14" src="https://img.shields.io/badge/python-3.14-3a8fd6">
   <a href="https://github.com/bibymaths/phoskintime/blob/global/LICENSE"><img alt="License: BSD-3-Clause" src="https://img.shields.io/badge/license-BSD--3--Clause-c4692f"></a>
   <a href="https://doi.org/10.5281/zenodo.15351017"><img alt="DOI" src="https://zenodo.org/badge/DOI/10.5281/zenodo.15351017.svg"></a>
 </p>
@@ -40,7 +40,7 @@ their result workbooks ([External tools](https://bibymaths.github.io/phoskintime
 
 ## Install and run
 
-From a clone of the repository, with [Pixi](https://pixi.sh) (Python 3.12; linux-64, osx-64, osx-arm64):
+From a clone of the repository, with [Pixi](https://pixi.sh) (Python 3.14; linux-64, osx-64 and osx-arm64 with macOS >= 15):
 
 ```bash
 git clone https://github.com/bibymaths/phoskintime.git && cd phoskintime

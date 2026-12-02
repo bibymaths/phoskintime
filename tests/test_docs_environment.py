@@ -39,11 +39,10 @@ def test_the_tutorial_builder_imports_only_packages_of_the_docs_environment():
     assert missing == []
 
 
-def test_the_notebook_tools_have_lower_bounds_the_shared_solve_group_can_meet():
-    """docs, dev and full share the solve group "default", and dev pins nbformat==5.10.4 and nbclient==0.6.8, so the
-    docs feature's lower bounds are those versions (5.11.1 / 0.11.0 cannot be solved together with dev)."""
+def test_the_notebook_tools_have_the_versions_the_shared_solve_group_locks():
+    """docs, dev and full share the solve group "default": the docs feature pins the notebook tools at the same versions
+    as the dev feature (exact pins of the latest builds, owner decision PHASE_FINAL_ADD4)."""
     m = tomllib.loads((ROOT / "pixi.toml").read_text())
     docs, dev = m["feature"]["docs"]["dependencies"], m["feature"]["dev"]["dependencies"]
-    assert docs["nbformat"] == ">=" + dev["nbformat"].lstrip("=")
-    assert docs["nbclient"] == ">=" + dev["nbclient"].lstrip("=")
-    assert docs["nbconvert-core"].startswith(">=7.17.1")
+    assert docs["nbformat"] == dev["nbformat"] and docs["nbclient"] == dev["nbclient"]
+    assert docs["nbconvert-core"].startswith("==")

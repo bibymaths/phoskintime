@@ -13,35 +13,46 @@ description = "PhosKinTime: ODE-based modeling of phosphorylation kinetics and t
 readme = "README.md"
 authors = [{ name = "Abhinav Mishra", email = "mishraabhinav36@gmail.com" }]
 license = "BSD-3-Clause"
-requires-python = "==3.12.*"
+requires-python = "==3.14.*"
 # Runtime dependencies of the installed package (pip install phoskintime). Ranges around the versions pinned in
 # pixi.toml/pixi.lock, which is what the tests and the reproduced runs use; the lock stays the reference.
 dependencies = [
-    "numpy>=2.4,<3",
-    "pandas>=3.0,<4",
-    "pyarrow>=24,<25",
-    "scipy>=1.17,<2",
-    "numba>=0.65,<0.66",
-    "matplotlib>=3.10,<4",
+    "numpy>=2.5.5,<3",
+    "pandas>=3.1.2,<4",
+    "pyarrow>=26,<27",
+    "scipy>=1.18.1,<2",
+    "numba>=0.68,<0.69",
+    "matplotlib>=3.11,<4",
     "seaborn>=0.13,<0.14",
-    "plotly>=6.6,<7",
+    "plotly>=7.2,<8",
     "openpyxl>=3.1,<4",
     "xlsxwriter>=3.2,<4",
     "tabulate>=0.10,<0.11",
     "jinja2>=3.1,<4",
     "pyyaml>=6,<7",
-    "salib>=1.5,<2",
-    "jax>=0.10,<0.11",
+    "salib>=1.6,<2",
+    "jax>=0.12.1,<0.13",
     "jaxopt>=0.8,<0.9",
     "diffrax>=0.7,<0.8",
     "optimistix>=0.1,<0.2",
-    "numpyro>=0.21,<0.22",
-    "networkx>=3.6,<4",
+    "numpyro>=0.22,<0.23",
+    "networkx>=3.7,<4",
     "mygene>=3.2,<4",
-    "tqdm>=4.67,<5",
-    "typer>=0.25,<1",
-    "tomli>=2.4,<3",
-    "python-libsbml>=5.21,<6",
+    "tqdm>=4.70,<5",
+    "typer>=0.29,<1",
+    "tomli>=2.5,<3",
+    # SBML ecosystem (model creation, validation, metadata, simulation, fitting, identifiability, archives)
+    "python-libsbml>=5.21.2,<6",
+    "sbmlutils==0.19.1",
+    "pymetadata==0.9.2",
+    "libsbgnpy==0.7.3",
+    "sbmlode==0.3.3",
+    "sbml2cellml==0.6.0",
+    "sbmlsim==0.63.0",
+    "libcellml==0.7.2",
+    # libroadrunner: the develop builds of https://matthiaskoenig.github.io/roadrunner-wheels/simple/ (pip install
+    # --extra-index-url ...); PyPI's 2.11.0 also satisfies this range.
+    "libroadrunner>=2.11.0",
 ]
 keywords = [
     "phosphorylation",
@@ -61,7 +72,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
     "Topic :: Scientific/Engineering :: Mathematics",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: OS Independent",
 ]
 

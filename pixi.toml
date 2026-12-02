@@ -7,77 +7,99 @@ channels = ["conda-forge", "bioconda"]
 platforms = ["linux-64", "osx-64", "osx-arm64"]
 license = "BSD-3-Clause"
 
+# libroadrunner's macOS wheels (roadrunner-wheels develop builds) need macOS >= 15.
+[system-requirements]
+macos = "15.0"
+
 [dependencies]
-python = "3.12.*"
-pip = "==26.1.2"
+python = "3.14.*"
+pip = "==26.2.2"
 
 # Core numerical/scientific stack
-numpy = "==2.4.5"
-pandas = "==3.0.3"
+numpy = "==2.5.5"
+pandas = "==3.1.2"
 # Parquet tables of the run bundle (common/bundle); was already installed as a dependency of another package.
-pyarrow = "==24.0.0"
-scipy = "==1.17.1"
-numba = "==0.65.1"
+pyarrow = "==26.0.0"
+scipy = "==1.18.1"
+numba = "==0.68.1"
 
 # Plotting, visualization, and file I/O
-matplotlib = "==3.10.9"
+matplotlib = "==3.11.2"
 seaborn = "==0.13.2"
-plotly = "==6.6.0"
+plotly = "==7.2.0"
 openpyxl = "==3.1.5"
 xlsxwriter = "==3.2.9"
 
 # Optimization, sensitivity analysis, and modeling utilities
-salib = "==1.5.2"
-jax = "==0.10.2"
+salib = "==1.6.0"
+jax = "==0.12.1"
 jaxopt = "==0.8.4"
 diffrax = "==0.7.2"
 optimistix = "==0.1.0"
-numpyro = "==0.21.0"
+numpyro = "==0.22.0"
 
 # Graph/network tooling
-networkx = "==3.6.1"
+networkx = "==3.7"
 
 # Bioinformatics / annotation utilities
 mygene = "==3.2.2"
 
 # CLI/config/runtime utilities
-tqdm = "==4.67.3"
-typer = "==0.25.1"
+tqdm = "==4.70.1"
+typer = "==0.29.3"
 jinja2 = "==3.1.6"
-tomli = "==2.4.1"
-git-cliff = "==2.13.1"
-ipykernel = "==7.2.0"
-python-libsbml = "==5.21.1"
+tomli = "==2.5.0"
+git-cliff = "==2.14.2"
+ipykernel = "==7.4.0"
 tabulate = "==0.10.0"
-optax = ">=0.2.8,<0.3"
-jaxtyping = ">=0.3.9,<0.4"
+optax = "==0.2.9"
+jaxtyping = "==0.3.11"
+
+# SBML ecosystem (owner decision PHASE_FINAL_ADD4): model creation, validation, metadata, simulation, fitting,
+# identifiability, experiments, archives. PyPI packages; libroadrunner from the roadrunner-wheels develop builds.
+[pypi-dependencies]
+python-libsbml = "==5.21.2"
+sbmlutils = "==0.19.1"
+pymetadata = "==0.9.2"
+libsbgnpy = "==0.7.3"
+sbmlode = "==0.3.3"
+sbml2cellml = "==0.6.0"
+sbmlsim = "==0.63.0"
+libcellml = "==0.7.2"
+libroadrunner = "==2.12.0.dev757"
+
+[target.linux-64.activation]
+scripts = ["tools/pixi_activate_linux.sh"]
+
+[pypi-options]
+extra-index-urls = ["https://matthiaskoenig.github.io/roadrunner-wheels/simple/"]
 
 [feature.dev.dependencies]
-pytest = "==9.0.3"
+pytest = "==9.2.0"
 pytest-cov = "==7.1.0"
 nbmake = "==1.5.5"
-ipykernel = "==7.2.0"
+ipykernel = "==7.4.0"
 jupyter = "==1.1.1"
-nbformat = "==5.10.4"
+nbformat = "==5.11.1"
 nbclient = "==0.6.8"
-setuptools = "==81.0.0"
+setuptools = "==84.2.1"
 
 [feature.dev.pypi-dependencies]
 coverage-badge = "==1.1.2"
 
 [feature.docs.dependencies]
-pymdown-extensions = "==10.21.3"
-mkdocstrings = "==1.0.3"
-mkdocstrings-python = "==2.0.2"
-mkdocs-autorefs = "==1.4.4"
+pymdown-extensions = "==13.1.2"
+mkdocstrings = "==1.0.8"
+mkdocstrings-python = "==2.0.11"
+mkdocs-autorefs = "==1.4.5"
 # Execute and render the tutorial notebooks (tools/build_tutorials.py); came with mkdocs-jupyter before its removal.
 # Lower bounds at the versions the dev feature pins: docs, dev and full share the solve group "default".
-nbformat = ">=5.10.4"
-nbclient = ">=0.6.8"
-nbconvert-core = ">=7.17.1"  # the nbconvert package without pandoc: MarkdownExporter only
+nbformat = "==5.11.1"
+nbclient = "==0.6.8"
+nbconvert-core = "==7.17.2"  # the nbconvert package without pandoc: MarkdownExporter only
 
 [feature.docs.pypi-dependencies]
-zensical = "==0.0.42"
+zensical = "==0.1.4"
 
 # Execute the tutorial notebooks (notebooks/NN_*.ipynb) and render them into docs/tutorials/ (generated, not tracked).
 [feature.docs.tasks]

@@ -88,7 +88,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       # Build tools on the runner only (not part of the project's pixi environments or pixi.lock).
       - name: Build the sdist and wheel
