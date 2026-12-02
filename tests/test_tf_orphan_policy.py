@@ -1,5 +1,8 @@
 """N31 (DECISIONS_N31 4): tf_orphan_policy = proxy (default, unchanged) | state | data_drive | drop, one shared
-implementation for the runner and the rebuild. N32 (DECISIONS_WEIGHTS 3): weight smoothing, λ in [0, 1], default 0."""
+implementation for the runner and the rebuild. N32 (DECISIONS_WEIGHTS 3): weight smoothing, λ in [0, 1], default 0.
+
+Without JAX (PHASE_FINAL_ADD6): the data-drive check reads the TF input of the run's SBML model (roadrunner,
+networkmodel.simulate_sbml) instead of the removed JAX right-hand side's P_vec."""
 from __future__ import annotations
 
 import logging
@@ -19,13 +22,6 @@ RNA = pd.DataFrame([{"protein": p, "time": t, "fc": 1.0 + 0.1 * i} for p in ("AB
                     for i, t in enumerate(TIMES)])
 EMPTY = pd.DataFrame(columns=["protein", "time", "fc"])
 PHO = pd.DataFrame(columns=["protein", "psite", "time", "fc"])
-
-
-@pytest.fixture(autouse=True)
-def _x64():
-    from networkmodel.backend import ensure_jax_float64
-
-    ensure_jax_float64()
 
 
 def _apply(policy, **kw):
@@ -108,28 +104,61 @@ def test_index_never_redirects_an_orphan_and_beta_comes_from_the_tf():
     assert M[idx.p2i["K1"], idx.p2i["O"]] == pytest.approx(-0.2)
 
 
-@pytest.mark.parametrize("model_id", [0, 2], ids=["distributive", "combinatorial"])
-def test_driven_tf_activity_comes_from_the_data_drive(model_id, monkeypatch):
-    import jax.numpy as jnp
+def _tf_inputs(sys, model_id, t, y):
+    """TFinput of every protein in the System's SBML model at (t, y), and the model."""
+    from networkmodel.exchange.sbml import sid
+    from networkmodel.simulate_sbml import SbmlModel
 
-    import networkmodel.config as nm_config
-    from networkmodel.backend import make_networkmodel_rhs
+    sm = SbmlModel(sys, model_id)
+    sm.rates(sys, t, y)  # sets parameters, time and state
+    return np.array([sm.rr[sid("TFinput", g)] for g in sys.idx.proteins]), sm
+
+
+@pytest.mark.parametrize("model_id", [0, 2], ids=["distributive", "combinatorial"])
+def test_driven_tf_activity_comes_from_the_data_drive(model_id):
+    """The driven TF's activity in the TF input is the PCHIP drive through its data; every other activity (kinase
+    drive c_k·K(t) for kinases, total protein otherwise) is unchanged: TFinput = TF @ P_vec / tf_deg."""
+    from networkmodel.exchange.sbml import sid
     from networkmodel.kinase_drive import KinaseDrive
+    from networkmodel.simulate_sbml import PARAM_KEYS
     from tests.test_rhs_parity import _make_sys, _random_params
 
-    monkeypatch.setattr(nm_config, "MODEL", model_id)
     rng = np.random.default_rng(5)
     sys = _make_sys(model_id, rng)
-    par = {k: jnp.asarray(v) for k, v in _random_params(sys, rng).items()}
-    y = jnp.asarray(rng.uniform(0.1, 2.0, sys.idx.state_dim))
-    base = make_networkmodel_rhs(sys).rhs_aux(jnp.float64(3.0), y, par)["P_vec"]
-    driven = [i for i, p in enumerate(sys.idx.proteins) if p not in sys.idx.k2i][:1]
+    idx = sys.idx
+    idx.sites = [[f"S{j}" for j in range(int(n))] for n in idx.n_sites]
+    idx.proxy_map = {}
+    par = _random_params(sys, rng)
+    for k in PARAM_KEYS:
+        setattr(sys, k, np.atleast_1d(np.asarray(par[k], float)) if k != "tf_scale" else float(par[k]))
+    sys.data_y0 = lambda: np.ones(idx.state_dim)
+    sys.y0 = sys.data_y0
+    y = rng.uniform(0.1, 2.0, idx.state_dim)
+    t = 3.0
+    Kt = KinaseDrive(sys.kin.grid, sys.kin.Kmat).evaluate(t) * par["c_k"]
+    P_vec = np.zeros(idx.N)
+    for i, p in enumerate(idx.proteins):
+        off = int(idx.offset_y[i])
+        if p in idx.k2i:
+            P_vec[i] = Kt[idx.k2i[p]]
+        elif model_id == 2:
+            P_vec[i] = y[off + 1: off + 1 + idx.n_states[i]].sum()
+        else:
+            P_vec[i] = y[off + 1: off + 2 + idx.n_sites[i]].sum()
+    tf = sys.tf_mat.toarray()
+    base, _ = _tf_inputs(sys, model_id, t, y)
+    np.testing.assert_allclose(base, tf @ P_vec / sys.tf_deg, rtol=1e-12, atol=1e-15)
+    driven = [i for i, p in enumerate(idx.proteins) if p not in idx.k2i][:1]
     grid, values = np.array([0.0, 2.0, 8.0]), np.array([[1.0, 2.0, 0.5]])
-    sys.tf_drive = SimpleNamespace(protein_index=np.array(driven), grid=grid, values=values)
-    got = make_networkmodel_rhs(sys).rhs_aux(jnp.float64(3.0), y, par)["P_vec"]
+    sys.tf_drive = SimpleNamespace(protein_index=np.array(driven), names=[idx.proteins[i] for i in driven], grid=grid,
+                                   values=values)
+    got, sm = _tf_inputs(sys, model_id, t, y)
     i = driven[0]
-    assert float(got[i]) == pytest.approx(float(KinaseDrive(grid, values).evaluate(3.0)[0]), rel=1e-12)
-    np.testing.assert_array_equal(np.delete(np.asarray(got), i), np.delete(np.asarray(base), i))
+    drive = float(KinaseDrive(grid, values).evaluate(t)[0])
+    assert sm.rr[sid("TFD", idx.proteins[i])] == pytest.approx(drive, rel=1e-12)
+    P_vec[i] = drive
+    np.testing.assert_allclose(got, tf @ P_vec / sys.tf_deg, rtol=1e-12, atol=1e-15)
+    assert np.any(tf[:, i] != 0) and not np.allclose(got, base)  # the drive does reach a target
 
 
 # ---- N32 weight smoothing -------------------------------------------------------------------------------------

@@ -4,15 +4,16 @@
 Principle: every exported quantity is computed by the SAME functions the RHS evaluates, at the requested times;
 nothing is re-interpolated.
 - constants: their fitted value (broadcast to every time point for convenience);
-- K_raw, Kt, S: from the KinaseDrive evaluation inside ``rhs_aux`` (PCHIP + drive_extrapolation), exact at any t;
-- state-dependent quantities: from one ODE solve at those times (diffrax, the run's own solver configuration),
-  then ``rhs_aux`` / ``rhs`` at (t, y(t)).
+- K_raw, Kt, S, TF inputs, synthesis: the rules of the run's SBML model (``networkmodel.simulate_sbml``: the drive as
+  PCHIP + drive_extrapolation, exact at any t), reported by roadrunner at the requested times;
+- state-dependent quantities: from one solve of the SBML model at those times (roadrunner, the run's tolerances), and
+  dy/dt from the model's right-hand side at (t, y(t)).
 S or any state-dependent quantity is never PCHIP- or linearly interpolated from values at the knots or observation
 times (PCHIP is nonlinear: PCHIP(sum W c_k K) != sum W c_k PCHIP(K)).
 
 Two time sets, one evaluation: KNOTS (the kinase knots plus every modality's observation times, each labelled) and
 CONTINUOUS (n_log log-spaced + n_lin linear points + all KNOTS times, from t0 to t_end). Both are slices of one solve
-over their union, followed by ``jax.vmap(rhs_aux)``.
+over their union, with the rules reported at every time.
 
 The model is rebuilt from a finished run folder (its network exports, fitted parameters, metadata.json effective
 settings and diagnostics/dense_trajectories.csv); the rebuild is accepted only if it reproduces the run's saved dense
@@ -41,7 +42,7 @@ REBUILD_TOL = 1e-10  # max |y_rebuild - y_saved| / max(|y_saved|) on the run's d
 # agree with the fit's own solve to solver accuracy, not bit for bit; accepted bound (B4-B7 measured <= 1.7e-7).
 FIT_AGREEMENT_ABS = 2e-7
 MODEL_NAMES = {0: "distributive", 1: "sequential", 2: "combinatorial", 4: "saturation"}
-PARAM_ORDER = ("c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale")  # the tuple form of simulate_diffrax
+PARAM_ORDER = ("c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale")
 
 
 @dataclass
@@ -56,13 +57,13 @@ class RebuiltRun:
         y0 (np.ndarray): Initial state (first row of the dense trajectories).
         state_names (list): State column names of dense_trajectories.csv.
         site_labels (list): ``(protein, psite)`` in W / S row order.
-        solver (DiffraxSolverConfig): The run's fit solver configuration.
+        solver (dict): The run's solver tolerances (``rtol``, ``atol``, ``max_steps`` of ``solver_fit``).
         drive_extrapolation (str): The run's drive_extrapolation.
         drive_tau (float): The run's drive_baseline_tau.
         obs_times (dict): Observation times per modality (``protein``, ``phospho``, ``rna``).
         status (pd.DataFrame | None): parameter_status.csv, if present.
         metadata (dict): The run's metadata.json.
-        rhs (object): The network RHS (with ``rhs_aux``).
+        sbml (networkmodel.simulate_sbml.SbmlModel): The run's SBML model in roadrunner.
         rebuild_check (dict): Result of the check against the saved dense trajectories.
     """
     run_dir: Path
@@ -72,31 +73,19 @@ class RebuiltRun:
     y0: np.ndarray
     state_names: list
     site_labels: list  # [(protein, psite)] in W / S row order
-    solver: object  # DiffraxSolverConfig
+    solver: dict
     drive_extrapolation: str
     drive_tau: float
     obs_times: dict
     status: pd.DataFrame | None
     metadata: dict
-    rhs: object = None
+    sbml: object = None
     rebuild_check: dict = field(default_factory=dict)
 
     @property
     def idx(self):
         """The rebuilt network index (``sys.idx``)."""
         return self.sys.idx
-
-    def args(self):
-        """Return the parameter tuple in simulate_diffrax's form (tf_scale as a length-1 array).
-
-        Returns:
-            tuple: JAX float64 arrays in ``PARAM_ORDER``.
-        """
-        import jax.numpy as jnp
-
-        vals = [np.asarray(self.params[k], dtype=np.float64) for k in PARAM_ORDER[:-1]]
-        vals.append(np.asarray([float(np.ravel(self.params["tf_scale"])[0])], dtype=np.float64))
-        return tuple(jnp.asarray(v, dtype=jnp.float64) for v in vals)
 
 
 REBUILD_FILES = ("metadata.json", "fitted_params_picked.json", "diagnostics/dense_trajectories.csv",
@@ -143,8 +132,8 @@ def rebuild_run(run_dir) -> RebuiltRun:
     """
     import scipy.sparse as sp
 
-    from networkmodel.backend import DiffraxSolverConfig, make_networkmodel_rhs
     from networkmodel.kinase_drive import KinaseDrive
+    from networkmodel.simulate_sbml import SbmlModel
 
     run = Path(run_dir)
     meta_path = run / "metadata.json"
@@ -224,30 +213,33 @@ def rebuild_run(run_dir) -> RebuiltRun:
     if float(dense["time"].iloc[0]) != float(grid[0]):
         raise ValueError("dense_trajectories.csv does not start at the first kinase knot; y0 cannot be read from it.")
     y0 = dense[state_names].iloc[0].to_numpy(dtype=np.float64)
+    for k in PARAM_ORDER:  # the fitted parameters on the namespace, as on a System (the SBML model reads them)
+        setattr(sys_ns, k, params[k] if k != "tf_scale" else float(np.ravel(params[k])[0]))
+    sys_ns.data_y0 = lambda: y0.copy()
+    sys_ns.y0 = sys_ns.data_y0
     status_csv = run / "parameter_status.csv"
     status = pd.read_csv(status_csv, float_precision="round_trip") if status_csv.is_file() else None
 
     drive = KinaseDrive(grid, Kmat, extrapolation=str(eff["drive_extrapolation"]), tau=float(eff["drive_baseline_tau"]))
     rebuilt = RebuiltRun(
         run_dir=run, sys=sys_ns, model_id=model_id, params=params, y0=y0, state_names=state_names,
-        site_labels=site_labels, solver=DiffraxSolverConfig(**eff["solver_fit"]),
+        site_labels=site_labels, solver={k: eff["solver_fit"][k] for k in ("rtol", "atol", "max_steps")},
         drive_extrapolation=drive.extrapolation, drive_tau=drive.tau,
         obs_times={"protein": [float(x) for x in eff["time_points_protein"]],
                    "phospho": [float(x) for x in eff["time_points_phospho"]],
                    "rna": [float(x) for x in eff["time_points_rna"]]},
         status=status, metadata=meta,
-        rhs=make_networkmodel_rhs(sys_ns, model_id=model_id, drive=drive),
+        sbml=SbmlModel(sys_ns, model_id, drive_extrapolation=drive.extrapolation, drive_baseline_tau=drive.tau),
     )
     rebuilt.rebuild_check = _check_rebuild(rebuilt, dense)
     return rebuilt
 
 
 def _solve(model: RebuiltRun, times):
-    """Solve the rebuilt model from y0 at ``times`` with the run's solver configuration; returns float64 states."""
-    from networkmodel.backend import solve_diffrax
-
-    return np.asarray(solve_diffrax(model.y0, np.asarray(times, dtype=np.float64), params=model.args(),
-                                    rhs=model.rhs, config=model.solver), dtype=np.float64)
+    """Solve the rebuilt SBML model from y0 at ``times`` with the run's tolerances; returns float64 states."""
+    s = model.solver
+    return model.sbml.simulate(model.sys, np.asarray(times, dtype=np.float64), rtol=float(s["rtol"]),
+                               atol=float(s["atol"]), max_steps=int(s["max_steps"]), y0=model.y0)
 
 
 def _check_rebuild(model: RebuiltRun, dense: pd.DataFrame) -> dict:
@@ -313,7 +305,8 @@ def time_sets(knots, obs_times: dict, t_end=None, n_log: int = N_LOG, n_lin: int
 
 
 def evaluate(model: RebuiltRun, times) -> dict:
-    """Run one solve at ``times`` (strictly increasing), then rhs_aux and rhs at every (t, y(t)).
+    """Run one solve of the SBML model at ``times`` (strictly increasing) with its rules reported, and dy/dt at every
+    (t, y(t)).
 
     Logs a warning if ``times`` extend past the last kinase knot.
 
@@ -322,11 +315,10 @@ def evaluate(model: RebuiltRun, times) -> dict:
         times (array-like): Strictly increasing times.
 
     Returns:
-        dict: The ``rhs_aux`` outputs (e.g. ``K_raw``, ``Kt``, ``S_all``, ``P_vec``, ``TF_inputs``, ``synth``) plus
+        dict: ``K_raw``, ``Kt``, ``S_all``, ``P_vec``, ``TF_inputs``, ``synth`` (the model's rules) plus
             ``time``, ``y`` and ``dydt``, as float64 arrays.
     """
-    import jax
-    import jax.numpy as jnp
+    from networkmodel.exchange.sbml import sid
 
     times = np.asarray(times, dtype=np.float64)
     last = float(np.asarray(model.sys.kin.grid, dtype=float)[-1])
@@ -335,13 +327,41 @@ def evaluate(model: RebuiltRun, times) -> dict:
                                               if model.drive_extrapolation == "baseline" else "")
         logger.warning("[Drive] Exporting to t = %g min, past the last kinase knot (%g min): the run's "
                        "drive_extrapolation = %s.", float(times[-1]), last, policy)
-    Y = _solve(model, times)
-    args = model.args()
-    ts, Yj = jnp.asarray(times), jnp.asarray(Y)
-    aux = jax.vmap(lambda t, y: model.rhs.rhs_aux(t, y, args))(ts, Yj)
-    dy = jax.vmap(lambda t, y: model.rhs(t, y, args))(ts, Yj)
-    out = {k: np.asarray(v, dtype=np.float64) for k, v in aux.items()}
-    out.update(time=times, y=Y, dydt=np.asarray(dy, dtype=np.float64))
+    idx, sm, s = model.idx, model.sbml, model.solver
+    genes, kinases = list(map(str, idx.proteins)), list(map(str, idx.kinases))
+    groups = {"K_raw": [sid("K", k) for k in kinases], "Kt": [sid("Kt", k) for k in kinases],
+              "S_all": [sid("S", g, str(site)) for i, g in enumerate(genes) for site in idx.sites[i]],
+              "TF_inputs": [sid("TFinput", g) for g in genes], "synth": [sid("synth", g) for g in genes],
+              "Ptotal": [sid("Ptotal", g) for g in genes]}
+    rr = sm.rr
+    rr.reset()
+    sm.set_parameters(model.sys)
+    rr.integrator.relative_tolerance = float(s["rtol"])
+    rr.integrator.absolute_tolerance = float(s["atol"])
+    rr.integrator.maximum_num_steps = int(s["max_steps"])
+    rr.model.setTime(float(times[0]))
+    sm._set_state(model.y0)
+    extra = [x for ids in groups.values() for x in ids]
+    rr.timeCourseSelections = ["time"] + sm.state_map + extra
+    res = np.asarray(rr.simulate(times=[float(x) for x in times]), dtype=np.float64)
+    Y = res[:, 1:1 + len(sm.state_map)]
+    out, col = {}, 1 + len(sm.state_map)
+    for name, ids in groups.items():
+        out[name] = res[:, col:col + len(ids)]
+        col += len(ids)
+    # the driver activity of every protein in the TF input, as the backend chooses it: a kinase proxy's Kt, else the
+    # protein's total
+    k2i = {k: j for j, k in enumerate(kinases)}
+    proxies = dict(getattr(idx, "proxy_map", {}) or {})
+    P_vec = out["Ptotal"].copy()
+    for i, g in enumerate(genes):
+        kp = g if g in k2i else proxies.get(g)
+        if kp in k2i:
+            P_vec[:, i] = out["Kt"][:, k2i[kp]]
+    out["P_vec"] = P_vec
+    del out["Ptotal"]
+    dydt = np.stack([sm.rates(model.sys, float(t_), y) for t_, y in zip(times, Y)])
+    out.update(time=times, y=Y, dydt=dydt)
     return out
 
 
@@ -604,15 +624,16 @@ def export_model(model: RebuiltRun, out, t_end=None, export_fluxes: bool = False
     np.savez(out / "time_resolved.npz", **npz)
     last = float(model.sys.kin.grid[-1])
     meta = {
-        "principle": "every quantity is computed by the RHS's own functions (rhs_aux / rhs) at the requested times "
-                     "from one ODE solve with the run's solver configuration; nothing is re-interpolated",
+        "principle": "every quantity is the run's SBML model's own (its rules and right-hand side, reported by "
+                     "roadrunner) at the requested times from one solve with the run's tolerances; nothing is "
+                     "re-interpolated",
         "model_id": model.model_id, "model": MODEL_NAMES[model.model_id],
         "time_sets": {"knots": {"times": k_times.tolist(), "labels": k_labels},
                       "continuous": {"times": c_times.tolist(), "n_log": int(n_log), "n_lin": int(n_lin),
                                      "t_end": float(t_end)}},
         "last_knot": last, "n_extrapolated_points": int(np.sum(union > last)),
         "drive_extrapolation": model.drive_extrapolation, "drive_baseline_tau": model.drive_tau,
-        "solver": {k: getattr(model.solver, k) for k in ("solver_name", "rtol", "atol", "max_steps", "root_max_steps")},
+        "solver": {"solver": "roadrunner CVODE (the run's SBML model)", **dict(model.solver)},
         "commit": git_commit(), "commit_dirty": _tree_dirty(), "run_commit": model.metadata.get("git_commit"),
         "run_files_sha256": {f: file_sha256(Path(model.run_dir) / f) for f in REBUILD_FILES},
         "inputs": model.metadata.get("inputs"),
@@ -648,9 +669,6 @@ def main(argv=None) -> int:
         int: 0.
     """
     a = build_parser().parse_args(argv)
-    from networkmodel.backend import ensure_jax_float64
-
-    ensure_jax_float64()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     out = export_time_resolved(a.run_dir, out_dir=a.out_dir, t_end=a.t_end, export_fluxes=a.export_fluxes)
     print(out)

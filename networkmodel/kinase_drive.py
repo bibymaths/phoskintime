@@ -2,7 +2,7 @@
 of the observed kinase fold-change series (KNOWN_ISSUES N17, owner decision: PCHIP).
 
 One definition is used everywhere: the JAX right-hand side of the fit and the exports evaluate the same coefficients
-with the same formula (xp = jax.numpy or numpy). Entry points: `KinaseDrive` and `pchip_slopes`.
+with the same formula (numpy; the SBML model writes the same PCHIP as piecewise formulas). Entry points: `KinaseDrive` and `pchip_slopes`.
 
 Extrapolation after the last knot (``[networkmodel] drive_extrapolation``, owner decision):
 
@@ -106,12 +106,12 @@ class KinaseDrive:
     def evaluate(self, t, xp=np, grid=None, Kmat=None, slopes=None):
         """Return K(t) for a scalar t (vector over kinases).
 
-        Pass xp=jax.numpy and jnp copies of grid/Kmat/slopes in JAX. Before the first knot the first value is held;
+        Before the first knot the first value is held;
         after the last knot the extrapolation policy applies.
 
         Args:
             t (float): Time.
-            xp (module): Array namespace, ``numpy`` or ``jax.numpy``.
+            xp (module): Array namespace (``numpy``).
             grid (array | None): Knots to use instead of ``self.grid``.
             Kmat (array | None): Values to use instead of ``self.Kmat``.
             slopes (array | None): Slopes to use instead of ``self.slopes``.

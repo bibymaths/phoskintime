@@ -2,7 +2,7 @@
 the model the fit uses (owner decision PHASE_FINAL_ADD4). Each case makes a short synthetic run (tests/synthetic_network)
 and checks it in a fresh process (tests/standards/gate1_case.py): validation, the right-hand side at 300 random states,
 trajectories at the data time points, a dense grid and every PCHIP knot, and the fit's fold-change observables, in
-roadrunner and sbmlsim against JAX.
+roadrunner and sbmlsim against independent references (the plan's own right-hand side; scipy Radau on it).
 
 Runs the runner (minutes per case), so it runs only with PHOSKINTIME_E2E=1.
 """
@@ -57,6 +57,8 @@ def test_gate1_on_a_synthetic_run(tmp_path, case):
     r = json.loads(result.read_text())
     assert r["errors"] == 0 and r["other_warnings"] == [], r
     assert r["rhs_max_rel_flux_scale"] <= TOL["rhs"], r["rhs_max_rel_flux_scale"]
+    if "rest_point_rel_scale" in r:  # steady_state_all: roadrunner's rest point is the plan's
+        assert r["rest_point_rel_scale"] <= 1e-8 and r["rest_point_plan_residual"] <= 1e-8, r
     for key, value in r.items():
         if key.startswith("traj_"):
             assert value["max_rel_scale"] <= TOL["traj"], (key, value)

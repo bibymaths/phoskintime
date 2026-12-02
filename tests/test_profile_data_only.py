@@ -38,31 +38,6 @@ def test_n_eff_counts_residuals_of_active_terms_without_baseline_rows():
     assert n_eff_from_loss_data(ld, mode) == 6
 
 
-def test_reference_is_data_only_refit_from_theta_hat():
-    from networkmodel.ProfileWorker import reference_refit
-
-    import jax.numpy as jnp
-
-    a = np.array([0.5, -1.0, 2.0])
-    obj = lambda th: jnp.sum((jnp.asarray(th) - a) ** 2)  # data-only objective, minimum at a
-    theta_hat = a + np.array([0.3, 0.2, -0.1])  # MAP: pulled away from a by the prior
-    ref = reference_refit(obj, theta_hat, -5 * np.ones(3), 5 * np.ones(3), fixed_mask=None, maxiter=500,
-                          tol=1e-10, optimizer="lbfgsb")
-    np.testing.assert_allclose(ref["theta_ref"], a, atol=1e-6)
-    assert ref["f_ref"] < float(obj(theta_hat)) and ref["converged"]
-    assert np.isclose(ref["f_at_theta_hat"], float(obj(theta_hat)))
-
-
-def test_profile_note_says_approximate_no_proper_likelihood():
-    from networkmodel.BayesianInference import PROFILE_SCALE_NOTE
-    from networkmodel.utils import PROFILE_RULE
-
-    for s in (PROFILE_SCALE_NOTE, PROFILE_RULE):
-        assert "approximate; no proper likelihood yet (N6)" in s
-        assert "prior off" in s
-
-
-# ---------------------------------------------------------------- item 2
 @pytest.mark.parametrize("v,lo,hi", [(0.07, 1e-4, 50.0), (2.0, 1.5, 3.0), (1e-3, 1e-4, 1e4)])
 def test_grid_is_log_spaced_to_both_bounds_with_three_points_per_decade(v, lo, hi):
     from networkmodel.utils import profile_grid_physical

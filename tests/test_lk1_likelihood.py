@@ -1,14 +1,14 @@
 """LK-1 (final phase): the observation model seam, the log fold-change Gaussian likelihood, exact χ² profile
-thresholds, n_eff from residual autocorrelation (N36), the control reference, signed smoothing and fitted λ."""
+thresholds, n_eff from residual autocorrelation (N36), the control reference, signed smoothing and fitted λ.
+
+Without JAX (PHASE_FINAL_ADD6/ADD7): the data terms are networkmodel.objective_np's (predict_observables,
+linear_fc_mse, log_fc_gaussian) and the objective is objective_np.Objective; the JAX multimodal_loss_from_trajectory,
+log_fc_gaussian_nll, profiled_log_fc_gaussian_nll and make_simple_objective were removed. The data term depends on θ
+only through the trajectory, so the objective tests use a fixed trajectory in place of the SBML simulation."""
 from types import SimpleNamespace
 
 import numpy as np
-import pandas as pd
 import pytest
-
-jax = pytest.importorskip("jax")
-jax.config.update("jax_enable_x64", True)
-import jax.numpy as jnp  # noqa: E402
 
 
 def _loss_data():
@@ -24,37 +24,51 @@ def _loss_data():
     return ld, detect_data_mode(loss_data=ld), np.asarray(times, float)
 
 
-def _legacy_loss(Y, ld, mode, weights):
-    """The data term as written before the predict_observables seam (non-network layout), for the identity check."""
-    from networkmodel.backend import _extract_offsets
+def _width(ld):
+    return int(np.max(np.asarray(ld["prot_map"])[:, 0] + 2 + np.asarray(ld["prot_map"])[:, 1]))
 
-    offsets, _ = _extract_offsets(jnp.asarray(ld["prot_map"], dtype=jnp.int32))
+
+def _legacy_loss(Y, ld, mode, weights):
+    """The linear data term written out row by row (network layout, standard states R, P, P_s; fold changes against
+    the baseline row b, both floored at FC_FLOOR), for the identity check."""
+    from networkmodel.baselines import FC_FLOOR
+
+    pm = np.asarray(ld["prot_map"]).reshape(-1, 2)
+
+    def fold(v, b):
+        return max(v, FC_FLOOR) / max(b, FC_FLOOR)
+
     total, out = 0.0, {}
-    for m, key, lam, idx in (("protein", "prot", "protein", 1), ("mrna", "rna", "rna", 0)):
-        if getattr(mode, f"fit_{m}"):
-            p, t = jnp.asarray(ld[f"p_{key}"]), jnp.asarray(ld[f"t_{key}"])
-            obs, w = jnp.asarray(ld[f"obs_{key}"]), jnp.asarray(ld[f"w_{key}"])
-            pred = Y[t, offsets[p] + idx]
-            loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
-            total, out[m] = total + float(weights.get(lam, 1.0)) * loss, loss
-    if mode.fit_phospho:
-        p, s, t = (jnp.asarray(ld[k]) for k in ("p_pho", "s_pho", "t_pho"))
-        obs, w = jnp.asarray(ld["obs_pho"]), jnp.asarray(ld["w_pho"])
-        pred = Y[t, offsets[p] + 2 + s]
-        loss = jnp.sum(w * (pred - obs) ** 2) / jnp.maximum(jnp.sum(w), 1.0)
-        total, out["phospho"] = total + float(weights.get("phospho", 1.0)) * loss, loss
+    for m, key, lam, base in (("protein", "prot", "protein", "prot_base_idx"), ("mrna", "rna", "rna", "rna_base_idx"),
+                              ("phospho", "pho", "phospho", "pho_base_idx")):
+        if not getattr(mode, f"fit_{m}"):
+            continue
+        b = int(ld[base])
+        pred = []
+        for r, (p, t) in enumerate(zip(ld[f"p_{key}"], ld[f"t_{key}"])):
+            off, count = (int(v) for v in pm[int(p)])
+            if m == "protein":
+                pred.append(fold(Y[t, off + 1:off + 2 + count].sum(), Y[b, off + 1:off + 2 + count].sum()))
+            elif m == "mrna":
+                pred.append(fold(Y[t, off], Y[b, off]))
+            else:
+                s = int(ld["s_pho"][r])
+                pred.append(fold(Y[t, off + 2 + s], Y[b, off + 2 + s]))
+        pred = np.asarray(pred)
+        obs, w = np.asarray(ld[f"obs_{key}"], float), np.asarray(ld[f"w_{key}"], float)
+        loss = float(np.sum(w * (pred - obs) ** 2) / max(float(np.sum(w)), 1.0))
+        total, out[m] = total + float(weights.get(lam, 1.0)) * loss, loss
     return total, out
 
 
 def test_seam_keeps_the_linear_loss_bit_identical():
-    from networkmodel.backend import multimodal_loss_from_trajectory
+    from networkmodel.objective_np import linear_fc_mse, predict_observables
 
     ld, mode, times = _loss_data()
     rng = np.random.default_rng(3)
-    width = int(np.max(np.asarray(ld["prot_map"])[:, 0] + 2 + np.asarray(ld["prot_map"])[:, 1]))
-    Y = jnp.asarray(rng.uniform(0.5, 2.0, size=(times.size, width)))
+    Y = rng.uniform(0.5, 2.0, size=(times.size, _width(ld)))
     weights = {"protein": 0.7, "rna": 1.3, "phospho": 0.4}
-    new_total, new = multimodal_loss_from_trajectory(Y, ld, mode, weights=weights)
+    new_total, new = linear_fc_mse(predict_observables(Y, ld, mode), weights)
     old_total, old = _legacy_loss(Y, ld, mode, weights)
     assert float(new_total) == float(old_total)
     assert {k: float(v) for k, v in new.items()} == {k: float(v) for k, v in old.items()}
@@ -75,69 +89,66 @@ def test_likelihood_rows_exclude_baseline_ones_and_reject_nonpositive():
 
 
 def test_profiled_sigma_is_the_minimum_over_fixed_sigma():
-    from networkmodel.backend import log_fc_gaussian_nll, profiled_log_fc_gaussian_nll
+    """The profiled value (σ = sqrt(RSS/n), n/2 ln(RSS/n) + n/2 (1 + ln 2π); no longer a noise treatment, see
+    tests/test_noise_parameters.py) is the minimum over σ of the fixed-σ likelihood."""
+    from networkmodel.objective_np import log_fc_gaussian
 
     rng = np.random.default_rng(0)
     z = rng.normal(size=12)
     rows = {"protein": {"index": np.arange(12), "z": z, "w": np.ones(12), "n": 12, "sum_log_w": 0.0}}
-    pred = jnp.exp(jnp.asarray(z + rng.normal(scale=0.2, size=12)))
+    pred = np.exp(z + rng.normal(scale=0.2, size=12))
     preds = {"protein": (pred, None, None)}
-    prof, br = profiled_log_fc_gaussian_nll(preds, rows)
-    with pytest.raises(ValueError, match="estimated"):
-        log_fc_gaussian_nll(preds, rows, noise_sigma="profiled")  # no longer a noise treatment of the problem
-    sig = float(br["sigma_protein"])
-    assert sig == pytest.approx(np.sqrt(float(br["rss_protein"]) / 12))
+    rss = float(np.sum((z - np.log(pred)) ** 2))
+    sig = np.sqrt(rss / 12)
+    prof = 6 * np.log(rss / 12) + 6 * (1 + np.log(2 * np.pi))
+    _, br = log_fc_gaussian(preds, rows, {"protein": sig})
+    assert br["rss_protein"] == pytest.approx(rss, rel=1e-14)
     grid = sig * np.exp(np.linspace(-1, 1, 41))
-    fixed = [float(log_fc_gaussian_nll(preds, rows, noise_sigma="fixed", noise_delta={"protein": g})[0]) for g in grid]
+    fixed = [float(log_fc_gaussian(preds, rows, {"protein": g})[0]) for g in grid]
     assert float(prof) == pytest.approx(min(fixed), rel=1e-4)
     assert float(prof) <= min(fixed) + 1e-12
     # fixed formula, by hand
-    rss = float(br["rss_protein"])
     by_hand = 12 * np.log(0.3) + rss / (2 * 0.09) + 6 * np.log(2 * np.pi)
-    assert float(log_fc_gaussian_nll(preds, rows, noise_sigma="fixed", noise_delta={"protein": 0.3})[0]) == \
-        pytest.approx(by_hand)
+    assert float(log_fc_gaussian(preds, rows, {"protein": 0.3})[0]) == pytest.approx(by_hand)
+
+
+def _objective(ld, mode, times, sys, prior):
+    from networkmodel.objective_np import Objective
+
+    problem = SimpleNamespace(sys=sys, prior=prior, lambdas={}, loss_data=ld, data_mode=mode,
+                              slices={"A_i": slice(0, _width(ld))}, solver_times=times, noise=None)
+    ob = Objective(problem)
+    ob.trajectory = lambda theta: (times, np.ones((times.size, _width(ld))))
+    return ob
+
+
+def _one_row_prior(mode_):
+    from networkmodel.priors import Prior
+
+    return Prior(rows=[{"parameter": "x", "group": "A_i", "entity": "", "family": "normal", "center": 1.0,
+                        "width": 1.0, "scale": "linear", "pooling": "none"}], mode=mode_, strength=1.0,
+                 aggregation="sum", source="t", initialization={})
 
 
 def test_log_model_refuses_a_penalty_prior_and_evaluates():
-    from networkmodel.backend import make_simple_objective
-    from networkmodel.priors import Prior
-
     ld, mode, times = _loss_data()
     sys = SimpleNamespace(observation_model="log_fc_gaussian", noise_sigma="fixed",
                           noise_delta={"protein": 0.1, "mrna": 0.1, "phospho": 0.1})
-    width = int(np.max(np.asarray(ld["prot_map"])[:, 0] + 2 + np.asarray(ld["prot_map"])[:, 1]))
-    penalty = Prior(rows=[{"parameter": "x", "group": "A_i", "entity": "", "family": "normal", "center": 1.0,
-                           "width": 1.0, "scale": "linear", "pooling": "none"}], mode="penalty", strength=1.0,
-                    aggregation="sum", source="t", initialization={})
     with pytest.raises(ValueError, match="penalty"):
-        make_simple_objective(ld, mode, times, sys=sys, prior=penalty, networkmodel_layout=False,
-                              y0=np.ones(width))
-    f = make_simple_objective(ld, mode, times, sys=sys, networkmodel_layout=False, y0=np.ones(width),
-                              return_breakdown=True)
-    total, br = f(jnp.zeros(width))
-    assert np.isfinite(float(total)) and "sigma_protein" in br and "mse_protein" in br
+        _objective(ld, mode, times, sys, _one_row_prior("penalty"))
+    r = _objective(ld, mode, times, sys, None).terms(np.zeros(_width(ld)))
+    assert np.isfinite(float(r["objective"])) and "sigma_protein" in r["breakdown"] and "mse_protein" in r["breakdown"]
 
 
 def test_linear_model_refuses_a_likelihood_prior():
     """V13: a likelihood-mode prior (nats) added to the linear MSE data term (objective units) is an error, not a warning;
     the linear model still takes a penalty-mode prior and no prior."""
-    from networkmodel.backend import make_simple_objective
-    from networkmodel.priors import Prior
-
     ld, mode, times = _loss_data()
     sys = SimpleNamespace(observation_model="linear_fc_mse")
-    width = int(np.max(np.asarray(ld["prot_map"])[:, 0] + 2 + np.asarray(ld["prot_map"])[:, 1]))
-
-    def prior(mode_):
-        return Prior(rows=[{"parameter": "x", "group": "A_i", "entity": "", "family": "normal", "center": 1.0,
-                            "width": 1.0, "scale": "linear", "pooling": "none"}], mode=mode_, strength=1.0,
-                     aggregation="sum", source="t", initialization={})
-
     with pytest.raises(ValueError, match="likelihood.*linear_fc_mse|linear_fc_mse.*likelihood"):
-        make_simple_objective(ld, mode, times, sys=sys, prior=prior("likelihood"), networkmodel_layout=False,
-                              y0=np.ones(width))
-    for ok in (prior("penalty"), None):
-        make_simple_objective(ld, mode, times, sys=sys, prior=ok, networkmodel_layout=False, y0=np.ones(width))
+        _objective(ld, mode, times, sys, _one_row_prior("likelihood"))
+    for ok in (_one_row_prior("penalty"), None):
+        _objective(ld, mode, times, sys, ok)
 
 
 def test_profile_thresholds():

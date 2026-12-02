@@ -1,7 +1,6 @@
 """Findings of the S5 read-only review of the non-default options (and one script whose behaviour they changed)."""
 from __future__ import annotations
 
-import json
 
 import numpy as np
 import pandas as pd
@@ -41,32 +40,6 @@ def test_runner_and_rebuild_pass_the_unfiltered_phospho_data():
     assert "build_run_system(args" in inspect.getsource(runner)
 
 
-@pytest.mark.parametrize("settings, refused", [
-    ({}, False),
-    ({"tf_orphan_policy": "proxy", "weight_smoothing_kin": 0.0, "weight_smoothing_tf": 0.0}, False),
-    ({"tf_orphan_policy": "data_drive"}, True),
-    ({"weight_smoothing_tf": 0.1}, True),
-    ({"initial_condition_policy": "steady_state_all"}, True),
-])
-def test_sbml_export_refuses_runs_it_cannot_rebuild(tmp_path, settings, refused):
-    from networkmodel.exchange.sbml import check_run_exportable
-
-    (tmp_path / "metadata.json").write_text(json.dumps({"effective_settings": settings}))
-    if refused:
-        with pytest.raises(RuntimeError, match=next(iter(settings))):
-            check_run_exportable(tmp_path)
-    else:
-        check_run_exportable(tmp_path)
-
-
-def test_sbml_export_main_calls_the_check():
-    import inspect
-
-    from networkmodel.exchange import sbml as ex
-
-    assert "check_run_exportable(results)" in inspect.getsource(ex.main)
-
-
 def test_indefinite_members_are_left_out_of_mu_and_tau():
     from networkmodel.empirical_bayes import pool_update
 
@@ -102,4 +75,3 @@ def test_temporal_sensitivity_uses_the_shared_rebuild(monkeypatch):
                            tf_info={"policy": "state"})
     monkeypatch.setattr(po, "load_run_system", lambda d: seen.setdefault("dir", d) and fake)
     assert ts.setup_gsa_system("RUN") == ("SYS", fake.idx, fake.df_tf_model) and seen["dir"] == "RUN"
-

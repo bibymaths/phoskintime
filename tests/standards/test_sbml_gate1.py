@@ -4,26 +4,41 @@ is the same model as PhosKinTime's JAX right-hand side, for the families 0 (dist
 
 1. Validation: libsbml consistency checks with every category (units included): no errors; the only warnings are the
    unit warnings of KNOWN_ISSUES V33 (a TF that is also a kinase enters the TF input with c_k * K in 1/min).
-2. Right-hand side: roadrunner's rates of change equal the JAX right-hand side at 1000 random states, parameter
+2. Right-hand side: roadrunner's rates of change equal the JAX right-hand side at 200 random states, parameter
    vectors and times per family (relative to the flux scale <= 1e-12).
 3. Trajectories at rtol 1e-10 / atol 1e-12 in roadrunner and in sbmlsim against JAX solved at rtol 1e-13 / atol 1e-15
    (so that JAX's own integration error does not dominate): every state on a dense grid and at every PCHIP knot within
    2e-8 relative (the two SBML simulators differ by up to ~1e-8 from each other at these tolerances).
+
+The JAX reference (right-hand side and trajectories) was recorded once before JAX was removed (PHASE_FINAL_ADD6 D):
+tests/fixtures/gate1/jax_reference.npz (tests/fixtures/gate1/record_jax_reference.py).
 """
 import numpy as np
 import pytest
 
 from tests.test_export_petab import Sys
 
-jax = pytest.importorskip("jax")
-jax.config.update("jax_enable_x64", True)
+from pathlib import Path  # noqa: E402
+
 roadrunner = pytest.importorskip("roadrunner")
 
-import jax.numpy as jnp  # noqa: E402
-
 import networkmodel.exchange.sbml as ex  # noqa: E402
-from networkmodel.backend import make_networkmodel_rhs  # noqa: E402
 from networkmodel.exchange import sbml_model as sm  # noqa: E402
+
+REFERENCE = np.load(Path(__file__).resolve().parents[1] / "fixtures" / "gate1" / "jax_reference.npz")
+
+
+def _params(family, row):
+    """The parameter dict of one recorded case."""
+    keys = [str(k) for k in REFERENCE[f"f{family}_param_keys"]]
+    sizes = REFERENCE[f"f{family}_param_sizes"]
+    out, start = {}, 0
+    for k, n in zip(keys, sizes):
+        out[k] = np.asarray(row[start:start + int(n)], float)
+        if k == "tf_scale":  # a scalar in the System
+            out[k] = float(out[k][0])
+        start += int(n)
+    return out
 
 FAMILIES = [0, 1, 2, 4]
 NAMES = {"A_i": "A", "B_i": "B", "C_i": "C", "D_i": "D", "E_i": "E"}
@@ -63,41 +78,31 @@ def test_the_right_hand_side_equals_the_jax_rhs(tmp_path, family):
     rr = roadrunner.RoadRunner(str(path))
     fl = list(rr.model.getFloatingSpeciesIds())
     order = [fl.index(sp) for sp in plan.state_map]
-    rhs = jax.jit(make_networkmodel_rhs(s, model_id=family))
-    rng = np.random.default_rng(7)
     worst = 0.0
-    for _ in range(1000):
-        p = {k: np.asarray(v, float) * np.exp(rng.uniform(-1.5, 1.5, np.shape(v))) for k, v in s.p.items()}
-        y = rng.uniform(0.05, 3.0, s.idx.state_dim)
-        t = float(rng.uniform(-1.0, 14.0))
+    for row, y, t, ref in zip(REFERENCE[f"f{family}_params"], REFERENCE[f"f{family}_states"],
+                              REFERENCE[f"f{family}_times"], REFERENCE[f"f{family}_rhs"]):
+        p = _params(family, row)
         _set_parameters(rr, s, p)
-        rr.model.setTime(t)
+        rr.model.setTime(float(t))
         state = np.empty(len(fl))
         state[order] = y
         rr.model.setFloatingSpeciesAmounts(state)
         na = rr.getRatesOfChangeNamedArray()
         cols = [c.strip("[]'").rstrip("'") for c in na.colnames]
         rates = np.asarray(na).ravel()[[cols.index(sp) for sp in plan.state_map]]
-        ref = np.asarray(rhs(jnp.asarray(t), jnp.asarray(y), {k: jnp.asarray(v) for k, v in p.items()}))
         worst = max(worst, float(np.max(np.abs(rates - ref)) / np.max(np.abs(ref))))
     assert worst <= 1e-12, worst
 
 
 @pytest.mark.parametrize("family", FAMILIES)
 def test_trajectories_in_roadrunner_and_sbmlsim_equal_jax(tmp_path, family):
-    diffrax = pytest.importorskip("diffrax")
     from sbmlsim.simulation import Simulation
     from sbmlsim.simulator.simulator import Simulator
 
     s, plan, path, _ = _model(tmp_path, family)
     knots = np.asarray(s.kin.grid, float)
-    ts = np.unique(np.concatenate([np.linspace(0.0, 14.0, 141), knots]))
-    sol = diffrax.diffeqsolve(
-        diffrax.ODETerm(make_networkmodel_rhs(s, model_id=family)), diffrax.Kvaerno5(), t0=0.0, t1=float(ts[-1]),
-        dt0=1e-3, y0=jnp.asarray(s.y0(), dtype=jnp.float64), args={k: jnp.asarray(v) for k, v in s.p.items()},
-        saveat=diffrax.SaveAt(ts=jnp.asarray(ts)), max_steps=10 ** 7,
-        stepsize_controller=diffrax.PIDController(rtol=1e-13, atol=1e-15, jump_ts=jnp.asarray(knots)))
-    A = np.asarray(sol.ys)
+    ts = REFERENCE[f"f{family}_traj_times"]
+    A = REFERENCE[f"f{family}_traj"]
 
     rr = roadrunner.RoadRunner(str(path))
     rr.integrator.relative_tolerance = 1e-10

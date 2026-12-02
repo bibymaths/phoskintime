@@ -81,16 +81,15 @@ def test_legacy_networkmodel_config_fields_are_not_exported():
         assert not hasattr(config, constant)
 
 
-def test_runner_wires_inference_without_new_legacy_config_imports():
+def test_runner_fits_profiles_and_samples_in_sbmlsim():
+    """PHASE_FINAL_ADD4/ADD6: the runner's fit, profiles and posterior are the sbmlsim modules; nothing of the former
+    JAX engine is imported."""
     source = inspect.getsource(runner)
 
-    assert "from networkmodel.BayesianInference import" in source
-    assert "from networkmodel.inference import" not in source
-    assert "InferenceContext" in source
-    assert "run_multistart" in source
-    assert "run_profile_likelihood" in source
-    assert "run_numpyro_posterior" not in source  # the pseudo-likelihood posterior was removed (P7); LK-2 only
-    assert "configure_jax_parallelism" in source
+    assert "_run_fit_sbmlsim" in source and "profiles_sbmlsim" in source and "posterior_sbmlsim" in source
+    for gone in ("BayesianInference", "run_multistart", "run_profile_likelihood_standalone_processes",
+                 "configure_jax_parallelism", "bayes_run", "OptimizationProblem", "JaxoptResult"):
+        assert gone not in source, gone
     assert "parser.add_argument(\"--pop\"" not in source
     assert "parser.add_argument(\"--refine\"" not in source
 

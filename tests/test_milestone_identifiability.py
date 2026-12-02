@@ -77,16 +77,16 @@ def test_milestone_without_the_fit_record_fails_the_rebuild_check(tmp_path):
 
 
 def test_milestone_main_writes_the_report_table_and_verdicts(tmp_path, monkeypatch):
-    import networkmodel.BayesianInference as bi
+    import networkmodel.profiles_sbmlsim as ps
     from networkmodel import parameterisation as P
     from networkmodel.analysis import milestone_profiles as mp
 
     i = _inputs(**CASES["unstable parameter"])
     run = _run_folder(tmp_path, i)
     monkeypatch.setattr(P, "set_mode_from_run", lambda run: None)
-    monkeypatch.setattr(bi, "run_profile_likelihood_standalone_processes",
-                        lambda **kw: {"summary": i["summary"], "reference": i["reference"],
-                                      "refinement": i["refinement"]})
+    monkeypatch.setattr(ps, "run_profiles",
+                        lambda run, idx, **kw: {"summary": i["summary"], "reference": i["reference"],
+                                                "refinement": i["refinement"]})
     out = tmp_path / "out"
     assert mp.main(["--runs", str(run), "--out", str(out), "--indices", "0,1,2,3"]) == 0
     tab = pd.read_csv(out / "run_labels.csv")
@@ -96,16 +96,3 @@ def test_milestone_main_writes_the_report_table_and_verdicts(tmp_path, monkeypat
     assert (tab.set_index("parameter").loc[["p1", "p3"], "label"] == "not assessed (reference unstable)").all()
     md = (out / "milestone_profiles.md").read_text()
     assert "| rebuild check | fit inside interval |" in md and "| ok | True |" in md
-
-
-def test_the_profile_engine_follows_the_runs_fit_engine(tmp_path):
-    """A run fitted with sbmlsim is profiled in sbmlsim; a run without the setting (made before it existed) was
-    fitted in JAX and keeps the profile workers."""
-    import json
-
-    from networkmodel.analysis.milestone_profiles import fit_engine
-
-    for engine, expected in (("sbmlsim", "sbmlsim"), ("jax", "jax"), (None, "jax")):
-        eff = {"model": "distributive"} | ({"fit_engine": engine} if engine else {})
-        (tmp_path / "metadata.json").write_text(json.dumps({"effective_settings": eff}))
-        assert fit_engine(tmp_path) == expected

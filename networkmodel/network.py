@@ -360,9 +360,9 @@ class System:
         self.tf_scale = float(tf_scale)
         targets = getattr(self, "smoothing_targets", None)
         if targets is not None and (lambda_kin is not None or lambda_tf is not None):
-            self._cached_jax_rhs = None  # a cached export RHS holds the previous matrices
             # weight_smoothing_estimate (LK-1): the network at the fitted λ, for every consumer that reads the
-            # System's matrices (exports, steady state, sensitivity); the fit's RHS blends from W0/TF0 itself.
+            # System's matrices (exports); the SBML model blends W0/TF0 symbolically with λ as a parameter
+            # (exchange.sbml.smoothing_expressions).
             if lambda_kin is not None:
                 self.W_global = (targets["W0"] + float(lambda_kin) * (targets["W1"] - targets["W0"])).tocsr()
                 self.fitted_lambda_kin = float(lambda_kin)

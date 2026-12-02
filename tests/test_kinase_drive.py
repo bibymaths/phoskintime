@@ -1,5 +1,6 @@
-"""N17 (owner decision: PCHIP): the kinase drive is monotone cubic Hermite (Fritsch–Carlson) in JAX, identical to
-scipy's PchipInterpolator, homogeneous in K, positive for positive data, and the export uses the same function."""
+"""N17 (owner decision: PCHIP): the kinase drive is monotone cubic Hermite (Fritsch–Carlson), identical to scipy's
+PchipInterpolator, homogeneous in K, positive for positive data; the model (the run's SBML model, dy/dt from roadrunner;
+the JAX right-hand side was removed, PHASE_FINAL_ADD6) and the export use the same function."""
 import inspect
 from types import SimpleNamespace
 
@@ -41,30 +42,34 @@ def test_positive_data_give_positive_drive_and_hold_after_last_knot():
     np.testing.assert_array_equal(drv.evaluate(5000.0), K[:, -1])
 
 
-def test_jax_rhs_uses_the_pchip_drive(monkeypatch):
-    import jax.numpy as jnp
+class _OneSite(SimpleNamespace):
+    def data_y0(self):
+        return np.array([0.0, 1.0, 0.0])
 
-    import networkmodel.config as nc
-    from networkmodel.backend import ensure_jax_float64, make_networkmodel_rhs
+    def y0(self):
+        return self.data_y0()
 
-    ensure_jax_float64()
-    monkeypatch.setattr(nc, "MODEL", 0)
+
+def test_model_rhs_uses_the_pchip_drive():
+    from networkmodel.simulate_sbml import SbmlModel
+
     K = _K(1)
     ref = PchipInterpolator(GRID, K, axis=1)
+    kinases = [f"K{i}" for i in range(K.shape[0])]
     for j in range(K.shape[0]):
         W = np.zeros((1, K.shape[0]))
         W[0, j] = 1.0
-        idx = SimpleNamespace(N=1, proteins=["P"], kinases=[f"K{i}" for i in range(K.shape[0])], p2i={"P": 0},
-                              k2i={f"K{i}": i for i in range(K.shape[0])}, offset_y=np.array([0]),
-                              offset_s=np.array([0]), n_sites=np.array([1]), n_states=np.array([2]))
-        sysn = SimpleNamespace(idx=idx, W_global=sp.csr_matrix(W), tf_mat=sp.csr_matrix(np.zeros((1, 1))),
-                               tf_deg=np.ones(1), kin=SimpleNamespace(grid=GRID, Kmat=K))
-        rhs = make_networkmodel_rhs(sysn)
-        par = {k: jnp.zeros(1) for k in ("A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i")}
-        par.update(c_k=jnp.ones(K.shape[0]), tf_scale=jnp.asarray(1.0))
-        y = jnp.asarray([0.0, 1.0, 0.0])  # dy[site] = S * P = K_j(t)
+        idx = SimpleNamespace(N=1, proteins=["P"], kinases=kinases, sites=[["S_1"]], p2i={"P": 0},
+                              k2i={k: i for i, k in enumerate(kinases)}, total_sites=1, offset_y=np.array([0]),
+                              offset_s=np.array([0]), n_sites=np.array([1], dtype=np.int32),
+                              n_states=np.array([2], dtype=np.int32), state_dim=3, proxy_map={})
+        sysn = _OneSite(idx=idx, W_global=sp.csr_matrix(W), tf_mat=sp.csr_matrix(np.zeros((1, 1))),
+                        tf_deg=np.ones(1), kin=SimpleNamespace(grid=GRID, Kmat=K), c_k=np.ones(K.shape[0]),
+                        tf_scale=1.0, **{k: np.zeros(1) for k in ("A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i")})
+        model = SbmlModel(sysn, 0)
+        y = np.asarray([0.0, 1.0, 0.0])  # dy[site] = S * P = K_j(t)
         for t in (0.6, 3.0, 45.0, 700.0):
-            np.testing.assert_allclose(float(rhs(jnp.float64(t), y, par)[2]), ref(t)[j], rtol=1e-12)
+            np.testing.assert_allclose(model.rates(sysn, t, y)[2], ref(t)[j], rtol=1e-12)
 
 
 def test_export_uses_the_same_drive():

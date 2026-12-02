@@ -12,7 +12,7 @@ Writes to ``out_dir`` (the files the bundle and the reports read):
 - posterior.json: sbmlsim's ParameterPosterior (mean and covariance of ℓ, the problems it found);
 - posterior_summary.csv: per parameter (θ_j physical, σ_m as ``sigma[m]``) mean, sd, 2.5/50/97.5 % quantiles of the
   log-normal, rhat and ess NaN (no chains), the contraction 1 − Var_post / Var_prior of ln θ_j (prior: the run's prior
-  on ℓ truncated at the bounds, as the fit uses it) and its band (networkmodel.bayes.contraction_label);
+  on ℓ truncated at the bounds, as the fit uses it) and its band (``contraction_label``);
 - posterior_samples.csv: independent draws of the normal (``chains`` × ``samples``, seeded), physical θ, with a chain
   column (the layout of the NUTS draws);
 - posterior_diagnostics.json: method "laplace", the problems sbmlsim reports (a parameter at a bound, an interval past
@@ -33,6 +33,21 @@ import pandas as pd
 from config.logconf import setup_logger
 
 logger = setup_logger()
+
+
+CONTRACTION_BANDS = ((0.9, "data-determined"), (0.5, "partly determined"), (0.2, "weakly determined"),
+                     (-np.inf, "prior-dominated"))
+
+
+def contraction_label(c: float) -> str:
+    """The identifiability band of a posterior contraction 1 − Var_post / Var_prior (``CONTRACTION_BANDS``, the bands
+    of the DYNESTYX memo), or "not assessed" when it is not finite."""
+    if not np.isfinite(c):
+        return "not assessed"
+    for lim, label in CONTRACTION_BANDS:
+        if c > lim:
+            return label
+    return CONTRACTION_BANDS[-1][1]
 
 
 def _prior_variance(row: pd.Series) -> float:
@@ -108,7 +123,6 @@ def run_posterior(run_dir, out_dir, *, chains: int = 4, samples: int = 1000, see
     from sbmlsim.fit.result import OptimizationResult
 
     from networkmodel import fit_sbmlsim as fs
-    from networkmodel.bayes import contraction_label
     from networkmodel.exchange.petab import name_map
     from networkmodel.problem import load_problem
 

@@ -58,14 +58,22 @@ def _transcription_gain(ode_sys, idx, time_grid):
     Returns:
         np.ndarray: One gain per protein.
     """
-    from networkmodel.backend import make_networkmodel_rhs
-    from networkmodel.simulate import simulate_trajectory
+    from networkmodel.config import ODE_ABS_TOL, ODE_MAX_STEPS, ODE_REL_TOL
+    from networkmodel.exchange.sbml import sid
+    from networkmodel.simulate_sbml import model_of
 
-    Y = simulate_trajectory(ode_sys, time_grid)
-    rhs = make_networkmodel_rhs(ode_sys)
-    params = (ode_sys.c_k, ode_sys.A_i, ode_sys.B_i, ode_sys.C_i, ode_sys.D_i, ode_sys.Dp_i, ode_sys.E_i,
-              np.asarray([ode_sys.tf_scale], dtype=np.float64))
-    synth = np.stack([np.asarray(rhs.rhs_aux(float(t), Y[k], params)["synth"]) for k, t in enumerate(time_grid)])
+    sm = model_of(ode_sys)
+    rr = sm.rr
+    rr.reset()
+    sm.set_parameters(ode_sys)
+    rr.integrator.relative_tolerance = float(ODE_REL_TOL)
+    rr.integrator.absolute_tolerance = float(ODE_ABS_TOL)
+    rr.integrator.maximum_num_steps = int(ODE_MAX_STEPS)
+    t = np.asarray(time_grid, dtype=float)
+    rr.model.setTime(float(t[0]))
+    sm._set_state(ode_sys.y0())
+    rr.timeCourseSelections = ["time"] + [sid("synth", g) for g in ode_sys.idx.proteins]
+    synth = np.asarray(rr.simulate(times=[float(x) for x in t]), dtype=float)[:, 1:]
     return synth.max(axis=0) / np.maximum(np.asarray(ode_sys.A_i, dtype=float), 1e-300)
 
 

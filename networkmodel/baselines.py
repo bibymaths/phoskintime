@@ -44,14 +44,14 @@ def baseline_index(times, layer: str, baseline_times=None):
 
 
 def model_fold_change(values, base, xp=np):
-    """Return the model fold change used by the loss (xp = jax.numpy) and the export (xp = numpy).
+    """Return the model fold change used by the loss and the exports (xp = numpy).
 
     Numerator and denominator are both floored at ``FC_FLOOR``: ``max(values, FC_FLOOR) / max(base, FC_FLOOR)``.
 
     Args:
         values (array): Model values.
         base (array): Model values at the baseline time (broadcast against ``values``).
-        xp (module): Array namespace, ``numpy`` or ``jax.numpy``.
+        xp (module): Array namespace (``numpy``).
 
     Returns:
         array: The fold changes.

@@ -28,7 +28,7 @@ def _prof(below, above, st_b=None, st_a=None, center=1.0):
 
 # ---------------------------------------------------------------- item 2
 def test_reference_selection_keeps_best_usable_start():
-    from networkmodel.ProfileWorker import select_reference
+    from networkmodel.profiles_sbmlsim import select_reference
 
     recs = [{"start": "theta_hat", "f": 0.50, "status": "not_converged"},
             {"start": "ms1", "f": 0.40, "status": "near_converged"},
@@ -101,12 +101,3 @@ def test_parameter_status_reports_fit_inside_interval():
     assert not tf["is_estimate"]
     assert st.loc["tf_scale", "profile_lower"] == 2.5 and st.loc["c_k[K1]", "value_data_only"] == v_k1 * 1.1
     assert pd.isna(st.loc["c_k[K3]", "fit_inside_interval"])
-
-
-def test_profile_of_a_parameter_with_an_empty_grid_is_not_assessed(tmp_path):
-    from networkmodel.ProfileWorker import empty_profile_frame
-    from networkmodel.utils import identifiability_from_profile
-
-    df = empty_profile_frame("c_k[K3]", 11)
-    assert len(df) == 0 and {"side", "objective_value", "convergence_status", "grid_value_physical"} <= set(df)
-    assert identifiability_from_profile(df, f_ref=1.0, threshold=0.1)["label"] == "not assessed"

@@ -207,3 +207,46 @@ def _versions() -> dict:
         except PackageNotFoundError:
             out[pkg] = None
     return out
+
+
+def fit_once(problem_def, theta_start, folder: Path, *, eff: dict, cores: int = 1, posterior: bool = False,
+             rtol: float | None = None, atol: float | None = None) -> dict:
+    """One sbmlsim fit of the run's problem started at raw ``theta_start`` (no sampling): the likelihood (data-only;
+    ``posterior`` False) or the posterior objective. Used by the pilot noise-variance fit of the prior (``noise_var =
+    "pilot"``), which runs before the prior exists.
+
+    Returns:
+        dict: ``theta`` (raw), ``success``, ``sbmlsim_cost``, ``objective`` (PhosKinTime's objective at ``theta``:
+        data-only for the likelihood) and ``terms`` (its breakdown).
+    """
+    import shutil
+    from dataclasses import replace
+
+    from sbmlsim.fit.options import ObjectiveType, SamplingType
+    from sbmlsim.fit.result import OptimizationResult
+    from sbmlsim.fit.runner import run_optimization
+
+    from networkmodel.exchange.petab import convert, export_problem, load_sbmlsim
+    from networkmodel.objective_np import Objective
+
+    if rtol is None or atol is None:
+        from networkmodel.config import ODE_ABS_TOL, ODE_REL_TOL
+
+        rtol = float(ODE_REL_TOL) if rtol is None else rtol
+        atol = float(ODE_ABS_TOL) if atol is None else atol
+    folder = Path(folder)
+    if folder.exists():
+        shutil.rmtree(folder)
+    export_problem(problem_def, np.asarray(theta_start, float), folder / "v1", eff=eff, label=str(folder),
+                   log_parameters=True)
+    problem, settings = load_sbmlsim(convert(folder / "v1", folder / "v2"))
+    settings = replace(settings, objective=ObjectiveType.POSTERIOR if posterior else ObjectiveType.LIKELIHOOD,
+                       relative_tolerance=float(rtol), absolute_tolerance=float(atol))
+    run_optimization(problem, settings, size=1, seed=0, n_cores=int(cores), show_progress=False,
+                     runs_dir=folder / "runs", sampling=SamplingType.START)
+    row = OptimizationResult.from_directory(folder / "runs").df_fits.iloc[0]
+    theta = _raw_vector(problem_def, {c: row[c] for c in row.index})
+    terms = Objective(problem_def, prior_off=not posterior).terms(theta)
+    return {"theta": theta, "success": bool(row.get("success", True)) and np.isfinite(float(row["cost"])),
+            "sbmlsim_cost": float(row["cost"]), "objective": float(terms["objective"]),
+            "terms": {k: float(v) for k, v in terms["breakdown"].items()}}

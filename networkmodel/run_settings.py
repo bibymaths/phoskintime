@@ -33,17 +33,3 @@ def load_run_settings(output_dir) -> dict:
         raise ValueError(f"{path} lacks effective settings {missing}: this run predates the recording of its "
                          "settings, so it cannot be rebuilt reproducibly (N7).")
     return eff
-
-
-def solver_config_from(eff: dict):
-    """Return the DiffraxSolverConfig recorded by the run.
-
-    Args:
-        eff (dict): Effective settings from `load_run_settings`.
-
-    Returns:
-        DiffraxSolverConfig: Built from ``eff["solver_fit"]``.
-    """
-    from networkmodel.backend import DiffraxSolverConfig
-
-    return DiffraxSolverConfig(**eff["solver_fit"])

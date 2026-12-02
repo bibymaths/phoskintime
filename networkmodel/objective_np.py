@@ -163,6 +163,23 @@ class Objective:
             raise NotImplementedError("pooling fixed_tau is defined in mode 'penalty' only")
         self.prior = None if prior_off or prior is None or not prior.active else prior
         self.obs_model = str(getattr(self.sys, "observation_model", "linear_fc_mse"))
+        from networkmodel.backend import OBSERVATION_MODELS
+        from networkmodel.noise import NOISE_SIGMA_MODES
+
+        if self.obs_model not in OBSERVATION_MODELS:
+            raise ValueError(f"observation_model must be one of {OBSERVATION_MODELS}, got {self.obs_model!r}")
+        # V13: the data term and the prior term must have the same units (nats or the legacy objective units)
+        if self.prior is not None and self.obs_model == "log_fc_gaussian" and self.prior.mode == "penalty":
+            raise ValueError("observation_model 'log_fc_gaussian' (nats) cannot be combined with a priors file in mode "
+                             "'penalty' (objective units): use mode 'likelihood' (priors_likelihood.toml) or 'none'.")
+        if self.prior is not None and self.obs_model == "linear_fc_mse" and self.prior.mode == "likelihood":
+            raise ValueError("observation_model 'linear_fc_mse' (objective units) cannot be combined with a priors file "
+                             "in mode 'likelihood' (nats): use observation_model 'log_fc_gaussian' with it, or a priors "
+                             "file in mode 'penalty' (priors_lognormal.toml) or 'none' with linear_fc_mse (V13).")
+        if self.obs_model == "log_fc_gaussian":
+            noise_sigma = str(getattr(self.sys, "noise_sigma", "estimated"))
+            if noise_sigma not in NOISE_SIGMA_MODES:
+                raise ValueError(f"noise_sigma must be one of {NOISE_SIGMA_MODES}, got {noise_sigma!r}")
         lam = problem.lambdas
         self.weights = {"protein": lam.get("protein", 1.0), "rna": lam.get("rna", 1.0),
                         "phospho": lam.get("phospho", 1.0)}

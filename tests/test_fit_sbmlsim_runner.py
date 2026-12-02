@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1",
 
 
 def _run(tmp_path, n, flags=(), cores=4, rerun=False):
-    return run_networkmodel(tmp_path, fit_engine="sbmlsim", optimizer=None, cores=cores, settings={"n_starts": n},
+    return run_networkmodel(tmp_path, optimizer=None, cores=cores, settings={"n_starts": n},
                             flags=["--seed", "3", *flags], rerun=rerun)
 
 
@@ -95,7 +95,7 @@ def test_the_runner_profiles_with_sbmlsim(tmp_path):
 
     from networkmodel.problem import load_problem
 
-    out, _conf, rc = run_networkmodel(tmp_path, fit_engine="sbmlsim", optimizer=None, cores=4, profile=True,
+    out, _conf, rc = run_networkmodel(tmp_path, optimizer=None, cores=4, profile=True,
                                       settings={"n_starts": 3, "profile_indices": '"0,1,5"'}, flags=["--seed", "3"])
     assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
     prof = out / "profiles"
@@ -129,7 +129,7 @@ def test_the_runner_profiles_with_sbmlsim(tmp_path):
 def _log_run(tmp_path, *, settings=None):
     from tests.synthetic_network import ROOT
 
-    return run_networkmodel(tmp_path, fit_engine="sbmlsim", optimizer=None, cores=4, profile=True,
+    return run_networkmodel(tmp_path, optimizer=None, cores=4, profile=True,
                             flags=["--seed", "3", "--observation-model", "log_fc_gaussian",
                                    "--prior-file", str(ROOT / "priors_likelihood.toml")],
                             settings={"n_starts": 3, "profile_indices": '"0,1"', "posterior_sampling": "true",

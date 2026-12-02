@@ -5,9 +5,10 @@
 Entry point: ``main`` (``pixi run networkmodel``). ``parse_runtime_args`` reads ``--conf`` first, loads that config
 (``load_networkmodel_config``) and builds the full parser from its values (``build_parser``);
 ``initialize_run_contract`` creates the result directory and its provenance files. ``main`` then builds the network
-and System (``PosteriorObjective.build_run_system``), the bounds, the prior and the objective
-(``GlobalODEScalarObjective``), runs the fit (single start or multistart), the optional hyperparameter scan, profile
-likelihood, posterior sampling and sensitivity analysis, and exports the picked solution. The networkmodel runtime
+and System (``PosteriorObjective.build_run_system``), the bounds and the prior (``networkmodel.problem``), fits the run's
+PEtab problem in sbmlsim (``networkmodel.fit_sbmlsim``; optional empirical-Bayes pooling around it), runs the optional
+profile likelihoods (``profiles_sbmlsim``), Laplace posterior (``posterior_sbmlsim``) and sensitivity analysis, and
+exports the picked solution; every trajectory comes from the run's SBML model (``networkmodel.simulate_sbml``). The networkmodel runtime
 modules are imported only after the config is selected (``_import_runtime_dependencies``); importing this module runs
 no workflow.
 """
@@ -20,16 +21,6 @@ os.environ.setdefault("MKL_NUM_THREADS", "1")
 os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
 os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
-POSTERIOR_NUM_CHAINS_ENV = os.environ.get("POSTERIOR_NUM_CHAINS", "8")
-
-os.environ.setdefault(
-    "XLA_FLAGS",
-    (
-        f"--xla_force_host_platform_device_count={POSTERIOR_NUM_CHAINS_ENV} "
-        "--xla_cpu_multi_thread_eigen=false "
-        "intra_op_parallelism_threads=1"
-    ),
-)
 
 import argparse
 import atexit
@@ -39,7 +30,7 @@ import logging
 import pickle
 import sys
 import multiprocessing as mp
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -176,9 +167,7 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "lambda_phospho": config.regularization_phospho,
         "normalize_fc_steady": _as_bool(config.normalize_fc_steady),
         "use_initial_condition_from_data": _as_bool(config.use_initial_condition_from_data),
-        "scan": _as_bool(config.hyperparam_scan),
         "sensitivity": _as_bool(config.sensitivity_analysis),
-        "solver": "jaxopt",
         "app_name": getattr(config, "app_name", "Phoskintime-Global"),
         "version": getattr(config, "version", "0.1.0"),
         "parent_package": getattr(config, "parent_package", "phoskintime"),
@@ -196,7 +185,6 @@ def _config_defaults(config: Any, resolved_config_path: Path, supplied_conf_path
         "weighting_method_rna": getattr(config, "weighting_method_rna", "uniform"),
         "sensitivity_metric": getattr(config, "sensitivity_metric", "total_signal"),
         "n_starts": int(getattr(config, "n_starts", 1)),
-        "fit_engine": str(getattr(config, "fit_engine", "sbmlsim")),
         "optimizer": str(getattr(config, "optimizer", "projected_gradient")),
         "profile_likelihood": _as_bool(getattr(config, "profile_likelihood", False)),
         "profile_indices": str(getattr(config, "profile_indices", "")),
@@ -273,23 +261,14 @@ def build_parser(config_defaults: dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--normalize-fc-steady", action="store_true", default=config_defaults["normalize_fc_steady"])
     parser.add_argument("--use-initial-condition-from-data", action="store_true",
                         default=config_defaults["use_initial_condition_from_data"])
-    parser.add_argument("--scan", action="store_true",
-                        help="Run a hyperparameter scan using Optuna to find the best regularization parameters.",
-                        default=config_defaults["scan"])
     parser.add_argument("--sensitivity", action="store_true", help="Run a sensitivity analysis after optimization.",
                         default=config_defaults["sensitivity"])
-    parser.add_argument("--fit-engine", type=lambda s: str(s).strip().lower(), choices=["sbmlsim", "jax"],
-                        default=config_defaults["fit_engine"],
-                        help="Engine of the main fit: sbmlsim (default; the run's PEtab problem fitted in sbmlsim, "
-                             "networkmodel.fit_sbmlsim) or jax (PhosKinTime's own multistart with --optimizer).")
     parser.add_argument("--optimizer", type=lambda s: str(s).strip().lower().replace("scipy_slsqp", "scipy-slsqp"),
                         choices=["projected_gradient", "lbfgsb", "scipy-slsqp"],
                         default=config_defaults["optimizer"],
                         help="Bounded optimizer of the fit (networkmodel.optimizers): lbfgsb (default; scipy "
                              "L-BFGS-B, stops on ftol/pgtol), projected_gradient (jaxopt, maxiter = max_iter) or "
                              "scipy-slsqp (scipy SLSQP with the exact JAX gradient, as KinOpt/TFOpt).")
-    parser.add_argument("--solver", type=str, choices=["jaxopt", "pymoo", "optuna"], default=config_defaults["solver"],
-                        help="Choice of optimization solver. Legacy pymoo/optuna values map to jaxopt.")
     parser.add_argument("--enable-network-preprocessing", "--enable-hyperedge-preprocessing",
                         dest="enable_network_preprocessing", action="store_true",
                         default=config_defaults["enable_hyperedge_preprocessing"],
@@ -397,14 +376,12 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
             "cores": args.cores,
             "max_iter": args.max_iter,
             "seed": args.seed,
-            "solver": args.solver,
             "lambda_prior": args.lambda_prior,
             "lambda_protein": args.lambda_protein,
             "lambda_rna": args.lambda_rna,
             "lambda_phospho": args.lambda_phospho,
             "normalize_fc_steady": args.normalize_fc_steady,
             "use_initial_condition_from_data": args.use_initial_condition_from_data,
-            "scan": args.scan,
             "sensitivity": args.sensitivity,
             "model": args.model,
             "model_code": args.model_code,
@@ -412,7 +389,7 @@ def _runtime_metadata_extra(args: argparse.Namespace) -> dict[str, Any]:
             "time_points_rna": args.time_points_rna,
             "time_points_phospho": args.time_points_phospho,
             "n_starts": args.n_starts,
-            "fit_engine": args.fit_engine,
+            "fit_engine": "sbmlsim",
             "optimizer": args.optimizer,
             "profile_likelihood": args.profile_likelihood,
             "posterior_sampling": args.posterior_sampling,
@@ -437,12 +414,10 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
     These are the values in force in the code path, not the requested config values (those are in
     config_resolved.yaml).
     """
-    from dataclasses import asdict
 
     import numpy as np
 
     from common.results import update_metadata
-    from networkmodel.backend import networkmodel_solver_config
     from networkmodel.config import SCALING_METHOD
     import networkmodel.config as _nmc
     from networkmodel.SteadyStateAnalysis import STEADY_STATE_SOLVER_SETTINGS
@@ -466,15 +441,16 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         _existing = dict(_json.loads(_meta_path.read_text(encoding="utf-8")).get("effective_settings") or {})
     update_metadata(args.output_dir, {"effective_settings": _existing | {
         "loss_function": ("weighted mean squared error per modality (protein, RNA, phospho) + lambda_prior * prior "
-                          "penalty (networkmodel.backend objective)"
+                          "penalty (networkmodel.objective_np on the run's SBML model)"
                           if getattr(args, "observation_model", "linear_fc_mse") == "linear_fc_mse" else
                           "-log likelihood of ln fold changes, z ~ N(z_hat, sigma_m^2) per modality, sigma_m "
                           f"{getattr(args, 'noise_sigma', 'estimated')} (networkmodel.noise; "
-                          "networkmodel.backend.log_fc_gaussian_nll) + the priors file's -log density (mode "
+                          "networkmodel.objective_np.log_fc_gaussian) + the priors file's -log density (mode "
                           "'likelihood') + the sigma_m prior when estimated; LK-1"),
         "lambdas": {"protein": float(args.lambda_protein), "rna": float(args.lambda_rna),
                     "phospho": float(args.lambda_phospho), "prior": float(args.lambda_prior)},
-        "solver_fit": asdict(networkmodel_solver_config()),
+        # the fit's ODE solver: the run's SBML model in sbmlsim / roadrunner with the [networkmodel.solver] tolerances
+        "solver_fit": dict(EXPORT_SOLVER_SETTINGS),
         "solver_export_observation_times": dict(EXPORT_SOLVER_SETTINGS),
         "solver_steady_state": dict(STEADY_STATE_SOLVER_SETTINGS),
         "bounds_source": "networkmodel.utils.calculate_bio_bounds (data-derived)",
@@ -506,11 +482,7 @@ def _record_effective_settings(args, custom_bounds, slices, xl, xu, weight_cfg) 
         # every registered run option as the run uses it (networkmodel.options); rebuilds read them from here
         "options": __import__("networkmodel.options", fromlist=["x"]).effective(args),
         "seeds": {"seed": int(args.seed)},
-        "optimizer": str(getattr(args, "optimizer", "projected_gradient")),
-        "optimizer_criteria": (
-            __import__("networkmodel.optimizers", fromlist=["x"]).criteria_record(
-                str(getattr(args, "optimizer", "projected_gradient")), maxiter=int(getattr(args, "max_iter", 0)),
-                options=__import__("networkmodel.options", fromlist=["x"]).effective(args))),
+        "optimizer": "sbmlsim least_squares (networkmodel.fit_sbmlsim)",
         "model_code": int(args.model_code) if hasattr(args, "model_code") else None,
     }})
 
@@ -535,11 +507,9 @@ def check_posterior_disabled(args: argparse.Namespace) -> None:
     if bool(getattr(args, "posterior_sampling", False)) and \
             str(getattr(args, "observation_model", "linear_fc_mse")) != "log_fc_gaussian":
         raise ValueError(POSTERIOR_DISABLED_MESSAGE)
-    if bool(getattr(args, "posterior_sampling", False)) and str(getattr(args, "fit_engine", "sbmlsim")) == "sbmlsim" \
-            and str(getattr(args, "bayes_pooling", "none")) != "none":
-        raise ValueError(f"bayes_pooling '{args.bayes_pooling}' (hierarchical pooling in the NUTS posterior) has no "
-                         "form in the Laplace posterior of fit_engine 'sbmlsim'. Set bayes_pooling = 'none', or use "
-                         "--fit-engine jax for the NUTS posterior.")
+    if bool(getattr(args, "posterior_sampling", False)) and str(getattr(args, "bayes_pooling", "none")) != "none":
+        raise ValueError(f"bayes_pooling '{args.bayes_pooling}' (hierarchical pooling of the former NUTS posterior) has no "
+                         "form in the Laplace posterior. Set bayes_pooling = 'none'.")
 
 
 def _empirical_bayes_pooling_sbmlsim(args, problem_def, theta0):
@@ -569,67 +539,15 @@ def _empirical_bayes_pooling_sbmlsim(args, problem_def, theta0):
     return result["prior"], result["theta"]
 
 
-def _empirical_bayes_pooling(args, prior, make_problem, theta0, xl, xu, fixed_mask, mode, parameter_names):
-    """Run the empirical-Bayes outer loop (networkmodel.empirical_bayes) with the run's usual fit as the inner step;
-    records metadata "pooling" and returns (prior at the final mu, tau; warm start of the final fit)."""
-    import jax.numpy as jnp
-    from common.results import update_metadata
-    from networkmodel import parameterisation as P
-    from networkmodel.empirical_bayes import EmpiricalBayesError, fit_pools
-
-    kappa = (prior.calibration or {}).get("kappa_1")
-    if prior.mode != "penalty" or prior.aggregation != "sum" or kappa is None:
-        raise ValueError("pooling = 'empirical_bayes' needs mode 'penalty', aggregation 'sum' and strength "
-                         "'pseudo_observation' in the priors file (the Laplace step needs likelihood units)")
-
-    def _fit(problem, theta_start, label):
-        """Inner fit of the outer loop: a single solve, or the run's multistart; returns (theta, objective)."""
-        if args.n_starts <= 1:
-            best_x, _, best_f = problem.solve(theta_start, maxiter=args.max_iter)
-            return np.asarray(best_x, float), float(best_f)
-        out = os.path.join(args.output_dir, "empirical_bayes", label)
-        ctx = InferenceContext(objective_fun=problem.objective, theta0=theta_start, lower=xl, upper=xu, mode=mode,
-                               output_dir=out, parameter_names=parameter_names, maxiter=args.max_iter, tol=1e-6,
-                               optimizer=args.optimizer)
-        ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores,
-                            parallel="threads" if str(getattr(args, "multistart_parallel", "threads")) == "processes"
-                            else str(getattr(args, "multistart_parallel", "threads")))
-        best = ms["best"].drop(columns=["start_id", "seed", "success", "selected_best"], errors="ignore").iloc[0]
-        f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
-        return np.asarray(best.values, float)[: len(theta_start)], f
-
-    try:
-        result = fit_pools(prior, make_problem, _fit, theta0=theta0, lower=xl, upper=xu, fixed=fixed_mask,
-                           kappa=float(kappa), ln_theta=lambda raw: jnp.log(P.to_physical_jax(raw)), logger=logger,
-                           on_iteration=lambda rec: update_metadata(args.output_dir, {"pooling": rec}))
-    except EmpiricalBayesError as exc:  # recorded, then the run fails
-        if exc.record is not None:
-            update_metadata(args.output_dir, {"pooling": exc.record})
-        raise
-    record = result["record"]
-    update_metadata(args.output_dir, {"pooling": record})
-    for flag in record["flags"]:
-        logger.warning("[EmpiricalBayes] %s", flag)
-    log = logger.info if record["converged"] else logger.warning
-    log("[EmpiricalBayes] %s after %d iterations: %s", record["status"], record["iterations"],
-        "; ".join(f"{g}: mu {v['mu']:.4f}, tau {v['tau']:.4f}" for g, v in record["pools"].items()))
-    return result["prior"], result["theta"]
-
-
 def _record_pre_equilibration(output_dir, sys, idx):
     """T1.2: write the fitted steady state and how far it and the data-built state are from rest (metadata
     "pre_equilibration"; initial_conditions_steady_state.csv). ``sys`` holds the picked parameters."""
-    from common.initial_conditions import steady_state_report
     from common.results import update_metadata
-    from networkmodel.backend import make_networkmodel_rhs
+    from networkmodel.simulate_sbml import rest_report
 
     rest, data = sys.y0(), sys.data_y0()
-    rhs = make_networkmodel_rhs(sys)
-    args = (sys.c_k, sys.A_i, sys.B_i, sys.C_i, sys.D_i, sys.Dp_i, sys.E_i,
-            np.asarray([sys.tf_scale], dtype=np.float64))
     t0 = float(sys.kin.grid[0])
-    f = lambda y, p: rhs(t0, y, p)  # noqa: E731
-    at_rest, at_data = steady_state_report(f, rest, args), steady_state_report(f, data, args)
+    at_rest, at_data = rest_report(sys, t0, rest), rest_report(sys, t0, data)
     update_metadata(output_dir, {"pre_equilibration": {
         "policy": "steady_state_all", "tolerance": float(sys.steady_state_tol), "drive_time": t0,
         "at_steady_state": at_rest, "at_data_state": at_data}})
@@ -710,16 +628,14 @@ def initialize_run_contract(args: argparse.Namespace) -> argparse.Namespace:
 
 def _import_runtime_dependencies() -> None:
     """Import networkmodel runtime modules only after --conf selected the config file."""
-    global np, pd, run_hyperparameter_scan, run_sensitivity_analysis
+    global np, pd, run_sensitivity_analysis
     global _dump_y0, build_W_parallel, build_tf_matrix, prepare_fast_loss_data, load_data
-    global Index, KinaseInput, System, GlobalODEScalarObjective, build_weight_functions
+    global Index, KinaseInput, System
     global init_raw_params, unpack_params, simulate_and_measure, normalize_fc_to_t0, _base_idx
     global calculate_bio_bounds, get_optimized_sets, export_pareto_front_to_excel, plot_goodness_of_fit
     global export_results, save_gene_timeseries_plots, export_S_rates, plot_s_rates_report
     global export_kinase_activities, export_param_correlations, export_residuals, export_parameter_distributions
-    global simulate_until_steady, plot_steady_state_all, steady_state_tail_report, warn_deprecated_backend_options, detect_data_mode
-    global JaxoptResult, InferenceContext, run_multistart, run_profile_likelihood_standalone_processes
-    global configure_jax_parallelism
+    global simulate_until_steady, plot_steady_state_all, steady_state_tail_report, detect_data_mode
     global write_scalar_result_tables, frechet_distance, populate_standard_subdirs
     global run_network_diagnostics, run_parameter_diagnostics, run_trajectory_feature_export
 
@@ -727,17 +643,10 @@ def _import_runtime_dependencies() -> None:
     import pandas as pd
     from common.frechet import frechet_distance
     from common.results import populate_standard_subdirs
-    from networkmodel.BayesianInference import (
-        InferenceContext,
-        configure_jax_parallelism,
-        run_multistart,
-        run_profile_likelihood_standalone_processes,
-    )
     from networkmodel.BuildMatrix import build_W_parallel, build_tf_matrix
     from networkmodel.InitialConditions import _dump_y0
-    from networkmodel.OptimizationProblem import GlobalODEScalarObjective, build_weight_functions
     from networkmodel.SteadyStateAnalysis import simulate_until_steady, plot_steady_state_all, steady_state_tail_report
-    from networkmodel.backend import JaxoptResult, detect_data_mode, warn_deprecated_backend_options
+    from networkmodel.backend import detect_data_mode
     from networkmodel.cache import prepare_fast_loss_data
     from networkmodel.export import (
         export_S_rates,
@@ -755,7 +664,6 @@ def _import_runtime_dependencies() -> None:
     from networkmodel.mode_outputs import write_scalar_result_tables
     from networkmodel.network import Index, KinaseInput, System
     from networkmodel.params import init_raw_params, unpack_params
-    from networkmodel.scan import run_hyperparameter_scan
     from networkmodel.sensitivity import run_sensitivity_analysis
     from networkmodel.simulate import simulate_and_measure
     from networkmodel.utils import _base_idx, calculate_bio_bounds, get_optimized_sets, normalize_fc_to_t0
@@ -764,6 +672,28 @@ def _import_runtime_dependencies() -> None:
         run_parameter_diagnostics,
         run_trajectory_feature_export,
     )
+
+@dataclass
+class FitResult:
+    """The fit's result (fit_result.pkl; X and F also as pareto_X.npy / pareto_F.npy for older readers).
+
+    Attributes:
+        X (np.ndarray): The kept parameter vector (raw θ), one row.
+        F (np.ndarray): Its objective, one row.
+        objective_value (float): The objective.
+        params (np.ndarray): The kept parameter vector.
+        data_mode (DataMode): The fitted layers.
+        loss_breakdown (dict): The objective's terms at the kept vector (Problem.terms).
+        optimizer (str): The fit.
+    """
+    X: object
+    F: object
+    objective_value: float
+    params: object
+    data_mode: object
+    loss_breakdown: dict
+    optimizer: str = "sbmlsim least_squares (networkmodel.fit_sbmlsim)"
+
 
 def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
     """The main fit in sbmlsim (``networkmodel.fit_sbmlsim``), recorded in ``metadata.json["multistart"]``.
@@ -811,88 +741,13 @@ def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
     return ms
 
 
-def _run_fit_multistart(ctx, args, *, payload=None, pooled_start: bool = False) -> dict:
-    """The main fit's multistart, with per-start checkpoints, recorded in ``metadata.json["multistart"]`` (P4).
-
-    Finished starts are checkpointed under ``<output_dir>/multistart_checkpoints`` (``networkmodel.multistart_checkpoint``;
-    the run fingerprint covers the input files, priors, recorded settings, configuration, source and versions), so a
-    rerun of the same command into the same output folder computes only the missing starts. The record holds the
-    status of every start, the start kept (P3 decision 6), and ``requested`` / ``completed`` (successful starts) /
-    ``failed`` / ``resumed`` (taken from checkpoints). A failed multistart is recorded (``status`` "failed", ``error``)
-    and re-raised: there is no single-start fallback.
-
-    Args:
-        ctx (InferenceContext): The fit's context.
-        args (argparse.Namespace): The run's arguments (output_dir, n_starts, seed, cores, optimizer,
-            multistart_parallel, input paths).
-        payload (str | Path | None): The run's payload (needed for multistart_parallel "processes").
-        pooled_start (bool): Start 0 is the last empirical-Bayes optimum (only changes the recorded start rule).
-
-    Returns:
-        dict: The result of ``BayesianInference.run_multistart``.
-
-    Raises:
-        Exception: Whatever the multistart raised (e.g. RuntimeError when every start failed).
-    """
-    import pandas as pd
-
-    from common.results import update_metadata
-    from networkmodel import multistart_checkpoint
-
-    parallel = str(getattr(args, "multistart_parallel", "threads"))
-    inputs = [getattr(args, k, None) for k in ("kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt")]
-    if getattr(args, "tf_sign_source", "beta") == "network":
-        inputs.append(getattr(args, "collectri", None))
-    fingerprint = multistart_checkpoint.run_fingerprint(args.output_dir, inputs)
-    try:
-        ms = run_multistart(ctx, n_starts=args.n_starts, seed=args.seed, max_workers=args.cores, parallel=parallel,
-                            payload=payload, checkpoint=fingerprint)
-    except BaseException as exc:
-        update_metadata(args.output_dir, {"multistart": {
-            "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
-            "requested": int(args.n_starts), "status": "failed", "error": f"{type(exc).__name__}: {exc}",
-            "checkpoints": multistart_checkpoint.CHECKPOINT_DIR}})
-        logger.error("[Multistart] failed (%s: %s); finished starts are kept in %s for a rerun.",
-                     type(exc).__name__, exc, multistart_checkpoint.CHECKPOINT_DIR)
-        raise
-    # P3 decision 6: the status of every start and the start kept (lowest objective) in metadata.json.
-    ms_cols = ["start_id", "convergence_status", "final_objective", "kkt_residual",
-               "number_of_iterations", "stop_reason", "selected_best", "restarts", "status_before_restart",
-               "optimizer_success", "max_residual", "kkt_stationarity", "kkt_passed", "accepted",
-               "runtime_seconds"]
-    ms_rows = ms["summary"].reindex(columns=ms_cols).to_dict(orient="records")
-    n_ok = int(ms["summary"]["success"].astype(bool).sum())
-    resumed = [int(i) for i in ms.get("resumed", [])]
-    update_metadata(args.output_dir, {"multistart": {
-        "optimizer": args.optimizer, "n_starts": int(args.n_starts), "seed": int(args.seed),
-        "requested": int(args.n_starts), "completed": n_ok, "failed": int(len(ms["summary"]) - n_ok),
-        "resumed": len(resumed), "resumed_start_ids": resumed, "status": "complete",
-        "checkpoints": multistart_checkpoint.CHECKPOINT_DIR,
-        "start_rule": ("start 0 = the last empirical-Bayes optimum (metadata pooling); " if pooled_start
-                       else "start 0 = default parameters; ") + "start i >= 1 = the i-th log-uniform draw in physical space "
-                      "(softplus of the raw box; DECISIONS_C1 item 3) from "
-                      "numpy.random.default_rng(seed) (one stream; the per-start 'seed' column of "
-                      "multistart_summary.csv is a label, not the stream seed)",
-        "best_start_id": int(ms["best_start_id"]), "starts": ms_rows,
-        "selection_rule": ms.get("selection_rule", "lowest objective"), "parallel": ms.get("parallel"),
-        "accepted_starts": int(ms["summary"].get("accepted", pd.Series(dtype=bool)).fillna(False).sum()),
-        "acceptance_rule": "optimizer success, bound residual <= 1e-10, KKT verdict passed "
-                           "(networkmodel.optimizers.kkt_box)",
-        "status_counts": ms["summary"]["convergence_status"].value_counts().to_dict()}})
-    for r in ms_rows:
-        logger.info("[Multistart] start %s: %s, objective %.10g, KKT %.3g%s", r["start_id"],
-                    r["convergence_status"], r["final_objective"], r.get("kkt_residual", float("nan")),
-                    " (kept)" if r["selected_best"] else "")
-    return ms
-
-
 def main():
     """Run the networkmodel entry point.
 
     Parses the command line (``parse_runtime_args``), sets the parameterisation, checks that posterior sampling is
-    allowed, creates the result directory, then loads the inputs, builds the System, bounds, prior and objective, fits
-    (single start or multistart), runs the requested scan, profile likelihood, posterior sampling and sensitivity
-    analysis, and exports the picked solution and its diagnostics to ``args.output_dir``.
+    allowed, creates the result directory, then loads the inputs, builds the System, bounds and prior, fits in sbmlsim,
+    runs the requested profile likelihoods, Laplace posterior and sensitivity analysis, and exports the picked
+    solution and its diagnostics to ``args.output_dir``.
 
     Raises:
         ValueError: When inputs are inconsistent or unsupported (e.g. an unknown model code, posterior sampling
@@ -1030,9 +885,6 @@ def main():
     # time grid with its baselines, the design bounds, the zero-influence mask (N24), the start θ and the names.
     from networkmodel import problem as _pm
 
-    if args.scan:
-        # Compatibility stub (networkmodel.scan): logs a deprecation warning and returns the lambdas of args.
-        run_hyperparameter_scan(args, sys, None, defaults, None, None, None, None, None)
     lambdas = {
         "protein": args.lambda_protein,
         "rna": args.lambda_rna,
@@ -1105,8 +957,6 @@ def main():
             indent=2,
         )
 
-    warn_deprecated_backend_options(vars(args), logger_obj=logger)
-    args.solver = "jaxopt"
     # PRIOR-A: the objective prior from the priors file, resolved per parameter against the design bounds and written
     # to priors_resolved.csv (networkmodel.problem.fit_prior); it completes the θ layout (fitted hyperparameters).
     nm_prior = _pm.fit_prior(problem_def, args, output_dir=args.output_dir, log=logger)
@@ -1115,8 +965,6 @@ def main():
     theta0, xl, xu = problem_def.theta_start, problem_def.lower, problem_def.upper
     zero_influence_mask, parameter_names = problem_def.fixed_mask, problem_def.parameter_names
     _n_obs = problem_def.prior_record["n_obs"]
-    _make_problem = problem_def.make_objective  # the one objective constructor (networkmodel.problem)
-    problem = problem_def.objective_problem()
 
     def _simulate_current(theta):
         """Measured output tables at the current parameters."""
@@ -1169,20 +1017,11 @@ def main():
         n_phospho_times,
     )
 
-    configure_jax_parallelism(max_workers=args.cores, logger_obj=logger)
 
     theta_start = theta0  # first start of the fit
-    _pooled_start = bool(nm_prior.pools("empirical_bayes"))
-    if nm_prior.pools("empirical_bayes") and str(getattr(args, "fit_engine", "sbmlsim")) == "sbmlsim":
+    if nm_prior.pools("empirical_bayes"):
         # PHASE_FINAL_ADD7 item 6: the outer loop around sbmlsim fits and sbmlsim's Laplace variances
         nm_prior, theta_start = _empirical_bayes_pooling_sbmlsim(args, problem_def, theta0)
-        problem = problem_def.objective_problem()
-        _pm.write_resolved_prior(problem_def, args.output_dir, with_centre=False)
-    elif nm_prior.pools("empirical_bayes"):  # POOLING_GENERAL: mu, tau from the outer loop, then the usual fit
-        nm_prior, theta_start = _empirical_bayes_pooling(args, nm_prior, _make_problem, theta0, xl, xu,
-                                                         zero_influence_mask, mode, parameter_names)
-        problem_def.set_prior(nm_prior)
-        problem = problem_def.objective_problem()
         _pm.write_resolved_prior(problem_def, args.output_dir, with_centre=False)
     problem_def.theta_start = np.asarray(theta_start, dtype=np.float64)
 
@@ -1204,90 +1043,31 @@ def main():
         objective_at_start=problem_def.value(theta_start) if _processes else None)
     logger.info("[Output] Model specification: %s", _spec_dir)
 
-    ctx = problem_def.context(args.output_dir, theta=theta_start)
-    _ms_solutions = None  # DECISIONS_C1_FINAL item 2: kept multistart solutions for the profile reference
-    _engine = str(getattr(args, "fit_engine", "sbmlsim"))
-    if _engine == "sbmlsim":
-        from networkmodel import fit_sbmlsim as _fs
-        from networkmodel.run_settings import load_run_settings as _lrs
+    # The fit (PHASE_FINAL_ADD4/ADD6): the run's PEtab problem fitted in sbmlsim (networkmodel.fit_sbmlsim).
+    from networkmodel import fit_sbmlsim as _fs
+    from networkmodel.run_settings import load_run_settings as _lrs
 
-        _why = _fs.unsupported(problem_def, _lrs(args.output_dir))
-        if _why:
-            raise SystemExit("fit_engine 'sbmlsim' cannot fit this run (" + "; ".join(_why) + "). Use "
-                             "--fit-engine jax (or fit_engine = \"jax\" in [networkmodel]) for these settings.")
-    if _engine == "sbmlsim":
-        ms = _run_fit_sbmlsim(problem_def, theta_start, args)
-        _names = list(problem_def.parameter_names)
-        best_x = ms["best"][_names].iloc[0].to_numpy(dtype=np.float64)
-        best_f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
-        _ok = ms["summary"][ms["summary"]["success"].astype(bool)].sort_values("final_objective")
-        _pars = ms["parameters"].set_index("start_id")[_names]
-        _ms_solutions = np.asarray([_pars.loc[int(_sid)].to_numpy(dtype=np.float64) for _sid in _ok["start_id"].head(5)],
-                                   dtype=np.float64)
-        opt_state = None
-        try:
-            problem.final_loss_breakdown = dict(problem_def.terms(best_x)["breakdown"])
-        except Exception as e:
-            logger.warning("Could not compute the loss breakdown at the sbmlsim optimum: %s", e)
-    elif args.n_starts > 1:
-        # P4: a failed multistart is an error (no single-start fallback); _run_fit_multistart records it.
-        _parallel = str(getattr(args, "multistart_parallel", "threads"))
-        # A4: process workers rebuild the problem from model_spec/ (written above).
-        ms = _run_fit_multistart(ctx, args, payload=args.output_dir if _processes else None,
-                                 pooled_start=_pooled_start)
-        best_row = ms["best"].drop(
-            columns=["start_id", "seed", "success", "selected_best"],
-            errors="ignore",
-        ).iloc[0]
-        best_x = np.asarray(best_row.values, dtype=np.float64)
-        best_f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
-        # DECISIONS_C1_FINAL item 2: the best kept multistart solutions (up to 5, by objective) seed the
-        # data-only profile reference.
-        _ok = ms["summary"][ms["summary"]["success"].astype(bool)].sort_values("final_objective")
-        _pars = ms["parameters"].set_index("start_id").drop(columns=["seed", "success", "selected_best"],
-                                                             errors="ignore")
-        _ms_solutions = np.asarray([_pars.loc[int(_sid)].to_numpy(dtype=np.float64)[: best_x.size]
-                                    for _sid in _ok["start_id"].head(5)], dtype=np.float64)
-        opt_state = None
-        # Repopulate problem.final_loss_breakdown from the winning parameters.
-        try:
-            objective_raw = getattr(problem, "objective_raw", problem._objective_raw)
-            _, breakdown = objective_raw(best_x)
-            problem.final_loss_breakdown = {k: float(v) for k, v in breakdown.items()}
-        except Exception as e:
-            logger.warning("Could not repopulate loss breakdown after multistart: %s", e)
-    else:
-        best_x, opt_state, best_f = problem.solve(theta_start, maxiter=args.max_iter)
-
-    # O01: the optimizer used, its stopping criteria and why it stopped (single-start fit).
+    _why = _fs.unsupported(problem_def, _lrs(args.output_dir))
+    if _why:
+        raise SystemExit("This run cannot be fitted: " + "; ".join(_why) + " has no form in the run's PEtab problem.")
+    ms = _run_fit_sbmlsim(problem_def, theta_start, args)
+    _names = list(problem_def.parameter_names)
+    best_x = ms["best"][_names].iloc[0].to_numpy(dtype=np.float64)
+    best_f = float(ms["summary"].loc[ms["summary"]["selected_best"], "final_objective"].iloc[0])
+    # DECISIONS_C1_FINAL item 2: the best kept repeats (up to 5, by objective) seed the data-only profile reference
+    _ok = ms["summary"][ms["summary"]["success"].astype(bool)].sort_values("final_objective")
+    _pars = ms["parameters"].set_index("start_id")[_names]
+    _ms_solutions = np.asarray([_pars.loc[int(_sid)].to_numpy(dtype=np.float64) for _sid in _ok["start_id"].head(5)],
+                               dtype=np.float64)
+    loss_breakdown = dict(problem_def.terms(best_x)["breakdown"])
     from common.results import update_metadata as _update_metadata
 
-    _opt_res = getattr(problem, "last_optimizer_result", None)
-    if _opt_res is not None:
-        _update_metadata(args.output_dir, {"optimizer_result": _opt_res.summary()})
-    # DECISIONS_C1 item 6: ODE solver steps and rejections at the fitted optimum (stiffness on larger networks).
-    try:
-        _sst = problem.solver_stats(best_x)
-        _update_metadata(args.output_dir, {"solver_stats": {**_sst, "at": "fitted optimum (one solve on the fit grid)"}})
-        logger.info("[Solver] stats at the fitted optimum: %s", _sst)
-    except Exception:
-        logger.exception("[Solver] solver statistics at the fitted optimum could not be computed.")
-
-    res = JaxoptResult(
-        X=np.asarray([best_x], dtype=float),
-        F=np.asarray([[best_f]], dtype=float),
-        objective_value=float(best_f),
-        params=np.asarray(best_x, dtype=float),
-        state=opt_state,
-        data_mode=mode,
-        loss_breakdown=dict(problem.final_loss_breakdown),
-    )
+    res = FitResult(X=np.asarray([best_x], dtype=float), F=np.asarray([[best_f]], dtype=float),
+                    objective_value=float(best_f), params=np.asarray(best_x, dtype=float), data_mode=mode,
+                    loss_breakdown=loss_breakdown)
     # θ̂ and the objective, data term and prior term at θ̂ (model_spec/theta_hat.npy, fit.json), written once; every
     # rebuild checks its objective against them (P2).
     _pm.write_fit(problem_def, args.output_dir, best_x, solutions=_ms_solutions)
-    # Replace the original ctx with a post-optimization version.
-    # Only theta0 changes — everything else is identical.
-    ctx = problem_def.context(args.output_dir, theta=best_x)
 
     profile_summary = None  # pre-merge item 5: profile results feed the identifiability labels
     profile_reference = None  # DECISIONS_C1 item 1: data-only reference optimum and threshold
@@ -1298,27 +1078,17 @@ def main():
 
             profile_indices = [int(x) for x in args.profile_indices.split(",") if x.strip()]
 
-            if _engine == "sbmlsim":
-                # PHASE_FINAL_ADD4: the profiles in sbmlsim (adaptive walk, PhosKinTime's reference, threshold and
-                # refinement rules; networkmodel.profiles_sbmlsim). profile_grid_size is not used: sbmlsim's walk
-                # chooses its own steps.
-                from networkmodel.profiles_sbmlsim import run_profiles as _run_profiles_sbmlsim
+            # PHASE_FINAL_ADD4: the profiles in sbmlsim (adaptive walk, PhosKinTime's reference, threshold and
+            # refinement rules; networkmodel.profiles_sbmlsim). profile_grid_size is not used: sbmlsim's walk
+            # chooses its own steps.
+            from networkmodel.profiles_sbmlsim import run_profiles as _run_profiles_sbmlsim
 
-                profile_result = _run_profiles_sbmlsim(args.output_dir, profile_indices, cores=int(args.cores))
-                _update_metadata(args.output_dir, {"profiles": {
-                    "engine": "sbmlsim", "settings": "sbmlsim ProfileSettings defaults (alpha set so that its "
-                    "likelihood-ratio threshold is PhosKinTime's threshold on the data term)",
-                    "refinement_rounds": profile_result["refinement"]["rounds"],
-                    "sbmlsim_result": "profiles/sbmlsim_identifiability.json"}})
-            else:
-                # The workers rebuild the data-only problem from model_spec/ (θ̂, fit.json, the kept multistart
-                # solutions as reference starts; written once above).
-                profile_result = run_profile_likelihood_standalone_processes(
-                    run_dir=args.output_dir,
-                    parameter_indices=profile_indices,
-                    grid_size=args.profile_grid_size,
-                    max_workers=int(os.environ.get("PHOSKINTIME_PROFILE_WORKERS", "1")),  # parallel workers (default 1)
-                )
+            profile_result = _run_profiles_sbmlsim(args.output_dir, profile_indices, cores=int(args.cores))
+            _update_metadata(args.output_dir, {"profiles": {
+                "engine": "sbmlsim", "settings": "sbmlsim ProfileSettings defaults (alpha set so that its "
+                "likelihood-ratio threshold is PhosKinTime's threshold on the data term)",
+                "refinement_rounds": profile_result["refinement"]["rounds"],
+                "sbmlsim_result": "profiles/sbmlsim_identifiability.json"}})
 
             logger.info(
                 "[Profile] Profile likelihood complete | rows=%d | output_dir=%s",
@@ -1332,7 +1102,7 @@ def main():
         except Exception:
             logger.exception("[Profile] Profile likelihood failed.")
 
-    if args.posterior_sampling and _engine == "sbmlsim":  # PHASE_FINAL_ADD4: the Laplace posterior in sbmlsim
+    if args.posterior_sampling:  # PHASE_FINAL_ADD4: the Laplace posterior in sbmlsim (LK-2's gate checked at start)
         try:
             from networkmodel.posterior_sbmlsim import run_posterior as _laplace
 
@@ -1347,34 +1117,11 @@ def main():
                         posterior_result["summary"]["identifiability"].value_counts().to_dict())
         except Exception:
             logger.exception("[Posterior] Laplace posterior failed.")
-    elif args.posterior_sampling:  # LK-2 (checked at start: observation_model log_fc_gaussian)
-        try:
-            from networkmodel.bayes_run import run_posterior
-            from networkmodel.options import noise_delta as _noise_delta
-
-            logger.info("[Posterior] LK-2 NUTS: %d chains, warmup %d, samples %d, pooling %s.", args.bayes_chains,
-                        args.posterior_num_warmup, args.posterior_num_samples, args.bayes_pooling)
-            _brk = dict(problem.final_loss_breakdown)
-            posterior_result = run_posterior(
-                args.output_dir, Path(args.output_dir) / "posterior", chains=int(args.bayes_chains),
-                warmup=int(args.posterior_num_warmup), samples=int(args.posterior_num_samples), seed=int(args.seed),
-                pooling=str(args.bayes_pooling), tau_scale=float(args.bayes_tau_scale),
-                sigma_prior_sd=float(args.bayes_sigma_prior_sd), noise_delta=_noise_delta(vars(args)),
-                target_accept=float(args.bayes_target_accept), max_tree_depth=int(args.bayes_max_tree_depth),
-                sigma_map={m: _brk[f"sigma_{m}"] for m in ("protein", "mrna", "phospho") if f"sigma_{m}" in _brk})
-            _update_metadata(args.output_dir, {"posterior": posterior_result["diagnostics"]})
-            logger.info("[Posterior] max R-hat %.4f, min ESS %.0f, divergences %s, clean %s",
-                        posterior_result["diagnostics"]["max_rhat"], posterior_result["diagnostics"]["min_ess"],
-                        posterior_result["diagnostics"]["divergences"], posterior_result["diagnostics"]["clean"])
-        except Exception:
-            logger.exception("[Posterior] Posterior sampling failed.")
 
     # Save full result object
-    with open(os.path.join(args.output_dir, f"{args.solver}_optimization_result.pkl"), "wb") as f:
+    with open(os.path.join(args.output_dir, "fit_result.pkl"), "wb") as f:
         pickle.dump(res, f)
-    logger.info("[Output] Saved full optimization state (pickle).")
-
-    logger.info("[Refinement] Scalar JAXopt mode uses deterministic local optimization; legacy refinement is not run.")
+    logger.info("[Output] Saved the fit result (pickle).")
 
     # 10) Save scalar optimum with backward-compatible filenames
     X = res.X
@@ -1384,10 +1131,8 @@ def main():
     np.save(os.path.join(args.output_dir, "pareto_F.npy"), F)
 
     # Also write CSV/JSON summaries with mode metadata.
-    from networkmodel.optimizers import OPTIMIZER_LABELS
-
     output_paths = write_scalar_result_tables(args.output_dir, mode, F.reshape(-1),
-                                              objective_backend=OPTIMIZER_LABELS[problem.optimizer])
+                                              objective_backend="sbmlsim least_squares (networkmodel.fit_sbmlsim)")
     df_pareto = pd.read_csv(output_paths["legacy_objective"])
     logger.info(f"[Output] Saved scalar objective table: {len(df_pareto)} solution(s)")
 

@@ -8,7 +8,7 @@ starts are the same log-uniform physical draws, and priors act on physical value
 The mode is global per process: the runner sets it from ``[networkmodel] parameterisation`` / --parameterisation and
 records it in metadata.json effective_settings; rebuilds (profiles, posterior) set it from the run's own record
 (missing = "softplus"). Entry points: `set_mode`, `set_mode_from_run`, `get_mode`, and the conversions
-`to_physical_np`, `to_raw_np` and `to_physical_jax`.
+`to_physical_np` and `to_raw_np`.
 """
 from __future__ import annotations
 
@@ -125,18 +125,3 @@ def to_raw_np(k):
     if is_log():
         return np.log(y)
     return y + np.log(-np.expm1(-y))
-
-
-def to_physical_jax(theta):
-    """Return physical value(s) k from raw θ (JAX): ``exp`` in log mode, ``jax.nn.softplus`` in softplus mode.
-
-    Args:
-        theta (jax.Array): Raw optimizer coordinates.
-
-    Returns:
-        jax.Array: Physical values.
-    """
-    import jax
-    import jax.numpy as jnp
-
-    return jnp.exp(theta) if is_log() else jax.nn.softplus(theta)

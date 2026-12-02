@@ -34,7 +34,7 @@ def test_empirical_bayes_runs_around_sbmlsim_fits(tmp_path, mode):
     flags = ["--seed", "3", "--prior-file", str(_pooled_priors(tmp_path, source))]
     if mode == "likelihood":
         flags += ["--observation-model", "log_fc_gaussian"]
-    out, _conf, rc = run_networkmodel(tmp_path / "run", fit_engine="sbmlsim", optimizer=None, cores=4,
+    out, _conf, rc = run_networkmodel(tmp_path / "run", optimizer=None, cores=4,
                                       settings={"n_starts": 2}, flags=flags)
     assert rc == 0, (tmp_path / "run" / "run.log").read_text()[-3000:]
     meta = json.loads((out / "metadata.json").read_text())

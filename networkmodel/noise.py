@@ -21,6 +21,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+import numpy as np
+
 NOISE_SIGMA_MODES = ("estimated", "fixed")
 NOISE_MODALITIES = ("protein", "mrna", "phospho")
 BOUND_PRIOR_SDS = 5.0  # σ_m bounds: ±5 prior sd around ln δ_m
@@ -111,13 +113,13 @@ class NoiseModel:
 
         Args:
             sigma (array-like): σ_m of the estimated modalities, in order.
-            xp (module | None): Array namespace; None uses ``jax.numpy``.
+            xp (module | None): Array namespace; None uses ``numpy``.
 
         Returns:
             Array: The scalar term.
         """
         if xp is None:
-            import jax.numpy as xp
+            xp = np
         r = (xp.log(xp.asarray(sigma)) - xp.asarray(self.centre())) / self.prior_sd
         return 0.5 * xp.sum(r * r) + self.n * (math.log(self.prior_sd) + 0.5 * math.log(2.0 * math.pi))
 

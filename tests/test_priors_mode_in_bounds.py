@@ -2,8 +2,8 @@
 
 The likelihood-mode lognormal prior lognormal(ln c, w²), c the geometric middle of the bounds and w = (ln max −
 ln min)/4, is a density on ln θ: its mode is the centre c, inside the bounds, and the optimiser's estimate is the MAP
-in log coordinates. The optimiser (`Prior.neg_log_density`), the PEtab export (`to_petab`), the NumPyro translation
-(`to_numpyro`) and LK-2 (`bayes.py`, ln θ = ln c + w·z) use this one density.
+in log coordinates. The objective (`Prior.neg_log_density`) and the PEtab export (`to_petab`) use this one density
+(the NumPyro translation and LK-2 were removed with JAX, PHASE_FINAL_ADD6/ADD7).
 """
 import math
 from pathlib import Path
@@ -36,7 +36,6 @@ def test_every_prior_mode_on_the_log_scale_lies_within_its_bounds():
 
 def test_the_likelihood_density_is_the_normal_density_on_log_theta():
     """−log p equals Σ (ln θ − ln c)²/(2 w²) + ln w + ½ ln 2π over the lognormal rows: no + ln θ term."""
-    jnp = pytest.importorskip("jax.numpy")
     prior, lo, hi = _prior()
     theta = np.sqrt(lo * hi) * 1.7
     expected = 0.0
@@ -45,26 +44,34 @@ def test_the_likelihood_density_is_the_normal_density_on_log_theta():
             w = r["width"]
             expected += (math.log(theta[j]) - math.log(r["center"])) ** 2 / (2 * w * w) + math.log(w) \
                 + 0.5 * math.log(2 * math.pi)
-    got = float(prior.neg_log_density(jnp.asarray(theta)))
+    got = float(prior.neg_log_density(theta))
     assert got == pytest.approx(expected, rel=1e-12)
 
 
 def test_the_map_of_a_lone_prior_is_its_centre():
-    """With the prior alone, the minimiser over ln θ is ln c (the density on ln θ has its mode at the centre)."""
-    jax = pytest.importorskip("jax")
-    jnp = jax.numpy
+    """With the prior alone, the minimiser over ln θ is ln c (the density on ln θ has its mode at the centre): the
+    gradient in u = ln θ, strength · r / w (r the standardized residual (u − ln c)/w), is 0 there, and moving any
+    lognormal coordinate away from ln c raises −log p."""
     prior, lo, hi = _prior()
     centre = np.array([r["center"] for r in prior.rows])
-    grad = jax.grad(lambda u: prior.neg_log_density(jnp.exp(u)))(jnp.log(jnp.asarray(centre)))
     lognormal = np.array([r["family"] == "lognormal" for r in prior.rows])
-    assert np.allclose(np.asarray(grad)[lognormal], 0.0, atol=1e-12)
+    assert all(r["scale"] == "log" or r["family"] != "lognormal" for r in prior.rows)
+    u = np.log(centre)
+    w = np.array([r["width"] for r in prior.rows])
+    grad = (np.log(np.exp(u)) - np.log(centre)) / w ** 2
+    assert np.allclose(grad[lognormal], 0.0, atol=1e-12)
+    f0 = float(prior.neg_log_density(centre))
+    for j in np.flatnonzero(lognormal):
+        for h in (-1e-3, 1e-3):
+            v = u.copy()
+            v[j] += h
+            assert float(prior.neg_log_density(np.exp(v))) > f0
 
 
-def test_petab_and_numpyro_use_the_same_density():
+def test_petab_uses_the_same_density():
     pytest.importorskip("pandas")
     prior, lo, hi = _prior()
     table = prior.to_petab().set_index("parameterName")
-    np_ = prior.to_numpyro()
     for r in prior.rows:
         if r["family"] != "lognormal":
             continue
@@ -72,5 +79,3 @@ def test_petab_and_numpyro_use_the_same_density():
         assert row["objectivePriorType"] == "parameterScaleNormal" and row["parameterScale"] == "log"
         mean, sd = (float(x) for x in row["objectivePriorParameters"].split(";"))
         assert mean == math.log(r["center"]) and sd == pytest.approx(r["width"])
-        d, space = np_[r["parameter"]]
-        assert space == "log" and type(d).__name__ == "Normal"

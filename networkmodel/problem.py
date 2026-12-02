@@ -5,17 +5,17 @@ model, kinase/TF drives, initial-condition policy, observation model), the loss 
 parameter layout (names, raw bounds, the zero-influence mask, the start θ), the parameterisation mode, the prior, the
 noise model and the objective built from them. It is created by the same code for the fit (``build_problem`` with the
 runner's live settings, then ``fit_prior``) and for every rebuild (``load_problem``: the run's recorded settings,
-inputs and resolved priors), so the profiles (reference refits, parameter workers), the process-parallel multistart
-workers, the T1.6 design report, LK-2 sampling (networkmodel.bayes_run) and the PEtab export all evaluate the objective
-the fit minimised.
+inputs and resolved priors), so the PEtab problem the fit, the profiles, the Laplace posterior and the empirical-Bayes
+loop give to sbmlsim (``networkmodel.exchange.petab.export_problem``), the T1.6 design report and the exports all
+evaluate the objective the fit minimised.
 
-There is exactly one constructor call of the objective: :meth:`Problem.make_objective`.
+The objective is the run's SBML model's (:meth:`Problem.numpy_objective`, ``networkmodel.objective_np``): the one
+place PhosKinTime evaluates it (``value``, ``terms``).
 
 The model specification ``<run>/model_spec/`` (written ONCE; a write never replaces a file with other content):
 
 - before the fit (``write_model_spec``): ``spec.json`` (the input files with their sha256, the run's recorded
-  effective settings and options, parameterisation, observation and noise model, optimizer with its recorded
-  criteria, lambdas, tol, max_iter, seed, the priors file and ``priors_resolved.csv`` with their sha256, the parameter
+  effective settings and options, parameterisation, observation and noise model, lambdas, seed, the priors file and ``priors_resolved.csv`` with their sha256, the parameter
   names), ``lower.npy``, ``upper.npy``, ``fixed_mask.npy`` (zero-influence coordinates and other fixed ones) and
   ``theta_start.npy`` (the first start of the fit);
 - after the fit (``write_fit``): ``theta_hat.npy``, ``fit.json`` (objective total, data term and prior term at θ̂)
@@ -295,7 +295,7 @@ def parameter_names(slices, idx) -> list[str]:
 @dataclass
 class Problem:
     """One estimation problem (see the module docstring). Built by ``build_problem``; ``finalize`` adds the prior's
-    fitted hyperparameters to the θ layout; ``make_objective`` is the one objective constructor.
+    fitted hyperparameters to the θ layout; ``numpy_objective`` is the one objective.
 
     Attributes:
         net (SimpleNamespace): ``PosteriorObjective.build_run_system``'s result (network, data frames, System).
@@ -386,66 +386,7 @@ class Problem:
         """Number of fitted prior hyperparameters on the tail of θ (pooling fixed_tau)."""
         return int(getattr(self.prior, "n_hyper", 0) or 0) if self.finalized else 0
 
-    def solver_config(self):
-        """The ODE solver configuration: the settings' recorded ``solver_fit``, else the live one (the fit).
-
-        Returns:
-            DiffraxSolverConfig: The configuration.
-        """
-        if "solver_fit" in self.settings:
-            from networkmodel.run_settings import solver_config_from
-
-            return solver_config_from(self.settings)
-        from networkmodel.backend import networkmodel_solver_config
-
-        return networkmodel_solver_config()
-
     # ---- the objective -------------------------------------------------------------------------------------------
-    def make_objective(self, prior, *, noise_prior: bool = True):
-        """THE objective constructor of PhosKinTime's fit and every rebuild (``GlobalODEScalarObjective``).
-
-        Args:
-            prior: A ``networkmodel.priors.Prior`` or None (data-only).
-            noise_prior (bool): Add the σ_m prior of an estimated noise (False: the data-only objective).
-
-        Returns:
-            GlobalODEScalarObjective: The objective over the current θ layout and bounds.
-        """
-        from networkmodel.OptimizationProblem import GlobalODEScalarObjective
-
-        return GlobalODEScalarObjective(prior=prior, sys=self.sys, slices=self.slices, loss_data=self.loss_data,
-                                        defaults=self.net.defaults, lambdas=self.lambdas,
-                                        time_grid=self.solver_times, xl=self.lower, xu=self.upper,
-                                        data_mode=self.data_mode, solver_config=self.solver_config(),
-                                        optimizer=self.optimizer, noise=self.noise, noise_prior=noise_prior)
-
-    def objective_problem(self, *, prior_off: bool = False):
-        """The finalised objective with the prior (``prior_off`` False) or the data-only objective (built once each).
-
-        The data-only objective has no prior term (neither the parameters' nor the σ_m prior of an estimated noise);
-        with fitted prior hyperparameters (pooling fixed_tau) it keeps their coordinates on the tail of θ
-        (``Prior.without_term``), and the estimated σ_m stay parameters (nuisance parameters of the profiles).
-
-        Args:
-            prior_off (bool): The data-only objective.
-
-        Returns:
-            GlobalODEScalarObjective: The objective.
-
-        Raises:
-            ModelSpecError: Before ``finalize``.
-        """
-        if not self.finalized:
-            raise ModelSpecError("Problem.finalize(prior) must run before the objective is used.")
-        key = bool(prior_off)
-        if key not in self._objectives:
-            if prior_off:
-                prior = self.prior.without_term() if self.n_hyper else None
-            else:
-                prior = self.prior
-            self._objectives[key] = self.make_objective(prior, noise_prior=not prior_off)
-        return self._objectives[key]
-
     def set_prior(self, prior) -> None:
         """Replace the prior after ``finalize`` without changing the θ layout (the empirical-Bayes outer loop).
 
@@ -455,24 +396,11 @@ class Problem:
         if int(getattr(prior, "n_hyper", 0) or 0) != self.n_hyper:
             raise ValueError("set_prior: the new prior changes the θ layout")
         self.prior = prior
-        self._objectives.pop(False, None)
         self._objectives.pop(("numpy", False), None)
 
-    def objective(self, *, prior_off: bool = False):
-        """The scalar objective callable (raw θ -> JAX scalar).
-
-        Args:
-            prior_off (bool): The data-only objective.
-
-        Returns:
-            Callable: ``GlobalODEScalarObjective.objective``.
-        """
-        return self.objective_problem(prior_off=prior_off).objective
-
     def numpy_unsupported(self) -> list[str]:
-        """Settings the numpy objective on the SBML model (``networkmodel.objective_np``) does not cover yet; empty
-        when it covers the problem. Until each is ported (PHASE_FINAL_ADD6/ADD7), ``value`` and ``terms`` evaluate
-        such problems with the JAX objective."""
+        """Settings the objective (``networkmodel.objective_np``) does not define; empty when it covers the problem.
+        Only pooling fixed_tau outside mode 'penalty' (never defined) is left."""
         why = []
         if self.n_hyper and self.prior is not None and self.prior.mode != "penalty":
             why.append("fitted prior hyperparameters (pooling fixed_tau) outside mode 'penalty'")
@@ -495,8 +423,7 @@ class Problem:
         return self._objectives[key]
 
     def value(self, theta, *, prior_off: bool = False) -> float:
-        """The objective at raw ``theta`` as a float: the SBML model's (``networkmodel.objective_np``), or the JAX
-        objective for the settings of ``numpy_unsupported``.
+        """The objective at raw ``theta`` on the run's SBML model (``networkmodel.objective_np``).
 
         Args:
             theta (array-like): Raw θ.
@@ -505,15 +432,10 @@ class Problem:
         Returns:
             float: The value.
         """
-        if not self.numpy_unsupported():
-            return self.numpy_objective(prior_off=prior_off).value(theta)
-        import jax.numpy as jnp
-
-        return float(self.objective(prior_off=prior_off)(jnp.asarray(theta, dtype=jnp.float64)))
+        return self.numpy_objective(prior_off=prior_off).value(theta)
 
     def terms(self, theta) -> dict:
-        """Objective total, data term and prior term at raw ``theta`` (the prior-on objective's breakdown): the SBML
-        model's (``networkmodel.objective_np``), or the JAX objective's for the settings of ``numpy_unsupported``.
+        """Objective total, data term and prior term at raw ``theta`` (the prior-on objective's breakdown).
 
         Args:
             theta (array-like): Raw θ.
@@ -521,39 +443,9 @@ class Problem:
         Returns:
             dict: objective, data_term, prior_term and breakdown (floats).
         """
-        if not self.numpy_unsupported():
-            r = self.numpy_objective().terms(theta)
-            r["breakdown"] = {k: float(v) for k, v in r["breakdown"].items()}
-            return {k: (float(v) if k != "breakdown" else v) for k, v in r.items()}
-        total, br = self.objective_problem()._objective_raw(np.asarray(theta, dtype=np.float64))
-        br = {k: float(v) for k, v in br.items()}
-        prior_term = float(br.get("prior", 0.0))
-        return {"objective": float(total), "data_term": float(total) - prior_term, "prior_term": prior_term,
-                "breakdown": br}
-
-    def context(self, output_dir, *, prior_off: bool = False, theta=None):
-        """An ``InferenceContext`` for this problem (fit, multistart worker, profile or posterior worker).
-
-        Args:
-            output_dir (str | Path): The context's output folder.
-            prior_off (bool): The data-only objective.
-            theta (array-like | None): θ0 of the context; None: θ̂ when known, else the start.
-
-        Returns:
-            InferenceContext: Objective, θ0, bounds, data mode, names, optimizer settings and n_eff.
-        """
-        from networkmodel.BayesianInference import InferenceContext
-        from networkmodel.utils import n_eff_from_loss_data
-
-        if theta is None:
-            theta = self.theta_hat if self.theta_hat is not None else self.theta_start
-        weights = {k: self.lambdas[k] for k in ("protein", "rna", "phospho")} | {
-            "prior": 0.0 if prior_off else self.lambdas["prior"]}
-        return InferenceContext(objective_fun=self.objective(prior_off=prior_off), theta0=np.asarray(theta),
-                                lower=self.lower, upper=self.upper, mode=self.data_mode, output_dir=output_dir,
-                                parameter_names=list(self.parameter_names), maxiter=int(self.max_iter),
-                                tol=float(self.tol), optimizer=str(self.optimizer),
-                                n_eff=n_eff_from_loss_data(self.loss_data, self.data_mode, weights=weights))
+        r = self.numpy_objective().terms(theta)
+        r["breakdown"] = {k: float(v) for k, v in r["breakdown"].items()}
+        return {k: (float(v) if k != "breakdown" else v) for k, v in r.items()}
 
     # ---- likelihood pieces (LK-2, PEtab) ------------------------------------------------------------------------
     def likelihood_rows(self) -> dict:
@@ -712,14 +604,14 @@ def fit_prior(problem: Problem, args, *, output_dir, log) -> Any:
         nv = resolve_noise_var(spec)
         nv_values, pilot = nv["values"], None
         if nv["rule"] == "pilot":
-            # One prior-off fit, warm-started from the first multistart start (theta0 projected on the box).
-            from networkmodel.optimizers import minimize_bounded
+            # One prior-off fit in sbmlsim, started at θ_start (networkmodel.fit_sbmlsim.fit_once).
+            from networkmodel.fit_sbmlsim import fit_once
+            from networkmodel.run_settings import load_run_settings
             from networkmodel.utils import n_eff_per_modality
 
-            pp = problem.make_objective(None)
-            pres = minimize_bounded(pp.objective, problem.theta_start, problem.lower, problem.upper,
-                                    optimizer="lbfgsb")
-            _, pbrk = pp._objective_raw(np.asarray(pres.theta, dtype=float))
+            pres = fit_once(problem, problem.theta_start, Path(output_dir) / "prior_pilot",
+                            eff=load_run_settings(output_dir), cores=int(getattr(args, "cores", 1)))
+            pbrk = pres["terms"]
             loss = {m: float(pbrk[m]) for m in ("protein", "mrna", "phospho") if m in pbrk}
             wsum = {"protein": float(np.sum(loss_data.get("w_prot", []))),
                     "mrna": float(np.sum(loss_data.get("w_rna", []))),
@@ -730,13 +622,13 @@ def fit_prior(problem: Problem, args, *, output_dir, log) -> Any:
             if not nv_values or not all(v > 0.0 for v in nv_values.values()):  # review N2
                 raise RuntimeError(f"noise_var = 'pilot': non-positive or empty sigma²-hat {nv_values}; use "
                                    "'design_delta' or a table")
-            if pres.status != "converged":
-                log.warning("[Prior] pilot prior-off fit ended %s (KKT %.3g): sigma²-hat from a stalled fit",
-                            pres.status, pres.kkt_residual)
-            pilot = {"status": pres.status, "kkt_residual": float(pres.kkt_residual),
-                     "objective": float(pres.final_objective), "loss_terms": loss, "n_eff": neff}
-            log.info("[Prior] pilot prior-off fit: %s, objective %.8g; noise_var %s", pres.status,
-                     pres.final_objective, nv_values)
+            status = "converged" if pres["success"] else "failed"
+            if not pres["success"]:
+                log.warning("[Prior] pilot prior-off fit (sbmlsim) did not succeed: sigma²-hat from a stalled fit")
+            pilot = {"status": status, "engine": "sbmlsim", "objective": float(pres["objective"]),
+                     "loss_terms": loss, "n_eff": neff}
+            log.info("[Prior] pilot prior-off fit: %s, objective %.8g; noise_var %s", status, pres["objective"],
+                     nv_values)
         pow_ = pseudo_observation_weight(nv_values, n_obs, lam)
         calib = {"noise_var_rule": nv["rule"], "noise_var": nv_values, "delta": nv["delta"],
                  "n_obs": n_obs, "lambdas": lam, "kappa_1": pow_, "pilot": pilot}

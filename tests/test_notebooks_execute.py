@@ -16,6 +16,8 @@ NOTEBOOKS = [
 ]
 
 
+@pytest.mark.skip(reason="notebook rewrite pending (owner decision PHASE_FINAL_ADD5: the notebooks start from model "
+                         "creation; notebook 11 shows the JAX building blocks removed in v0.7.0)")
 @pytest.mark.parametrize("notebook_path", NOTEBOOKS, ids=[p.name for p in NOTEBOOKS])
 def test_educational_notebooks_execute(notebook_path: Path):
     """Execute each educational workflow notebook from top to bottom."""

@@ -57,7 +57,7 @@ def series_scales(h, y, w, ids, n_series, mode, xp=np):
         ids (array-like): Series index of every row (static, NumPy).
         n_series (int): Number of series.
         mode (str): "analytic_scale" or "analytic_scale_offset".
-        xp (module): Array namespace, ``numpy`` or ``jax.numpy``.
+        xp (module): Array namespace (``numpy``).
 
     Returns:
         tuple: (s, b), arrays of length ``n_series``.
@@ -104,28 +104,17 @@ def scales_from_trajectory(Y, loss_data, idx) -> dict:
     Returns:
         dict: key -> ``(s, b)`` as floats.
     """
-    import jax
-    import jax.numpy as jnp
-
-    from networkmodel.backend import _extract_offsets, _global_networkmodel_observable
+    from networkmodel.objective_np import _rows
 
     mode = str(loss_data.get("observable_scaling", "fold_change"))
-    Y = jnp.asarray(Y, dtype=jnp.float64)
-    offsets, counts = _extract_offsets(jnp.asarray(loss_data["prot_map"], dtype=jnp.int32))
-    n_sites = jnp.asarray(loss_data.get("n_sites", counts), dtype=jnp.int32)
-    max_count = int(np.max(np.asarray(loss_data["prot_map"], dtype=np.int32)[:, 1]))
-    layout = str(loss_data.get("state_layout", "standard"))
+    Y = np.asarray(Y, dtype=float)
     out = {}
     for modality, layer in (("protein", "protein"), ("rna", "mrna"), ("phospho", "phospho")):
         suffix = MODALITIES[modality][0]
         if not len(loss_data.get(f"obs_{suffix}", [])):
             continue
-        p = jnp.asarray(loss_data[f"p_{suffix}"], dtype=jnp.int32)
-        t = jnp.asarray(loss_data[f"t_{suffix}"], dtype=jnp.int32)
-        sites = jnp.asarray(loss_data["s_pho"], dtype=jnp.int32) if layer == "phospho" else jnp.zeros_like(p)
-        h = jax.vmap(lambda pi, si, ti: _global_networkmodel_observable(
-            Y, offsets, counts, n_sites, pi, ti, layer=layer, site_idx=si, layout=layout, max_count=max_count,
-            normalise=False))(p, sites, t)
+        base_key = {"protein": "prot_base_idx", "rna": "rna_base_idx", "phospho": "pho_base_idx"}[modality]
+        h, _obs, _w = _rows(Y, loss_data, suffix, layer, base_key, normalise=False)
         ids, keys = series_ids(loss_data, modality)
         s, b = series_scales(np.asarray(h), np.asarray(loss_data[f"obs_{suffix}"], float),
                              np.asarray(loss_data[f"w_{suffix}"], float), ids, len(keys), mode, xp=np)

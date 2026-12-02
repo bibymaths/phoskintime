@@ -1,6 +1,9 @@
 """c_k pooling = "fixed_tau" (owner POOLING_DECISION_1 item 4 / POOLING_GENERAL "fixed_tau"): ln c_k ~ N(mu, tau²) with
 mu estimated (broad normal hyperprior on the design middle) and tau FIXED by the priors file (default 1.0, ln scale).
-The joint-MAP estimated-tau mode is removed (POOLING_GENERAL 1): its names stop with an error naming empirical_bayes."""
+The joint-MAP estimated-tau mode is removed (POOLING_GENERAL 1): its names stop with an error naming empirical_bayes.
+
+Without JAX (PHASE_FINAL_ADD6/ADD7): the no-collapse fit uses the gradient written out in numpy, and the θ seam
+(formerly backend.prior_term_from_theta) is checked on networkmodel.objective_np.Objective."""
 import math
 from pathlib import Path
 
@@ -14,13 +17,6 @@ NAMES = ["c_k[K0]", "c_k[K1]", "c_k[K2]", "A_i[P0]", "B_i[P0]", "C_i[P0]", "D_i[
 LO = np.array([1e-4, 2e-4, 1e-4, 2e-5, 1e-4, 3e-5, 1e-4, 1e-4, 1e-4, 0.5])
 HI = np.array([11.0, 5.0, 11.0, 8.0, 0.6, 65.0, 9.2, 9.2, 9.2, 5.0])
 BETA = {"K0": 0.3, "K1": -1.73}
-
-
-@pytest.fixture(autouse=True)
-def _x64():
-    from networkmodel.backend import ensure_jax_float64
-
-    ensure_jax_float64()
 
 
 def _spec(pooling, **extra):
@@ -53,8 +49,6 @@ def test_fixed_tau_has_one_hyperparameter_mu_centred_on_the_design_middle():
 
 
 def test_fixed_tau_term():
-    import jax.numpy as jnp
-
     pr = _resolve(tau=0.7)
     x = np.array([0.2, 0.05, 1.5, 1.0, 0.05, 0.5, 0.05, 0.1, 1.0, 1.0])
     m = 0.4
@@ -62,14 +56,12 @@ def test_fixed_tau_term():
               for r, v in zip(pr.rows, x) if r["family"] == "lognormal" and r["pooling"] == "none")
     mu, (h,) = math.log(m), pr.hyper_rows
     pooled = float(np.sum(((np.log(x[:3]) - mu) / 0.7) ** 2)) + ((mu - h["center"]) / h["width"]) ** 2
-    assert math.isclose(float(pr.term(jnp.asarray(x), jnp.asarray([m]))), ind + pooled, rel_tol=1e-12)
+    assert math.isclose(float(pr.term(x, np.asarray([m]))), ind + pooled, rel_tol=1e-12)
 
 
 def test_fixed_tau_does_not_collapse():
     """K = 40 kinases, half informed by data (ln c_k ≈ d_k, sd 0.1), tau = 1: informed members keep their spread and
     move by at most tau-shrinkage (σ²/(σ²+τ²) ≈ 1 %) towards mu; uninformed members go to mu-hat."""
-    import jax
-    import jax.numpy as jnp
     from scipy.optimize import minimize
 
     from networkmodel.priors import resolve
@@ -85,14 +77,24 @@ def test_fixed_tau_does_not_collapse():
     informed = np.arange(K) < K // 2
     sigma = 0.1
 
+    (h,) = pr.hyper_rows
+    tau, mu0, s_mu = float(h["hyper_width"]), float(h["center"]), float(h["width"])
+    assert pr.aggregation == "sum" and all(r["pooling"] == "fixed_tau" for r in pr.rows)
+
     def f(z):  # z = (ln c_1..K, ln m)
         lc, lm = z[:K], z[K:]
-        data = jnp.sum(jnp.where(informed, ((lc - d) / sigma) ** 2, 0.0))
-        return data + pr.term(jnp.exp(lc), jnp.exp(lm))
+        data = np.sum(np.where(informed, ((lc - d) / sigma) ** 2, 0.0))
+        return data + pr.term(np.exp(lc), np.exp(lm))
 
-    vg = jax.jit(jax.value_and_grad(f))
+    def grad(z):  # of f: the pooled term strength·(Σ ((lc − lm)/τ)² + ((lm − mu0)/s_mu)²)
+        lc, lm = z[:K], z[K]
+        g = np.empty(K + 1)
+        g[:K] = 2.0 * np.where(informed, (lc - d) / sigma ** 2, 0.0) + 2.0 * pr.strength * (lc - lm) / tau ** 2
+        g[K] = 2.0 * pr.strength * (-np.sum(lc - lm) / tau ** 2 + (lm - mu0) / s_mu ** 2)
+        return g
+
     z0 = np.zeros(K + 1)
-    res = minimize(lambda z: [np.asarray(v, float) for v in vg(jnp.asarray(z))], z0, jac=True, method="L-BFGS-B",
+    res = minimize(lambda z: (f(z), grad(z)), z0, jac=True, method="L-BFGS-B",
                    options={"gtol": 1e-12, "ftol": 1e-15, "maxiter": 10000})
     lc, mu = res.x[:K], res.x[K]
     shift = np.abs(lc[informed] - d[informed])
@@ -111,10 +113,10 @@ def test_removed_estimated_tau_mode_stops_with_an_error_naming_empirical_bayes()
 
 
 def test_fixed_tau_round_trip_seam_and_adapters(tmp_path):
-    import jax
-    import jax.numpy as jnp
+    from types import SimpleNamespace
 
-    from networkmodel.backend import prior_term_from_theta
+    from networkmodel.objective_np import Objective
+    from networkmodel.parameterisation import to_physical_np
     from networkmodel.priors import Prior
 
     pr = _resolve(tau=0.8)
@@ -123,9 +125,13 @@ def test_fixed_tau_round_trip_seam_and_adapters(tmp_path):
     assert back.n_hyper == 1 and back.hyper_rows[0]["hyper_width"] == 0.8
     slices = {"c_k": slice(0, 3), "A_i": slice(3, 4), "B_i": slice(4, 5), "C_i": slice(5, 6), "D_i": slice(6, 7),
               "Dp_i": slice(7, 8), "E_i": slice(8, 9), "tf_scale": slice(9, 10)}
-    raw = jnp.asarray(np.linspace(-2.0, 1.0, 11))
-    sp = jax.nn.softplus(raw)
-    assert float(prior_term_from_theta(back, raw, slices)) == float(pr.term(sp[:10], sp[10:]))
+    raw = np.linspace(-2.0, 1.0, 11)
+    sp = to_physical_np(raw)
+    problem = SimpleNamespace(sys=SimpleNamespace(), prior=back, lambdas={}, loss_data={}, data_mode=SimpleNamespace(),
+                              slices=slices, solver_times=np.zeros(1), noise=None)
+    ob = Objective(problem)
+    ob.trajectory = lambda theta: (ob.time_grid, np.ones((1, 1)))  # the prior term only
+    assert float(ob.terms(raw)["prior_term"]) == float(pr.term(sp[:10], sp[10:]))
     assert pr.hyper_init().shape == (1,) and pr.hyper_bounds()[0].shape == (1,)
     # PHASE_FINAL_ADD7 item 5: the PEtab form is the members' marginal prior (mu integrated out) plus the correlation
     import math

@@ -17,7 +17,7 @@ from networkmodel.backend import DataMode
 
 
 def write_mode_metadata(output_dir: str | Path, mode: DataMode, *, objective_value: float | None = None,
-                        objective_backend: str = "jaxopt.ProjectedGradient") -> Path:
+                        objective_backend: str = "sbmlsim least_squares (networkmodel.fit_sbmlsim)") -> Path:
     """Write ``mode_metadata.json``: data mode, available layers, active and skipped loss terms, backends.
 
     Args:
@@ -37,7 +37,7 @@ def write_mode_metadata(output_dir: str | Path, mode: DataMode, *, objective_val
         "active_loss_terms": list(mode.active_loss_terms),
         "skipped_loss_terms": list(mode.skipped_loss_terms),
         "objective_backend": str(objective_backend),  # the optimizer actually used (networkmodel.optimizers label)
-        "solver_backend": "diffrax.Kvaerno4/Kvaerno5",
+        "solver_backend": "roadrunner / sbmlsim-core CVODE (the run's SBML model)",
     }
     if objective_value is not None:
         payload["scalar_objective"] = float(objective_value)
@@ -47,7 +47,7 @@ def write_mode_metadata(output_dir: str | Path, mode: DataMode, *, objective_val
 
 
 def write_scalar_result_tables(output_dir: str | Path, mode: DataMode, objective_values,
-                               objective_backend: str = "jaxopt.ProjectedGradient") -> dict[str, Path]:
+                               objective_backend: str = "sbmlsim least_squares (networkmodel.fit_sbmlsim)") -> dict[str, Path]:
     """Write the scalar objective tables and the mode metadata.
 
     Writes ``scalar_objective.csv`` (objective, data mode, active layers), ``pareto_F.csv`` (the objective column only,

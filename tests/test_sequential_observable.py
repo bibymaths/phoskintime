@@ -18,13 +18,10 @@ def _occ(row, j):
 
 @pytest.mark.parametrize("site", [0, 1, 2])
 def test_loss_observable_is_site_occupancy(site):
-    import jax.numpy as jnp
+    from networkmodel.objective_np import _observable
 
-    from networkmodel.backend import _global_networkmodel_observable
-
-    got = float(_global_networkmodel_observable(
-        jnp.asarray(Y), jnp.array([0]), jnp.array([3]), jnp.array([3]), 0, 1, layer="phospho", site_idx=site,
-        base_idx=0, layout="sequential", max_count=3))
+    got = float(_observable(np.asarray(Y, float), 0, 3, 3, 1, 0, layer="phospho", site=site, layout="sequential",
+                            normalise=True))
     np.testing.assert_allclose(got, _occ(Y[1], site) / _occ(Y[0], site), rtol=1e-12)
 
 

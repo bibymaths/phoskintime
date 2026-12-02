@@ -205,9 +205,8 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
     out.mkdir(parents=True, exist_ok=True)
     run = label
     opts = from_run(eff)
-    # the reference the problem is checked against: the objective on the SBML model (networkmodel.objective_np), or
-    # the JAX objective for the settings it does not cover yet (Problem.numpy_unsupported)
-    problem = problem_def.objective_problem() if problem_def.numpy_unsupported() else problem_def.numpy_objective()
+    # the reference the problem is checked against: the objective on the SBML model (networkmodel.objective_np)
+    problem = problem_def.numpy_objective()
     prior = problem_def.prior
     _refuse(eff, opts, prior)
     sys_obj, idx, slices = problem.sys, problem.sys.idx, problem.slices
@@ -227,7 +226,7 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
         plan_sys = sys_obj
     plan = make_plan(plan_sys, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
                      drive_baseline_tau=eff.get("drive_baseline_tau"), model_code=model_code)
-    verified = verify_rhs(plan, sys_obj, fitted)
+    verified = verify_rhs(plan, plan_sys)  # the written SBML in roadrunner against the plan
     y0 = np.asarray(plan_sys.y0(), dtype=float)
     bt = dict(getattr(sys_obj, "baseline_times", None) or eff["baseline_times"])
     if abs(float(bt["protein"]) - float(problem.time_grid[0])) > 0 or abs(float(bt["phospho"]) -

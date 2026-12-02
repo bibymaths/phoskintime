@@ -13,8 +13,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTEIN_TIMES = [0.0, 0.5, 0.75, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
@@ -54,7 +52,7 @@ def write_config(path: Path, *, model: str = "distributive", n_starts: int = 2, 
 def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", flat_kinases: bool = False,
                      max_iter: int = 5, until_payload: bool = False, timeout: int = 3000,
                      optimizer: str | None = "projected_gradient", cores: int = 1, profile: bool = False,
-                     profile_grid_size: int = 3, settings: dict | None = None, fit_engine: str = "jax",
+                     profile_grid_size: int = 3, settings: dict | None = None,
                      rerun: bool = False):
     """Run the networkmodel runner on the synthetic inputs in a fresh process; returns (output dir, config path,
     return code). Small settings: projected gradient, ``max_iter`` iterations, 2 starts.
@@ -64,8 +62,7 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
     refits take minutes per grid point. The fit's outputs written up to then: network_*.csv, observations_scaled/, optimization/,
     metadata.json (regulators, effective_settings).
 
-    ``fit_engine``: "jax" (default here: these tests exercise PhosKinTime's own fit and its settings) or "sbmlsim"
-    (the runner's default, networkmodel.fit_sbmlsim). ``optimizer`` None keeps the config's optimizer (lbfgsb); ``cores`` > 1 runs the multistart in parallel;
+    The fit runs in sbmlsim (networkmodel.fit_sbmlsim). ``optimizer`` None keeps the config's optimizer (lbfgsb); ``cores`` > 1 runs the multistart in parallel;
     ``profile`` runs the profiles of parameter 0 to the end (``profile_grid_size`` points); ``settings``: further
     config.toml values (``write_config``). ``rerun``: run the same command again on the inputs and configuration
     already in ``folder`` (not rewritten: their bytes, which the model specification records, stay the same; the log
@@ -90,7 +87,7 @@ def run_networkmodel(folder: Path, *, flags=(), model: str = "distributive", fla
            "--tf-net", str(p["tf_net"]), "--ms", str(p["ms"]), "--rna", str(p["rna"]),
            "--kinopt", str(p["kinopt"]), "--tfopt", str(p["tfopt"]), "--output-dir", str(out), "--cores", str(cores),
            "--max-iter", str(max_iter), *(["--optimizer", optimizer] if optimizer else []),
-           "--fit-engine", fit_engine, *flags]
+           *flags]
     env = dict(os.environ, MPLBACKEND="Agg")
     log = open(folder / ("run_rerun.log" if rerun else "run.log"), "w", encoding="utf-8")
     proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)

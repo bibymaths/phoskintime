@@ -1,6 +1,9 @@
 """PRIOR-B (owner DECISIONS_M2 item 1): KinOpt β centre with a design-middle fallback for β ≤ 0 / missing, the
 c_k pooling toggle (now pooling = "none" | "fixed_tau"; see tests/test_pooling_fixed_tau.py), and
-priors_lognormal.toml as the shipped default (priors_legacy.toml unchanged)."""
+priors_lognormal.toml as the shipped default (priors_legacy.toml unchanged).
+
+Without JAX (PHASE_FINAL_ADD6/ADD7): backend.prior_term_from_theta was removed; the split of θ into model coordinates
+and the hyper tail is checked on networkmodel.objective_np.Objective."""
 import math
 from pathlib import Path
 
@@ -14,13 +17,6 @@ NAMES = ["c_k[K0]", "c_k[K1]", "c_k[K2]", "A_i[P0]", "B_i[P0]", "C_i[P0]", "D_i[
 LO = np.array([1e-4, 1e-4, 1e-4, 2e-5, 1e-4, 3e-5, 1e-4, 1e-4, 1e-4, 0.5])
 HI = np.array([11.0, 11.0, 11.0, 8.0, 0.6, 65.0, 9.2, 9.2, 9.2, 5.0])
 BETA = {"K0": 0.3, "K1": -1.73}  # K1: β ≤ 0; K2: missing
-
-
-@pytest.fixture(autouse=True)
-def _x64():
-    from networkmodel.backend import ensure_jax_float64
-
-    ensure_jax_float64()
 
 
 def _lognormal(pooling="none", extra=""):
@@ -83,23 +79,33 @@ def test_strength_is_one_pseudo_observation_sum():
         resolve(spec, NAMES, LO, HI, kinopt_beta=BETA)
 
 
-def test_prior_term_from_theta_splits_the_hyper_tail():
-    """backend.prior_term_from_theta: model coordinates via the slices (softplus), hyper tail softplus as well."""
-    import jax
-    import jax.numpy as jnp
+def _prior_term(prior, raw, slices):
+    """The prior term of objective_np.Objective at raw θ (the data term is not used: a fixed trajectory)."""
+    from types import SimpleNamespace
 
-    from networkmodel.backend import prior_term_from_theta
+    from networkmodel.objective_np import Objective
+
+    problem = SimpleNamespace(sys=SimpleNamespace(), prior=prior, lambdas={}, loss_data={}, data_mode=SimpleNamespace(),
+                              slices=slices, solver_times=np.zeros(1), noise=None)
+    ob = Objective(problem)
+    ob.trajectory = lambda theta: (ob.time_grid, np.ones((1, 1)))
+    return ob.terms(raw)["prior_term"]
+
+
+def test_prior_term_from_theta_splits_the_hyper_tail():
+    """objective_np.Objective: model coordinates via the slices (softplus), hyper tail softplus as well."""
+    from networkmodel.parameterisation import to_physical_np
 
     pr = _lognormal("fixed_tau")
     slices = {"c_k": slice(0, 3), "A_i": slice(3, 4), "B_i": slice(4, 5), "C_i": slice(5, 6), "D_i": slice(6, 7),
               "Dp_i": slice(7, 8), "E_i": slice(8, 9), "tf_scale": slice(9, 10)}
-    raw = jnp.asarray(np.linspace(-2.0, 1.0, 11))
-    sp = jax.nn.softplus(raw)
+    raw = np.linspace(-2.0, 1.0, 11)
+    sp = to_physical_np(raw)
     order = ["c_k", "A_i", "B_i", "C_i", "D_i", "Dp_i", "E_i", "tf_scale"]
-    phys = jnp.concatenate([sp[slices[k]] for k in order])
-    assert float(prior_term_from_theta(pr, raw, slices)) == float(pr.term(phys, sp[10:]))
+    phys = np.concatenate([sp[slices[k]] for k in order])
+    assert float(_prior_term(pr, raw, slices)) == float(pr.term(phys, sp[10:]))
     ind = _lognormal()
-    assert float(prior_term_from_theta(ind, raw[:10], slices)) == float(ind.term(phys))
+    assert float(_prior_term(ind, raw[:10], slices)) == float(ind.term(phys))
 
 
 def test_positive_beta_outside_the_design_box_falls_back():

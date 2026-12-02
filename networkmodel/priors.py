@@ -677,14 +677,12 @@ class Prior:
 
         Args:
             theta_physical (array-like): Physical parameter values in row order.
-            xp (module | None): Array namespace; None uses ``jax.numpy``.
+            xp (module | None): Array namespace; None uses ``numpy``.
 
         Returns:
             Array: The residuals (empty when every family is flat).
         """
-        import jax.numpy as jnp
-
-        xp = jnp if xp is None else xp
+        xp = np if xp is None else xp
         th = xp.asarray(theta_physical)
         parts = []
         for (fam, scale, _grp), ks in self._groups().items():
@@ -718,7 +716,7 @@ class Prior:
 
         Args:
             theta_physical (array-like): Physical parameter values in row order.
-            xp (module | None): Array namespace; None uses ``jax.numpy``.
+            xp (module | None): Array namespace; None uses ``numpy``.
             strength (float): Precision multiplier.
 
         Returns:
@@ -727,9 +725,7 @@ class Prior:
         Raises:
             NotImplementedError: If the prior has fixed_tau hyperparameters.
         """
-        import jax.numpy as jnp
-
-        xp = jnp if xp is None else xp
+        xp = np if xp is None else xp
         if self.n_hyper:
             raise NotImplementedError("mode 'likelihood' with fixed_tau pooling is not implemented")
         th = xp.asarray(theta_physical)
@@ -751,10 +747,8 @@ class Prior:
     def _pooled(self, theta_physical, hyper_physical, xp=None):
         """pooling fixed_tau, in penalty units (2 × −log density, constants dropped), summed over the pools:
         Σ_k ((ln θ_k − mu)/tau)² + ((mu − mu0)/s_mu)²,  mu = ln(hyper), tau fixed (convex: no collapse).
-        ``xp``: array namespace (None: jax.numpy)."""
-        if xp is None:
-            import jax.numpy as xp
-        jnp = xp
+        ``xp``: array namespace (None: numpy)."""
+        jnp = np if xp is None else xp
         pools = _pool_members(self.rows, "fixed_tau")
         th, hyper = jnp.asarray(theta_physical), jnp.asarray(hyper_physical)
         total = 0.0
@@ -766,7 +760,7 @@ class Prior:
         return total
 
     def term(self, theta_physical, hyper_physical=None):
-        """The objective's prior term (JAX scalar), or None when mode is 'none' / every family is flat.
+        """The objective's prior term, or None when mode is 'none' / every family is flat.
         ``hyper_physical``: the fitted hyperparameters exp(mu) when the prior has them (pooling fixed_tau).
 
         Penalty mode: strength · Σ r² (aggregation "sum") or divided by the number of parameters ("mean"), with the
@@ -777,7 +771,7 @@ class Prior:
             hyper_physical (array-like | None): Physical hyperparameter values.
 
         Returns:
-            jax.Array | None: The term, or None when the prior is not active.
+            float | None: The term, or None when the prior is not active.
 
         Raises:
             ValueError: If the prior has hyperparameters and ``hyper_physical`` is None.
@@ -787,16 +781,14 @@ class Prior:
         if self.n_hyper and hyper_physical is None:
             raise ValueError("this prior has fitted hyperparameters (pooling fixed_tau): pass hyper_physical")
         if self.mode == "penalty":
-            r = self.residuals(theta_physical)
-            import jax.numpy as jnp
-
+            r = np.asarray(self.residuals(theta_physical))
             if not self.n_hyper:
                 if self.aggregation == "mean":
                     if r.shape[0] == self.n:
-                        return self.strength * jnp.mean(r * r)
-                    return self.strength * (jnp.sum(r * r) / self.n)
-                return self.strength * jnp.sum(r * r)
-            total = jnp.sum(r * r) + self._pooled(theta_physical, hyper_physical)
+                        return self.strength * float(np.mean(r * r))
+                    return self.strength * (float(np.sum(r * r)) / self.n)
+                return self.strength * float(np.sum(r * r))
+            total = float(np.sum(r * r)) + float(self._pooled(theta_physical, hyper_physical, xp=np))
             return self.strength * (total / self.n if self.aggregation == "mean" else total)
         return self.neg_log_density(theta_physical, strength=self.strength)
 
@@ -967,38 +959,6 @@ class Prior:
             mu = (np.sum(np.log(th[np.asarray(ks)])) / tau2 + float(h["center"]) / s2) / (len(ks) / tau2 + 1.0 / s2)
             out.append(min(max(math.exp(mu), h["lower"]), h["upper"]))
         return np.asarray(out, dtype=float)
-
-    def to_numpyro(self):
-        """{parameter: (numpyro distribution, space)} with space 'linear' (density over θ) or 'log' (density over
-        ln θ). −Σ log_prob equals the objective term up to a constant. Raises for hierarchical_lognormal.
-
-        Returns:
-            dict: {parameter: (distribution, space)}; Uniform over the bounds for flat priors and mode "none".
-
-        Raises:
-            ValueError: For fixed_tau hyperparameters or a hierarchical_lognormal family.
-        """
-        import numpyro.distributions as dist
-
-        if self.n_hyper:
-            raise ValueError("pooling fixed_tau (fitted hyperparameter mu) needs a hierarchical NumPyro model")
-        out = {}
-        for r in self.rows:
-            fam, lo, hi = r["family"], r["lower"], r["upper"]
-            if self.mode == "none" or fam == "flat":
-                out[r["parameter"]] = (dist.Uniform(lo, hi), "linear")
-                continue
-            if fam == "hierarchical_lognormal":
-                raise ValueError(f"{r['parameter']}: hierarchical_lognormal needs a group-level sample site; "
-                                 "not translated")
-            s = self._sigma_eff(r["width"])
-            if fam == "halfnormal":
-                out[r["parameter"]] = (dist.HalfNormal(s), "linear")
-            elif fam == "normal" and r["scale"] == "linear":
-                out[r["parameter"]] = (dist.Normal(r["center"], s), "linear")
-            else:  # lognormal or log-scale normal: Normal on ln θ (V28)
-                out[r["parameter"]] = (dist.Normal(math.log(r["center"]), s), "log")
-        return out
 
 
 def _fmt(v):

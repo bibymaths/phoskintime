@@ -28,7 +28,6 @@ import numpy as np
 import pandas as pd
 
 from networkmodel.BuildMatrix import build_W_parallel, build_tf_matrix
-from networkmodel.OptimizationProblem import build_weight_functions
 from networkmodel.config import (
     WEIGHTING_METHOD_PROTEIN,
     WEIGHTING_METHOD_RNA,
@@ -314,3 +313,24 @@ def load_run_system(run_dir, *, params_file: str = "fitted_params_picked.json", 
                       for k, v in fitted.items() if k in net.defaults})
     net.run_settings = run_eff
     return net
+
+
+def build_weight_functions(method_protein="uniform", method_rna="uniform", time_grid=None):
+    """Validate the weighting methods: only uniform weighting is implemented (KNOWN_ISSUES.md N4).
+
+    Args:
+        method_protein (str): Weighting method for protein observations; must be "uniform".
+        method_rna (str): Weighting method for RNA observations; must be "uniform".
+        time_grid (array-like | None): Time grid, returned unchanged.
+
+    Returns:
+        dict: {"protein": method_protein, "rna": method_rna, "time_grid": time_grid}.
+
+    Raises:
+        ValueError: If a method is not "uniform".
+    """
+    for name, method in (("protein", method_protein), ("rna", method_rna)):
+        if method != "uniform":
+            raise ValueError(f"Weighting method {method!r} for {name} is not supported: only 'uniform' weighting is "
+                             "implemented (see KNOWN_ISSUES.md N4).")
+    return {"protein": method_protein, "rna": method_rna, "time_grid": time_grid}

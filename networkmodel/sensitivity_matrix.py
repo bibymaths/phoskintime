@@ -1,72 +1,126 @@
 """Observable sensitivity matrix and Fisher information of a networkmodel run (T1.6; DYNESTYX memo §d).
 
 S(φ) = ∂ỹ/∂φ, φ = ln θ of the free parameters, ỹ_r = h_r(θ)/σ_r the model observables of the loss rows (the fit's own
-observables, backend.predict_observables), standardised by the per-row noise scale: the LK-1 σ̂_m on the ln scale
-(observation_model log_fc_gaussian: h = ln FC) or, under the legacy data term, σ_m from the PROFILE_RULE approximation
-σ̂² = f_ref / n_eff with the λ_m-implied modality variances (h = FC). Computed with jax.jacrev through the ODE solve.
+observables, networkmodel.objective_np.predict_observables on the run's SBML model), standardised by the per-row noise
+scale: the LK-1 σ̂_m on the ln scale (observation_model log_fc_gaussian: h = ln FC) or, under the legacy data term, σ_m
+from the PROFILE_RULE approximation σ̂² = f_ref / n_eff with the λ_m-implied modality variances (h = FC).
+
+S is computed by central differences in φ (PHASE_FINAL_ADD7 item 12) on trajectories of the SBML model in roadrunner at
+rtol 1e-12 / atol 1e-14 (``JACOBIAN_TOLERANCES``); with the step ``JACOBIAN_STEP`` (1e-4 in ln θ) it matches the
+former JAX Jacobian to ~1e-7 relative (1.3e-7 on a synthetic run; the investigation: 2.3e-7,
+.final/reports/C_JACOBIANS_STEADYSTATE.md), limited by the JAX solve at rtol 1e-8.
 
 F = SᵀS (Fisher information in log coordinates), optionally F_post = F + P with P = diag(1 / w_j²) the prior precision
 of lognormal prior rows (priors_resolved.csv). From F: singular values of S, numerical rank (σ_k/σ_1 > rank_tol), the
 near-null directions named by their loadings, predicted sd of ln θ_j (sqrt(diag F_post⁻¹)) and a predicted label
 "two-sided" when θ̂_j·exp(±1.96 sd_j) lies inside both bounds.
 
-Designs (extra rows evaluated with the same RHS and observables): see networkmodel.experiment_design. Entry points:
-`observable_function`, `sensitivity_matrix` and `fisher_summary`.
+Designs (extra rows evaluated with the same model and observables): see networkmodel.experiment_design. Entry points:
+`solve`, `central_jacobian`, `sensitivity_matrix` and `fisher_summary`.
 """
 from __future__ import annotations
 
 import numpy as np
 
+JACOBIAN_TOLERANCES = {"rtol": 1e-12, "atol": 1e-14, "max_steps": 10 ** 7}
+JACOBIAN_STEP = 1e-4  # central-difference step in ln θ; measured against the former JAX Jacobian on a synthetic run:
+# 1.3e-7 relative (6e-6: 1.6e-6, solver noise; 1e-3: 1.8e-7)
 
-def observable_function(problem, *, modalities=None):
-    """Build f(φ_free) -> standardised observables for a GlobalODEScalarObjective ``problem``.
 
-    Uses the problem's sys, loss_data, data_mode, lambdas and objective trajectory. φ = ln θ (physical) of the free
-    parameters (those with ``xu > xl``); the fixed ones come from the base raw vector passed to f. Each loss row's
-    observable h (ln h under the log_fc_gaussian observation model, floored at ``FC_FLOOR``) is multiplied by the
-    square root of the row weight and divided by the modality's σ.
+def free_mask(problem) -> np.ndarray:
+    """The free parameters of the model block (``upper > lower``; the tails — prior hyperparameters, estimated σ_m — do
+    not move the observables)."""
+    free = np.asarray(np.asarray(problem.upper) > np.asarray(problem.lower), dtype=bool)
+    free[max(int(sl.stop) for sl in problem.slices.values()):] = False
+    return free
+
+
+def solve(problem, raw, grid) -> np.ndarray:
+    """The trajectory of the run's SBML model at raw θ on ``grid`` (from the data-built state, or under
+    initial_condition_policy steady_state_all from the accepted rest point under the drive held at ``grid[0]``; all
+    NaN when there is none), at ``JACOBIAN_TOLERANCES``."""
+    from common.initial_conditions import STEADY_STATE_TOL
+    from networkmodel.params import unpack_params
+    from networkmodel.simulate_sbml import simulate, steady_state
+
+    raw = np.asarray(raw, dtype=float)
+    n_model = max(int(sl.stop) for sl in problem.slices.values())
+    sys = problem.sys
+    sys.update(**unpack_params(raw[:n_model], problem.slices))
+    grid = np.asarray(grid, dtype=float)
+    y0 = sys.data_y0()
+    if str(getattr(sys, "ic_policy", "data")) == "steady_state_all":
+        tol = getattr(sys, "steady_state_tol", None)
+        y0 = steady_state(sys, t0=float(grid[0]), guess=y0, tol=STEADY_STATE_TOL if tol is None else float(tol))
+        if y0 is None:
+            return np.full((grid.size, sys.idx.state_dim), np.nan)
+    return simulate(sys, grid, y0=y0, **JACOBIAN_TOLERANCES)
+
+
+def central_jacobian(fun, theta_raw, free) -> np.ndarray:
+    """∂fun/∂φ by central differences, φ = ln θ (physical) of the ``free`` parameters, step ``JACOBIAN_STEP``.
 
     Args:
-        problem (GlobalODEScalarObjective): The fit's objective (``trajectory_fn``, ``lambdas``, ``loss_data``,
-            ``data_mode``, ``sys``, ``xl``, ``xu``).
+        fun (Callable): raw θ -> vector.
+        theta_raw (array-like): Raw θ.
+        free (array-like): Bool mask of the differentiated parameters.
+
+    Returns:
+        np.ndarray: rows × free parameters.
+    """
+    from networkmodel import parameterisation as P
+
+    theta_raw = np.asarray(theta_raw, dtype=float)
+    idx = np.flatnonzero(free)
+    phi = np.log(np.asarray(P.to_physical_np(theta_raw), dtype=float))
+    cols = []
+    for j in idx:
+        pts = []
+        for sgn in (1.0, -1.0):
+            raw = theta_raw.copy()
+            raw[j] = float(np.asarray(P.to_raw_np(np.asarray([np.exp(phi[j] + sgn * JACOBIAN_STEP)])))[0])
+            pts.append(np.asarray(fun(raw), dtype=float))
+        cols.append((pts[0] - pts[1]) / (2.0 * JACOBIAN_STEP))
+    return np.stack(cols, axis=1) if cols else np.zeros((0, 0))
+
+
+def observable_function(problem, *, modalities=None):
+    """Build f(raw θ) -> standardised observables of the loss rows for a ``networkmodel.problem.Problem``.
+
+    Each loss row's observable h (ln h under the log_fc_gaussian observation model, floored at ``FC_FLOOR``) is
+    multiplied by the square root of the row weight and divided by the modality's σ.
+
+    Args:
+        problem (networkmodel.problem.Problem): The run's problem.
         modalities (Iterable[str] | None): Keep only these modalities' rows (default: all).
 
     Returns:
-        tuple: (f, free, rows, table, log_model): ``f(phi_free, base_raw, sigma)`` (sigma: modality -> scale) returns
-            the concatenated standardised observables; ``free`` (bool array) marks the free parameters; ``rows``
-            (dict) are the likelihood rows per modality; ``table`` (list of dicts) has modality, row, protein_index
-            and time_index per output row; ``log_model`` (bool) is True under log_fc_gaussian.
+        tuple: (f, free, rows, table, log_model): ``f(raw, sigma)`` (sigma: modality -> scale) returns the concatenated
+            standardised observables; ``free`` (bool array) marks the free parameters; ``rows`` (dict) are the
+            likelihood rows per modality; ``table`` (list of dicts) has modality, row, protein_index and time_index
+            per output row; ``log_model`` (bool) is True under log_fc_gaussian.
     """
-    import jax.numpy as jnp
-
-    from networkmodel import parameterisation as P
-    from networkmodel.backend import OBS_KEYS, likelihood_rows, predict_observables
+    from networkmodel.backend import OBS_KEYS, likelihood_rows
     from networkmodel.baselines import FC_FLOOR
+    from networkmodel.objective_np import predict_observables
 
-    traj = problem.trajectory_fn()
     lam = {"protein": problem.lambdas.get("protein", 1.0), "rna": problem.lambdas.get("rna", 1.0),
            "phospho": problem.lambdas.get("phospho", 1.0)}
     rows = likelihood_rows(problem.loss_data, problem.data_mode, lam)
     if modalities is not None:
         rows = {m: r for m, r in rows.items() if m in modalities}
     log_model = str(getattr(problem.sys, "observation_model", "linear_fc_mse")) == "log_fc_gaussian"
-    free = np.asarray(problem.xu > problem.xl, dtype=bool)
-    if problem.slices:  # only the model block moves the observables (tails: prior hyperparameters, estimated σ_m)
-        free[max(int(sl.stop) for sl in problem.slices.values()):] = False
+    free = free_mask(problem)
+    grid = np.asarray(problem.solver_times, dtype=float)
 
-    def to_raw(theta_phys):
-        return jnp.log(theta_phys) if P.is_log() else theta_phys + jnp.log(-jnp.expm1(-theta_phys))
-
-    def f(phi_free, base_raw, sigma):
-        raw = jnp.asarray(base_raw).at[np.flatnonzero(free)].set(to_raw(jnp.exp(phi_free)))
-        _, Y = traj(raw)
-        preds = predict_observables(Y, problem.loss_data, problem.data_mode, networkmodel_layout=True)
+    def f(raw, sigma):
+        preds = predict_observables(solve(problem, raw, grid), problem.loss_data, problem.data_mode)
         parts = []
         for m, r in rows.items():
-            h = preds[m][0][jnp.asarray(r["index"])]
-            h = jnp.log(jnp.maximum(h, FC_FLOOR)) if log_model else h
-            parts.append(h * jnp.sqrt(jnp.asarray(r["w"])) / sigma[m])
-        return jnp.concatenate(parts)
+            h = preds[m][0][np.asarray(r["index"])]
+            h = np.log(np.maximum(h, FC_FLOOR)) if log_model else h
+            parts.append(h * np.sqrt(np.asarray(r["w"])) / float(sigma[m]))
+        return np.concatenate(parts) if parts else np.zeros(0)
 
     table = []
     for m, r in rows.items():
@@ -78,10 +132,10 @@ def observable_function(problem, *, modalities=None):
 
 
 def sensitivity_matrix(problem, theta_raw, sigma: dict, *, modalities=None) -> dict:
-    """Compute S at raw θ with jax.jacrev through the ODE solve.
+    """S at raw θ (central differences on the SBML model; see the module docstring).
 
     Args:
-        problem (GlobalODEScalarObjective): The fit's objective (see `observable_function`).
+        problem (networkmodel.problem.Problem): The run's problem.
         theta_raw (array-like): Raw parameter vector.
         sigma (dict): Noise scale per modality.
         modalities (Iterable[str] | None): Keep only these modalities' rows.
@@ -90,17 +144,13 @@ def sensitivity_matrix(problem, theta_raw, sigma: dict, *, modalities=None) -> d
         dict: ``S`` (rows × free params), ``y`` (standardised observables), ``free`` (bool mask), ``table`` (row
             table), ``log_model`` (bool) and ``phi`` (ln θ of the free parameters).
     """
-    import jax
-    import jax.numpy as jnp
-
     from networkmodel import parameterisation as P
 
     f, free, rows, table, log_model = observable_function(problem, modalities=modalities)
     theta_raw = np.asarray(theta_raw, dtype=float)
     phi = np.log(np.asarray(P.to_physical_np(theta_raw), dtype=float))[free]
-    sig = {m: jnp.asarray(float(sigma[m])) for m in rows}
-    y = np.asarray(f(jnp.asarray(phi), jnp.asarray(theta_raw), sig))
-    S = np.asarray(jax.jacrev(f)(jnp.asarray(phi), jnp.asarray(theta_raw), sig))
+    y = f(theta_raw, sigma)
+    S = central_jacobian(lambda raw: f(raw, sigma), theta_raw, free)
     return {"S": S, "y": y, "free": free, "table": table, "log_model": log_model, "phi": phi}
 
 

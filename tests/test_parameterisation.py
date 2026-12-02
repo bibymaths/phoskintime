@@ -14,9 +14,7 @@ BOUNDS = {"c_k": (1e-4, 11.0), "A_i": (2e-5, 8.0), "B_i": (1e-4, 0.6), "C_i": (3
 @pytest.fixture(autouse=True)
 def _mode():
     import networkmodel.parameterisation as P
-    from networkmodel.backend import ensure_jax_float64
 
-    ensure_jax_float64()
     yield P
     P.set_mode("softplus")
 
@@ -48,9 +46,6 @@ def test_softplus_mode_is_the_previous_transform(_mode):
 
 
 def test_log_mode_layout_unpack_and_prior_tail(_mode):
-    import jax.numpy as jnp
-
-    from networkmodel.backend import _unpack_theta_jax
     from networkmodel.params import init_raw_params, unpack_params
 
     P = _mode
@@ -62,32 +57,11 @@ def test_log_mode_layout_unpack_and_prior_tail(_mode):
     u = unpack_params(th0, slices)
     np.testing.assert_allclose(u["c_k"], [0.3, 1.0], rtol=1e-14)
     assert np.isclose(u["tf_scale"], 1.0, rtol=1e-14)
-    j = _unpack_theta_jax(jnp.asarray(th0), slices)
-    np.testing.assert_allclose(np.asarray(j["Dp_i"]), 0.1, rtol=1e-14)
+    np.testing.assert_allclose(u["Dp_i"], 0.1, rtol=1e-14)  # (the JAX unpack backend._unpack_theta_jax was removed)
     assert P.to_physical_np(np.log(np.array([2.0])))[0] == pytest.approx(2.0, rel=1e-15)
 
 
-def test_log_mode_starts_are_the_same_physical_draws(_mode):
-    """Same seed: the log-uniform physical starts agree between the two coordinates (up to round-off)."""
-    from networkmodel.BayesianInference import generate_multistart_initials
-    from networkmodel.params import init_raw_params
-
-    P = _mode
-    P.set_mode("softplus")
-    t, s, lo, hi = init_raw_params(DEFAULTS, custom_bounds=BOUNDS)
-    a = [P.to_physical_np(x) for x in generate_multistart_initials(t, lo, hi, 5, 42)]
-    P.set_mode("log")
-    t, s, lo, hi = init_raw_params(DEFAULTS, custom_bounds=BOUNDS)
-    starts = generate_multistart_initials(t, lo, hi, 5, 42)
-    b = [P.to_physical_np(x) for x in starts]
-    for x in starts:
-        assert np.all(x >= lo) and np.all(x <= hi)
-    for pa, pb in zip(a[1:], b[1:]):
-        np.testing.assert_allclose(pa, pb, rtol=1e-9)
-
-
 def test_log_mode_parameter_status_and_profile_grid(_mode):
-    from networkmodel.ProfileWorker import _softplus, _softplus_inv
     from networkmodel.params import init_raw_params
     from networkmodel.utils import parameter_status
 
@@ -98,5 +72,5 @@ def test_log_mode_parameter_status_and_profile_grid(_mode):
     st = parameter_status(names, th0, xl, xu, slices, None)
     np.testing.assert_allclose(st["value"].to_numpy(), np.exp(th0), rtol=1e-14)
     np.testing.assert_allclose(st["lower"].to_numpy(), np.exp(xl), rtol=1e-14)
-    assert _softplus(np.log(3.0)) == pytest.approx(3.0, rel=1e-15)
-    assert _softplus_inv(3.0) == pytest.approx(np.log(3.0), rel=1e-15)
+    assert float(P.to_physical_np(np.asarray([np.log(3.0)]))[0]) == pytest.approx(3.0, rel=1e-15)
+    assert float(P.to_raw_np(np.asarray([3.0]))[0]) == pytest.approx(np.log(3.0), rel=1e-15)

@@ -1,5 +1,9 @@
 """PRIOR-A (Phase MX M0.3): declarative priors file -> per-parameter Prior; the legacy file reproduces today's prior
-exactly; mode = "none" gives no term (the data-only objective); validation; provenance; PEtab and NumPyro adapters."""
+exactly; mode = "none" gives no term (the data-only objective); validation; provenance; the PEtab adapter.
+
+Without JAX (PHASE_FINAL_ADD6/ADD7): the gradient/jit checks of the term, the NumPyro adapter (Prior.to_numpyro) and
+the JAX objective builder (backend.make_simple_objective) were removed with that machinery; the term is checked in numpy
+and the objective's prior handling through networkmodel.objective_np.Objective."""
 import math
 from pathlib import Path
 
@@ -15,13 +19,6 @@ HI = np.full(len(NAMES), 9.0)
 LEGACY_DEFAULTS = np.array([0.3, 1.0, 1.0, 1.0, 0.05, 0.05, 0.5, 0.5, 0.05, 0.05, 0.1, 0.1, 0.1, 1.0, 1.0, 1.0])
 BETA = {"K0": 0.3, "K1": None}  # K1 has no KinOpt beta -> fallback 1.0
 LAM = 0.1
-
-
-@pytest.fixture(autouse=True)
-def _x64():
-    from networkmodel.backend import ensure_jax_float64
-
-    ensure_jax_float64()
 
 
 def _legacy():
@@ -45,27 +42,18 @@ def test_legacy_resolves_to_the_former_defaults():
     assert all(r["source"] for r in pr.rows)
 
 
-def test_legacy_term_and_gradient_are_bit_identical_to_the_old_formula():
-    import jax
-    import jax.numpy as jnp
-
-    from networkmodel.backend import ensure_jax_float64
-
-    ensure_jax_float64()
+def test_legacy_term_is_bit_identical_to_the_old_formula():
     pr = _legacy()
-    d0 = jnp.asarray(LEGACY_DEFAULTS)
+    d0 = LEGACY_DEFAULTS
 
     def old(x):  # networkmodel/backend.py make_simple_objective before PRIOR-A
         d = x[: d0.size] - d0
-        return float(LAM) * jnp.mean(d * d)
+        return float(LAM) * np.mean(d * d)
 
     rng = np.random.default_rng(0)
     for _ in range(20):
-        x = jnp.asarray(rng.uniform(1e-4, 9.0, len(NAMES)))
+        x = rng.uniform(1e-4, 9.0, len(NAMES))
         assert np.asarray(pr.term(x)) == np.asarray(old(x))
-        assert np.array_equal(np.asarray(jax.grad(pr.term)(x)), np.asarray(jax.grad(old)(x)))
-        assert np.asarray(jax.jit(pr.term)(x)) == np.asarray(jax.jit(old)(x))
-        assert np.array_equal(np.asarray(jax.jit(jax.grad(pr.term))(x)), np.asarray(jax.jit(jax.grad(old))(x)))
 
 
 def test_mode_none_has_no_term(tmp_path):
@@ -141,15 +129,13 @@ def test_entity_override_and_fixed_parameters(tmp_path):
 
 
 def test_resolved_csv_round_trip(tmp_path):
-    import jax.numpy as jnp
-
     from networkmodel.priors import Prior
 
     pr = _legacy()
     sha = pr.to_csv(tmp_path / "priors_resolved.csv")
     assert len(sha) == 64
     back = Prior.from_csv(tmp_path / "priors_resolved.csv")
-    x = jnp.asarray(np.random.default_rng(1).uniform(1e-4, 9.0, len(NAMES)))
+    x = np.random.default_rng(1).uniform(1e-4, 9.0, len(NAMES))
     assert np.asarray(back.term(x)) == np.asarray(pr.term(x))
     assert [r["parameter"] for r in back.rows] == NAMES
     meta = pr.metadata(sha)
@@ -205,28 +191,7 @@ def test_petab_translation_matches_the_term(tmp_path, mode):
     assert np.ptp(diffs) <= 1e-9 * max(1.0, abs(diffs[0]))
 
 
-@pytest.mark.parametrize("mode", ["penalty", "likelihood"])
-def test_numpyro_translation_matches_the_term(tmp_path, mode):
-    import jax.numpy as jnp
-
-    pr = _mixed(tmp_path, mode)
-    dists = pr.to_numpyro()
-    assert list(dists) == NAMES
-
-    def nlp(x):
-        s = 0.0
-        for xi, (d, space) in zip(x, dists.values()):
-            s -= float(d.log_prob(jnp.log(xi) if space == "log" else jnp.asarray(xi)))
-        return s
-
-    rng = np.random.default_rng(4)
-    diffs = [nlp(x) - float(pr.term(x)) for x in (np.exp(rng.uniform(np.log(LO), np.log(HI))) for _ in range(8))]
-    assert np.ptp(diffs) <= 1e-9 * max(1.0, abs(diffs[0]))
-
-
 def test_hierarchical_lognormal_partial_pooling(tmp_path):
-    import jax.numpy as jnp
-
     from networkmodel.priors import load_spec, resolve
 
     txt = ('[global]\nmode = "penalty"\nsource = "s"\n'
@@ -237,7 +202,7 @@ def test_hierarchical_lognormal_partial_pooling(tmp_path):
     pr = resolve(load_spec(_spec(tmp_path, txt)), NAMES, LO, HI)
     x = np.full(len(NAMES), 0.5)
     x[0], x[1] = 0.2, 0.8
-    r = np.asarray(pr.residuals(jnp.asarray(x)))
+    r = np.asarray(pr.residuals(x))
     m = 0.5 * (math.log(0.2) + math.log(0.8))
     np.testing.assert_allclose(sorted(r), sorted([(m - math.log(0.3)) / 2.0, math.log(0.2) - m, math.log(0.8) - m]))
     with pytest.raises(ValueError, match="hierarchical"):
@@ -245,20 +210,22 @@ def test_hierarchical_lognormal_partial_pooling(tmp_path):
 
 
 def test_objective_prior_through_the_interface(tmp_path):
-    """make_simple_objective: prior=None and a mode-"none" Prior give the same (data-only) objective, bit for bit;
-    the legacy Prior adds exactly its term to the data terms."""
-    import jax
-    import jax.numpy as jnp
+    """objective_np.Objective: prior=None and a mode-"none" Prior give the same (data-only) objective, bit for bit;
+    the legacy Prior adds exactly its term to the data terms. The data term depends on θ only through the
+    trajectory, so a fixed trajectory stands in for the SBML simulation here."""
+    from types import SimpleNamespace
 
-    from networkmodel.backend import detect_data_mode, make_simple_objective
+    from networkmodel.backend import detect_data_mode
     from networkmodel.cache import prepare_fast_loss_data
+    from networkmodel.objective_np import Objective
+    from networkmodel.parameterisation import to_physical_np
     from networkmodel.priors import load_spec, resolve
     from tests.dummy_fixtures import networkmodel_dummy_frames
 
     idx, df_prot, df_rna, df_pho, time_grid = networkmodel_dummy_frames(include_rna=True, include_phospho=True)
     loss_data = prepare_fast_loss_data(idx, df_prot, df_rna, df_pho, time_grid)
     mode = detect_data_mode(loss_data=loss_data)
-    y0 = np.ones(6)
+    Y = np.random.default_rng(5).uniform(0.5, 1.5, (time_grid.size, 6))
     names = ["A_i[a]", "B_i[a]"]
     lo, hi = np.full(2, 1e-3), np.full(2, 5.0)
     none = resolve(load_spec(_spec(tmp_path, '[global]\nmode = "none"\nsource = "s"\n')), names, lo, hi)
@@ -266,23 +233,24 @@ def test_objective_prior_through_the_interface(tmp_path):
                '[group.A_i]\nfamily = "normal"\ncenter = 1.0\nwidth = 1.0\nsource = "s"\nwaiver = "w"\n'
                '[group.B_i]\nfamily = "normal"\ncenter = 0.05\nwidth = 1.0\nsource = "s"\nwaiver = "w"\n')
     leg = resolve(load_spec(_spec(tmp_path, leg_txt)), names, lo, hi)
-    kw = dict(y0=y0, networkmodel_layout=True, return_breakdown=True)
-    f0 = make_simple_objective(loss_data, mode, time_grid, **kw)
-    fn = make_simple_objective(loss_data, mode, time_grid, prior=none, **kw)
-    fl = make_simple_objective(loss_data, mode, time_grid, prior=leg, **kw)
-    th = jnp.asarray([0.1, 0.2])
-    (t0, b0), (tn, bn), (tl, bl) = f0(th), fn(th), fl(th)
-    assert np.asarray(t0) == np.asarray(tn) and "prior" not in bn
-    g = lambda f: np.asarray(jax.grad(lambda x: f(x)[0])(th))  # noqa: E731
-    assert np.array_equal(g(f0), g(fn))
-    rates = jax.nn.softplus(th)
-    assert np.asarray(bl["prior"]) == np.asarray(leg.term(rates))
-    assert np.asarray(tl) == np.asarray(t0 + leg.term(rates))
+
+    def objective(prior):
+        problem = SimpleNamespace(sys=SimpleNamespace(), prior=prior, lambdas={}, loss_data=loss_data,
+                                  data_mode=mode, slices={"A_i": slice(0, 1), "B_i": slice(1, 2)},
+                                  solver_times=time_grid, noise=None)
+        ob = Objective(problem)
+        ob.trajectory = lambda theta: (time_grid, Y)
+        return ob
+
+    th = np.asarray([0.1, 0.2])
+    r0, rn, rl = (objective(p).terms(th) for p in (None, none, leg))
+    assert r0["objective"] == rn["objective"] and "prior" not in rn["breakdown"]
+    rates = to_physical_np(th)
+    assert rl["breakdown"]["prior"] == leg.term(rates)
+    assert rl["objective"] == r0["objective"] + leg.term(rates)
 
 
 def test_hierarchical_hyper_residual_uses_the_mean_log_centre(tmp_path):
-    import jax.numpy as jnp
-
     from networkmodel.priors import load_spec, resolve
 
     txt = ('[global]\nmode = "penalty"\nsource = "s"\n'
@@ -293,7 +261,7 @@ def test_hierarchical_hyper_residual_uses_the_mean_log_centre(tmp_path):
     pr = resolve(load_spec(_spec(tmp_path, txt)), NAMES, LO, HI, kinopt_beta={"K0": 0.3})  # K1 -> fallback 1.0
     x = np.full(len(NAMES), 0.5)
     x[0], x[1] = 0.2, 0.8
-    r = np.asarray(pr.residuals(jnp.asarray(x)))
+    r = np.asarray(pr.residuals(x))
     m = 0.5 * (math.log(0.2) + math.log(0.8))
     hyper = (m - 0.5 * (math.log(0.3) + math.log(1.0))) / 2.0
     assert np.any(np.isclose(r, hyper, rtol=0, atol=1e-15))

@@ -72,13 +72,6 @@ class FakeSystem:
         return d
 
 
-def test_stepwise_inputs():
-    expression = ex.piecewise_stepwise(np.array([0,1,4]), np.array([.4,.5,.6]))
-    assert expression == "piecewise(0.40000000000000002, lt(time, 1), 0.5, lt(time, 4), 0.59999999999999998)"
-    with pytest.raises(ValueError):
-        ex.piecewise_stepwise([0, 0], [1, 2])
-
-
 def test_reaction_graph_has_correct_edges_and_stoichiometry():
     system=FakeSystem()
     plan=ex.make_plan(system, system.p)
@@ -103,25 +96,17 @@ def test_reaction_graph_has_correct_edges_and_stoichiometry():
 
 
 def test_rhs_numeric_matches_original():
+    """The plan's right-hand side equals the test system's own hand-written one (an independent reference), and the
+    written SBML in roadrunner equals the plan (verify_rhs)."""
     sys=FakeSystem()
     plan=ex.make_plan(sys, sys.p)
-    v=ex.verify_rhs(plan,sys,sys.p,reference_backend="legacy")
+    y = np.maximum(np.asarray(sys.y0(), float), 0.0) + 0.123
+    for t in (0.0, 0.5, 1.0):
+        np.testing.assert_allclose(ex.evaluate_reaction_plan_rhs(plan, sys, t, y), sys.rhs(t, y), rtol=1e-8,
+                                   atol=1e-10)
+    v=ex.verify_rhs(plan,sys)
     assert v["max_abs_rhs_error"] < 1e-10
     assert v["tested_times"] == [0.,.5,1.]
-
-
-def test_rebuilt_network_validation_against_fixture():
-    sys=FakeSystem()
-    fixture=FIXTURE_DIR
-    if not fixture.is_dir():
-        pytest.skip(FIXTURE_MISSING_REASON)
-    e=ex.check_rebuilt_network(fixture,sys)
-    assert e == {"kinase_site_edges": 4, "tf_gene_edges": 2}
-    assert ex.check_initial_conditions_table(fixture,sys) is not None if False else True
-    # Missing source edges must be caught rather than silently omitted.
-    sys.tf_mat=csr_matrix([[0,0],[.2,0]])
-    with pytest.raises(ValueError, match="differs"):
-        ex.check_rebuilt_network(fixture,sys)
 
 
 def test_sbml_identifiers_do_not_alias():
@@ -161,145 +146,26 @@ def test_external_kinase_vs_simulated_protein_tf_drivers():
     assert "K_EGFR" in plan.assignments["TFinput_MAPK1"]
 
 
-def test_initial_condition_roundtrip_from_actual_long_schema(tmp_path):
-    sys = FakeSystem()
-    rows = []
-    for i, gene in enumerate(sys.idx.proteins):
-        off = int(sys.idx.offset_y[i])
-        rows.extend([(gene, "mRNA", "R", sys.y0()[off]),
-                     (gene, "protein_state", "P0", sys.y0()[off+1])])
-        rows.extend((gene, "phospho_state", site, sys.y0()[off+2+j])
-                    for j, site in enumerate(sys.idx.sites[i]))
-    import pandas as pd
-    pd.DataFrame(rows, columns=["entity", "kind", "substate", "value"]).to_csv(
-        tmp_path / "initial_conditions_y0.csv", index=False)
-    assert ex.check_initial_conditions_table(tmp_path, sys) == 7
-    rows[0] = ("EGFR", "mRNA", "R", 999.)
-    pd.DataFrame(rows, columns=["entity", "kind", "substate", "value"]).to_csv(
-        tmp_path / "initial_conditions_y0.csv", index=False)
-    with pytest.raises(ValueError, match="differs"):
-        ex.check_initial_conditions_table(tmp_path, sys)
-
-
 def test_real_libsbml_validates_complete_reaction_network(tmp_path):
-    if ex.libsbml is None:
-        pytest.skip("python-libsbml is not installed in this test environment")
+    libsbml = pytest.importorskip("libsbml")
+    from networkmodel.exchange import sbml_model as sm
+
     sys = FakeSystem()
     plan = ex.make_plan(sys, sys.p)
     path = tmp_path / "network.xml"
-    res = ex.write_sbml(plan, path)
+    res = sm.write_sbml(plan, sys, path)
     assert res["errors"] == 0
-    parsed = ex.libsbml.readSBMLFromFile(str(path))
+    parsed = libsbml.readSBMLFromFile(str(path))
     assert parsed.getModel().getNumReactions() == 17
     assert sum(r.getNumModifiers() for r in parsed.getModel().getListOfReactions()) > 0
 
 
-@pytest.mark.skipif(not FIXTURE_DIR.is_dir(), reason=FIXTURE_MISSING_REASON)
-def test_reconstruct_from_saved_run_exports_without_config_or_posterior(tmp_path, monkeypatch):
-    """Regress A_i shape mismatch caused by rebuilding a different network."""
-    import json
-    import types
-    import shutil
-    import sys
-    import pandas as pd
-
-    original = FakeSystem()
-    data = FIXTURE_DIR
-    for name in [
-        "network_W_global.csv", "network_tf_mat.csv",
-        "model_parameters_genes.csv", "model_parameters_genes_psites.csv",
-        "model_parameters_kinases.csv", "initial_conditions_y0.csv",
-    ]:
-        shutil.copyfile(data / name, tmp_path / name)
-
-    initial_rows = []
-    for i, gene in enumerate(original.idx.proteins):
-        off = int(original.idx.offset_y[i])
-        initial_rows.extend([(gene, "mRNA", "R", original.y0()[off]),
-                             (gene, "protein_state", "P0", original.y0()[off+1])])
-        initial_rows.extend((gene, "phospho_state", site, original.y0()[off+2+j])
-                            for j, site in enumerate(original.idx.sites[i]))
-    pd.DataFrame(initial_rows, columns=["entity", "kind", "substate", "value"]).to_csv(
-        tmp_path / "initial_conditions_y0.csv", index=False
-    )
-
-    with (tmp_path / "fitted_params_picked.json").open("w") as f:
-        json.dump({key: value.tolist() if isinstance(value, np.ndarray) else value
-                   for key, value in original.p.items()}, f)
-
-    pd.DataFrame(original.kin.Kmat, index=original.idx.kinases,
-                 columns=[f"t_{t:g}" for t in original.kin.grid]).to_csv(
-        tmp_path / "network_kinase_inputs.csv"
-    )
-    rows = []
-    rate_matrix = original.W_global @ (original.kin.Kmat * original.p["c_k"][:, None])
-    j = 0
-    for i, gene in enumerate(original.idx.proteins):
-        for site in original.idx.sites[i]:
-            for k, t in enumerate(original.kin.grid):
-                rows.append((gene, site, t, rate_matrix[j, k]))
-            j += 1
-    pd.DataFrame(rows, columns=["protein", "psite", "time", "S"]).to_csv(
-        tmp_path / "S_rates_picked.csv", index=False
-    )
-
-    class RehydratedSystem(FakeSystem):
-        def __init__(self, idx, W_global, tf_mat, kin_input, defaults, tf_deg):
-            self.idx = idx
-            self.W_global = W_global
-            self.tf_mat = tf_mat
-            self.kin = kin_input
-            self.tf_deg = tf_deg
-            self.p = defaults
-            self.custom_y0 = None
-
-        def update(self, **par):
-            self.p = par
-
-        def y0(self):
-            return self.custom_y0
-
-    fake_package = types.ModuleType("networkmodel")
-    fake_package.__path__ = []
-    fake_network = types.ModuleType("networkmodel.network")
-    fake_network.System = RehydratedSystem
-    monkeypatch.setitem(sys.modules, "networkmodel", fake_package)
-    monkeypatch.setitem(sys.modules, "networkmodel.network", fake_network)
-
-    reconstructed = ex.rebuild_system_from_saved_exports(tmp_path)
-    assert reconstructed.idx.N == 2
-    assert reconstructed.idx.total_sites == 3
-    assert reconstructed.idx.state_dim == 7
-    fitted = ex.read_fitted_params(tmp_path, reconstructed.idx)
-    reconstructed.update(**fitted)
-    assert ex.check_rebuilt_network(tmp_path, reconstructed) == {
-        "kinase_site_edges": 4, "tf_gene_edges": 2
-    }
-    ex.check_fitted_parameter_tables(tmp_path, reconstructed.idx, fitted)
-    assert ex.check_phospho_drive_samples(tmp_path, reconstructed, fitted) == len(rows)
-    assert ex.check_initial_conditions_table(tmp_path, reconstructed) == 7
-    plan = ex.make_plan(reconstructed, fitted)
-    assert len(plan.reactions) == 17
-    assert ex.verify_rhs(plan, reconstructed, fitted)["max_abs_rhs_error"] < 1e-10
-
-    # Never hide inconsistencies by aligning vectors or inventing missing data.
-    wrong = json.loads((tmp_path / "fitted_params_picked.json").read_text())
-    wrong["A_i"] = wrong["A_i"][:-1]
-    (tmp_path / "fitted_params_picked.json").write_text(json.dumps(wrong))
-    with pytest.raises(ValueError, match="A_i: expected 2 entries, got 1"):
-        ex.read_fitted_params(tmp_path, reconstructed.idx)
-
-
 @pytest.mark.parametrize("policy", ["hold", "baseline"])
-def test_sbml_pchip_drive_matches_jax_drive(policy):
-    """B7: the SBML piecewise cubic equals the JAX PCHIP drive to <= 1e-12 at >= 1,000 points, including every
-    knot and points just past the last knot, for both extrapolation policies."""
-    import jax.numpy as jnp
-
-    from networkmodel.backend import ensure_jax_float64
+def test_sbml_pchip_drive_matches_the_drive(policy):
+    """B7: the SBML piecewise cubic equals the PCHIP drive (networkmodel.kinase_drive) to <= 1e-12 at >= 1,000
+    points, including every knot and points just past the last knot, for both extrapolation policies."""
     from networkmodel.kinase_drive import KinaseDrive
 
-    ensure_jax_float64()
     grid = np.array([0.0, 0.5, 0.75, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0])
     rng = np.random.default_rng(9)
     K = rng.uniform(0.2, 3.0, (3, grid.size))
@@ -321,6 +187,5 @@ def test_sbml_pchip_drive_matches_jax_drive(policy):
         got = np.array([eval(code, {"__builtins__": {}}, {"time": float(tt), "piecewise": piecewise,
                                                           "lt": lambda a, b: a < b, "leq": lambda a, b: a <= b,
                                                           "exp": np.exp}) for tt in t])
-        ref = np.array([float(drv.evaluate(jnp.float64(tt), xp=jnp, grid=jnp.asarray(grid), Kmat=jnp.asarray(K),
-                                           slopes=jnp.asarray(drv.slopes))[k]) for tt in t])
+        ref = np.array([float(drv.evaluate(float(tt), xp=np, grid=grid, Kmat=K, slopes=drv.slopes)[k]) for tt in t])
         assert np.max(np.abs(got - ref)) <= 1e-12 * max(1.0, np.max(np.abs(ref)))

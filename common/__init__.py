@@ -2,7 +2,7 @@
 
 Subpackages and modules: ``common.results`` (result-directory contract), ``common.external_results`` (KinOpt/TFOpt
 file contract), ``common.bundle`` (dashboard bundles), ``common.frechet`` (Fréchet distance), ``common.utils``
-(tables, display helpers), ``common.initial_conditions`` and ``common.jax_cache``.
+(tables, display helpers) and ``common.initial_conditions``.
 """
 
 

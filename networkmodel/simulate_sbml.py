@@ -47,7 +47,8 @@ class _DataStart:
 class SbmlModel:
     """The SBML model of a System in roadrunner, with the System's parameter ids (see the module docstring)."""
 
-    def __init__(self, sys, model_code: int):
+    def __init__(self, sys, model_code: int, *, drive_extrapolation: str | None = None,
+                 drive_baseline_tau: float | None = None):
         import roadrunner
 
         from networkmodel.exchange import sbml as ex
@@ -55,7 +56,8 @@ class SbmlModel:
 
         self.model_code = int(model_code)
         start = _DataStart(sys)
-        plan = ex.make_plan(start, _parameters(sys), model_code=self.model_code)
+        plan = ex.make_plan(start, _parameters(sys), model_code=self.model_code,
+                            drive_extrapolation=drive_extrapolation, drive_baseline_tau=drive_baseline_tau)
         tmp = Path(tempfile.mkdtemp(prefix="phoskintime_sbml_"))
         try:
             res = sm.write_sbml(plan, start, tmp / "model.xml")
@@ -141,6 +143,14 @@ class SbmlModel:
               and float(np.max(np.linalg.eigvals(J).real)) < 0.0)
         return y if ok else None
 
+    def rest_report(self, sys, t: float, y) -> dict:
+        """How close ``y`` is to rest at time ``t``: max |dy/dt|, the smallest state and the largest real part of the
+        Jacobian's eigenvalues (roadrunner's full Jacobian)."""
+        dy = self.rates(sys, t, y)
+        J = np.asarray(self.rr.getFullJacobian(), dtype=float)[np.ix_(self._order, self._order)]
+        return {"max_abs_rate": float(np.max(np.abs(dy))), "min_state": float(np.min(np.asarray(y, float))),
+                "max_real_eigenvalue": float(np.max(np.linalg.eigvals(J).real))}
+
     def rates(self, sys, t: float, y) -> np.ndarray:
         """dy/dt at (t, y) with the System's current parameters, in PhosKinTime's state order."""
         self.set_parameters(sys)
@@ -173,6 +183,11 @@ def steady_state(sys, *, t0: float, guess, tol: float):
     """Accepted rest point of the System's SBML model under the drive held at ``t0``, or None (see
     ``SbmlModel.steady_state``)."""
     return model_of(sys).steady_state(sys, t0=t0, guess=guess, tol=tol)
+
+
+def rest_report(sys, t: float, y) -> dict:
+    """How close ``y`` is to rest at ``t`` on the System's SBML model (see ``SbmlModel.rest_report``)."""
+    return model_of(sys).rest_report(sys, t, y)
 
 
 def rates(sys, t: float, y) -> np.ndarray:

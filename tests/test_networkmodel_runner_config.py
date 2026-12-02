@@ -105,14 +105,12 @@ def test_cli_flags_override_custom_conf(tmp_path):
 
     args, _ = runner.parse_runtime_args([
         "--conf", str(conf),
-        "--solver", "optuna",
         "--output-dir", str(cli_outdir),
         "--lambda-rna", "9.5",
         "--cores", "2",
     ])
 
     assert args.output_dir == str(cli_outdir)
-    assert args.solver == "optuna"
     assert args.lambda_rna == pytest.approx(9.5)
     assert args.cores == 2
     assert args.kinase_net == "custom/kinase_network.csv"

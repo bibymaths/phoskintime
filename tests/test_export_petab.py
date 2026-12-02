@@ -46,11 +46,13 @@ class Sys:
 
 
 @pytest.mark.parametrize("model", [0, 1, 2, 4])
-def test_reaction_plan_equals_the_jax_rhs(model):
+def test_written_sbml_equals_the_reaction_plan(model):
+    """The SBML model written from the plan (sbmlutils) has the plan's right-hand side in roadrunner (the plan's
+    equality with the former JAX right-hand side: tests/standards/test_sbml_gate1.py, recorded reference)."""
     s = Sys(model)
     plan = ex.make_plan(s, s.p, model_code=model)
     assert len(plan.state_map) == s.idx.state_dim and len(set(plan.state_map)) == s.idx.state_dim
-    v = ex.verify_rhs(plan, s, s.p, reference_backend="jax")
+    v = ex.verify_rhs(plan, s)
     assert v["max_abs_rhs_error"] < 1e-12
 
 

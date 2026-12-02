@@ -31,7 +31,7 @@ def _noise(problem, theta_raw) -> tuple[dict, str]:
     """Noise level per modality at ``theta_raw`` and a description of the rule used (see the module docstring).
 
     Args:
-        problem: The run's rebuilt optimisation problem.
+        problem (networkmodel.problem.Problem): The run's rebuilt problem.
         theta_raw: Parameter vector on the optimiser's scale.
 
     Returns:
@@ -39,8 +39,7 @@ def _noise(problem, theta_raw) -> tuple[dict, str]:
     """
     from networkmodel.utils import n_eff_per_modality
 
-    _, br = problem._objective_raw(np.asarray(theta_raw, dtype=float))
-    br = {k: float(v) for k, v in br.items()}
+    br = problem.terms(np.asarray(theta_raw, dtype=float))["breakdown"]
     if str(getattr(problem.sys, "observation_model", "linear_fc_mse")) == "log_fc_gaussian":
         return {m: br[f"sigma_{m}"] for m in ("protein", "mrna", "phospho") if f"sigma_{m}" in br}, \
             "LK-1 sigma-hat per modality (ln fold-change scale) at theta-hat"
@@ -84,9 +83,9 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float) -
     problem_def = load_problem(run)  # P2: the rebuilt objective at θ̂ equals the fit's
     if problem_def.theta_hat is None:
         raise ModelSpecError(f"{run}: the fit has not finished (no model_spec/theta_hat.npy)")
-    problem = problem_def.objective_problem()
+    problem = problem_def
     names = list(problem_def.parameter_names)
-    prior = problem.prior
+    prior = problem_def.prior
     pp = None
     if prior is not None:
         pp = np.array([1.0 / r["width"] ** 2 if r["family"] == "lognormal" and np.isfinite(r["width"]) else 0.0

@@ -3,7 +3,11 @@
 Per series j (protein, mRNA, phosphosite) with unnormalised model observable h and data y:
   analytic_scale:        s = Σ w y h / Σ w h²,               prediction s·h
   analytic_scale_offset: s = cov_w(h, y) / var_w(h), b = ȳ − s h̄,   prediction s·h + b
-Default "fold_change" (unchanged): h(t) / h(base)."""
+Default "fold_change" (unchanged): h(t) / h(base).
+
+Without JAX (PHASE_FINAL_ADD6/ADD7): the loss is networkmodel.objective_np's (predict_observables + linear_fc_mse; the
+JAX multimodal_loss_from_trajectory was removed); the JAX-gradient checks (finite gradients at degenerate series,
+gradient through the closed form vs finite differences) were removed with that machinery."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -17,13 +21,6 @@ IDS = np.array([0, 0, 0, 0, 1, 1, 1])
 W = np.array([1.0, 2.0, 1.0, 1.0, 1.0, 0.5, 1.0])
 H = np.array([0.3, 0.5, 0.9, 1.4, 2.0, 2.5, 3.5])
 Y = np.array([1.0, 1.4, 3.1, 4.0, 0.9, 1.0, 1.9])
-
-
-@pytest.fixture(autouse=True)
-def _x64():
-    from networkmodel.backend import ensure_jax_float64
-
-    ensure_jax_float64()
 
 
 def _lstsq(mode, j):
@@ -44,10 +41,7 @@ def test_closed_form_is_the_weighted_least_squares_solution(mode):
         assert b[j] == pytest.approx(0.0 if mode == "analytic_scale" else ref[1], rel=1e-10, abs=1e-12)
 
 
-def test_degenerate_series_get_the_smallest_scale_and_finite_gradients():
-    import jax
-    import jax.numpy as jnp
-
+def test_degenerate_series_get_the_smallest_scale():
     from networkmodel.observable_scaling import S_MIN, series_scales
 
     h = np.array([0.0, 0.0, 2.0, 2.0])
@@ -57,12 +51,6 @@ def test_degenerate_series_get_the_smallest_scale_and_finite_gradients():
     assert s[0] == S_MIN and s[1] == pytest.approx(1.0)  # h = 0: the prediction is 0 whatever s is
     s, b = series_scales(h, y, np.ones(4), ids, 2, "analytic_scale_offset", xp=np)  # constant h: offset only
     assert s[1] == S_MIN and s[1] * 2.0 + b[1] == pytest.approx(2.0)  # the prediction is ȳ
-    for mode in ("analytic_scale", "analytic_scale_offset"):
-        def f(x, mode=mode):
-            s, b = series_scales(x, jnp.asarray(y), jnp.ones(4), ids, 2, mode, xp=jnp)
-            return jnp.sum((s[ids] * x + b[ids] - y) ** 2)
-
-        assert np.all(np.isfinite(np.asarray(jax.grad(f)(jnp.asarray(h)))))
 
 
 @pytest.mark.parametrize("mode", ["analytic_scale", "analytic_scale_offset"])
@@ -106,24 +94,22 @@ def _trajectory(seed=0):
 
 
 def _loss(data, mode, Yt):
-    from networkmodel.backend import multimodal_loss_from_trajectory
+    from networkmodel.objective_np import linear_fc_mse, predict_observables
 
-    total, parts = multimodal_loss_from_trajectory(Yt, data, mode, networkmodel_layout=True)
+    total, parts = linear_fc_mse(predict_observables(Yt, data, mode), {})
     return float(total), {k: float(v) for k, v in parts.items()}
 
 
 def test_loss_uses_the_optimal_scales_and_default_is_unchanged():
-    import jax.numpy as jnp
-
     _, plain, mode, _ = _loss_setup(None)
     _, explicit, _, _ = _loss_setup("fold_change")
     _, scaled, _, _ = _loss_setup("analytic_scale")
     for seed in range(5):
-        Yt = jnp.asarray(_trajectory(seed))
+        Yt = _trajectory(seed)
         assert _loss(plain, mode, Yt) == _loss(explicit, mode, Yt)
     # protein: two series of two rows; each exactly fitted by s h only if y is proportional to h
     Yt = _trajectory(1)
-    _, parts = _loss(scaled, mode, jnp.asarray(Yt))
+    _, parts = _loss(scaled, mode, Yt)
     expected = 0.0
     for p in (0, 1):
         k = np.asarray(scaled["p_prot"]) == p
@@ -136,30 +122,14 @@ def test_loss_uses_the_optimal_scales_and_default_is_unchanged():
     assert parts["mrna"] == pytest.approx(0.0, abs=1e-24)  # one row per series: fitted exactly
 
 
-def test_gradient_through_the_closed_form_matches_finite_differences():
-    import jax
-    import jax.numpy as jnp
-
-    from networkmodel.backend import multimodal_loss_from_trajectory
-
+def test_scaling_is_applied_in_the_loss():
     for scaling in ("analytic_scale", "analytic_scale_offset"):
         _, data, mode, _ = _loss_setup(scaling)
-        f = lambda Yt: multimodal_loss_from_trajectory(Yt, data, mode, networkmodel_layout=True)[0]  # noqa: E731
         Y0 = _trajectory(2)
-        assert float(f(jnp.asarray(Y0))) != _loss(_loss_setup(None)[1], mode, jnp.asarray(Y0))[0]  # scaling is applied
-        g = np.asarray(jax.grad(f)(jnp.asarray(Y0)))
-        h = 1e-6
-        fd = np.zeros_like(Y0)
-        for i in np.ndindex(Y0.shape):
-            e = np.zeros_like(Y0)
-            e[i] = h
-            fd[i] = (float(f(jnp.asarray(Y0 + e))) - float(f(jnp.asarray(Y0 - e)))) / (2 * h)
-        np.testing.assert_allclose(g, fd, atol=1e-7)
+        assert _loss(data, mode, Y0)[0] != _loss(_loss_setup(None)[1], mode, Y0)[0]
 
 
 def test_exported_predictions_reproduce_the_loss_residuals():
-    import jax.numpy as jnp
-
     from networkmodel.observable_scaling import scales_from_trajectory
     from networkmodel.simulate import measure_trajectory
 
@@ -170,7 +140,7 @@ def test_exported_predictions_reproduce_the_loss_residuals():
     scales = scales_from_trajectory(Yt, data, idx)
     assert ("protein", "P1") in scales and ("phospho", "P2", "S1") in scales and ("rna", "P1") in scales
     dfp, dfr, dfph = measure_trajectory(Yt, idx, times, times, times, times, scales=scales)
-    _, parts = _loss(data, mode, jnp.asarray(Yt))
+    _, parts = _loss(data, mode, Yt)
     _, prot, _, _, _ = networkmodel_dummy_frames()
     m = prot.merge(dfp, on=["protein", "time"])
     assert np.mean((m["pred_fc"] - m["fc"]) ** 2) == pytest.approx(parts["protein"], rel=1e-10, abs=1e-20)

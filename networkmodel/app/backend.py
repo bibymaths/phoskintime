@@ -55,7 +55,7 @@ INPUT_LABELS = {"kinase_net": "Kinase-substrate network (CSV: GeneID, Psite, Kin
                 "kinopt": "KinOpt result workbook (.xlsx; optional)",
                 "tfopt": "TFOpt result workbook (.xlsx; optional)"}
 #: Settings shown first; the other registered options (networkmodel.options.OPTIONS) are folded away as advanced.
-MAIN_SETTINGS = ("default_model", "optimizer", "n_starts", "cores", "seed", "profile_likelihood", "tf_orphan_policy",
+MAIN_SETTINGS = ("default_model", "n_starts", "cores", "seed", "profile_likelihood", "tf_orphan_policy",
                  "observation_model")
 #: Model families of [networkmodel.models] default_model (config.toml).
 MODELS = ("distributive", "sequential", "combinatorial", "saturation")
@@ -175,16 +175,14 @@ def _registry(name: str):
 
 def settings_schema() -> list[dict]:
     """The editable settings: main ones first, then every registered option that is not a path or a table."""
-    from networkmodel.optimizers import OPTIMIZERS
     from networkmodel.options import OPTIONS
     out = [
         {"key": "default_model", "kind": "choice", "choices": list(MODELS), "default": "distributive",
          "help": "Phosphorylation model family ([networkmodel.models] default_model)."},
-        {"key": "optimizer", "kind": "choice", "choices": list(OPTIMIZERS), "default": "lbfgsb",
-         "help": "Bounded optimizer of the fit, multistart and profiles."},
-        {"key": "n_starts", "kind": "int", "low": 1, "default": 5, "help": "Multistart starts (start 0: defaults)."},
-        {"key": "cores", "kind": "int", "low": 1, "default": 1, "help": "Cores for the multistart and profiles."},
-        {"key": "seed", "kind": "int", "low": 0, "default": 42, "help": "Random seed of the multistart draws."},
+        {"key": "n_starts", "kind": "int", "low": 1, "default": 5,
+         "help": "Repeats of the fit in sbmlsim (log-uniform Latin hypercube starts)."},
+        {"key": "cores", "kind": "int", "low": 1, "default": 1, "help": "Threads of sbmlsim-core (fit and profiles)."},
+        {"key": "seed", "kind": "int", "low": 0, "default": 42, "help": "Random seed of the start values."},
         {"key": "profile_likelihood", "kind": "bool", "default": False,
          "help": "Profile likelihoods after the fit (slow)."},
     ]

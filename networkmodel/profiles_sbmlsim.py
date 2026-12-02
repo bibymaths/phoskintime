@@ -48,6 +48,15 @@ logger = setup_logger()
 CHI2_1_95 = 3.841458820694124  # χ²(1, 0.95), as utils.profile_threshold
 
 
+def select_reference(records):
+    """DECISIONS_C1_FINAL item 2: the best (lowest objective) usable refit (status in ``utils.USABLE_STATUSES``, finite
+    "f"), or None if no refit is usable."""
+    from networkmodel.utils import USABLE_STATUSES
+
+    usable = [r for r in records if r["status"] in USABLE_STATUSES and np.isfinite(float(r["f"]))]
+    return min(usable, key=lambda r: float(r["f"])) if usable else None
+
+
 def _petab(problem_def, theta, folder: Path, *, eff: dict, noise_variance: float = 0.5):
     """Write the data-only PEtab problem at ``theta`` (θ, no ln-parameters) in ``folder``/v1 and v2; returns
     (v2 YAML, the export's reference record)."""
@@ -127,7 +136,6 @@ def _refit(problem_def, yaml_file, starts, *, out: Path, eff: dict, rtol, atol, 
 def _reference(problem_def, starts, *, out: Path, eff: dict, rtol, atol, cores) -> dict:
     """The data-only reference and the threshold (profile_reference.json's content)."""
     from networkmodel.options import from_run
-    from networkmodel.ProfileWorker import select_reference
     from networkmodel.utils import PROFILE_RULE, PROFILE_RULE_LIKELIHOOD, n_eff_autocorrelation, profile_threshold
 
     theta_hat = np.asarray(problem_def.theta_hat, float)

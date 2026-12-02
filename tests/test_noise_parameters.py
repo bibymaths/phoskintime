@@ -15,7 +15,7 @@ def test_noise_sigma_option_estimated_replaces_profiled():
 
     opt = next(o for o in options.OPTIONS if o.key == "noise_sigma")
     assert opt.default == "estimated" and set(opt.choices) == {"estimated", "fixed"}
-    from networkmodel.backend import NOISE_SIGMA_MODES
+    from networkmodel.noise import NOISE_SIGMA_MODES
 
     assert "profiled" not in NOISE_SIGMA_MODES
 
@@ -61,18 +61,16 @@ def _rows():
 def test_minimum_over_sigma_of_the_estimated_likelihood_is_the_former_closed_form():
     """Data-only (no σ prior): min over σ of n ln σ + RSS/(2σ²) + n/2 ln 2π equals (n/2) ln(RSS/n) + (n/2)(1 + ln 2π),
     the former "profiled" value, so the χ² profile threshold keeps its meaning with σ_m as nuisance parameters."""
-    import jax.numpy as jnp
     from scipy.optimize import minimize_scalar
 
-    from networkmodel.backend import log_fc_gaussian_nll
+    from networkmodel.objective_np import log_fc_gaussian
 
     rows = _rows()
-    pred = jnp.ones(12)
+    pred = np.ones(12)
     preds = {"protein": (pred, None, None)}
     rss = float(np.sum(rows["protein"]["z"] ** 2))
     closed = 0.5 * 12 * math.log(rss / 12) + 0.5 * 12 * (1 + math.log(2 * math.pi))
-    best = minimize_scalar(lambda ls: float(log_fc_gaussian_nll(preds, rows, noise_sigma="fixed",
-                                                                noise_delta={"protein": math.exp(ls)})[0]),
+    best = minimize_scalar(lambda ls: float(log_fc_gaussian(preds, rows, {"protein": math.exp(ls)})[0]),
                            bounds=(-10, 5), method="bounded", options={"xatol": 1e-12})
     assert best.fun == pytest.approx(closed, rel=1e-10)
     assert math.exp(best.x) == pytest.approx(math.sqrt(rss / 12), rel=1e-5)
@@ -116,16 +114,6 @@ def test_log_model_problem_has_sigma_on_the_tail_and_lk2_prior_in_the_prior_term
     rb = pm.load_problem(run)
     assert rb.parameter_names == prob.parameter_names and rb.noise == nz
     assert rb.value(rb.theta_hat) == fit["objective"]
-
-
-def test_lk2_spec_covers_the_model_block_only(log_problem):
-    from networkmodel.bayes import network_spec
-
-    _, prob, _ = log_problem
-    problem = prob.objective_problem()
-    spec = network_spec(problem, problem.prior, noise_delta=prob.noise.delta, theta_raw=prob.theta_start)
-    assert spec.names == prob.parameter_names[:prob.n_model]
-    assert set(spec.rows) == set(prob.noise.modalities)
 
 
 def test_bundle_gives_the_noise_parameters_no_entity():
