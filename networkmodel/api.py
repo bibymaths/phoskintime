@@ -4,6 +4,7 @@
 
     conf = api.write_example("my-project")          # or your own config.toml
     report = api.validate_inputs(conf)               # what a run would read, checked without fitting
+    prob = api.problem(conf)                         # the model and the objective a run fits, built here
     run_dir = api.run(conf)                          # one network-model run (a subprocess, as the CLI runs it)
     results = api.read_results(run_dir)              # the run's tables (the run bundle's tables, as DataFrames)
     check = api.check_bundle(api.bundle_path(run_dir))
@@ -145,6 +146,63 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
         except Exception as exc:  # noqa: BLE001
             return ValidationReport(False, [f"the network cannot be built: {exc}"], warnings)
     return ValidationReport(True, [], warnings, counts)
+
+
+def problem(config=None, extra_args=(), *, work_dir=None):
+    """Build the estimation problem a run with this config fits, in this process and without fitting.
+
+    The same steps as the start of ``phoskintime run``: the network and the System
+    (``PosteriorObjective.build_run_system``), with the model's reactions from its mechanism file
+    (``networkmodel.mechanism``; ``[networkmodel] mechanism`` or the built-in file of the model), then the loss data,
+    the bounds, the start θ and the parameter names (``networkmodel.problem.build_problem``) and the resolved prior
+    (``networkmodel.problem.fit_prior``). The result's objective (``Problem.value``, ``Problem.terms``,
+    ``Problem.numpy_objective()``) is the one the fit minimises, evaluated on the run's SBML model in roadrunner
+    (``networkmodel.simulate_sbml.model_of(problem.sys)`` holds that model, with its SBML text in ``.sbml``).
+
+    ``networkmodel.config`` reads its settings (model family, solver tolerances) from the config file named here only
+    when it is first imported in the process, as for `validate_inputs`. For a finished run, rebuild its own problem
+    with ``networkmodel.problem.load_problem(run_dir)`` instead.
+
+    Args:
+        config (str | Path | None): config.toml (default: the repository's).
+        extra_args (Iterable): Command-line options of the run that override the config (e.g.
+            ``["--mechanism", path]``).
+        work_dir (str | Path | None): Folder for the files the prior resolution writes (``priors_resolved.csv``,
+            ``metadata.json``); default: a new temporary folder.
+
+    Returns:
+        networkmodel.problem.Problem: The finalised problem (prior resolved, θ layout fixed).
+
+    Raises:
+        ValueError: If the config enables network preprocessing (the pruned network is written by a run; rebuild a
+            finished run with ``load_problem`` instead).
+    """
+    import logging
+
+    config = Path(config).expanduser().resolve() if config else ROOT / "config.toml"
+    os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(config)  # read when networkmodel.config is first imported
+    from networkmodel import problem as pm
+    from networkmodel.PosteriorObjective import build_run_system, live_settings
+
+    work = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="phoskintime-problem-"))
+    work.mkdir(parents=True, exist_ok=True)
+    args = _runtime_args(config, extra_args, output_dir=work)
+    if getattr(args, "enable_network_preprocessing", False):
+        raise ValueError("api.problem does not run the network preprocessing; rebuild a finished run's problem with "
+                         "networkmodel.problem.load_problem(run_dir)")
+    if getattr(args, "mechanism", ""):  # an absolute path, as the runner records it
+        from networkmodel.mechanism import resolve_path
+
+        args.mechanism = resolve_path(args.mechanism, getattr(args, "resolved_config_path", None))
+    log = logging.getLogger("networkmodel.api")
+    settings = live_settings(args)
+    net = build_run_system(args, {}, settings, log=log)
+    lambdas = {"protein": args.lambda_protein, "rna": args.lambda_rna, "phospho": args.lambda_phospho,
+               "prior": args.lambda_prior}
+    prob = pm.build_problem(net, settings, lambdas=lambdas, optimizer="sbmlsim least_squares", max_iter=0, tol=1e-6,
+                            seed=args.seed, log=log)
+    pm.fit_prior(prob, args, output_dir=work, log=log)
+    return prob
 
 
 def run(config=None, output_dir=None, extra_args=(), *, log=None) -> Path:
