@@ -7,7 +7,7 @@ On the synthetic network (tests/synthetic_network):
   it by one constant (the PEtab normalisation constant of the likelihood and the prior);
 - θ̂ (model_spec/theta_hat.npy) is the kept repeat, and the rebuilt problem's objective at θ̂ is the recorded one (P2);
 - a rerun into the same folder takes every repeat from optimization/sbmlsim_runs (resumable);
-- a setting the PEtab problem cannot express stops the run with a message naming --fit-engine jax.
+- a setting the PEtab problem cannot express stops the run with a message naming the setting.
 
 Runs the runner (minutes), so it runs only with PHOSKINTIME_E2E=1.
 """

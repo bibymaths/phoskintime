@@ -10,8 +10,6 @@ from scipy.sparse import csr_matrix
 
 import networkmodel.exchange.sbml as ex
 
-jax = pytest.importorskip("jax")
-jax.config.update("jax_enable_x64", True)
 
 
 class Kin:

@@ -30,13 +30,8 @@ plotly = "==7.2.0"
 openpyxl = "==3.1.5"
 xlsxwriter = "==3.2.9"
 
-# Optimization, sensitivity analysis, and modeling utilities
+# Sensitivity analysis
 salib = "==1.6.0"
-jax = "==0.12.1"
-jaxopt = "==0.8.4"
-diffrax = "==0.7.2"
-optimistix = "==0.1.0"
-numpyro = "==0.22.0"
 
 # Graph/network tooling
 networkx = "==3.7"
@@ -52,8 +47,6 @@ tomli = "==2.5.0"
 git-cliff = "==2.14.2"
 ipykernel = "==7.4.0"
 tabulate = "==0.10.0"
-optax = "==0.2.9"
-jaxtyping = "==0.3.11"
 
 # SBML ecosystem (owner decision PHASE_FINAL_ADD4): model creation, validation, metadata, simulation, fitting,
 # identifiability, experiments, archives. PyPI packages; libroadrunner from the roadrunner-wheels develop builds.
