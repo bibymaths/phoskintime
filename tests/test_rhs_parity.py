@@ -1,13 +1,13 @@
-"""S1/N1: the JAX right-hand side (networkmodel.backend.make_networkmodel_rhs) must match the numba
-topology kernels in networkmodel.models for MODEL 0 (distributive), 1 (sequential) and 2 (combinatorial).
+"""S1/N1: the right-hand side of the SBML model (phoskintime.networkmodel.simulate_sbml, roadrunner on the plan written with
+sbmlutils) must match the numba topology kernels in phoskintime.networkmodel.models for MODEL 0 (distributive), 1 (sequential)
+and 2 (combinatorial): an oracle independent of the reaction plan (the former JAX right-hand side was checked against
+it the same way).
 
 Parity is checked at the kernel level: the reference computes the kinase drive (the shared PCHIP drive,
-networkmodel.kinase_drive.KinaseDrive in numpy; N17), S_all = W @ (K(t) * c_k), the TF input (TF @ P) / tf_deg and the kinase
-driver mapping exactly as the JAX RHS does, then calls the numba kernel. This isolates the topology
-equations from the known differences of the legacy System.rhs wrapper (N10: TF input squashed twice;
-N17: kinase interpolation), which are not part of S1.
+phoskintime.networkmodel.kinase_drive.KinaseDrive in numpy; N17), S_all = W @ (K(t) * c_k), the TF input (TF @ P) / tf_deg and the
+kinase driver mapping exactly as the model does, then calls the numba kernel.
 
-Error metric (fixed before running): per case, max_j |dy_jax - dy_ref|_j / max(||dy_ref||_inf, 1e-300),
+Error metric (fixed before running): per case, max_j |dy_sbml - dy_ref|_j / max(||dy_ref||_inf, 1e-300),
 required <= 1e-12 (float64); 24 fixed random cases per model, including t exactly on kinase knots.
 """
 from types import SimpleNamespace
@@ -60,10 +60,10 @@ def _random_params(sys, rng):
 
 
 def _reference_dy(model_id, sys, par, t, y):
-    from networkmodel.models import combinatorial_rhs, distributive_rhs, sequential_rhs
+    from phoskintime.networkmodel.models import combinatorial_rhs, distributive_rhs, sequential_rhs
 
     idx = sys.idx
-    from networkmodel.kinase_drive import KinaseDrive
+    from phoskintime.networkmodel.kinase_drive import KinaseDrive
 
     Kt = KinaseDrive(sys.kin.grid, sys.kin.Kmat).evaluate(float(t)) * par["c_k"]
     S_all = sys.W_global.toarray() @ Kt
@@ -88,23 +88,30 @@ def _reference_dy(model_id, sys, par, t, y):
 
 
 def scaled_errors(model_id, monkeypatch, seed=20261126):
-    import jax.numpy as jnp
+    from phoskintime.networkmodel.simulate_sbml import PARAM_KEYS, SbmlModel
 
-    import networkmodel.config as nm_config
-    from networkmodel.backend import ensure_jax_float64, make_networkmodel_rhs
-
-    ensure_jax_float64()
-    monkeypatch.setattr(nm_config, "MODEL", model_id)
     rng = np.random.default_rng(seed + model_id)
     sys = _make_sys(model_id, rng)
-    rhs = make_networkmodel_rhs(sys)
+    idx = sys.idx
+    idx.sites = [[f"S{j}" for j in range(int(n))] for n in idx.n_sites]
+    idx.proxy_map = {}
+
+    def set_params(par):
+        for k in PARAM_KEYS:
+            setattr(sys, k, np.atleast_1d(np.asarray(par[k], float)) if k != "tf_scale" else float(par[k]))
+
+    set_params(_random_params(sys, rng))
+    sys.data_y0 = lambda: np.ones(idx.state_dim)
+    sys.y0 = sys.data_y0
+    sm = SbmlModel(sys, model_id)
     times = list(KIN_GRID) + list(rng.uniform(0.0, 20.0, N_CASES - KIN_GRID.size))
     errs = []
     for t in times:
         par = _random_params(sys, rng)
         y = rng.uniform(0.0, 2.0, sys.idx.state_dim)
         ref = _reference_dy(model_id, sys, par, float(t), y)
-        got = np.asarray(rhs(jnp.float64(t), jnp.asarray(y), {k: jnp.asarray(v) for k, v in par.items()}))
+        set_params(par)
+        got = sm.rates(sys, float(t), y)
         errs.append(np.max(np.abs(got - ref)) / max(np.max(np.abs(ref)), 1e-300))
     return np.asarray(errs)
 
@@ -114,7 +121,7 @@ def scaled_errors(model_id, monkeypatch, seed=20261126):
     [0, 1, 2],
     ids=["distributive", "sequential", "combinatorial"],
 )
-def test_jax_rhs_matches_numba_kernels(model_id, monkeypatch):
+def test_sbml_rhs_matches_numba_kernels(model_id, monkeypatch):
     errs = scaled_errors(model_id, monkeypatch)
     assert errs.size == N_CASES
     assert np.all(np.isfinite(errs))

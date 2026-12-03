@@ -1,5 +1,5 @@
 """Pre-merge item 3: one c_k upper rule for all models, clip(0.1/var(Kmat), 5, 15). A model-specific limit is allowed
-only as an entry of networkmodel.utils.CK_MODEL_LIMITS with its documented reason; no other per-model override."""
+only as an entry of phoskintime.networkmodel.utils.CK_MODEL_LIMITS with its documented reason; no other per-model override."""
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,7 +10,7 @@ from tests.test_design_bounds import GRIDS, _inputs
 
 
 def _ck_hi(monkeypatch, model, var=0.01):
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     monkeypatch.setattr(u, "MODEL", model)
     idx, df_prot, df_rna, tf_mat, _ = _inputs()
@@ -22,7 +22,7 @@ def _ck_hi(monkeypatch, model, var=0.01):
 
 @pytest.mark.parametrize("model", [0, 1, 2, 4])
 def test_one_rule_unless_documented(monkeypatch, model):
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     rule = float(np.clip(0.1 / 0.01, 5.0, 15.0))
     limits = u.CK_MODEL_LIMITS

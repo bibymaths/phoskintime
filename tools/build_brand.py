@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """Generate the PhosKinTime marks (SVG) in docs/assets/brand/. Needs only the standard library.
 
-The mark shares the visual language of the sibling projects KinOpt, TFOpt and PhosKinTime-Vis (navy tile, drafting
-grid, copper gear), with PhosKinTime's subject inside: a kinase drives a protein's phosphosites, and that protein, as a
-transcription factor, regulates a target gene, so signalling and gene regulation are one coupled network, above a
-fitted time course through observations. The wordmark's letters "PhosKinTime" are drawn here as monoline geometric
-strokes (original shapes, no font outlines), so they render identically everywhere; the subtitle is SVG text in the
-viewer's sans-serif font. No third-party glyph or font file is used or copied.
+The mark draws the model the way the SBML ecosystem describes it, in the manner of an SBGN process diagram, between two
+angle brackets (the model as SBML): a kinase (blue) catalyses the phosphorylation of a protein (teal, process square
+with the catalysis arc), the phosphoprotein (amber P), as a transcription factor, regulates a target gene (red), and
+below, a fitted time course runs through observations. The colours are those shared with the sibling projects KinOpt,
+TFOpt and PhosKinTime-Vis. The wordmark's letters "PhosKinTime" are drawn here as monoline geometric strokes (original
+shapes, no font outlines), so they render identically everywhere; the subtitle is SVG text in the viewer's sans-serif
+font. All shapes are original; no third-party logo, glyph or font file is used or copied.
 
 Usage:
     pixi run -e dev python tools/build_brand.py
-Rasters (logo-512.png, apple-touch-icon.png, favicon.ico) are made from the SVGs with Inkscape when it is on PATH.
+The app's favicon (phoskintime/networkmodel/app/static/favicon.svg) is written too. Rasters (logo-512.png, apple-touch-icon.png,
+favicon.ico) are made from the SVGs with Inkscape when it is on PATH.
 """
 import argparse
-import math
 import shutil
 import struct
 import subprocess
@@ -21,72 +22,74 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "assets" / "brand"
-NAVY, NAVY_LINE, COPPER, COPPER_DARK = "#1f2a44", "#34415f", "#c4692f", "#8f4a22"
+APP_FAVICON = ROOT / "phoskintime" / "networkmodel" / "app" / "static" / "favicon.svg"
+NAVY, COPPER = "#1f2a44", "#c4692f"
 ORANGE, AMBER, RED, TEAL, BLUE, EDGE = "#ff9f1c", "#ffbf69", "#e71d36", "#2ec4b6", "#3a8fd6", "#8fa3c7"
 # Second line of the wordmark: a neutral description (PhosKinTime lives at bibymaths/phoskintime).
 SUBTITLE = "Signalling and gene-regulation network dynamics"
 SUBTITLE_FONT = "'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 
 
-def gear(cx, cy, outer, root, inner, teeth):
-    """A gear ring as one path (outer toothed contour plus a circular hole, even-odd)."""
-    step = 2 * math.pi / teeth
-    pts = []
-    for i in range(teeth):
-        a = i * step - math.pi / 2
-        for da, r in ((-0.30, root), (-0.19, outer), (0.19, outer), (0.30, root)):
-            pts.append((cx + r * math.cos(a + da * step), cy + r * math.sin(a + da * step)))
-    d = "M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in pts) + " Z"
-    hole = f"M{cx - inner} {cy}a{inner} {inner} 0 1 0 {2 * inner} 0a{inner} {inner} 0 1 0 {-2 * inner} 0Z"
-    return d + hole
+def brackets(x_left, x_right, top, bottom, depth, width):
+    """The two copper angle brackets around the mark: the model written as SBML."""
+    mid = (top + bottom) / 2
+    d = (f"M{x_left + depth} {top}L{x_left} {mid:g}L{x_left + depth} {bottom}"
+         f"M{x_right - depth} {top}L{x_right} {mid:g}L{x_right - depth} {bottom}")
+    return (f'<path d="{d}" fill="none" stroke="{COPPER}" stroke-width="{width}" stroke-linecap="round" '
+            f'stroke-linejoin="round"/>')
+
+
+def arrowhead(x, y, size, direction):
+    """A filled arrow head with its tip at (x, y), pointing "right" or "down"."""
+    if direction == "right":
+        pts = f"M{x} {y}L{x - size} {y - size * 0.62:g}L{x - size} {y + size * 0.62:g}Z"
+    else:
+        pts = f"M{x} {y}L{x - size * 0.62:g} {y - size}L{x + size * 0.62:g} {y - size}Z"
+    return f'<path d="{pts}" fill="#ffffff"/>'
 
 
 def mark(prefix="m"):
     """The full mark on a 512 x 512 canvas (returns inner SVG)."""
-    grid = "".join(f"M{v} 0V512M0 {v}H512" for v in (64, 256, 448))
-    # A kinase (blue) drives the phosphosites (amber) of a protein (teal); that protein regulates a target gene (red):
-    # the signalling layer and the gene-regulatory layer of one coupled network.
-    kinase, protein, gene = (160, 140), (300, 168), (232, 246)  # gene: top centre of the gene box
-    site_xy = ((348, 118), (366, 152))
-    edges = (f'<path d="M{kinase[0]} {kinase[1]}L{protein[0]} {protein[1]}" stroke="{EDGE}" stroke-width="16" '
-             f'stroke-linecap="round"/>'
-             f'<path d="M{protein[0]} {protein[1]}L{gene[0]} {gene[1]}" stroke="{EDGE}" stroke-width="10" '
-             f'stroke-linecap="round"/>')
-    links = "".join(f'<path d="M{protein[0]} {protein[1]}L{sx} {sy}" stroke="{AMBER}" stroke-width="6" '
-                    f'stroke-linecap="round"/>' for sx, sy in site_xy)
-    nodes = (f'<circle cx="{kinase[0]}" cy="{kinase[1]}" r="30" fill="{BLUE}"/>'
-             f'<circle cx="{protein[0]}" cy="{protein[1]}" r="30" fill="{TEAL}"/>')
-    sites = "".join(f'<circle cx="{sx}" cy="{sy}" r="11" fill="{AMBER}"/>' for sx, sy in site_xy)
-    obs = ((136, 352), (174, 340), (212, 316), (262, 322), (312, 338), (362, 326), (404, 306))
-    dots = "".join(f'<circle cx="{x}" cy="{y}" r="9"/>' for x, y in obs)
-    return f"""<defs>
-<linearGradient id="{prefix}-wave" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{ORANGE}"/><stop offset="0.55" stop-color="{AMBER}"/><stop offset="1" stop-color="{RED}"/></linearGradient>
-<clipPath id="{prefix}-in"><circle cx="256" cy="256" r="164"/></clipPath>
-<clipPath id="{prefix}-tile"><rect width="512" height="512" rx="104"/></clipPath>
-</defs>
-<g clip-path="url(#{prefix}-tile)"><rect width="512" height="512" fill="{NAVY}"/><path d="{grid}M0 0L512 512M512 0L0 512" stroke="{NAVY_LINE}" stroke-width="3" fill="none"/></g>
-<path d="{gear(256, 256, 232, 200, 172, 12)}" fill="{COPPER}" fill-rule="evenodd" stroke="{COPPER_DARK}" stroke-width="6" stroke-linejoin="round"/>
-<circle cx="256" cy="256" r="172" fill="{NAVY}"/>
-<g clip-path="url(#{prefix}-in)">
-<g fill="{BLUE}"><rect x="150" y="380" width="34" height="50" rx="5" opacity="0.35"/><rect x="194" y="364" width="34" height="66" rx="5" opacity="0.45"/><rect x="238" y="350" width="34" height="80" rx="5" opacity="0.6"/><rect x="282" y="362" width="34" height="68" rx="5" opacity="0.45"/><rect x="326" y="374" width="34" height="56" rx="5" opacity="0.35"/></g>
-<path d="M92 368C140 368 170 326 214 316C256 306 280 338 322 334C364 330 388 308 424 302" stroke="url(#{prefix}-wave)" stroke-width="22" fill="none" stroke-linecap="round"/>
-<g fill="#ffffff" stroke="{NAVY}" stroke-width="4">{dots}</g>
-<path d="M104 266H408" stroke="{EDGE}" stroke-width="8" stroke-linecap="round"/>
-{edges}{links}
-</g>
-<g stroke="#ffffff" stroke-width="6">{nodes}{sites}</g>
-<rect x="{gene[0] - 50}" y="{gene[1]}" width="100" height="40" rx="10" fill="{RED}" stroke="#ffffff" stroke-width="6"/>
-<path d="M{gene[0] + 30} {gene[1] - 4}V{gene[1] - 26}H{gene[0] + 58}" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M{gene[0] + 56} {gene[1] - 38}L{gene[0] + 74} {gene[1] - 26}L{gene[0] + 56} {gene[1] - 14}Z" fill="#ffffff"/>"""
+    line = 'fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"'
+    # signalling: protein -> (process square, catalysed by the kinase) -> phosphoprotein
+    reaction = (f'<path d="M200 206H240M272 206H292" {line}/>{arrowhead(310, 206, 24, "right")}'
+                f'<rect x="240" y="190" width="32" height="32" rx="4" fill="{NAVY}" stroke="#ffffff" stroke-width="8"/>'
+                f'<path d="M256 138V167" {line}/>'
+                f'<circle cx="256" cy="178" r="10" fill="{NAVY}" stroke="#ffffff" stroke-width="7"/>')
+    kinase = f'<circle cx="256" cy="100" r="40" fill="{BLUE}"/>'
+    proteins = "".join(f'<rect x="{x}" y="178" width="102" height="56" rx="28" fill="{TEAL}"/>' for x in (98, 310))
+    phosphate = (f'<circle cx="400" cy="172" r="29" fill="{AMBER}" stroke="{NAVY}" stroke-width="7"/>'
+                 f'<path d="M392 188V156H403a9.5 9.5 0 0 1 0 19H392" fill="none" stroke="{NAVY}" stroke-width="8" '
+                 f'stroke-linecap="round" stroke-linejoin="round"/>')
+    # gene regulation: the phosphoprotein as a transcription factor of a target gene (box with transcription start)
+    regulation = f'<path d="M361 236V258" {line}/>{arrowhead(361, 281, 24, "down")}'
+    dna = (f'<path d="M154 308H424" stroke="{EDGE}" stroke-width="9" stroke-linecap="round"/>'
+           f'<path d="M212 304V278H244" {line}/>{arrowhead(264, 278, 24, "right")}')
+    gene = f'{dna}<rect x="308" y="286" width="106" height="44" rx="8" fill="{RED}"/>'
+    # time: a fitted trajectory through observations
+    course = (f'<path d="M104 342V430H414" fill="none" stroke="{EDGE}" stroke-width="7" stroke-linecap="round" '
+              f'stroke-linejoin="round"/>'
+              f'<path d="M104 420C130 420 140 350 176 348C214 346 224 394 266 396C312 398 340 372 414 368" '
+              f'stroke="url(#{prefix}-wave)" stroke-width="16" fill="none" stroke-linecap="round"/>')
+    obs = ((136, 384), (176, 346), (220, 376), (270, 399), (336, 382), (408, 367))
+    dots = "".join(f'<circle cx="{x}" cy="{y}" r="9" fill="#ffffff" stroke="{NAVY}" stroke-width="4"/>' for x, y in obs)
+    return (f'<defs><linearGradient id="{prefix}-wave" gradientUnits="userSpaceOnUse" x1="104" y1="0" x2="414" y2="0">'
+            f'<stop offset="0" stop-color="{ORANGE}"/><stop offset="0.55" stop-color="{AMBER}"/>'
+            f'<stop offset="1" stop-color="{RED}"/></linearGradient></defs>'
+            f'<rect width="512" height="512" rx="104" fill="{NAVY}"/>'
+            f'{brackets(38, 474, 168, 344, 30, 18)}{course}{dots}{reaction}{regulation}{gene}{kinase}{proteins}{phosphate}')
 
 
 def favicon():
-    """Simplified mark that stays legible at 16 px: tile, copper ring, weighted edges, target gene."""
-    return f"""<rect width="64" height="64" rx="14" fill="{NAVY}"/>
-<path d="{gear(32, 32, 30, 25.5, 21.5, 8)}" fill="{COPPER}" fill-rule="evenodd"/>
-<path d="M19 20L38 24M38 24L30 36" stroke="{EDGE}" stroke-width="5" stroke-linecap="round"/>
-<circle cx="19" cy="20" r="5" fill="{BLUE}"/><circle cx="38" cy="24" r="5" fill="{TEAL}"/>
-<rect x="19" y="34" width="22" height="11" rx="3" fill="{RED}" stroke="#fff" stroke-width="2"/>"""
+    """Simplified mark that stays legible at 16 px: tile, brackets, kinase, phosphorylation, time course."""
+    return (f'<rect width="64" height="64" rx="14" fill="{NAVY}"/>'
+            f'{brackets(5, 59, 21, 43, 4, 3.5)}'
+            f'<path d="M32 18V30M24 30H40" stroke="#ffffff" stroke-width="3" stroke-linecap="round" fill="none"/>'
+            f'<circle cx="32" cy="15" r="7" fill="{BLUE}"/>'
+            f'<circle cx="19" cy="30" r="7" fill="{TEAL}"/><circle cx="45" cy="30" r="7" fill="{TEAL}"/>'
+            f'<circle cx="49" cy="23" r="5" fill="{AMBER}" stroke="{NAVY}" stroke-width="1.5"/>'
+            f'<path d="M15 53C20 53 22 41 29 42C36 43 37 50 49 47" stroke="{ORANGE}" stroke-width="4.5" fill="none" '
+            f'stroke-linecap="round"/>')
 
 
 # Monoline glyphs on a cap height of 72 (baseline y = 112): (path at pen position x, advance width).
@@ -172,6 +175,7 @@ def main(argv=None):
     OUT.mkdir(parents=True, exist_ok=True)
     for name, text in svgs().items():
         (OUT / name).write_text(text)
+    APP_FAVICON.write_text(svgs()["favicon.svg"])
     if not args.no_rasters:
         rasters()
     print("wrote", ", ".join(sorted(p.name for p in OUT.iterdir())))

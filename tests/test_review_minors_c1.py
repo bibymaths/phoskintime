@@ -9,7 +9,7 @@ from tests.test_design_bounds import GRIDS, _inputs
 
 
 def test_model2_bounds_need_n_sites(monkeypatch):
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     monkeypatch.setattr(u, "MODEL", 2)
     idx, df_prot, df_rna, tf_mat, kin = _inputs()
@@ -19,9 +19,9 @@ def test_model2_bounds_need_n_sites(monkeypatch):
 
 
 def test_kinase_table_has_is_estimate(tmp_path):
-    from networkmodel.export import annotate_parameter_tables
+    from phoskintime.networkmodel.export import annotate_parameter_tables
     from tests.test_parameter_status import _case
-    from networkmodel.utils import parameter_status
+    from phoskintime.networkmodel.utils import parameter_status
 
     d, names, slices, th, xl, xu = _case()
     st = parameter_status(names, th, xl, xu, slices, d, fixed_names=["c_k[K3]"],

@@ -1,7 +1,6 @@
 """Owner DECISIONS_S2 item 2: the pseudo-observation weight kappa_1 without the B4-calibrated default.
 noise_var per modality: "design_delta" (default; delta² on the fold-change scale, delta = the design-bound relative noise,
-DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived), "pilot" (one prior-off fit per run: sigma²-hat = RSS / n_eff per
-modality), or an explicit table. kappa_1 = mean over modalities with data and lambda_m > 0 of lambda_m·noise_var_m/N_m.
+DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived) or an explicit table; "pilot", which never ran, is refused. kappa_1 = mean over modalities with data and lambda_m > 0 of lambda_m·noise_var_m/N_m.
 Rule and values are recorded (metadata, priors_resolved.csv)."""
 import math
 from pathlib import Path
@@ -16,9 +15,9 @@ N_OBS = {"protein": 28, "mrna": 18, "phospho": 56}
 
 
 def _spec():
-    from networkmodel.priors import load_spec
+    from phoskintime.networkmodel.priors import load_spec
 
-    return load_spec(ROOT / "priors_lognormal.toml")
+    return load_spec(ROOT / "configs" / "priors_lognormal.toml")
 
 
 def test_default_file_uses_the_design_delta_rule():
@@ -27,8 +26,8 @@ def test_default_file_uses_the_design_delta_rule():
 
 
 def test_design_delta_rule_and_lambda_weighted_kappa():
-    from networkmodel.priors import pseudo_observation_weight, resolve_noise_var
-    from networkmodel.utils import DESIGN_DELTA_ASSUMED
+    from phoskintime.networkmodel.priors import pseudo_observation_weight, resolve_noise_var
+    from phoskintime.networkmodel.utils import DESIGN_DELTA_ASSUMED
 
     nv = resolve_noise_var(_spec())
     assert nv["rule"] == "design_delta" and nv["delta"] == DESIGN_DELTA_ASSUMED
@@ -44,28 +43,23 @@ def test_design_delta_rule_and_lambda_weighted_kappa():
     assert resolve_noise_var(_spec(), delta=0.2)["values"]["protein"] == pytest.approx(0.04)
 
 
-def test_explicit_table_and_pilot_rule():
-    from networkmodel.priors import PriorSpecError, noise_var_from_pilot, resolve_noise_var
+def test_explicit_table_and_the_removed_pilot_rule():
+    from phoskintime.networkmodel.priors import PriorSpecError, resolve_noise_var
 
     spec = _spec()
     spec["global"]["noise_var"] = {"protein": 0.02, "mrna": 0.03, "phospho": 0.01}
     nv = resolve_noise_var(spec)
     assert nv["rule"] == "table" and nv["values"]["mrna"] == 0.03
     spec["global"]["noise_var"] = "pilot"
-    assert resolve_noise_var(spec)["rule"] == "pilot" and resolve_noise_var(spec)["values"] is None
-    # pilot: loss_m is the weighted mean squared residual; RSS_m = loss_m * sum(w); sigma²-hat = RSS_m / n_eff_m
-    vals = noise_var_from_pilot({"protein": 0.01, "mrna": 0.02, "phospho": 0.005},
-                                {"protein": 28.0, "mrna": 18.0, "phospho": 56.0},
-                                {"protein": 26, "mrna": 16, "phospho": 52})
-    assert vals == {"protein": pytest.approx(0.01 * 28 / 26), "mrna": pytest.approx(0.02 * 18 / 16),
-                    "phospho": pytest.approx(0.005 * 56 / 52)}
+    with pytest.raises(PriorSpecError, match="removed in v0.7.0"):
+        resolve_noise_var(spec)
     spec["global"]["noise_var"] = "sometimes"
     with pytest.raises(PriorSpecError, match="noise_var"):
         resolve_noise_var(spec)
 
 
 def test_n_eff_per_modality_sums_to_n_eff():
-    from networkmodel.utils import n_eff_from_loss_data, n_eff_per_modality
+    from phoskintime.networkmodel.utils import n_eff_from_loss_data, n_eff_per_modality
 
     ld = {"t_prot": np.array([0, 1, 2, 0, 1]), "obs_prot": np.array([1.0, 1.2, 0.9, 1.0, 1.1]),
           "w_prot": np.ones(5), "prot_base_idx": 0,
@@ -79,7 +73,7 @@ def test_n_eff_per_modality_sums_to_n_eff():
 
 
 def test_calibration_is_recorded(tmp_path):
-    from networkmodel.priors import Prior, resolve
+    from phoskintime.networkmodel.priors import Prior, resolve
 
     names = ["c_k[K0]", "A_i[P0]", "tf_scale"]
     cal = {"noise_var_rule": "design_delta", "noise_var": {"protein": 0.01, "mrna": 0.01, "phospho": 0.01},

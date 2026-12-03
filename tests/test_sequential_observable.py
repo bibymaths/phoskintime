@@ -18,26 +18,23 @@ def _occ(row, j):
 
 @pytest.mark.parametrize("site", [0, 1, 2])
 def test_loss_observable_is_site_occupancy(site):
-    import jax.numpy as jnp
+    from phoskintime.networkmodel.objective_np import _observable
 
-    from networkmodel.backend import _global_networkmodel_observable
-
-    got = float(_global_networkmodel_observable(
-        jnp.asarray(Y), jnp.array([0]), jnp.array([3]), jnp.array([3]), 0, 1, layer="phospho", site_idx=site,
-        base_idx=0, layout="sequential", max_count=3))
+    got = float(_observable(np.asarray(Y, float), 0, 3, 3, 1, 0, layer="phospho", site=site, layout="sequential",
+                            normalise=True))
     np.testing.assert_allclose(got, _occ(Y[1], site) / _occ(Y[0], site), rtol=1e-12)
 
 
 def test_cache_marks_sequential_layout(monkeypatch):
     import inspect
 
-    import networkmodel.cache as cache
+    import phoskintime.networkmodel.cache as cache
 
     assert '"sequential" if MODEL == 1' in inspect.getsource(cache)
 
 
 def test_export_measurement_is_site_occupancy(monkeypatch):
-    import networkmodel.simulate as sim
+    import phoskintime.networkmodel.simulate as sim
 
     monkeypatch.setattr(sim, "MODEL", 1)
     idx = SimpleNamespace(proteins=["G"], offset_y=np.array([0]), n_sites=np.array([3]), n_states=np.array([8]),
@@ -51,7 +48,7 @@ def test_export_measurement_is_site_occupancy(monkeypatch):
 
 
 def test_initial_conditions_invert_occupancy(monkeypatch):
-    import networkmodel.InitialConditions as ic
+    import phoskintime.networkmodel.InitialConditions as ic
 
     monkeypatch.setattr(ic, "MODEL", 1)
     occ = np.array([0.20, 0.12, 0.05])

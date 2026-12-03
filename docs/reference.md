@@ -2,90 +2,123 @@
 
 ## Data Standardization & Cleanup
 
-::: processing.cleanup 
+::: phoskintime.processing.cleanup 
 
 ## Optimization Results Mapping
 
-::: processing.map
+::: phoskintime.processing.map
 
 ## Configuration, logging and utilities
 
-::: config.cli
-::: config.constants
-::: config.logconf
-::: common.utils.display
-::: common.utils.tables
+::: phoskintime.config.cli
+::: phoskintime.config.constants
+::: phoskintime.config.logconf
+::: phoskintime.common.utils.display
+::: phoskintime.common.utils.tables
 
 ## Global ODE Model
 
 ### Core Data Structures & Topology
 
-::: networkmodel.network
-::: networkmodel.BuildMatrix
-::: networkmodel.params
+::: phoskintime.networkmodel.network
+::: phoskintime.networkmodel.BuildMatrix
+::: phoskintime.networkmodel.params
 
 ### Configuration & Data Loading
 
-::: networkmodel.config
-::: networkmodel.io
+::: phoskintime.networkmodel.config
+::: phoskintime.networkmodel.io
 
-### Physics Kernels (JIT)
+### Mechanism files and the SBML model
 
-::: networkmodel.models
-::: networkmodel.TimeBucket
+::: phoskintime.networkmodel.mechanism
+::: phoskintime.networkmodel.simulate_sbml
+::: phoskintime.networkmodel.exchange.sbml_model
+::: phoskintime.networkmodel.kinase_drive
 
-### Numerical Integration & Solvers
+### Simulation and initial state
 
-::: networkmodel.simulate
-::: networkmodel.backend
-::: networkmodel.SteadyStateAnalysis
-::: networkmodel.InitialConditions
+::: phoskintime.networkmodel.simulate
+::: phoskintime.networkmodel.SteadyStateAnalysis
+::: phoskintime.networkmodel.InitialConditions
+::: phoskintime.networkmodel.baselines
 
-### Optimization & Loss Functions
+### Numba kernels
 
-::: networkmodel.OptimizationProblem
-::: networkmodel.BayesianInference
-::: networkmodel.PosteriorObjective
-::: networkmodel.PosteriorWorker
-::: networkmodel.ProfileWorker
-::: networkmodel.runner
-::: networkmodel.scan
+::: phoskintime.networkmodel.models
+::: phoskintime.networkmodel.TimeBucket
+
+### Problem, objective and fit
+
+::: phoskintime.networkmodel.problem
+::: phoskintime.networkmodel.objective_np
+::: phoskintime.networkmodel.backend
+::: phoskintime.networkmodel.noise
+::: phoskintime.networkmodel.parameterisation
+::: phoskintime.networkmodel.PosteriorObjective
+::: phoskintime.networkmodel.fit_sbmlsim
+::: phoskintime.networkmodel.fit_pypesto
+::: phoskintime.networkmodel.runner
 
 ### Analysis & Visualization
 
-::: networkmodel.sensitivity
-::: networkmodel.export
-::: networkmodel.mode_outputs
+::: phoskintime.networkmodel.sensitivity
+::: phoskintime.networkmodel.export
+::: phoskintime.networkmodel.mode_outputs
 
 ### Utilities
 
-::: networkmodel.utils
-::: networkmodel.cache
+::: phoskintime.networkmodel.utils
+::: phoskintime.networkmodel.cache
 
 ## Library, bundle, analyses and exports
 
-::: networkmodel.api
-::: networkmodel.example
-::: common.bundle.build
-::: common.bundle.contract
-::: common.bundle.synthetic
-::: networkmodel.analysis
-::: networkmodel.exchange
-::: networkmodel.exchange.sbml
-::: networkmodel.exchange.petab
+::: phoskintime.networkmodel.api
+::: phoskintime.networkmodel.example
+::: phoskintime.common.bundle.build
+::: phoskintime.common.bundle.contract
+::: phoskintime.common.bundle.synthetic
+::: phoskintime.networkmodel.analysis
+::: phoskintime.networkmodel.exchange
+::: phoskintime.networkmodel.exchange.sbml
+::: phoskintime.networkmodel.exchange.petab
 
-## Options, optimizers, profiles and the posterior (v0.7.0)
+## External tools: exchange standards, experiments and analyses
 
-::: networkmodel.options
-::: networkmodel.optimizers
-::: networkmodel.multistart_workers
-::: networkmodel.priors
-::: networkmodel.tf_orphans
-::: networkmodel.profile_walk
-::: networkmodel.bayes
-::: networkmodel.bayes_run
-::: networkmodel.sensitivity_matrix
-::: networkmodel.experiment_design
-::: networkmodel.time_resolved
-::: common.external_results
-::: common.results
+::: phoskintime.networkmodel.exchange.credits
+::: phoskintime.networkmodel.exchange.combine
+::: phoskintime.networkmodel.exchange.sbgn
+::: phoskintime.networkmodel.exchange.cellml
+::: phoskintime.networkmodel.exchange.experiments
+::: phoskintime.networkmodel.exchange.standards
+::: phoskintime.networkmodel.sim.model
+::: phoskintime.networkmodel.sim.experiments
+::: phoskintime.networkmodel.sim.run
+::: phoskintime.networkmodel.sim.web
+::: phoskintime.networkmodel.sim.conformance
+::: phoskintime.networkmodel.profile_walk
+::: phoskintime.networkmodel.analysis.temporal_sensitivity
+::: phoskintime.networkmodel.analysis.posterior_ensemble
+::: phoskintime.networkmodel.analysis.mechanistic_insights
+::: phoskintime.networkmodel.analysis.curve_similarity
+::: phoskintime.networkmodel.analysis.kinopt_ensemble
+::: phoskintime.networkmodel.analysis.export_subnetworks
+::: phoskintime.common.frechet.distance
+
+## Options, profiles and the posterior (v0.7.0)
+
+::: phoskintime.networkmodel.options
+::: phoskintime.networkmodel.run_settings
+::: phoskintime.networkmodel.sections
+::: phoskintime.networkmodel.priors
+::: phoskintime.networkmodel.tf_orphans
+::: phoskintime.networkmodel.profiles_sbmlsim
+::: phoskintime.networkmodel.posterior_sbmlsim
+::: phoskintime.networkmodel.posterior_zeus
+::: phoskintime.networkmodel.empirical_bayes
+::: phoskintime.networkmodel.empirical_bayes_sbmlsim
+::: phoskintime.networkmodel.sensitivity_matrix
+::: phoskintime.networkmodel.experiment_design
+::: phoskintime.networkmodel.time_resolved
+::: phoskintime.common.external_results
+::: phoskintime.common.results

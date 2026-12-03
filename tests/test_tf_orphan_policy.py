@@ -1,5 +1,8 @@
-"""N31 (DECISIONS_N31 4): tf_orphan_policy = proxy (default, unchanged) | state | data_drive | drop, one shared
-implementation for the runner and the rebuild. N32 (DECISIONS_WEIGHTS 3): weight smoothing, λ in [0, 1], default 0."""
+"""N31 (DECISIONS_N31 4): tf_orphan_policy = data_drive, the only policy since v0.7.0 (proxy, state and drop were
+removed, owner decision 2026-12-02), one shared implementation for the runner and the rebuild. N32 (DECISIONS_WEIGHTS 3): weight smoothing, λ in [0, 1], default 0.
+
+Without JAX (PHASE_FINAL_ADD6): the data-drive check reads the TF input of the run's SBML model (roadrunner,
+phoskintime.networkmodel.simulate_sbml) instead of the removed JAX right-hand side's P_vec."""
 from __future__ import annotations
 
 import logging
@@ -21,15 +24,8 @@ EMPTY = pd.DataFrame(columns=["protein", "time", "fc"])
 PHO = pd.DataFrame(columns=["protein", "psite", "time", "fc"])
 
 
-@pytest.fixture(autouse=True)
-def _x64():
-    from networkmodel.backend import ensure_jax_float64
-
-    ensure_jax_float64()
-
-
 def _apply(policy, **kw):
-    from networkmodel.tf_orphans import apply_orphan_policy
+    from phoskintime.networkmodel.tf_orphans import apply_orphan_policy
 
     return apply_orphan_policy(TF, KIN, EMPTY, PHO, RNA, policy=policy, kin_beta_map={"ABL2": 0.5, "MAPK3": 0.2},
                                tf_beta_map={"TP53": 1.0}, **kw)
@@ -37,29 +33,6 @@ def _apply(policy, **kw):
 
 def _edges(df):
     return sorted((r.tf, r.target, float(r.alpha)) for r in df.itertuples())
-
-
-def test_proxy_reproduces_the_previous_rewrite_and_warns_for_every_dropped_edge(caplog):
-    with caplog.at_level(logging.WARNING):
-        df, info = _apply("proxy")
-    assert _edges(df) == [("ABL2", "ABL2", 3e-17), ("ABL2", "ABL2", 0.26), ("ABL2", "ABL2", 0.7),
-                          ("ABL2", "MAPK3", 0.15)]
-    assert info["proxy_map"] == {"NKX3-1": "ABL2", "NR1H3": "ABL2", "TP53": "ABL2"}
-    assert info["dropped_edges"] == [("ZZZ", "NOWHERE", "target not in the model")]
-    assert "NOWHERE" in caplog.text and info["driven"] == {}
-
-
-def test_state_keeps_every_tf_under_its_own_name():
-    df, info = _apply("state")
-    assert {t for t, _, _ in _edges(df)} == {"NKX3-1", "TP53", "NR1H3"} and info["proxy_map"] == {}
-    assert info["orphans"] == ["NKX3-1", "NR1H3", "TP53"]
-
-
-def test_drop_removes_orphan_edges_with_one_warning_each(caplog):
-    with caplog.at_level(logging.WARNING):
-        df, info = _apply("drop")
-    assert df.empty and len(info["dropped_edges"]) == 5
-    assert sum("orphan TF" in r.message for r in caplog.records) == 4
 
 
 def test_data_drive_uses_the_tfs_own_measurement_and_drops_tfs_without_it(caplog):
@@ -88,16 +61,19 @@ def test_data_drive_fallback_state_keeps_tfs_without_data_as_their_own_state(cap
         _apply("data_drive", fallback="guess")
 
 
-def test_unknown_policy_and_measurement_raise():
+def test_unknown_or_removed_policy_and_measurement_raise():
     with pytest.raises(ValueError, match="tf_orphan_policy"):
         _apply("guess")
+    for removed in ("proxy", "state", "drop"):  # removed in v0.7.0: a finished proxy run cannot be rebuilt
+        with pytest.raises(ValueError, match="removed in v0.7.0"):
+            _apply(removed)
     with pytest.raises(ValueError, match="measurement"):
         _apply("data_drive", measurement="x")
 
 
 def test_index_never_redirects_an_orphan_and_beta_comes_from_the_tf():
-    from networkmodel.BuildMatrix import build_tf_matrix
-    from networkmodel.network import Index
+    from phoskintime.networkmodel.BuildMatrix import build_tf_matrix
+    from phoskintime.networkmodel.network import Index
 
     interactions = pd.DataFrame({"protein": ["A", "A", "K1"], "psite": ["S_1", "T_2", "Y_3"],
                                  "kinase": ["K1", "K2", "K2"]})
@@ -108,28 +84,61 @@ def test_index_never_redirects_an_orphan_and_beta_comes_from_the_tf():
     assert M[idx.p2i["K1"], idx.p2i["O"]] == pytest.approx(-0.2)
 
 
-@pytest.mark.parametrize("model_id", [0, 2], ids=["distributive", "combinatorial"])
-def test_driven_tf_activity_comes_from_the_data_drive(model_id, monkeypatch):
-    import jax.numpy as jnp
+def _tf_inputs(sys, model_id, t, y):
+    """TFinput of every protein in the System's SBML model at (t, y), and the model."""
+    from phoskintime.networkmodel.exchange.sbml import sid
+    from phoskintime.networkmodel.simulate_sbml import SbmlModel
 
-    import networkmodel.config as nm_config
-    from networkmodel.backend import make_networkmodel_rhs
-    from networkmodel.kinase_drive import KinaseDrive
+    sm = SbmlModel(sys, model_id)
+    sm.rates(sys, t, y)  # sets parameters, time and state
+    return np.array([sm.rr[sid("TFinput", g)] for g in sys.idx.proteins]), sm
+
+
+@pytest.mark.parametrize("model_id", [0, 2], ids=["distributive", "combinatorial"])
+def test_driven_tf_activity_comes_from_the_data_drive(model_id):
+    """The driven TF's activity in the TF input is the PCHIP drive through its data; every other activity (kinase
+    drive c_k·K(t) for kinases, total protein otherwise) is unchanged: TFinput = TF @ P_vec / tf_deg."""
+    from phoskintime.networkmodel.exchange.sbml import sid
+    from phoskintime.networkmodel.kinase_drive import KinaseDrive
+    from phoskintime.networkmodel.simulate_sbml import PARAM_KEYS
     from tests.test_rhs_parity import _make_sys, _random_params
 
-    monkeypatch.setattr(nm_config, "MODEL", model_id)
     rng = np.random.default_rng(5)
     sys = _make_sys(model_id, rng)
-    par = {k: jnp.asarray(v) for k, v in _random_params(sys, rng).items()}
-    y = jnp.asarray(rng.uniform(0.1, 2.0, sys.idx.state_dim))
-    base = make_networkmodel_rhs(sys).rhs_aux(jnp.float64(3.0), y, par)["P_vec"]
-    driven = [i for i, p in enumerate(sys.idx.proteins) if p not in sys.idx.k2i][:1]
+    idx = sys.idx
+    idx.sites = [[f"S{j}" for j in range(int(n))] for n in idx.n_sites]
+    idx.proxy_map = {}
+    par = _random_params(sys, rng)
+    for k in PARAM_KEYS:
+        setattr(sys, k, np.atleast_1d(np.asarray(par[k], float)) if k != "tf_scale" else float(par[k]))
+    sys.data_y0 = lambda: np.ones(idx.state_dim)
+    sys.y0 = sys.data_y0
+    y = rng.uniform(0.1, 2.0, idx.state_dim)
+    t = 3.0
+    Kt = KinaseDrive(sys.kin.grid, sys.kin.Kmat).evaluate(t) * par["c_k"]
+    P_vec = np.zeros(idx.N)
+    for i, p in enumerate(idx.proteins):
+        off = int(idx.offset_y[i])
+        if p in idx.k2i:
+            P_vec[i] = Kt[idx.k2i[p]]
+        elif model_id == 2:
+            P_vec[i] = y[off + 1: off + 1 + idx.n_states[i]].sum()
+        else:
+            P_vec[i] = y[off + 1: off + 2 + idx.n_sites[i]].sum()
+    tf = sys.tf_mat.toarray()
+    base, _ = _tf_inputs(sys, model_id, t, y)
+    np.testing.assert_allclose(base, tf @ P_vec / sys.tf_deg, rtol=1e-12, atol=1e-15)
+    driven = [i for i, p in enumerate(idx.proteins) if p not in idx.k2i][:1]
     grid, values = np.array([0.0, 2.0, 8.0]), np.array([[1.0, 2.0, 0.5]])
-    sys.tf_drive = SimpleNamespace(protein_index=np.array(driven), grid=grid, values=values)
-    got = make_networkmodel_rhs(sys).rhs_aux(jnp.float64(3.0), y, par)["P_vec"]
+    sys.tf_drive = SimpleNamespace(protein_index=np.array(driven), names=[idx.proteins[i] for i in driven], grid=grid,
+                                   values=values)
+    got, sm = _tf_inputs(sys, model_id, t, y)
     i = driven[0]
-    assert float(got[i]) == pytest.approx(float(KinaseDrive(grid, values).evaluate(3.0)[0]), rel=1e-12)
-    np.testing.assert_array_equal(np.delete(np.asarray(got), i), np.delete(np.asarray(base), i))
+    drive = float(KinaseDrive(grid, values).evaluate(t)[0])
+    assert sm.rr[sid("TFD", idx.proteins[i])] == pytest.approx(drive, rel=1e-12)
+    P_vec[i] = drive
+    np.testing.assert_allclose(got, tf @ P_vec / sys.tf_deg, rtol=1e-12, atol=1e-15)
+    assert np.any(tf[:, i] != 0) and not np.allclose(got, base)  # the drive does reach a target
 
 
 # ---- N32 weight smoothing -------------------------------------------------------------------------------------
@@ -139,7 +148,7 @@ WTS = np.array([1.0, 0.0, 0.0, 0.25, 0.75, 0.0, 0.0, 1.0, -0.5])
 
 
 def test_smoothing_preserves_row_sums_keeps_zero_edges_and_is_the_identity_at_zero(caplog):
-    from networkmodel.tf_orphans import smooth_rows
+    from phoskintime.networkmodel.tf_orphans import smooth_rows
 
     same, stats = smooth_rows(WTS, ROWS, 0.0, zero_rows="keep", what="W")
     assert same is not WTS and np.array_equal(same, WTS) and stats["zero_before"] == stats["zero_after"] == 4
@@ -157,7 +166,7 @@ def test_smoothing_preserves_row_sums_keeps_zero_edges_and_is_the_identity_at_ze
 
 
 def test_all_zero_tf_rows_become_uniform_with_a_warning_when_smoothing_is_on(caplog):
-    from networkmodel.tf_orphans import smooth_rows
+    from phoskintime.networkmodel.tf_orphans import smooth_rows
 
     with caplog.at_level(logging.WARNING):
         out, _ = smooth_rows(WTS, ROWS, 0.3, zero_rows="uniform", what="TF")
@@ -171,7 +180,7 @@ def test_all_zero_tf_rows_become_uniform_with_a_warning_when_smoothing_is_on(cap
 
 def test_smooth_networks_changes_only_the_weights(caplog):
     """DECISIONS_S6 3d: an all-zero kinase-site row also gets uniform weights when λ_kin > 0 (one warning each)."""
-    from networkmodel.tf_orphans import smooth_networks
+    from phoskintime.networkmodel.tf_orphans import smooth_networks
 
     with caplog.at_level(logging.WARNING):
         kin, tf, record = smooth_networks(KIN, TF.iloc[:4].assign(tf="X"), {"X": 2.0}, lambda_kin=0.5,
@@ -186,10 +195,10 @@ def test_smooth_networks_changes_only_the_weights(caplog):
 
 
 def test_config_keys():
-    import networkmodel.config as nm_config
-    from config_loader import load_config_toml
+    import phoskintime.networkmodel.config as nm_config
+    from phoskintime.config_loader import load_config_toml
 
-    cfg = load_config_toml("config.toml")
+    cfg = load_config_toml("configs/config.toml")
     assert (cfg.tf_orphan_policy, cfg.tf_data_drive_measurement, cfg.weight_smoothing_kin,
-            cfg.weight_smoothing_tf, cfg.data_drive_fallback) == ("proxy", "mrna", 0.0, 0.0, "state")
-    assert nm_config.TF_ORPHAN_POLICY == "proxy"
+            cfg.weight_smoothing_tf, cfg.data_drive_fallback) == ("data_drive", "mrna", 0.0, 0.0, "state")
+    assert nm_config.TF_ORPHAN_POLICY == "data_drive"  # default since v0.7.0 (owner decision 2026-12-02)

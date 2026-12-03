@@ -9,9 +9,9 @@ GROUPS = ("A_i", "B_i", "C_i", "D_i", "E_i", "c_k", "tf_scale", "Dp_i")
 
 
 def test_config_bounds_table_rejected(tmp_path):
-    from config_loader import load_config_toml
+    from phoskintime.config_loader import load_config_toml
 
-    src = (ROOT / "config.toml").read_text()
+    src = (ROOT / "configs" / "config.toml").read_text()
     assert "[networkmodel.bounds]" not in src
     p = tmp_path / "c.toml"
     p.write_text(src.replace("[networkmodel.models]", "[networkmodel.bounds]\nc_k = [0.1, 1.0]\n\n[networkmodel.models]", 1))
@@ -20,7 +20,7 @@ def test_config_bounds_table_rejected(tmp_path):
 
 
 def test_init_raw_params_requires_all_groups():
-    from networkmodel.params import init_raw_params
+    from phoskintime.networkmodel.params import init_raw_params
 
     defaults = {g: np.ones(2) for g in GROUPS}
     defaults["tf_scale"] = np.ones(1)

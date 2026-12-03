@@ -10,7 +10,7 @@ is provided for academic and research purposes only.
 
 This software is provided "as is", without warranty of any kind, express or
 implied. The authors make no representations about the suitability of this
-software for any particular purpose. See the [BSD-3-Clause License](LICENSE)
+software for any particular purpose. See the [BSD-3-Clause License](../license.md)
 for the full disclaimer.
 
 ## No Medical or Clinical Use
@@ -45,8 +45,8 @@ provenance, quality, and licensing of any data they supply.
 ## Citation
 
 If you use `phoskintime` in published research, please cite it using the
-metadata in [CITATION.cff](CITATION.cff).
+metadata in [CITATION.cff](https://github.com/bibymaths/phoskintime/blob/global/CITATION.cff).
 
 ## License
 
-Use of this software is governed by the [BSD-3-Clause License](LICENSE).
+Use of this software is governed by the [BSD-3-Clause License](../license.md).

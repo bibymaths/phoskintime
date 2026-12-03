@@ -1,4 +1,4 @@
-"""Run bundles (common/bundle): writer, checker, contract copies, CLI (contracts/phoskintime/1.0)."""
+"""Run bundles (phoskintime/common/bundle): writer, checker, contract copies, CLI (contracts/phoskintime/1.1; 1.0 still checked)."""
 from __future__ import annotations
 
 import hashlib
@@ -10,8 +10,8 @@ import pytest
 
 pytest.importorskip("pyarrow")
 
-from common.bundle import BundleError, check_bundle, load_contract, make_bundle  # noqa: E402
-from common.bundle.synthetic import write_synthetic_run  # noqa: E402
+from phoskintime.common.bundle import BundleError, check_bundle, load_contract, make_bundle  # noqa: E402
+from phoskintime.common.bundle.synthetic import write_synthetic_run  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMIT = "a" * 40
@@ -41,7 +41,7 @@ def test_round_trip_is_valid(run, tmp_path, as_zip):
     res = check_bundle(path)
     assert res.ok, res.errors
     m = res.manifest
-    assert m["bundle_schema"] == "1.0" and m["workflows"] == ["networkmodel"]
+    assert m["bundle_schema"] == "1.1" and m["workflows"] == ["networkmodel"]
     assert m["producer"]["git_commit"] == COMMIT
     tables = {f["table"] for f in m["files"] if f["kind"] == "table"}
     assert {"trajectories", "parameters", "state_index", "metrics", "multistart", "profile_likelihood",
@@ -131,10 +131,10 @@ def test_schema_violations_are_reported(run, tmp_path):
 
 
 def test_published_contract_copies_are_identical_and_docs_in_sync():
-    src = ROOT / "common" / "bundle" / "contract" / "1.0"
+    src = ROOT / "phoskintime" / "common" / "bundle" / "contract" / "1.1"
     for name in ("manifest.schema.json", "tables.json"):
-        assert (ROOT / "contracts" / "phoskintime" / "1.0" / name).read_bytes() == (src / name).read_bytes()
-    assert (ROOT / "common" / "bundle" / "schema" / "manifest-1.0.schema.json").read_bytes() == \
+        assert (ROOT / "contracts" / "phoskintime" / "1.1" / name).read_bytes() == (src / name).read_bytes()
+    assert (ROOT / "phoskintime" / "common" / "bundle" / "schema" / "manifest-1.1.schema.json").read_bytes() == \
         (src / "manifest.schema.json").read_bytes()
     from tools.build_contract import targets
     for path, content in targets().items():
@@ -144,7 +144,7 @@ def test_published_contract_copies_are_identical_and_docs_in_sync():
 def test_cli_create_verify_inspect(run, tmp_path):
     from typer.testing import CliRunner
 
-    import config.cli as cli
+    import phoskintime.config.cli as cli
 
     runner = CliRunner()
     out = tmp_path / "c.pkt.zip"
@@ -162,7 +162,7 @@ def test_cli_create_verify_inspect(run, tmp_path):
 def test_synthetic_fixtures_command(tmp_path):
     from typer.testing import CliRunner
 
-    import config.cli as cli
+    import phoskintime.config.cli as cli
 
     res = CliRunner().invoke(cli.app, ["bundle", "create", "--synthetic-fixtures", "--out", str(tmp_path)])
     assert res.exit_code == 0, res.output
@@ -173,7 +173,7 @@ def test_synthetic_fixtures_command(tmp_path):
 
 
 def test_sensitivity_and_steady_state_tables(run, tmp_path):
-    from common.bundle import build_tables
+    from phoskintime.common.bundle import build_tables
 
     built = build_tables(run)
     sens = built.tables["sensitivity"]
@@ -187,7 +187,7 @@ def test_sensitivity_and_steady_state_tables(run, tmp_path):
 def test_steady_state_without_time_is_declared_missing(run):
     import pandas as pd
 
-    from common.bundle import build_tables
+    from phoskintime.common.bundle import build_tables
 
     p = run / "steady_state_summary" / "steady_state_protein_summary.csv"
     pd.read_csv(p).drop(columns=["time"]).to_csv(p, index=False)
@@ -195,3 +195,23 @@ def test_steady_state_without_time_is_declared_missing(run):
     built = build_tables(run)
     reasons = {m["artifact"]: m["reason"] for m in built.missing}
     assert "time column" in reasons["steady_state"] and "not run" in reasons["sensitivity"]
+
+
+def test_the_1_1_columns_and_the_check_of_1_0_bundles(run, tmp_path):
+    """Contract 1.1: identifiability columns of parameters and profile_likelihood; a 1.0 bundle is still checked
+    against the published 1.0 contract."""
+    import json
+
+    new, old = load_contract("1.1"), load_contract("1.0")
+
+    def cols(contract, table):
+        return {x["name"] for x in contract["tables"][table]["columns"]}
+
+    assert {"identifiability_label", "profile_lower", "profile_upper"} <= cols(new, "parameters") - cols(old, "parameters")
+    assert {"side", "convergence_status", "threshold"} <= cols(new, "profile_likelihood") - cols(old, "profile_likelihood")
+    out = make_bundle(run, tmp_path / "b.pkt")
+    assert check_bundle(out).ok
+    manifest = json.loads((out / "manifest.json").read_text())
+    manifest["bundle_schema"] = "1.0"  # the same files, checked as a 1.0 bundle (extra columns are allowed)
+    (out / "manifest.json").write_text(json.dumps(manifest))
+    assert check_bundle(out).ok, check_bundle(out).errors

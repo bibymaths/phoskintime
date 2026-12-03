@@ -1,4 +1,4 @@
-"""VAL: AMICI / pyPESTO cross-check of a PhosKinTime run exported with `phoskintime export petab` (networkmodel/exchange/petab.py).
+"""VAL: AMICI / pyPESTO cross-check of a PhosKinTime run exported with `phoskintime export petab` (phoskintime/networkmodel/exchange/petab.py).
 
 Runs in this folder's environment (pixi run --manifest-path validation/petab/pixi.toml compare -- --problem <yaml>);
 it reads only the exported files and never imports PhosKinTime. In the order of the ROADMAP VAL entry check:
@@ -16,17 +16,39 @@ it reads only the exported files and never imports PhosKinTime. In the order of 
 
 Writes <problem dir>/amici_comparison.json and .md; exit code 0 when the forward check (and, if run, the optimum
 check: pyPESTO's objective at PhosKinTime's θ̂ within --objective-tol of pyPESTO's best) passes.
+
+See Also:
+    - [AMICI](https://github.com/AMICI-dev/AMICI) ([Fröhlich et al. 2021](https://doi.org/10.1093/bioinformatics/btab227)):
+      [docs](https://amici.readthedocs.io/en/latest/), [tutorial](https://amici.readthedocs.io/en/latest/python_examples.html)
+    - [pyPESTO](https://github.com/ICB-DCM/pyPESTO) ([Schälte et al. 2023](https://doi.org/10.1093/bioinformatics/btad711)):
+      [docs](https://pypesto.readthedocs.io/en/latest/), [tutorial](https://pypesto.readthedocs.io/en/latest/example.html)
+    - [PEtab](https://github.com/PEtab-dev/PEtab) ([Schmiester et al. 2021](https://doi.org/10.1371/journal.pcbi.1008646)):
+      [docs](https://petab.readthedocs.io/en/latest/), [tutorial](https://petab.readthedocs.io/en/latest/v1/tutorial/tutorial.html)
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+
+def _crossing(xs, drop, start: int, step: int, threshold: float) -> float:
+    """Walk the profile path from ``start`` in direction ``step`` to the first point whose −ln ratio exceeds
+    ``threshold`` and interpolate the crossing linearly; the outermost point if none does."""
+    i = start
+    while 0 <= i + step < len(xs):
+        j = i + step
+        if drop[j] > threshold:
+            w = (threshold - drop[i]) / (drop[j] - drop[i])
+            return float(xs[i] + w * (xs[j] - xs[i]))
+        i = j
+    return float(xs[i])
 
 
 def main(argv=None) -> int:
@@ -41,6 +63,8 @@ def main(argv=None) -> int:
     ap.add_argument("--starts", type=int, default=0)
     ap.add_argument("--profile-parameters", default="", help="comma-separated parameterName values")
     ap.add_argument("--labels", type=Path, default=None)
+    ap.add_argument("--cores", type=int, default=0,
+                    help="processes of the multistart and the profiles (default 0: all available cores but one)")
     args = ap.parse_args(argv)
 
     import petab.v1 as petab
@@ -86,6 +110,7 @@ def main(argv=None) -> int:
     ok = out["forward"]["passed"] and out["amici_status"] == 0
     # 3. optimum
     if args.starts > 0:
+        import pypesto.engine
         import pypesto.optimize
         import pypesto.petab
 
@@ -95,7 +120,11 @@ def main(argv=None) -> int:
             optimizer = pypesto.optimize.FidesOptimizer()
         except Exception:
             optimizer = pypesto.optimize.ScipyOptimizer(method="L-BFGS-B")
-        res = pypesto.optimize.minimize(pp, n_starts=args.starts, optimizer=optimizer, progress_bar=False)
+        available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+        cores = args.cores or max(1, available - 1)
+        engine = pypesto.engine.MultiProcessEngine(n_procs=cores) if cores > 1 else pypesto.engine.SingleCoreEngine()
+        res = pypesto.optimize.minimize(pp, n_starts=args.starts, optimizer=optimizer, engine=engine,
+                                        progress_bar=False)
         best = res.optimize_result.list[0]
         x = dict(zip(pp.x_names, np.asarray(best.x, dtype=float)))
         scale = par["parameterScale"].to_dict()
@@ -130,19 +159,29 @@ def main(argv=None) -> int:
             want = [pp.x_names.index(i) for i in ids if (pname.get(i) in names or i in names) and i in pp.x_names]
             # pyPESTO >= 0.5 takes the indices themselves (a boolean mask is read as indices 0/1)
             prof = pypesto.profile.parameter_profile(problem=pp, result=res, optimizer=optimizer,
-                                                     profile_index=[int(k) for k in want])
+                                                     profile_index=[int(k) for k in want], engine=engine,
+                                                     progress_bar=False)
             labels = pd.read_csv(args.labels).set_index("parameter") if args.labels else None
             out["profiles"] = {}
             for k in want:
                 pr = prof.profile_result.list[0][k]
                 xs = np.asarray(pr.x_path)[k]
                 ratio = np.asarray(pr.ratio_path)
-                inside = xs[ratio >= math.exp(-3.841458820694124 / 2)]
+                # 95 % interval as PhosKinTime's: per side the first crossing of χ²(1)/2 walking outward from the optimum,
+                # interpolated linearly in the parameter scale; a side that never crosses ends at its outermost point
+                drop = -np.log(np.maximum(ratio, 1e-300))
+                ends = [_crossing(xs, drop, int(np.argmin(drop)), step, 3.841458820694124 / 2) for step in (-1, 1)]
                 pid = pp.x_names[k]
                 tr = (lambda v: 10 ** v) if scale.get(pid) == "log10" else (np.exp if scale.get(pid) == "log" else
                                                                            (lambda v: v))
-                iv = [float(tr(inside.min())), float(tr(inside.max()))] if inside.size else [float("nan")] * 2
+                iv = [float(tr(v)) for v in ends]
                 entry = {"pypesto_interval": iv}
+                # the profile's points: parameters (linear scale, by parameterName) and likelihood ratio
+                full = np.asarray(pr.x_path)
+                entry["path"] = [{"ratio": float(ratio[m]), "parameters": {
+                    str(pname.get(q, q)): float((10 ** full[a, m]) if scale.get(q) == "log10" else
+                                                (math.exp(full[a, m]) if scale.get(q) == "log" else full[a, m]))
+                    for a, q in enumerate(pp.x_names) if q in nominal}} for m in range(full.shape[1])]
                 if labels is not None and pname.get(pid) in labels.index:
                     lab = labels.loc[pname[pid]]
                     entry.update(phoskintime_interval=[float(lab["lower"]), float(lab["upper"])],

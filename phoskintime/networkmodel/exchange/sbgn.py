@@ -1,0 +1,373 @@
+"""SBGN-ML maps of a PhosKinTime model, written with libsbgnpy (R3, owner decision PHASE_FINAL_ADD4).
+
+Two maps per model, built from the reaction plan of ``phoskintime.networkmodel.exchange.sbml.make_plan`` (every model family 0, 1,
+2 and 4), each with a deterministic grid layout (every glyph has a bounding box) and validated with libsbgnpy:
+
+- **Process Description** (``<stem>_pd.sbgn``, SBGN PD L1V2.1): one entity pool node per SBML species and one process
+  node per SBML reaction.
+
+  ================================  ===========================================================================
+  plan                              SBGN PD
+  ================================  ===========================================================================
+  mRNA ``R_<gene>``                 nucleic acid feature "<gene>", unit of information "mt:mRNA"
+  protein form ``P``/``X``/``M``    macromolecule "<gene>" with one state variable per site ("P" modified, empty
+                                    unmodified; distributive and saturation: the form's own site only; sequential:
+                                    the first j sites of the chain; combinatorial: the pattern's bits)
+  kinase drive ``K_<kinase>``       macromolecule "<kinase>", unit of information "ct:kinase drive"
+  TF data drive ``TFD_<name>``      macromolecule "<name>", unit of information "ct:data drive"
+  reaction                          process (two ports); reactants by consumption arcs, products by production
+                                    arcs; a reaction without reactants (synthesis) or products (decay) gets its own
+                                    source and sink
+  kinase drive as modifier          catalysis (the site's kinase drives of a modification)
+  modifier of transcription         stimulation or inhibition by the sign of the TF weight in ``TFinput_<gene>``
+                                    (modulation when no sign is found)
+  other modifier (mRNA of a         necessary stimulation
+  translation)
+  ================================  ===========================================================================
+
+- **Activity Flow** (``<stem>_af.sbgn``, SBGN AF L1V1.2): the regulatory view. Biological activity nodes for every kinase
+  drive, every phosphosite ("<gene> <site>"), every gene's expression and every TF source that is a protein or a data
+  drive; influence arcs kinase -> site from the site inflow ``S_<gene>_<site>`` (positive or negative influence by the
+  sign of the weight) and TF source -> target expression from ``TFinput_<gene>`` (positive or negative influence by
+  the sign of the weight, unknown influence when it cannot be read).
+
+Validation (``validate_map``): libsbgnpy's ``validate`` (the SBGN-ML XSD schema plus the specification rules of
+``libsbgnpy.specification``) and ``validate_schematron`` (libsbgn's schematron rules of the map's language); rules
+of role "error" count as errors.
+
+Entry points: ``write_sbgn``, ``pd_map``, ``af_map``, ``validate_map``.
+
+See Also:
+    - [libsbgnpy](https://github.com/matthiaskoenig/libsbgnpy) ([König 2026](https://doi.org/10.5281/zenodo.24564255)):
+      [docs](https://matthiaskoenig.github.io/libsbgnpy/)
+    - [SBGN / LibSBGN](https://github.com/sbgn/libsbgn) ([Le Novère et al. 2009](https://doi.org/10.1038/nbt.1558); [van Iersel et al. 2012](https://doi.org/10.1093/bioinformatics/bts270)):
+      [docs](https://sbgn.github.io/), [tutorial](https://sbgn.github.io/learning)
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from phoskintime.networkmodel.exchange.sbml import sid
+
+# ---------------------------------------------------------------------------------------------------------------------
+# layout constants (deterministic grid)
+# ---------------------------------------------------------------------------------------------------------------------
+_EPN_W, _EPN_H = 120.0, 60.0
+_PN_W = 20.0
+_SS_W = 30.0
+_SV_W, _SV_H = 40.0, 18.0
+_COL = 220.0
+_ROW = 110.0
+_UNIT_W, _UNIT_H = 60.0, 16.0
+
+# "(w) * id", or "(w) * (K_<kinase> * tf_activity_time)" / "(w) * (K_<kinase> / ck_<kinase>)" for a kinase-driven TF
+_TERM = re.compile(r"\(\s*([-+0-9.eE]+)\s*\)\s*\*\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _lib():
+    import libsbgnpy as L
+
+    return L
+
+
+def _terms(formula: str | None) -> dict[str, float]:
+    """``{driver id: weight}`` of a weighted sum ``(w) * id + ...`` (the site inflow and TF input assignments)."""
+    out: dict[str, float] = {}
+    for w, name in _TERM.findall(formula or ""):
+        try:
+            out[name] = out.get(name, 0.0) + float(w)
+        except ValueError:
+            continue
+    return out
+
+
+def _species_roles(plan) -> dict[str, dict[str, Any]]:
+    """Every species of the plan with its role: kind (mrna, protein, kinase, tf_drive), gene / name, and the
+    modified sites of a protein form (``{site: True | False}``)."""
+    roles: dict[str, dict[str, Any]] = {}
+    for kinase in plan.kinases:
+        roles[sid("K", kinase)] = {"kind": "kinase", "name": str(kinase)}
+    for key in getattr(plan, "tf_drives", {}) or {}:
+        roles.setdefault(key, {"kind": "tf_drive", "name": key[len("TFD_"):] if key.startswith("TFD_") else key})
+    code = int(getattr(plan, "model_code", 0))
+    for gene in plan.genes:
+        sites = list(plan.sites.get(gene, []))
+        roles[sid("R", gene)] = {"kind": "mrna", "gene": gene}
+        if code == 2:
+            for m in range(1 << len(sites)):
+                roles[sid("M", gene, m)] = {"kind": "protein", "gene": gene,
+                                            "state": {s: bool(m & (1 << j)) for j, s in enumerate(sites)}}
+        else:
+            roles[sid("P", gene)] = {"kind": "protein", "gene": gene, "state": {s: False for s in sites}}
+            for j, site in enumerate(sites):
+                if code == 1:  # sequential: X_j carries the first j + 1 sites of the chain
+                    state = {s: k <= j for k, s in enumerate(sites)}
+                else:  # distributive, saturation: one form per site, carrying that site
+                    state = {site: True}
+                roles[sid("X", gene, site)] = {"kind": "protein", "gene": gene, "state": state}
+    missing = sorted(set(plan.species) - set(roles))
+    for key in missing:  # anything the layout above does not know (kept, as an unspecified macromolecule)
+        roles[key] = {"kind": "other", "name": key}
+    return roles
+
+
+def _bbox(L, x, y, w, h):
+    return L.Bbox(x=float(x), y=float(y), w=float(w), h=float(h))
+
+
+def _arc(L, aid, cls, source, target, start, end):
+    return L.Arc(id=aid, class_value=cls, source=source, target=target,
+                 start=L.Arc.Start(x=float(start[0]), y=float(start[1])),
+                 end=L.Arc.End(x=float(end[0]), y=float(end[1])))
+
+
+def _unit(L, gid, text, x, y, entity=None):
+    g = L.Glyph(id=gid, class_value=L.GlyphClass.UNIT_OF_INFORMATION, label=L.Label(text=text),
+                bbox=_bbox(L, x, y - _UNIT_H / 2, _UNIT_W, _UNIT_H))
+    if entity is not None:
+        g.entity = L.Glyph.Entity(name=entity)
+    return g
+
+
+def _centre(b):
+    return (b.x + b.w / 2.0, b.y + b.h / 2.0)
+
+
+def pd_map(plan, map_id: str = "pd"):
+    """The Process Description map of a plan (see the module docstring).
+
+    Args:
+        plan: An ``ExportPlan``.
+        map_id (str): Id of the map.
+
+    Returns:
+        libsbgnpy.Map: The map.
+    """
+    L = _lib()
+    roles = _species_roles(plan)
+    m = L.Map(id=map_id, version=L.LATEST[L.MapLanguage.PROCESS_DESCRIPTION])
+    pos: dict[str, Any] = {}
+
+    # entity pool nodes: the kinase drives in row 0, then one row per gene (mRNA, then the protein forms)
+    order = [sid("K", k) for k in plan.kinases] + list((getattr(plan, "tf_drives", {}) or {}).keys())
+    rows = [order]
+    for gene in plan.genes:
+        rows.append([s for s in plan.species if roles.get(s, {}).get("gene") == gene])
+    placed = set()
+    for r, row in enumerate(rows):
+        for c, s in enumerate(row):
+            if s not in plan.species or s in placed:
+                continue
+            placed.add(s)
+            pos[s] = (c * _COL, r * 2 * _ROW)
+    extra = [s for s in plan.species if s not in placed]
+    for c, s in enumerate(extra):
+        pos[s] = (c * _COL, len(rows) * 2 * _ROW)
+
+    gid = {s: f"glyph_{n}" for n, s in enumerate(plan.species)}
+    for s in plan.species:
+        role = roles[s]
+        x, y = pos[s]
+        box = _bbox(L, x, y, _EPN_W, _EPN_H)
+        if role["kind"] == "mrna":
+            g = L.Glyph(id=gid[s], class_value=L.GlyphClass.NUCLEIC_ACID_FEATURE, label=L.Label(text=role["gene"]),
+                        bbox=box)
+            g.glyph.append(_unit(L, f"{gid[s]}_ui", "mt:mRNA", x + 10, y))
+        elif role["kind"] == "protein":
+            g = L.Glyph(id=gid[s], class_value=L.GlyphClass.MACROMOLECULE, label=L.Label(text=role["gene"]),
+                        bbox=box)
+            for j, (site, mod) in enumerate(role["state"].items()):
+                sx = x + (j % 3) * (_SV_W + 2)
+                sy = y + _EPN_H - _SV_H / 2 if j < 3 else y - _SV_H / 2
+                g.glyph.append(L.Glyph(id=f"{gid[s]}_sv{j}", class_value=L.GlyphClass.STATE_VARIABLE,
+                                       state=L.Glyph.State(value="P" if mod else "", variable=str(site)),
+                                       bbox=_bbox(L, sx, sy, _SV_W, _SV_H)))
+        else:
+            label = role.get("name", s)
+            g = L.Glyph(id=gid[s], class_value=L.GlyphClass.MACROMOLECULE, label=L.Label(text=label), bbox=box)
+            unit = {"kinase": "ct:kinase drive", "tf_drive": "ct:data drive"}.get(role["kind"])
+            if unit:
+                g.glyph.append(_unit(L, f"{gid[s]}_ui", unit, x + 10, y))
+        m.glyph.append(g)
+
+    tf_terms = {gene: _terms(plan.assignments.get(sid("TFinput", gene))) for gene in plan.genes}
+
+    n_ss = 0
+    for n, rx in enumerate(plan.reactions):
+        pid = f"process_{n}"
+        parts = list(rx.reactants) + list(rx.products)
+        cx = sum(pos[p][0] for p in parts) / len(parts) + _EPN_W / 2 if parts else 0.0
+        cy = (sum(pos[p][1] for p in parts) / len(parts) if parts else 0.0) + _ROW
+        box = _bbox(L, cx - _PN_W / 2, cy - _PN_W / 2, _PN_W, _PN_W)
+        p_in = L.Port(id=f"{pid}.1", x=cx - _PN_W, y=cy)
+        p_out = L.Port(id=f"{pid}.2", x=cx + _PN_W, y=cy)
+        m.glyph.append(L.Glyph(id=pid, class_value=L.GlyphClass.PROCESS, orientation=L.GlyphOrientation.HORIZONTAL,
+                               label=L.Label(text=rx.name), bbox=box, port=[p_in, p_out]))
+        inputs = list(rx.reactants)
+        outputs = list(rx.products)
+        if not inputs:
+            ss = f"sourcesink_{n_ss}"
+            n_ss += 1
+            m.glyph.append(L.Glyph(id=ss, class_value=L.GlyphClass.SOURCE_AND_SINK,
+                                   bbox=_bbox(L, cx - 3 * _PN_W - _SS_W, cy - _SS_W / 2, _SS_W, _SS_W)))
+            m.arc.append(_arc(L, f"{pid}_in0", L.ArcClass.CONSUMPTION, ss, p_in.id,
+                              (cx - 3 * _PN_W, cy), (p_in.x, p_in.y)))
+        for j, s in enumerate(inputs):
+            m.arc.append(_arc(L, f"{pid}_in{j}", L.ArcClass.CONSUMPTION, gid[s], p_in.id,
+                              _centre(_bbox(L, *pos[s], _EPN_W, _EPN_H)), (p_in.x, p_in.y)))
+        if not outputs:
+            ss = f"sourcesink_{n_ss}"
+            n_ss += 1
+            m.glyph.append(L.Glyph(id=ss, class_value=L.GlyphClass.SOURCE_AND_SINK,
+                                   bbox=_bbox(L, cx + 3 * _PN_W, cy - _SS_W / 2, _SS_W, _SS_W)))
+            m.arc.append(_arc(L, f"{pid}_out0", L.ArcClass.PRODUCTION, p_out.id, ss,
+                              (p_out.x, p_out.y), (cx + 3 * _PN_W, cy)))
+        for j, s in enumerate(outputs):
+            m.arc.append(_arc(L, f"{pid}_out{j}", L.ArcClass.PRODUCTION, p_out.id, gid[s],
+                              (p_out.x, p_out.y), _centre(_bbox(L, *pos[s], _EPN_W, _EPN_H))))
+        gene = next((g for g in plan.genes if rx.id == sid("rx", "transcription", g)), None)
+        for j, s in enumerate(rx.modifiers):
+            if gene is not None:  # transcription: the TF sources, by the sign of their weight
+                w = _modifier_weight(s, roles, tf_terms[gene])
+                cls = (L.ArcClass.MODULATION if w is None else
+                       L.ArcClass.STIMULATION if w > 0 else L.ArcClass.INHIBITION)
+            elif roles.get(s, {}).get("kind") == "kinase":  # the site's kinase drives of a modification
+                cls = L.ArcClass.CATALYSIS
+            else:  # the mRNA of a translation
+                cls = L.ArcClass.NECESSARY_STIMULATION
+            m.arc.append(_arc(L, f"{pid}_mod{j}", cls, gid[s], pid,
+                              _centre(_bbox(L, *pos[s], _EPN_W, _EPN_H)), (cx, cy - _PN_W / 2)))
+    return m
+
+
+def _modifier_weight(species: str, roles: dict, terms: dict[str, float]) -> float | None:
+    """The TF weight of a transcription modifier: its own driver term (kinase or data drive), or the term of the total
+    protein of its gene (``Ptotal_<gene>``)."""
+    if species in terms:
+        return terms[species]
+    gene = roles.get(species, {}).get("gene")
+    if gene is not None:
+        key = sid("Ptotal", gene)
+        if key in terms:
+            return terms[key]
+    return None
+
+
+def af_map(plan, map_id: str = "af"):
+    """The Activity Flow map of a plan (see the module docstring).
+
+    Args:
+        plan: An ``ExportPlan``.
+        map_id (str): Id of the map.
+
+    Returns:
+        libsbgnpy.Map: The map.
+    """
+    L = _lib()
+    m = L.Map(id=map_id, version=L.LATEST[L.MapLanguage.ACTIVITY_FLOW])
+    nodes: dict[str, str] = {}  # key -> glyph id
+    boxes: dict[str, Any] = {}
+
+    def node(key: str, label: str, unit: str, col: int, row: int):
+        if key in nodes:
+            return nodes[key]
+        g_id = f"act_{len(nodes)}"
+        x, y = col * _COL, row * 2 * _ROW
+        box = _bbox(L, x, y, _EPN_W, _EPN_H)
+        g = L.Glyph(id=g_id, class_value=L.GlyphClass.BIOLOGICAL_ACTIVITY, label=L.Label(text=label), bbox=box)
+        g.glyph.append(_unit(L, f"{g_id}_ui", unit, x + 10, y, entity=L.EntityName.MACROMOLECULE
+                             if unit != "mt:mRNA" else L.EntityName.NUCLEIC_ACID_FEATURE))
+        m.glyph.append(g)
+        nodes[key] = g_id
+        boxes[key] = box
+        return g_id
+
+    for c, k in enumerate(plan.kinases):
+        node(sid("K", k), str(k), "ct:kinase", c, 0)
+    for c, key in enumerate((getattr(plan, "tf_drives", {}) or {}).keys()):
+        node(key, key[len("TFD_"):] if key.startswith("TFD_") else key, "ct:data drive", len(plan.kinases) + c, 0)
+    gene_by_ptotal = {sid("Ptotal", g): g for g in plan.genes}
+    for r, gene in enumerate(plan.genes, start=1):
+        node(f"expr:{gene}", f"{gene} expression", "mt:mRNA", 0, r)
+        for c, site in enumerate(plan.sites.get(gene, []), start=1):
+            node(f"site:{gene}:{site}", f"{gene} {site}", "ct:phosphosite", c, r)
+
+    def influence(src_key: str, tgt_key: str, w: float | None, n: int):
+        cls = (L.ArcClass.UNKNOWN_INFLUENCE if w is None else
+               L.ArcClass.POSITIVE_INFLUENCE if w > 0 else L.ArcClass.NEGATIVE_INFLUENCE)
+        m.arc.append(_arc(L, f"influence_{n}", cls, nodes[src_key], nodes[tgt_key],
+                          _centre(boxes[src_key]), _centre(boxes[tgt_key])))
+
+    n = 0
+    for gene in plan.genes:
+        for site in plan.sites.get(gene, []):
+            for driver, w in _terms(plan.assignments.get(sid("S", gene, site))).items():
+                if driver in nodes and w != 0.0:
+                    influence(driver, f"site:{gene}:{site}", w, n)
+                    n += 1
+    extra_row = len(plan.genes) + 1
+    for gene in plan.genes:
+        for driver, w in _terms(plan.assignments.get(sid("TFinput", gene))).items():
+            if driver in gene_by_ptotal:
+                src = gene_by_ptotal[driver]
+                driver = f"protein:{src}"
+                node(driver, src, "ct:protein", sum(k.startswith("protein:") for k in nodes), extra_row)
+            if driver not in nodes:
+                continue
+            influence(driver, f"expr:{gene}", w if w != 0.0 else None, n)
+            n += 1
+    return m
+
+
+def validate_map(path: str | Path) -> dict[str, list[str]]:
+    """Validate an SBGN-ML file with libsbgnpy: schema and specification rules (``validate``) and the schematron rules
+    of the map's language (``validate_schematron``; rules of role "error" are errors, others warnings).
+
+    Returns:
+        dict: ``{"errors": [...], "warnings": [...]}``.
+    """
+    L = _lib()
+    path = Path(path)
+    errors = [str(e) for e in L.validate(path)]
+    warnings: list[str] = []
+    if not errors:
+        for issue in L.validate_schematron(path):
+            text = f"{issue.rule_id} ({issue.element_id}): {issue.message.strip()}"
+            (errors if issue.severity == "error" else warnings).append(text)
+    return {"errors": errors, "warnings": warnings}
+
+
+def write_sbgn(plan, out_dir: str | Path, stem: str = "model") -> dict[str, Any]:
+    """Write the PD and AF maps of a plan and validate them.
+
+    Args:
+        plan: An ``ExportPlan`` (``phoskintime.networkmodel.exchange.sbml.make_plan``).
+        out_dir (str | Path): Output folder (created).
+        stem (str): File stem: ``<stem>_pd.sbgn`` and ``<stem>_af.sbgn``.
+
+    Returns:
+        dict: ``{"files": [paths], "errors": [...], "warnings": [...], "maps": {"pd": {...}, "af": {...}}}`` with
+        the validation of each map and its glyph and arc counts.
+
+    See Also:
+        - [libsbgnpy](https://github.com/matthiaskoenig/libsbgnpy) ([König 2026](https://doi.org/10.5281/zenodo.24564255)):
+          [docs](https://matthiaskoenig.github.io/libsbgnpy/)
+        - [SBGN / LibSBGN](https://github.com/sbgn/libsbgn) ([Le Novère et al. 2009](https://doi.org/10.1038/nbt.1558); [van Iersel et al. 2012](https://doi.org/10.1093/bioinformatics/bts270)):
+          [docs](https://sbgn.github.io/), [tutorial](https://sbgn.github.io/learning)
+    """
+    L = _lib()
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    result: dict[str, Any] = {"files": [], "errors": [], "warnings": [], "maps": {}}
+    for key, build in (("pd", pd_map), ("af", af_map)):
+        mp = build(plan, map_id=f"{stem}_{key}")
+        path = out / f"{stem}_{key}.sbgn"
+        L.write_sbgn_to_file(L.Sbgn(map=[mp]), path)
+        v = validate_map(path)
+        result["files"].append(str(path))
+        result["errors"] += [f"{path.name}: {e}" for e in v["errors"]]
+        result["warnings"] += [f"{path.name}: {w}" for w in v["warnings"]]
+        result["maps"][key] = {"file": str(path), "glyphs": len(mp.glyph), "arcs": len(mp.arc), **v}
+    return result

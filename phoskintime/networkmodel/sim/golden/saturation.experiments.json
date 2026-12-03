@@ -1,0 +1,150 @@
+[
+  {
+    "format": "phoskintime.experiment/1",
+    "name": "timecourse",
+    "description": "",
+    "times": [
+      0.0,
+      1.0,
+      4.0,
+      8.0,
+      15.0,
+      30.0,
+      60.0,
+      120.0,
+      240.0
+    ],
+    "scan": [],
+    "perturbations": []
+  },
+  {
+    "format": "phoskintime.experiment/1",
+    "name": "knockout_MAPK1",
+    "description": "",
+    "times": [
+      0.0,
+      1.0,
+      4.0,
+      8.0,
+      15.0,
+      30.0,
+      60.0,
+      120.0,
+      240.0
+    ],
+    "scan": [],
+    "perturbations": [
+      {
+        "kind": "knockout",
+        "target": "MAPK1",
+        "tau": 60.0
+      }
+    ]
+  },
+  {
+    "format": "phoskintime.experiment/1",
+    "name": "washout_EGFR",
+    "description": "",
+    "times": [
+      0.0,
+      1.0,
+      4.0,
+      8.0,
+      15.0,
+      30.0,
+      60.0,
+      120.0,
+      240.0
+    ],
+    "scan": [],
+    "perturbations": [
+      {
+        "kind": "inhibit",
+        "target": "EGFR",
+        "fraction": 0.8,
+        "t_on": 8.0,
+        "t_off": 60.0,
+        "tau": 60.0
+      }
+    ]
+  },
+  {
+    "format": "phoskintime.experiment/1",
+    "name": "no_MAPK1_to_EGFR_T693",
+    "description": "",
+    "times": [
+      0.0,
+      1.0,
+      4.0,
+      8.0,
+      15.0,
+      30.0,
+      60.0,
+      120.0,
+      240.0
+    ],
+    "scan": [],
+    "perturbations": [
+      {
+        "kind": "remove_edge",
+        "tau": 60.0,
+        "kinase": "MAPK1",
+        "site": "EGFR_T_693"
+      }
+    ]
+  },
+  {
+    "format": "phoskintime.experiment/1",
+    "name": "pulse_EGFR",
+    "description": "",
+    "times": [
+      0.0,
+      1.0,
+      4.0,
+      8.0,
+      15.0,
+      30.0,
+      60.0,
+      120.0,
+      240.0
+    ],
+    "scan": [],
+    "perturbations": [
+      {
+        "kind": "pulse",
+        "target": "EGFR",
+        "t_off": 15.0,
+        "tau": 30.0
+      }
+    ]
+  },
+  {
+    "format": "phoskintime.experiment/1",
+    "name": "knockdown_dose_EGFR",
+    "description": "",
+    "times": [
+      0.0,
+      1.0,
+      4.0,
+      8.0,
+      15.0,
+      30.0,
+      60.0,
+      120.0,
+      240.0
+    ],
+    "scan": [
+      0.0,
+      0.5,
+      1.0
+    ],
+    "perturbations": [
+      {
+        "kind": "knockdown",
+        "target": "EGFR",
+        "fraction": 0.0,
+        "tau": 60.0
+      }
+    ]
+  }
+]

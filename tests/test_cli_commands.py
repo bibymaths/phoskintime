@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import typer.main
 
-import config.cli as cli
+import phoskintime.config.cli as cli
 
 
 def test_cli_commands():
     group = typer.main.get_command(cli.app)
-    assert set(group.commands) == {"prep", "run", "networkmodel", "validate", "example", "app", "analyze", "export",
+    assert set(group.commands) == {"prep", "run", "networkmodel", "validate", "example", "app", "analyze", "export", "simulate",
                                    "bundle", "clean"}
     assert group.commands["networkmodel"].hidden  # former name of `run`
     assert set(group.commands["bundle"].commands) == {"create", "verify", "inspect"}
@@ -18,8 +18,8 @@ def test_cli_commands():
 def test_analyze_and_export_list_their_registries():
     from typer.testing import CliRunner
 
-    from networkmodel.analysis import ANALYSES
-    from networkmodel.exchange import EXPORTS
+    from phoskintime.networkmodel.analysis import ANALYSES
+    from phoskintime.networkmodel.exchange import EXPORTS
 
     out = CliRunner().invoke(cli.app, ["analyze", "--list"]).output
     assert all(name in out for name in ANALYSES)

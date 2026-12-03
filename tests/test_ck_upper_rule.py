@@ -9,7 +9,7 @@ from tests.test_design_bounds import GRIDS, _inputs
 
 
 def _ck_hi(monkeypatch, var, model=0):
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     monkeypatch.setattr(u, "MODEL", model)
     idx, df_prot, df_rna, tf_mat, _ = _inputs()

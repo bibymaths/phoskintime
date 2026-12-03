@@ -1,0 +1,618 @@
+# ============================================================
+# GLOBAL PROJECT PATHS
+# ============================================================
+# Shared directory configuration used across PhosKinTime workflows.
+#
+# Update these paths for each major run mode to avoid overwriting results.
+#
+# Recommended:
+#   - Use one results_dir per workflow/mode/scenario.
+#   - Keep logs_dir inside the matching results_dir.
+#   - Keep data_dir stable unless running on a separate prepared dataset.
+# ============================================================
+
+[paths]
+
+# Directory containing input data files.
+# Most workflow-specific input paths are resolved relative to this directory.
+data_dir = ""
+
+
+# ============================================================
+# NETWORK MODEL
+# Used by: phoskintime.networkmodel.runner
+# ============================================================
+
+[networkmodel]
+
+# ------------------------------------------------------------
+# INPUT FILES
+# ------------------------------------------------------------
+# Relative paths are read from the working directory (run from the project root).
+#
+# The inputs are read by phoskintime.networkmodel.io.load_data() (one loader per input; documented in phoskintime/networkmodel/io.py and on
+# the docs page "Configuration reference"). Rows of the MS file with an empty Psite are protein observations, rows with a Psite phosphosite
+# observations; RNA may be "" when transcriptomics are not available. Counts of what was read, dropped or defaulted
+# are written to metadata.json "inputs_report".
+# ------------------------------------------------------------
+
+# Kinase-substrate network.
+# Required.
+# Columns GeneID, Psite, Kinase ("{K1, K2}" lists one edge per kinase).
+# Builds the kinase -> site inflow S = W·(c_k·K) of every site.
+kinase_net = "results_node_subnetworks/ABL2/ABL2_input2.csv"
+
+# TF-gene regulatory network: columns Source, Target.
+# Without TF regulation, give a file with the header line only (Source,Target); an empty string is not accepted.
+tf_net = "results_node_subnetworks/ABL2/ABL2_input4.csv"
+
+# Mass-spec input table.
+# The mass-spectrometry observations (input1).
+#
+# Scenario A: mixed protein + phospho MS file
+#   ms = "data/input1.csv"
+#   - protein rows: Psite empty
+#   - phospho rows: Psite non-empty
+#
+# Scenario B: protein-only MS file
+#   ms = "data/input1_protein_only.csv"
+#   - all retained rows have empty Psite
+#   - protein observations only; set lambda_phospho = 0.0
+#
+# Scenario C: phospho-only MS file
+#   ms = "data/input1_phospho_only.csv"
+#   - all retained rows have non-empty Psite
+#   - phosphosite observations only; set lambda_protein = 0.0
+#
+# Do not label a phospho-only file as protein MS data.
+ms = "data/input1.csv"
+
+# RNA / transcriptomics input table.
+#
+# Scenario A: RNA available
+#   rna = "data/rna.csv"
+#   - columns GeneID and one column per time in [networkmodel.timepoints] rna
+#   - contributes to the data term if lambda_rna > 0
+#
+# Scenario B: RNA unavailable
+#   rna = ""
+#   - the run has no mRNA observations (an empty table); set lambda_rna = 0.0
+rna = "data/input3.csv"
+
+# ------------------------------------------------------------
+# PRIOR OPTIMIZATION RESULTS
+# ------------------------------------------------------------
+# Result workbooks of the external tools KinOpt and TFOpt (docs: External tools).
+# Their weights are fixed network weights of the model, not fitted here:
+#
+#   kinopt:
+#     - Alpha Values: kinase-substrate interaction strengths
+#     - Beta Values : kinase-level or kinase-site priors
+#
+#   tfopt:
+#     - Alpha Values: TF-target interaction strengths
+#     - Beta Values : TF-level priors
+#
+# Leave as "" if no results are available: every edge then gets alpha = 1.0 (logged, metadata.json
+# "external_results").
+kinopt = "data/kinopt_results.xlsx"
+tfopt  = "data/tfopt_results.xlsx"
+
+# Mechanism file: the reactions and rate laws of the model, per protein (models/*.toml, format
+# phoskintime-mechanism/1; phoskintime/networkmodel/mechanism.py). Empty (default): PhosKinTime's own file of default_model
+# (MODEL SELECTION below), i.e. models/<default_model>.toml. A file of your own (another PTM type, other
+# rate laws) must name the same family as default_model; relative paths resolve against this file's folder, then the
+# repository. A file set here is recorded with its sha256 (model_spec/spec.json), and a rebuild checks it.
+# Reference: docs/Documentation/mechanisms.md.
+mechanism = ""
+
+# Edges of the networks that the KinOpt/TFOpt "Alpha Values" sheet does not list (KNOWN_ISSUES N35):
+#   "one" (default until the v0.7.0 freeze decision): alpha = 1.0, above any estimated weight;
+#   "row_mean": the mean alpha of the row's covered edges (a site's kinase edges, a target's TF edges);
+#   "drop": the edge is removed.
+missing_alpha_policy = "one"
+
+# KinOpt alpha/beta: "workbook" (default: the selected start) | "ensemble_mean" (mean over the accepted KinOpt starts
+# with an objective within kinopt_ensemble_tol of the best) | "ensemble_member" (start kinopt_ensemble_member; the
+# analysis `phoskintime analyze kinopt-ensemble` fits every member). KinOpt's alpha are not uniquely determined
+# (KNOWN_ISSUES N32); the per-start results are read from the KinOpt run folder (General/multistart_params.npz).
+kinopt_alpha_source = "workbook"
+kinopt_run_dir = ""
+kinopt_ensemble_tol = 0.01
+kinopt_ensemble_member = -1
+
+# Sign of a TF edge (KNOWN_ISSUES N31; DECISIONS_S6B 2):
+#   "beta" (default): the sign of TFOpt's TF-level beta (weight alpha * beta);
+#   "network": CollecTRI's mode of regulation (is_stimulation / is_inhibition) from the file `collectri`
+#              (weight sign * alpha * |beta|; sha256 recorded);
+#   "none": every edge activating (alpha * |beta|).
+# tf_sign_policy_missing: an edge without a CollecTRI sign is "activating" (default) | "drop" | "error".
+tf_sign_source = "beta"
+tf_sign_policy_missing = "activating"
+collectri = "processing/raw/CollecTRI.csv"
+
+# Centre of the c_k prior and c_k's starting value: "kinopt_beta" (default: KinOpt's kinase-level beta) | "design" (the
+# geometric middle of the c_k design box). KinOpt's beta is a share inside its activity mixture, not a scale (N38).
+ck_prior_centre = "kinopt_beta"
+
+
+# ------------------------------------------------------------
+# RUN SETTINGS
+# ------------------------------------------------------------
+# Directory where all outputs, logs, plots, fitted parameters,
+# diagnostics, and the run bundle will be written.
+#
+# Use a scenario-specific name to avoid overwriting previous runs.
+output_dir = "results_ABL2_network_hybrid"
+
+# Number of CPU cores/workers used for parallel parts of the workflow.
+#
+#   cores = 0      # default: all cores available to the process but one
+#   cores = 8      # a fixed number, e.g. on a shared machine
+#
+# Results do not depend on it.
+cores = 0
+
+# Random seed used for reproducible initialization, multistart sampling,
+# posterior sampling, and other stochastic components where applicable.
+seed = 42
+
+
+# ------------------------------------------------------------
+# OPTIMIZATION SETTINGS
+# ------------------------------------------------------------
+# The fit: the run's PEtab problem, n_starts repeats on `cores` processes.
+# fit_engine:
+#   "sbmlsim" (default): trust-region reflective least squares in sbmlsim (phoskintime.networkmodel.fit_sbmlsim).
+#   "pypesto": AMICI forward/adjoint sensitivities with the fides optimizer (phoskintime.networkmodel.fit_pypesto); needs the
+#              amici environment (pixi run -e amici ...). Profiles, the posterior and empirical Bayes run in sbmlsim.
+# Both engines score every repeat with PhosKinTime's own objective. Keys of the former JAX optimizers (optimizer,
+# max_iter, lbfgsb_*, slsqp_*, multistart_parallel; fit_engine = "jax") were removed in v0.7.0 and are refused.
+fit_engine = "sbmlsim"
+# ftol, xtol and gtol of sbmlsim's least squares in every fit (main fit, profile reference refits, empirical Bayes).
+# sbmlsim's own default, max(relative_tolerance, 1e-8), stops above the minimum (Part E: up to 2.2e-5 relative in the
+# objective on B5); 1e-12 reaches it (owner decision 2026-12-02). Not used by fit_engine = "pypesto".
+fit_tolerance = 1e-12
+
+
+# ------------------------------------------------------------
+# LOSS WEIGHTS
+# ------------------------------------------------------------
+# These weights control how strongly each loss component contributes
+# to the final scalar objective fitted in sbmlsim.
+#
+# General rule:
+#   - Set weight > 0 when the modality is present and should guide fitting.
+#   - Set weight = 0.0 when the modality is absent or should be ignored.
+#
+# Scenario examples:
+#   Protein-only run:
+#     lambda_protein = 1.0
+#     lambda_rna     = 0.0
+#     lambda_phospho = 0.0
+#
+#   Phospho-only run:
+#     lambda_protein = 0.0
+#     lambda_rna     = 0.0
+#     lambda_phospho = 1.0
+
+# Data term (LK-1). "linear_fc_mse" (default until the v0.7.0 freeze decision): sum over modalities of
+# lambda_m * weighted MSE of the fold changes (objective units; prior files in mode "penalty").
+# "log_fc_gaussian": the -log likelihood of the ln fold changes, z ~ N(z_hat, sigma_m^2) per modality (protein, mRNA,
+# phospho), in nats; needs a priors file in mode "likelihood" (priors_likelihood.toml) or "none". The lambdas only
+# select modalities there (0 = left out). noise_sigma: "estimated" (sigma_m is a parameter of the problem, optimised
+# with theta in the fit and the profiles, with the prior ln sigma_m ~ N(ln noise_delta_<m>, sigma_prior_sd) that
+# LK-2 samples and PEtab estimates; phoskintime/networkmodel/noise.py) or "fixed" (sigma_m = noise_delta_<m>). linear_fc_mse has no
+# noise parameter (fixed weights lambda_m).
+observation_model = "linear_fc_mse"
+noise_sigma = "estimated"
+noise_delta_protein = 0.1
+noise_delta_mrna = 0.1
+noise_delta_phospho = 0.1
+# Fold-change reference: "baseline_time" (default; data scaled to their first time, model divided by its value
+# there) | "control" (the data are fold changes against the unstimulated control as given: scaling_method = "none";
+# the model is divided by its pre-stimulus steady state: initial_condition_policy = "steady_state_all").
+observable_reference = "baseline_time"
+#
+#   Protein + phospho run:
+#     lambda_protein = 1.0
+#     lambda_rna     = 0.0
+#     lambda_phospho = 1.0
+#
+#   Full multi-modal run:
+#     lambda_protein = 1.0
+#     lambda_rna     = 1.0
+#     lambda_phospho = 1.0
+#
+# lambda_prior penalizes deviation from prior/default parameter values.
+# Increase it for stronger regularization; decrease it for more data-driven fitting.
+lambda_prior   = 0.1
+
+# Declarative prior specification (PRIOR-A; schema in phoskintime/networkmodel/priors.py), relative to this file's folder.
+# lambda_prior is its strength when the file says strength = "regularization_lambda". priors_lognormal.toml is the
+# default since PRIOR-B (owner DECISIONS_M2 1).
+# Empty: priors_lognormal.toml.
+prior_file = "priors_lognormal.toml"
+lambda_protein = 1.0
+lambda_rna     = 1.0
+lambda_phospho = 1.0
+
+
+# ------------------------------------------------------------
+# DATA INFERENCE FLAGS
+# ------------------------------------------------------------
+# Normalize fold-change trajectories relative to the baseline time point.
+#
+# false:
+#   Use the values produced by the selected scaling_method.
+#
+# true:
+#   Re-normalize protein/phospho trajectories to t = 0 after loading.
+#   Use only when baseline-relative comparison is required.
+normalize_fc_steady = false
+
+# Initial state of the model:
+#   "data" (default): built from the baseline observations (mRNA at its first time, protein and sites at t = 0);
+#   "steady_state_all": the pre-stimulus steady state of the parameters (every solve starts there);
+#   "model_defaults": the fixed default state (mRNA and the unmodified protein 1.0, every other state 0.01).
+initial_condition_policy = "data"
+
+
+# ------------------------------------------------------------
+# DATA SCALING
+# ------------------------------------------------------------
+# Scaling method applied during input preprocessing.
+#
+# Options:
+#
+#   "raw" / "none"
+#     No scaling. Use raw intensities/counts as provided.
+#     Suitable only if input values are already normalized and comparable.
+#
+#   "fc_start"
+#     Standard fold-change relative to the first time point:
+#       x_t / x_0
+#     Useful for time-course proteomics/phosphoproteomics.
+#
+#   "robust_fc"
+#     Fold-change with a small denominator floor:
+#       x_t / (x_0 + eps)
+#     Safer when baseline values can be near zero.
+#
+#   "max_scale"
+#     Scale each trajectory by its maximum:
+#       x_t / x_max
+#     Produces values roughly in [0, 1].
+#
+#   "mean_scale"
+#     Scale each trajectory by its mean:
+#       x_t / x_mean
+#     Centers each trajectory around 1.0.
+#
+#   "l2_norm"
+#     Normalize each trajectory by its vector norm:
+#       x_t / ||x||
+#     Useful when trajectory shape matters more than absolute scale.
+#
+# Recommended:
+#   - Use "raw" only if preprocessing was already done externally.
+#   - Use "fc_start" or "robust_fc" for most fold-change time-course runs.
+# Set deliberately to "fc_start" (owner decision N7): data and model are both divided by their own value
+# at the baseline time (t = 0 for protein/phospho, the first RNA time for RNA). Series with a zero, near-zero
+# or missing baseline are skipped and counted (logged, metadata.json "scaling"). Previously "raw".
+scaling_method = "fc_start"
+
+# Kinase drive after the last measured time point (the drive is a PCHIP curve through the
+# measured kinase fold changes; KNOWN_ISSUES N17):
+#   "hold"     (default) keep the last measured value. Justified for this dataset: the
+#              stimulation is sustained (not withdrawn) during and after the time course.
+#   "baseline" decay to fold change 1 with time constant drive_baseline_tau (minutes).
+# Any simulation past the last knot (e.g. the 14-day steady-state check) logs a WARNING;
+# the policy is recorded in metadata.json.
+drive_extrapolation = "hold"
+drive_baseline_tau = 60.0
+
+
+# ------------------------------------------------------------
+# SENSITIVITY ANALYSIS
+# ------------------------------------------------------------
+# Enable post-optimization sensitivity analysis.
+#
+# false:
+#   Skip sensitivity analysis.
+#
+# true:
+#   Run sensitivity analysis after fitting the model.
+sensitivity_analysis = false
+
+# Relative perturbation size used for local sensitivity calculations.
+# Example:
+#   0.05 = ±5% perturbation.
+sensitivity_perturbation = 0.05
+
+# Number of sampled trajectories for Morris/global sensitivity analysis.
+# Higher values improve coverage but increase runtime.
+sensitivity_trajectories = 100
+
+# Number of discretization levels for Morris sensitivity sampling.
+# Higher values give finer parameter perturbation resolution.
+sensitivity_levels = 40
+
+# Metric used to summarize trajectory sensitivity.
+#
+# Options:
+#   "total_signal" = integrated total response
+#   "mean"         = mean trajectory value
+#   "variance"     = trajectory variability
+#   "l2_norm"      = Euclidean trajectory magnitude
+sensitivity_metric = "l2_norm"
+
+
+# ------------------------------------------------------------
+# INFERENCE / POST-OPTIMIZATION ANALYSES
+# ------------------------------------------------------------
+
+# Number of optimization restarts.
+#
+# 1:
+#   Single-start local optimization.
+#
+# >1:
+#   Multistart local optimization. Runs multiple initializations and keeps
+#   the best solution according to the scalar objective.
+#
+# Default 20 (owner decision 2026-12-02, Part E: with 5 starts B5 found its best minimum with probability 0.66, with
+# 20 with 0.99; formerly 5, N22 P3 decision 6): repeats of the sbmlsim fit with start values drawn by sbmlsim
+# (seeded with `seed`); the repeat with the lowest objective is kept. Each repeat's result is in
+# optimization/multistart_summary.csv and metadata.json.
+n_starts = 20
+
+
+# ------------------------------------------------------------
+# PROFILE LIKELIHOOD
+# ------------------------------------------------------------
+# Enable profile likelihood after optimization.
+#
+# false:
+#   Skip profile likelihood.
+#
+# true:
+#   Profile selected parameters listed in profile_indices.
+profile_likelihood = false
+
+# Comma-separated parameter indices to profile, or "all" for every estimated parameter.
+#
+# Example:
+#   profile_indices = "0,1,5,10"
+#
+# Leave empty to disable profiling even if profile_likelihood is true.
+profile_indices = ""
+
+# Data-only profile likelihoods (phoskintime.networkmodel.profiles_sbmlsim) with PhosKinTime's reference, threshold and refinement
+# rules; the refits run on sbmlsim-core's residuals.
+# profile_walk: "restarts" (default): adaptive steps from the reference; every step is re-optimised from the previous
+#   point and from profile_restarts copies of it jittered with standard deviations 0.5, 2 and 6 in ln theta, in turn,
+#   and the best refit is kept (KNOWN_ISSUES V44). The results do not depend on the number of workers (cores).
+#   "legacy": sbmlsim's walk from the previous point only; its intervals can be too narrow. For earlier results.
+profile_walk = "restarts"
+profile_restarts = 8
+# Effective sample size behind the profile threshold: "rows" (default) | "autocorrelation" (n_eff from the lag-1
+# autocorrelation of the residuals at the reference; GP-smoothed MS means, KNOWN_ISSUES N36).
+n_eff_rule = "rows"
+
+
+# ------------------------------------------------------------
+# NOISE PRIOR (log_fc_gaussian)
+# ------------------------------------------------------------
+# sd of the prior ln σ_m ~ N(ln δ_m, sigma_prior_sd) of the noise levels (fit, profiles, PEtab and the posterior;
+# formerly bayes_sigma_prior_sd, same value).
+sigma_prior_sd = 1.0
+
+
+# ------------------------------------------------------------
+# POSTERIOR
+# ------------------------------------------------------------
+# The posterior after the fit. Needs observation_model = "log_fc_gaussian" and a priors file in mode "likelihood" or
+# "none" (under the legacy data term the run stops at start, KNOWN_ISSUES N6). The density is the fit's objective
+# on ln θ (normal prior on ln θ, no Jacobian; KNOWN_ISSUES V28), so the MAP, Laplace and MCMC agree by construction.
+# laplace: sbmlsim's Laplace approximation at the MAP (posterior/; phoskintime.networkmodel.posterior_sbmlsim).
+# mcmc: Laplace, then zeus (ensemble slice sampling) from it (mcmc/<protein>/; phoskintime.networkmodel.posterior_zeus); for long
+# runs over MPI on a finished fit: MCMC_NP=8 pixi run posterior-mcmc --run <run folder>.
+# Every key below is refused if misspelled; the values used are recorded in metadata.json effective_settings.
+[networkmodel.posterior]
+# posterior after the fit: none | laplace (sbmlsim, normal on ln θ) | mcmc (zeus; runs Laplace first, for the
+# start)
+method = "none"
+# independent draws written from the Laplace normal
+laplace_draws = 1000
+
+
+# The zeus sampler (used only with method = "mcmc").
+[networkmodel.posterior.mcmc]
+# gene symbols, or "all" (every protein with estimated parameters)
+proteins = ["EGFR"]
+# protein: the protein's own rates, the rest fixed at the best fit (conditional posterior) | network: every
+# estimated parameter jointly
+scope = "protein"
+# walkers = max(2, this) × dimension, rounded up to even
+walkers_per_dim = 4
+# independent chains (MPI: the processes are split into this many chains)
+chains = 2
+# without MPI: walker evaluations in a pool of this many processes (multiprocessing, spawned; 1 = this process)
+processes = 1
+# start ball: Laplace mean ± start_scale × Laplace sd (ln θ)
+start_scale = 0.1
+# zeus light_mode (no expansions after tuning)
+light_mode = true
+# differential | differential+global (GlobalMove after burn-in)
+moves = "differential"
+# no stop before this many steps
+min_steps = 1000
+# hard stop
+max_steps = 20000
+# stop when the chain is longer than this many autocorrelation times
+convergence_act = 50
+# ... and the autocorrelation time changes by less than this fraction
+convergence_act_change = 0.01
+# ... and |split-R̂ − 1| across chains is below this
+convergence_split_r = 0.01
+# fraction of each chain discarded in the summaries
+burn_in = 0.5
+# keep every thin-th step in the summaries and the corner plot
+thin = 1
+# steps between saves to disk
+checkpoint_every = 100
+# random seed; chain k on MPI rank r uses seed + 1000 k + r
+seed = 0
+# refuse to start if the measured cost projects past this
+max_hours = 24.0
+
+
+# ------------------------------------------------------------
+# HYPEREDGE / NETWORK PREPROCESSING
+# ------------------------------------------------------------
+# Optional preprocessing (numpy) that discovers, scores, prunes, annotates,
+# and exports kinase-site-substrate triplets before networkmodel ODE construction.
+#
+# Default behavior is disabled so existing PhosKinTime workflows remain unchanged.
+[networkmodel.hyperedge_preprocessing]
+
+# Enable optional preprocessing before Index/model construction.
+# false: keep existing networkmodel behavior exactly unchanged.
+# true : run the independent preprocessing module (numpy) and pass its pruned
+#        kinase network to downstream model construction.
+enable_hyperedge_preprocessing = false
+
+# Minimum score used during discovery/reporting. Must be >= 0.0.
+hyperedge_discovery_threshold = 0.0
+
+# Minimum score retained during pruning. Must be >= 0.0.
+hyperedge_pruning_threshold = 0.0
+
+# Detect feed-forward loops, kinase cascades, regulatory triangles, and related
+# 3-node motifs from retained triplets.
+motif_detection = true
+
+# Export sparse COO-like theta tensor indices/values as CSV and NPZ.
+sparse_tensor_export = true
+
+# Run structural identifiability preprocessing diagnostics before fitting.
+identifiability_preprocessing = true
+
+# Optional maximum number of retained triplets for memory safety.
+# Use 0 for no explicit cap. Negative values are invalid.
+max_triplets = 0
+
+
+
+
+# ------------------------------------------------------------
+# MODEL TIME POINTS
+# ------------------------------------------------------------
+# Time grids used by the model and loss mapping.
+#
+# These must match the experimental sampling times after preprocessing.
+# Units must be consistent across protein, phospho, and RNA data.
+#
+# protein:
+#   Time points for protein-level MS observations.
+#
+# phospho_protein:
+#   Time points for phosphosite-level observations.
+#
+# rna:
+#   Time points for RNA/transcriptomics observations.
+#
+# If a modality is absent, its time grid can remain defined, but the
+# corresponding input table should be empty and its lambda should usually be 0.0.
+[networkmodel.timepoints]
+protein = [0.0, 0.5, 0.75, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
+phospho_protein = [0.0, 0.5, 0.75, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
+rna = [4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
+
+
+# ------------------------------------------------------------
+# PARAMETER BOUNDS
+# ------------------------------------------------------------
+# The fit bounds of all eight parameter groups (A_i, B_i, C_i, D_i, E_i,
+# c_k, tf_scale, Dp_i) are computed from the data and network by
+# phoskintime.networkmodel.utils.calculate_bio_bounds and logged at the start of each run;
+# they are recorded in metadata.json (effective_settings.bounds). A bounds
+# table under [networkmodel] is not used and is rejected (KNOWN_ISSUES N2).
+#
+# Rule (KNOWN_ISSUES N22, owner decisions):
+#   - Rate constants B_i (RNA grid), D_i (protein grid), E_i, Dp_i and the
+#     c_k lower bound (phospho grid), unit 1/min: sampling design,
+#     k_min = -ln(1 - delta)/T, k_max = -ln(delta)/dt_min, from the grids in
+#     [networkmodel.timepoints] (T = span, dt_min = shortest interval);
+#     delta = 0.1 (assumption: no replicate data).
+#   - A_i, C_i: coupled to those rates and to the fold-change range of the
+#     data (x/÷ 1.5), so every steady state in the data range is reachable.
+#   - c_k upper: clip(0.1 / var(kinase drive), 5, 15), then model limits.
+#   - tf_scale: by network density.
+# A fitted value within 1 % of a sampling-design bound is labelled "below /
+# above resolvable rate" (parameter_status.csv), not reported as an estimate.
+
+
+# ------------------------------------------------------------
+# MODEL SELECTION
+# ------------------------------------------------------------
+# Model families (the state layout of each protein). default_model selects the family of the run; its reactions and
+# rate laws come from models/<default_model>.toml, or from the file in [networkmodel] mechanism.
+# Values: "distributive", "sequential", "combinatorial", "saturation".
+[networkmodel.models]
+default_model = "distributive"
+
+
+# ------------------------------------------------------------
+# ODE SOLVER SETTINGS
+# ------------------------------------------------------------
+# Tolerances of libroadrunner's CVODE solver, which solves the run's SBML model for every evaluation (fit,
+# profiles, posterior, exports).
+#
+# Lower tolerance values increase accuracy but also increase runtime.
+# For stiff biological ODE systems, tight tolerances can be expensive.
+#
+# Recommended starting point:
+#   absolute_tolerance = 1e-8
+#   relative_tolerance = 1e-8
+#
+# If simulations are slow or fail frequently, relax to 1e-6.
+[networkmodel.solver]
+absolute_tolerance = 1e-8
+relative_tolerance = 1e-8
+
+# Maximum number of solver internal time steps.
+# Increase this if the solver stops early due to step-limit errors.
+# Decrease only if runaway trajectories should fail faster.
+max_timesteps = 200000
+
+
+# ------------------------------------------------------------
+# ANALYSES ON A FINISHED RUN
+# ------------------------------------------------------------
+# Dense posterior ensemble: bands, phase portraits, upstream flux/drive, smoothing at the observed times and the
+# fitted equations (phoskintime analyze ensemble --run <run folder>; pixi run ensemble).
+[analysis.ensemble]
+# gene symbols, or "all"
+proteins = ["EGFR"]
+# which posterior the draws come from: mcmc | laplace
+source = "mcmc"
+# hours simulated
+horizon_h = 72.0
+# dense grid points
+n_points = 10000
+# grid in time: log | linear
+spacing = "log"
+# posterior draws propagated
+n_draws = 500
+# band quantiles
+quantiles = [0.025, 0.5, 0.975]
+# sites, e.g. ["S_991", "S_1166"], or "all"
+sites = "all"
+# any subset of bands, phase, flux, smoothing, equations
+outputs = ["bands", "phase", "flux", "smoothing", "equations"]
+# points per simulation chunk (memory bound)
+chunk_points = 10000
+# seed of the draw selection
+seed = 0

@@ -1,0 +1,78 @@
+# PhosKinTime mechanism file (format phoskintime-mechanism/1): model 1, sequential.
+#
+# Per protein: mRNA R, unmodified protein P and a chain P -> X_1 -> X_2 ... in residue order: X_j is the form with
+# exactly j sites modified ({prev} is the previous form of the chain, P for the first site). The network part is shared
+# (networkmodel.exchange.sbml.make_plan). Full reference: docs/Documentation/mechanisms.md.
+format = "phoskintime-mechanism/1"
+
+[mechanism]
+name = "sequential"
+family = "sequential"
+doc = "mRNA -> protein -> modification chain in residue order (sequential)"
+
+[ptm]
+name = "phosphorylation"
+modification = "phosphorylation"
+demodification = "dephosphorylation"
+
+[[reactions]]
+kind = "transcription"
+per = "protein"
+products = ["R"]
+modifiers = "regulators"
+rate = "{synth}"
+sbo = "SBO:0000183"
+go = "GO:0006351"
+
+[[reactions]]
+kind = "mrna_decay"
+per = "protein"
+reactants = ["R"]
+rate = "{B} * {R}"
+sbo = "SBO:0000179"
+go = "GO:0006402"
+
+[[reactions]]
+kind = "translation"
+per = "protein"
+products = ["P"]
+modifiers = ["R"]
+rate = "{C} * {R}"
+sbo = "SBO:0000184"
+go = "GO:0006412"
+
+[[reactions]]
+kind = "protein_decay"
+per = "protein"
+reactants = ["P"]
+rate = "{D} * {P}"
+sbo = "SBO:0000179"
+go = "GO:0030163"
+
+[[reactions]]
+kind = "phosphorylation"
+per = "site"
+reactants = ["prev"]
+products = ["X"]
+modifiers = "site_kinases"
+rate = "{S} * {prev}"
+reversible_if_signed_drive = true
+sbo = "SBO:0000216"
+go = "GO:0006468"
+
+[[reactions]]
+kind = "dephosphorylation"
+per = "site"
+reactants = ["X"]
+products = ["prev"]
+rate = "{E} * {X}"
+sbo = "SBO:0000330"
+go = "GO:0006470"
+
+[[reactions]]
+kind = "phospho_decay"
+per = "site"
+reactants = ["X"]
+rate = "({D} + {Dp}) * {X}"
+sbo = "SBO:0000179"
+go = "GO:0030163"

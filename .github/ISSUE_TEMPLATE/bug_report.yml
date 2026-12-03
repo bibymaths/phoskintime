@@ -61,7 +61,7 @@ body:
     attributes:
       label: Pixi Command Used
       description: The exact `pixi run` command that triggered the bug.
-      placeholder: "pixi run model --conf config.toml"
+      placeholder: "pixi run phoskintime run --conf configs/config.toml"
     validations:
       required: false
 

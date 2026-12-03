@@ -18,6 +18,22 @@ Copyright &copy; 2025-2026 <a href="https://bibymaths.github.io">Abhinav Mishra<
 """
 nav = [
   { "Home" = "index.md" },
+  { "Learn (beginners)" = [
+    { "Start here" = "Learn/index.md" },
+    { "1. What is a model?" = "Learn/what_is_a_model.md" },
+    { "2. Install from zero" = "Learn/install.md" },
+    { "3. Your first model" = "Learn/first_model.md" },
+    { "4. Prepare your own inputs" = "Learn/your_data.md" },
+    { "5. Build the model" = "Learn/build_model.md" },
+    { "6. Validate and fit" = "Learn/validate_and_fit.md" },
+    { "7. Read the results" = "Learn/results.md" },
+    { "8. Simulate experiments" = "Learn/experiments.md" },
+    { "9. Save and share" = "Learn/save_and_share.md" },
+    { "10. App, command line or Python" = "Learn/three_ways.md" },
+    { "Troubleshooting" = "Learn/troubleshooting.md" },
+    { "Glossary" = "Learn/glossary.md" },
+    { "Learn the underlying tools" = "Learn/further_reading.md" },
+  ] },
   { "Command line" = "Documentation/cli.md" },
   { "The PhosKinTime app" = "Documentation/app.md" },
   { "Library" = "Documentation/library.md" },
@@ -25,17 +41,18 @@ nav = [
   { "Tutorials" = [
     { "Overview" = "tutorials/index.md" },
     { "00. PhosKinTime tutorial overview" = "tutorials/00_overview.md" },
-    { "01. Toy dataset format" = "tutorials/01_toy_dataset_format.md" },
-    { "02. Load and validate data" = "tutorials/02_load_and_validate_data.md" },
-    { "03. From KinOpt and TFOpt weights to the network" = "tutorials/03_preprocessing_and_mapping.md" },
-    { "04. Parameter layout of the network model" = "tutorials/04_parameter_layout.md" },
-    { "05. Simulation, observables and the objective" = "tutorials/05_objective_and_prediction.md" },
-    { "06. An optimization run" = "tutorials/06_optimization_run.md" },
-    { "07. Fit metrics and diagnostics" = "tutorials/07_fit_metrics_and_diagnostics.md" },
-    { "08. KKT conditions and identifiability" = "tutorials/08_kkt_and_identifiability.md" },
-    { "09. End-to-end reproducible pipeline" = "tutorials/09_end_to_end_reproducible_pipeline.md" },
-    { "10. Library API and run bundle" = "tutorials/10_library_api_and_run_bundle.md" },
-    { "11. Network model building blocks" = "tutorials/11_networkmodel_building_blocks.md" },
+    { "01. Model creation: mechanism files and the SBML model" = "tutorials/01_model_creation.md" },
+    { "02. Toy dataset format" = "tutorials/02_toy_dataset_format.md" },
+    { "03. Load and validate data" = "tutorials/03_load_and_validate_data.md" },
+    { "04. From KinOpt and TFOpt weights to the network" = "tutorials/04_network_weights.md" },
+    { "05. Parameter layout of the network model" = "tutorials/05_parameter_layout.md" },
+    { "06. Simulation, observables and the objective" = "tutorials/06_simulation_and_objective.md" },
+    { "07. The fit" = "tutorials/07_fit.md" },
+    { "08. Fit metrics and diagnostics" = "tutorials/08_fit_metrics_and_diagnostics.md" },
+    { "09. Identifiability and the posterior" = "tutorials/09_identifiability_and_posterior.md" },
+    { "10. End-to-end reproducible pipeline" = "tutorials/10_end_to_end_reproducible_pipeline.md" },
+    { "11. Library API and run bundle" = "tutorials/11_library_api_and_run_bundle.md" },
+    { "12. Build your own model" = "tutorials/12_build_your_own_model.md" },
   ] },
   { "API Reference" = "reference.md" },
   { "Changelog" = "repository/changelog.md" },
@@ -44,6 +61,17 @@ nav = [
   { "Documentation" = [
     { "Architecture & Data Flow" = "Documentation/architecture.md" },
     { "Configuration Reference" = "Documentation/configuration.md" },
+    { "Mechanism files" = "Documentation/mechanisms.md" },
+    { "Model equations" = [
+      { "Overview" = "Documentation/equations/index.md" },
+      { "Distributive (model 0)" = "Documentation/equations/distributive.md" },
+      { "Sequential (model 1)" = "Documentation/equations/sequential.md" },
+      { "Combinatorial (model 2)" = "Documentation/equations/combinatorial.md" },
+      { "Saturation (model 4)" = "Documentation/equations/saturation.md" },
+    ] },
+    { "In-silico experiments" = "Documentation/experiments.md" },
+    { "Standards and tools" = "Documentation/standards.md" },
+    { "Cite" = "Documentation/cite.md" },
     { "External tools (KinOpt, TFOpt)" = "Documentation/external_tools.md" },
     { "Global Network Model" = "Documentation/global/README.md" },
     { "Network model options (v0.7.0)" = "Documentation/global/options_v0_7.md" },
@@ -71,7 +99,7 @@ extra_javascript = [
   "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js",
   "js/mermaid-setup.js",
 ]
-watch = ["docs", "networkmodel", "common", "config", "processing", "networkpruning", "config_loader.py"]
+watch = ["docs", "phoskintime", "configs", "models"]
 
 [project.theme]
 variant = "modern"
@@ -107,8 +135,8 @@ tables = {}
 admonition = {}
 pymdownx.extra = {}
 pymdownx.highlight = {}
-pymdownx.arithmatex.inline_syntax = ["$", "$"]
-pymdownx.arithmatex.block_syntax = ["$$", "$$"]
+# generic: math is kept as \(...\) and \[...\] for KaTeX (docs/js/katex-setup.js), protected from Markdown
+pymdownx.arithmatex.generic = true
 pymdownx.snippets.base_path = ["."]
 pymdownx.snippets.check_paths = true
 pymdownx.superfences.custom_fences = [

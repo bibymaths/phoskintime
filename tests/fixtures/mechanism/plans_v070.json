@@ -1,0 +1,942 @@
+{
+ "0": {
+  "reactions": [
+   [
+    "rx_transcription_EGFR",
+    "transcription EGFR",
+    [],
+    [
+     "R_EGFR"
+    ],
+    [
+     "K_MAPK1"
+    ],
+    "synth_EGFR",
+    false
+   ],
+   [
+    "rx_mrna_decay_EGFR",
+    "mrna_decay EGFR",
+    [
+     "R_EGFR"
+    ],
+    [],
+    [],
+    "B_EGFR * R_EGFR",
+    false
+   ],
+   [
+    "rx_translation_EGFR",
+    "translation EGFR",
+    [],
+    [
+     "P_EGFR"
+    ],
+    [
+     "R_EGFR"
+    ],
+    "C_EGFR * R_EGFR",
+    false
+   ],
+   [
+    "rx_protein_decay_EGFR",
+    "protein_decay EGFR",
+    [
+     "P_EGFR"
+    ],
+    [],
+    [],
+    "D_EGFR * P_EGFR",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_T_693",
+    "phosphorylation EGFR_T_693",
+    [
+     "P_EGFR"
+    ],
+    [
+     "X_EGFR_T_693"
+    ],
+    [
+     "K_EGFR",
+     "K_MAPK1"
+    ],
+    "S_EGFR_T_693 * P_EGFR",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_T_693",
+    "dephosphorylation EGFR_T_693",
+    [
+     "X_EGFR_T_693"
+    ],
+    [
+     "P_EGFR"
+    ],
+    [],
+    "E_EGFR * X_EGFR_T_693",
+    false
+   ],
+   [
+    "rx_phospho_decay_EGFR_T_693",
+    "phospho_decay EGFR_T_693",
+    [
+     "X_EGFR_T_693"
+    ],
+    [],
+    [],
+    "(D_EGFR + Dp_EGFR_T_693) * X_EGFR_T_693",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_Y_1172",
+    "phosphorylation EGFR_Y_1172",
+    [
+     "P_EGFR"
+    ],
+    [
+     "X_EGFR_Y_1172"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "S_EGFR_Y_1172 * P_EGFR",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_Y_1172",
+    "dephosphorylation EGFR_Y_1172",
+    [
+     "X_EGFR_Y_1172"
+    ],
+    [
+     "P_EGFR"
+    ],
+    [],
+    "E_EGFR * X_EGFR_Y_1172",
+    false
+   ],
+   [
+    "rx_phospho_decay_EGFR_Y_1172",
+    "phospho_decay EGFR_Y_1172",
+    [
+     "X_EGFR_Y_1172"
+    ],
+    [],
+    [],
+    "(D_EGFR + Dp_EGFR_Y_1172) * X_EGFR_Y_1172",
+    false
+   ],
+   [
+    "rx_transcription_MAPK1",
+    "transcription MAPK1",
+    [],
+    [
+     "R_MAPK1"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "synth_MAPK1",
+    false
+   ],
+   [
+    "rx_mrna_decay_MAPK1",
+    "mrna_decay MAPK1",
+    [
+     "R_MAPK1"
+    ],
+    [],
+    [],
+    "B_MAPK1 * R_MAPK1",
+    false
+   ],
+   [
+    "rx_translation_MAPK1",
+    "translation MAPK1",
+    [],
+    [
+     "P_MAPK1"
+    ],
+    [
+     "R_MAPK1"
+    ],
+    "C_MAPK1 * R_MAPK1",
+    false
+   ],
+   [
+    "rx_protein_decay_MAPK1",
+    "protein_decay MAPK1",
+    [
+     "P_MAPK1"
+    ],
+    [],
+    [],
+    "D_MAPK1 * P_MAPK1",
+    false
+   ],
+   [
+    "rx_phosphorylation_MAPK1_T_185",
+    "phosphorylation MAPK1_T_185",
+    [
+     "P_MAPK1"
+    ],
+    [
+     "X_MAPK1_T_185"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "S_MAPK1_T_185 * P_MAPK1",
+    false
+   ],
+   [
+    "rx_dephosphorylation_MAPK1_T_185",
+    "dephosphorylation MAPK1_T_185",
+    [
+     "X_MAPK1_T_185"
+    ],
+    [
+     "P_MAPK1"
+    ],
+    [],
+    "E_MAPK1 * X_MAPK1_T_185",
+    false
+   ],
+   [
+    "rx_phospho_decay_MAPK1_T_185",
+    "phospho_decay MAPK1_T_185",
+    [
+     "X_MAPK1_T_185"
+    ],
+    [],
+    [],
+    "(D_MAPK1 + Dp_MAPK1_T_185) * X_MAPK1_T_185",
+    false
+   ]
+  ]
+ },
+ "1": {
+  "reactions": [
+   [
+    "rx_transcription_EGFR",
+    "transcription EGFR",
+    [],
+    [
+     "R_EGFR"
+    ],
+    [
+     "K_MAPK1"
+    ],
+    "synth_EGFR",
+    false
+   ],
+   [
+    "rx_mrna_decay_EGFR",
+    "mrna_decay EGFR",
+    [
+     "R_EGFR"
+    ],
+    [],
+    [],
+    "B_EGFR * R_EGFR",
+    false
+   ],
+   [
+    "rx_translation_EGFR",
+    "translation EGFR",
+    [],
+    [
+     "P_EGFR"
+    ],
+    [
+     "R_EGFR"
+    ],
+    "C_EGFR * R_EGFR",
+    false
+   ],
+   [
+    "rx_protein_decay_EGFR",
+    "protein_decay EGFR",
+    [
+     "P_EGFR"
+    ],
+    [],
+    [],
+    "D_EGFR * P_EGFR",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_T_693",
+    "phosphorylation EGFR_T_693",
+    [
+     "P_EGFR"
+    ],
+    [
+     "X_EGFR_T_693"
+    ],
+    [
+     "K_EGFR",
+     "K_MAPK1"
+    ],
+    "S_EGFR_T_693 * P_EGFR",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_T_693",
+    "dephosphorylation EGFR_T_693",
+    [
+     "X_EGFR_T_693"
+    ],
+    [
+     "P_EGFR"
+    ],
+    [],
+    "E_EGFR * X_EGFR_T_693",
+    false
+   ],
+   [
+    "rx_phospho_decay_EGFR_T_693",
+    "phospho_decay EGFR_T_693",
+    [
+     "X_EGFR_T_693"
+    ],
+    [],
+    [],
+    "(D_EGFR + Dp_EGFR_T_693) * X_EGFR_T_693",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_Y_1172",
+    "phosphorylation EGFR_Y_1172",
+    [
+     "X_EGFR_T_693"
+    ],
+    [
+     "X_EGFR_Y_1172"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "S_EGFR_Y_1172 * X_EGFR_T_693",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_Y_1172",
+    "dephosphorylation EGFR_Y_1172",
+    [
+     "X_EGFR_Y_1172"
+    ],
+    [
+     "X_EGFR_T_693"
+    ],
+    [],
+    "E_EGFR * X_EGFR_Y_1172",
+    false
+   ],
+   [
+    "rx_phospho_decay_EGFR_Y_1172",
+    "phospho_decay EGFR_Y_1172",
+    [
+     "X_EGFR_Y_1172"
+    ],
+    [],
+    [],
+    "(D_EGFR + Dp_EGFR_Y_1172) * X_EGFR_Y_1172",
+    false
+   ],
+   [
+    "rx_transcription_MAPK1",
+    "transcription MAPK1",
+    [],
+    [
+     "R_MAPK1"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "synth_MAPK1",
+    false
+   ],
+   [
+    "rx_mrna_decay_MAPK1",
+    "mrna_decay MAPK1",
+    [
+     "R_MAPK1"
+    ],
+    [],
+    [],
+    "B_MAPK1 * R_MAPK1",
+    false
+   ],
+   [
+    "rx_translation_MAPK1",
+    "translation MAPK1",
+    [],
+    [
+     "P_MAPK1"
+    ],
+    [
+     "R_MAPK1"
+    ],
+    "C_MAPK1 * R_MAPK1",
+    false
+   ],
+   [
+    "rx_protein_decay_MAPK1",
+    "protein_decay MAPK1",
+    [
+     "P_MAPK1"
+    ],
+    [],
+    [],
+    "D_MAPK1 * P_MAPK1",
+    false
+   ],
+   [
+    "rx_phosphorylation_MAPK1_T_185",
+    "phosphorylation MAPK1_T_185",
+    [
+     "P_MAPK1"
+    ],
+    [
+     "X_MAPK1_T_185"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "S_MAPK1_T_185 * P_MAPK1",
+    false
+   ],
+   [
+    "rx_dephosphorylation_MAPK1_T_185",
+    "dephosphorylation MAPK1_T_185",
+    [
+     "X_MAPK1_T_185"
+    ],
+    [
+     "P_MAPK1"
+    ],
+    [],
+    "E_MAPK1 * X_MAPK1_T_185",
+    false
+   ],
+   [
+    "rx_phospho_decay_MAPK1_T_185",
+    "phospho_decay MAPK1_T_185",
+    [
+     "X_MAPK1_T_185"
+    ],
+    [],
+    [],
+    "(D_MAPK1 + Dp_MAPK1_T_185) * X_MAPK1_T_185",
+    false
+   ]
+  ]
+ },
+ "2": {
+  "reactions": [
+   [
+    "rx_transcription_EGFR",
+    "transcription EGFR",
+    [],
+    [
+     "R_EGFR"
+    ],
+    [
+     "K_MAPK1"
+    ],
+    "synth_EGFR",
+    false
+   ],
+   [
+    "rx_mrna_decay_EGFR",
+    "mrna_decay EGFR",
+    [
+     "R_EGFR"
+    ],
+    [],
+    [],
+    "B_EGFR * R_EGFR",
+    false
+   ],
+   [
+    "rx_translation_EGFR",
+    "translation EGFR",
+    [],
+    [
+     "M_EGFR_0"
+    ],
+    [
+     "R_EGFR"
+    ],
+    "C_EGFR * R_EGFR",
+    false
+   ],
+   [
+    "rx_decay_EGFR_m0",
+    "decay EGFR_m0",
+    [
+     "M_EGFR_0"
+    ],
+    [],
+    [],
+    "(D_EGFR) * M_EGFR_0",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_T_693_m0",
+    "phosphorylation EGFR_T_693_m0",
+    [
+     "M_EGFR_0"
+    ],
+    [
+     "M_EGFR_1"
+    ],
+    [
+     "K_EGFR",
+     "K_MAPK1"
+    ],
+    "S_EGFR_T_693 * M_EGFR_0",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_Y_1172_m0",
+    "phosphorylation EGFR_Y_1172_m0",
+    [
+     "M_EGFR_0"
+    ],
+    [
+     "M_EGFR_2"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "S_EGFR_Y_1172 * M_EGFR_0",
+    false
+   ],
+   [
+    "rx_decay_EGFR_m1",
+    "decay EGFR_m1",
+    [
+     "M_EGFR_1"
+    ],
+    [],
+    [],
+    "(D_EGFR + Dp_EGFR_T_693) * M_EGFR_1",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_T_693_m1",
+    "dephosphorylation EGFR_T_693_m1",
+    [
+     "M_EGFR_1"
+    ],
+    [
+     "M_EGFR_0"
+    ],
+    [],
+    "E_EGFR * M_EGFR_1",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_Y_1172_m1",
+    "phosphorylation EGFR_Y_1172_m1",
+    [
+     "M_EGFR_1"
+    ],
+    [
+     "M_EGFR_3"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "S_EGFR_Y_1172 * M_EGFR_1",
+    false
+   ],
+   [
+    "rx_decay_EGFR_m2",
+    "decay EGFR_m2",
+    [
+     "M_EGFR_2"
+    ],
+    [],
+    [],
+    "(D_EGFR + Dp_EGFR_Y_1172) * M_EGFR_2",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_T_693_m2",
+    "phosphorylation EGFR_T_693_m2",
+    [
+     "M_EGFR_2"
+    ],
+    [
+     "M_EGFR_3"
+    ],
+    [
+     "K_EGFR",
+     "K_MAPK1"
+    ],
+    "S_EGFR_T_693 * M_EGFR_2",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_Y_1172_m2",
+    "dephosphorylation EGFR_Y_1172_m2",
+    [
+     "M_EGFR_2"
+    ],
+    [
+     "M_EGFR_0"
+    ],
+    [],
+    "E_EGFR * M_EGFR_2",
+    false
+   ],
+   [
+    "rx_decay_EGFR_m3",
+    "decay EGFR_m3",
+    [
+     "M_EGFR_3"
+    ],
+    [],
+    [],
+    "(D_EGFR + Dp_EGFR_T_693 + Dp_EGFR_Y_1172) * M_EGFR_3",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_T_693_m3",
+    "dephosphorylation EGFR_T_693_m3",
+    [
+     "M_EGFR_3"
+    ],
+    [
+     "M_EGFR_2"
+    ],
+    [],
+    "E_EGFR * M_EGFR_3",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_Y_1172_m3",
+    "dephosphorylation EGFR_Y_1172_m3",
+    [
+     "M_EGFR_3"
+    ],
+    [
+     "M_EGFR_1"
+    ],
+    [],
+    "E_EGFR * M_EGFR_3",
+    false
+   ],
+   [
+    "rx_transcription_MAPK1",
+    "transcription MAPK1",
+    [],
+    [
+     "R_MAPK1"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "synth_MAPK1",
+    false
+   ],
+   [
+    "rx_mrna_decay_MAPK1",
+    "mrna_decay MAPK1",
+    [
+     "R_MAPK1"
+    ],
+    [],
+    [],
+    "B_MAPK1 * R_MAPK1",
+    false
+   ],
+   [
+    "rx_translation_MAPK1",
+    "translation MAPK1",
+    [],
+    [
+     "M_MAPK1_0"
+    ],
+    [
+     "R_MAPK1"
+    ],
+    "C_MAPK1 * R_MAPK1",
+    false
+   ],
+   [
+    "rx_decay_MAPK1_m0",
+    "decay MAPK1_m0",
+    [
+     "M_MAPK1_0"
+    ],
+    [],
+    [],
+    "(D_MAPK1) * M_MAPK1_0",
+    false
+   ],
+   [
+    "rx_phosphorylation_MAPK1_T_185_m0",
+    "phosphorylation MAPK1_T_185_m0",
+    [
+     "M_MAPK1_0"
+    ],
+    [
+     "M_MAPK1_1"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "S_MAPK1_T_185 * M_MAPK1_0",
+    false
+   ],
+   [
+    "rx_decay_MAPK1_m1",
+    "decay MAPK1_m1",
+    [
+     "M_MAPK1_1"
+    ],
+    [],
+    [],
+    "(D_MAPK1 + Dp_MAPK1_T_185) * M_MAPK1_1",
+    false
+   ],
+   [
+    "rx_dephosphorylation_MAPK1_T_185_m1",
+    "dephosphorylation MAPK1_T_185_m1",
+    [
+     "M_MAPK1_1"
+    ],
+    [
+     "M_MAPK1_0"
+    ],
+    [],
+    "E_MAPK1 * M_MAPK1_1",
+    false
+   ]
+  ]
+ },
+ "4": {
+  "reactions": [
+   [
+    "rx_transcription_EGFR",
+    "transcription EGFR",
+    [],
+    [
+     "R_EGFR"
+    ],
+    [
+     "K_MAPK1"
+    ],
+    "synth_EGFR",
+    false
+   ],
+   [
+    "rx_mrna_decay_EGFR",
+    "mrna_decay EGFR",
+    [
+     "R_EGFR"
+    ],
+    [],
+    [],
+    "B_EGFR * R_EGFR",
+    false
+   ],
+   [
+    "rx_translation_EGFR",
+    "translation EGFR",
+    [],
+    [
+     "P_EGFR"
+    ],
+    [
+     "R_EGFR"
+    ],
+    "C_EGFR * R_EGFR / (1 + R_EGFR)",
+    false
+   ],
+   [
+    "rx_protein_decay_EGFR",
+    "protein_decay EGFR",
+    [
+     "P_EGFR"
+    ],
+    [],
+    [],
+    "D_EGFR * P_EGFR",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_T_693",
+    "phosphorylation EGFR_T_693",
+    [
+     "P_EGFR"
+    ],
+    [
+     "X_EGFR_T_693"
+    ],
+    [
+     "K_EGFR",
+     "K_MAPK1"
+    ],
+    "S_EGFR_T_693 * P_EGFR / (1 + P_EGFR)",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_T_693",
+    "dephosphorylation EGFR_T_693",
+    [
+     "X_EGFR_T_693"
+    ],
+    [
+     "P_EGFR"
+    ],
+    [],
+    "E_EGFR * X_EGFR_T_693",
+    false
+   ],
+   [
+    "rx_phospho_decay_EGFR_T_693",
+    "phospho_decay EGFR_T_693",
+    [
+     "X_EGFR_T_693"
+    ],
+    [],
+    [],
+    "(D_EGFR + Dp_EGFR_T_693) * X_EGFR_T_693",
+    false
+   ],
+   [
+    "rx_phosphorylation_EGFR_Y_1172",
+    "phosphorylation EGFR_Y_1172",
+    [
+     "P_EGFR"
+    ],
+    [
+     "X_EGFR_Y_1172"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "S_EGFR_Y_1172 * P_EGFR / (1 + P_EGFR)",
+    false
+   ],
+   [
+    "rx_dephosphorylation_EGFR_Y_1172",
+    "dephosphorylation EGFR_Y_1172",
+    [
+     "X_EGFR_Y_1172"
+    ],
+    [
+     "P_EGFR"
+    ],
+    [],
+    "E_EGFR * X_EGFR_Y_1172",
+    false
+   ],
+   [
+    "rx_phospho_decay_EGFR_Y_1172",
+    "phospho_decay EGFR_Y_1172",
+    [
+     "X_EGFR_Y_1172"
+    ],
+    [],
+    [],
+    "(D_EGFR + Dp_EGFR_Y_1172) * X_EGFR_Y_1172",
+    false
+   ],
+   [
+    "rx_transcription_MAPK1",
+    "transcription MAPK1",
+    [],
+    [
+     "R_MAPK1"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "synth_MAPK1",
+    false
+   ],
+   [
+    "rx_mrna_decay_MAPK1",
+    "mrna_decay MAPK1",
+    [
+     "R_MAPK1"
+    ],
+    [],
+    [],
+    "B_MAPK1 * R_MAPK1",
+    false
+   ],
+   [
+    "rx_translation_MAPK1",
+    "translation MAPK1",
+    [],
+    [
+     "P_MAPK1"
+    ],
+    [
+     "R_MAPK1"
+    ],
+    "C_MAPK1 * R_MAPK1 / (1 + R_MAPK1)",
+    false
+   ],
+   [
+    "rx_protein_decay_MAPK1",
+    "protein_decay MAPK1",
+    [
+     "P_MAPK1"
+    ],
+    [],
+    [],
+    "D_MAPK1 * P_MAPK1",
+    false
+   ],
+   [
+    "rx_phosphorylation_MAPK1_T_185",
+    "phosphorylation MAPK1_T_185",
+    [
+     "P_MAPK1"
+    ],
+    [
+     "X_MAPK1_T_185"
+    ],
+    [
+     "K_EGFR"
+    ],
+    "S_MAPK1_T_185 * P_MAPK1 / (1 + P_MAPK1)",
+    false
+   ],
+   [
+    "rx_dephosphorylation_MAPK1_T_185",
+    "dephosphorylation MAPK1_T_185",
+    [
+     "X_MAPK1_T_185"
+    ],
+    [
+     "P_MAPK1"
+    ],
+    [],
+    "E_MAPK1 * X_MAPK1_T_185",
+    false
+   ],
+   [
+    "rx_phospho_decay_MAPK1_T_185",
+    "phospho_decay MAPK1_T_185",
+    [
+     "X_MAPK1_T_185"
+    ],
+    [],
+    [],
+    "(D_MAPK1 + Dp_MAPK1_T_185) * X_MAPK1_T_185",
+    false
+   ]
+  ]
+ }
+}

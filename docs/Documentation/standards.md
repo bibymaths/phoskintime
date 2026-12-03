@@ -1,0 +1,127 @@
+# Standards and tools
+
+PhosKinTime describes, exchanges and simulates its models with the SBML ecosystem of Matthias König and the COMBINE
+community. PhosKinTime itself keeps what is specific to it: building the model from the network and the
+[mechanism file](mechanisms.md), the data conventions, the objective, priors and bounds, and the run bundle.
+
+## What each tool does here
+
+| task | tool | where in PhosKinTime |
+|---|---|---|
+| the SBML model of a run (units, SBO terms, the PCHIP drive as piecewise functions) | sbmlutils | `phoskintime/networkmodel/exchange/sbml_model.py` |
+| MIRIAM annotations checked against the identifiers.org registry; COMBINE archives | pymetadata | `sbml_model.py`, `phoskintime/networkmodel/exchange/combine.py` |
+| simulation of every evaluation (CVODE) | libRoadRunner | `phoskintime/networkmodel/simulate_sbml.py` |
+| the fit, profile likelihoods, Laplace posterior, empirical Bayes | sbmlsim | `phoskintime/networkmodel/fit_sbmlsim.py`, `profiles_sbmlsim.py`, `posterior_sbmlsim.py` |
+| simulation experiments, global and temporal sensitivity | sbmlsim | `phoskintime/networkmodel/exchange/experiments.py`, `phoskintime/networkmodel/analysis/temporal_sensitivity.py` |
+| SBGN Process Description and Activity Flow maps | libsbgnpy | `phoskintime/networkmodel/exchange/sbgn.py` |
+| the ordinary differential equations of a model | sbmlode | `tools/build_equations.py` (the [model equations](equations/index.md) pages), the standards archive |
+| CellML | sbml2cellml, libCellML | `phoskintime/networkmodel/exchange/cellml.py` |
+| SBML reading, writing and consistency checks | libSBML | throughout |
+
+## The standards archive
+
+```bash
+pixi run phoskintime export standards --run <run folder> --out <folder>
+```
+
+writes one COMBINE archive, `<folder>/phoskintime_model.omex`, with the model of the run at its fitted values:
+
+| location | content |
+|---|---|
+| `model.xml` (master) | the SBML Level 3 Version 1 model |
+| `equations.md` | its ordinary differential equations |
+| `diagrams/model_pd.sbgn`, `model_af.sbgn` | SBGN Process Description and Activity Flow maps |
+| `cellml/model.cellml` | the model in CellML 2.0, with its metadata (`model.rdf`) |
+| `experiments/timecourse.json`, `experiments/d5_*.json` | sbmlsim simulations: the timecourse, and design D5 of the experiment-design report (each kinase's `ck` and each gene's `A` halved, one simulation each) |
+| `sensitivity/global_morris.csv` | a global sensitivity (Morris; `--sensitivity sobol` for Sobol indices) of the species amounts, each rate parameter uniform within ±50 % of its fitted value |
+| `petab/` | the PEtab v2 problem of the fit at its fitted values, with the measurements (`--no-petab` leaves it out) |
+| `README.md` | the files, how to run them, and the citations |
+
+The export checks what it writes and records the checks in `<folder>/phoskintime_model_standards_report.json`; it
+exits with code 1 if one fails:
+
+- the SBML model passes libSBML's consistency checks (all categories, units included) without errors;
+- every annotation is valid in the identifiers.org registry;
+- the SBGN maps pass libsbgnpy's validation (XSD, specification rules, schematron);
+- the CellML model passes libCellML's validator and analyser without errors;
+- the archive reads back: every file is in `manifest.xml` with its format, and the master is the SBML model;
+- every experiment runs again in sbmlsim from the extracted archive alone and gives the same result;
+- sbmlsim reads the archive's PEtab problem (`PetabReader.from_yaml`) and simulates it.
+
+**Simulation experiments.** sbmlsim 0.63 neither reads nor writes SED-ML. The experiments are sbmlsim's own
+simulations (`Simulation.to_dict`), which sbmlsim reads back and runs on the SBML model with no PhosKinTime code:
+
+```python
+import json
+from sbmlsim.simulation import Simulation
+from sbmlsim.simulator import Simulator
+
+simulation = Simulation.from_dict(json.load(open("experiments/timecourse.json")))
+result = Simulator().simulate("model.xml", simulation)
+```
+
+The PEtab problem is the standard description of the fit's experiments; sbmlsim turns it into a simulation
+experiment (`sbmlsim.fit.petab_v2.reader.PetabReader`).
+
+**Unpublished data.** The PEtab problem contains the run's measurements. Keep archives of unpublished data local, or
+export with `--no-petab`.
+
+## Temporal sensitivity
+
+`phoskintime analyze temporal --results-dir <run>` computes Sobol indices of every protein's total amount over time
+with sbmlsim. It varies each kinase's `ck` and each TF's `A`, `B`, `C` and `D`, plus `tf_scale`. It replaced a SALib
+implementation after the two agreed within 0.02 in every total-order index on synthetic runs of all four model
+families.
+
+## Citing the tools
+
+| tool | version | role in PhosKinTime | licence | citation |
+|---|---|---|---|---|
+| [sbmlutils](https://github.com/matthiaskoenig/sbmlutils) ([König 2026](https://doi.org/10.5281/zenodo.24630290)) | 0.19.1 | SBML model creation (R1) | MIT | König, M. (2026). sbmlutils: Python utilities for SBML (version 0.19.1). https://doi.org/10.5281/zenodo.24630290. all versions: https://doi.org/10.5281/zenodo.597149. |
+| [pymetadata](https://github.com/matthiaskoenig/pymetadata) ([König 2026](https://doi.org/10.5281/zenodo.24630578)) | 0.9.2 | annotations, identifiers.org validation, COMBINE archives (R2) | MIT | König, M. (2026). pymetadata are python utilities for working with metadata (version 0.9.2). https://doi.org/10.5281/zenodo.24630578. all versions: https://doi.org/10.5281/zenodo.5308801. |
+| [libsbgnpy](https://github.com/matthiaskoenig/libsbgnpy) ([König 2026](https://doi.org/10.5281/zenodo.24564255)) | 0.7.3 | SBGN maps and their validation (R3) | MIT | König, M. (2026). libsbgnpy: python library for SBGN (version 0.7.3). https://doi.org/10.5281/zenodo.24564255. all versions: https://doi.org/10.5281/zenodo.597155. |
+| [sbmlode](https://github.com/matthiaskoenig/sbmlode) ([König 2026](https://doi.org/10.5281/zenodo.24499802)) | 0.3.3 | the models' ordinary differential equations (R4) | MIT | König, M. (2026). sbmlode: ordinary differential equations of SBML models (version 0.3.3). https://doi.org/10.5281/zenodo.24499802. all versions: https://doi.org/10.5281/zenodo.23179199. |
+| [sbml2cellml](https://github.com/matthiaskoenig/sbml2cellml) ([König 2026](https://doi.org/10.5281/zenodo.24485925)) | 0.6.0 | CellML export (R5) | MIT | König, M. (2026). sbml2cellml: conversion of SBML models to CellML (version 0.6.0). https://doi.org/10.5281/zenodo.24485925. all versions: https://doi.org/10.5281/zenodo.22829187. |
+| [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)) | 0.63.0 | fit, profiles, Laplace posterior, simulation experiments, sensitivity (R6) | MIT | König, M. (2026). sbmlsim: SBML simulation made easy (version 0.63.0). https://doi.org/10.5281/zenodo.24731998. all versions: https://doi.org/10.5281/zenodo.3597770. |
+| [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (König 2026) | 0.58.0 | sbmlsim's simulation engine | MIT (with bundled components under their own licences) | König, M. sbmlsim-core (version 0.58.0). https://github.com/matthiaskoenig/sbmlsim-core (no DOI published). |
+| [libRoadRunner](https://github.com/sys-bio/roadrunner) ([Welsh et al. 2023](https://doi.org/10.1093/bioinformatics/btac770)) | 2.12.0.dev757 | SBML simulation (CVODE) | Apache-2.0 | Welsh C, Xu J, Smith L, König M, Choi K, Sauro HM. libRoadRunner 2.0: a high performance SBML simulation and analysis library. Bioinformatics. 2023;39(1):btac770 (version 2.12.0.dev757). https://doi.org/10.1093/bioinformatics/btac770. |
+| [libSBML](https://github.com/sbmlteam/libsbml) ([Bornstein et al. 2008](https://doi.org/10.1093/bioinformatics/btn051); [Bergmann et al. 2026](https://doi.org/10.5281/zenodo.22812584)) | 5.21.2 | SBML reading, writing and consistency checks | LGPL-2.1-or-later | Bergmann F, Hucka M, Beber ME, et al. python-libsbml (version 5.21.2). https://doi.org/10.5281/zenodo.22812584. all versions: https://doi.org/10.5281/zenodo.3975546. |
+| [libCellML](https://github.com/cellml/libcellml) ([libCellML Contributors 2026](https://doi.org/10.5281/zenodo.23490502)) | 0.7.2 | CellML validation | Apache-2.0 | libCellML Contributors. libCellML (version 0.7.2). https://doi.org/10.5281/zenodo.23490502. all versions: https://doi.org/10.5281/zenodo.6975548. |
+
+Other tools, standards, inputs and methods PhosKinTime runs on (GitHub repository and publication):
+
+| tool or method (publication) | used for | documentation |
+|---|---|---|
+| [SUNDIALS CVODE](https://github.com/LLNL/sundials) ([Hindmarsh et al. 2005](https://doi.org/10.1145/1089014.1089020)) | the ODE integrator of libRoadRunner and AMICI | [docs](https://sundials.readthedocs.io/en/latest/cvode/index.html) |
+| [SBML](https://github.com/sbmlteam/sbml-specifications) ([Keating et al. 2020](https://doi.org/10.15252/msb.20199110)) | the model format | [docs](https://sbml.org/documents/specifications/) |
+| [COMBINE archive (OMEX)](https://github.com/combine-org/combine-specifications) ([Bergmann et al. 2014](https://doi.org/10.1186/s12859-014-0369-z)) | the standards archive | [docs](https://co.mbine.org/standards/omex/) |
+| [SBGN / LibSBGN](https://github.com/sbgn/libsbgn) ([Le Novère et al. 2009](https://doi.org/10.1038/nbt.1558); [van Iersel et al. 2012](https://doi.org/10.1093/bioinformatics/bts270)) | the model's maps | [docs](https://sbgn.github.io/), [tutorial](https://sbgn.github.io/learning) |
+| [CellML](https://github.com/cellml/cellml-specification) ([Clerx et al. 2020](https://doi.org/10.1515/jib-2020-0021)) | the CellML export | [docs](https://www.cellml.org/specifications) |
+| [AMICI](https://github.com/AMICI-dev/AMICI) ([Fröhlich et al. 2021](https://doi.org/10.1093/bioinformatics/btab227)) | sensitivities of the second fit engine | [docs](https://amici.readthedocs.io/en/latest/), [tutorial](https://amici.readthedocs.io/en/latest/python_examples.html) |
+| [pyPESTO](https://github.com/ICB-DCM/pyPESTO) ([Schälte et al. 2023](https://doi.org/10.1093/bioinformatics/btad711)) | the second fit engine | [docs](https://pypesto.readthedocs.io/en/latest/), [tutorial](https://pypesto.readthedocs.io/en/latest/example.html) |
+| [fides](https://github.com/fides-dev/fides) ([Fröhlich and Sorger 2022](https://doi.org/10.1371/journal.pcbi.1010322)) | the optimiser of the second fit engine | [docs](https://fides-optimizer.readthedocs.io/en/latest/) |
+| [PEtab](https://github.com/PEtab-dev/PEtab) ([Schmiester et al. 2021](https://doi.org/10.1371/journal.pcbi.1008646)) | the fit problem's exchange format | [docs](https://petab.readthedocs.io/en/latest/), [tutorial](https://petab.readthedocs.io/en/latest/v2/tutorial/tutorial.html) |
+| [zeus](https://github.com/minaskar/zeus) ([Karamanis et al. 2021](https://doi.org/10.1093/mnras/stab2867); [Karamanis and Beutler 2021](https://doi.org/10.1007/s11222-021-10038-2)) | MCMC posterior | [docs](https://zeus-mcmc.readthedocs.io/en/latest/), [tutorial](https://zeus-mcmc.readthedocs.io/en/latest/cookbook.html) |
+| [SALib](https://github.com/SALib/SALib) ([Herman and Usher 2017](https://doi.org/10.21105/joss.00097); [Iwanaga et al. 2022](https://doi.org/10.18174/sesmo.18155)) | Morris sensitivity analysis | [docs](https://salib.readthedocs.io/en/latest/), [tutorial](https://salib.readthedocs.io/en/latest/user_guide/basics.html) |
+| Morris method ([Morris 1991](https://doi.org/10.1080/00401706.1991.10484804)) | elementary-effects screening | [docs](https://salib.readthedocs.io/en/latest/user_guide/basics.html) |
+| Sobol indices ([Sobol 2001](https://doi.org/10.1016/S0378-4754(00)00270-6); [Saltelli et al. 2010](https://doi.org/10.1016/j.cpc.2009.09.018)) | variance-based sensitivity | [docs](https://matthiaskoenig.github.io/sbmlsim/sensitivity/) |
+| PCHIP interpolation ([Fritsch and Carlson 1980](https://doi.org/10.1137/0717021)) | the kinase drive | [docs](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html) |
+| [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)) | numerics and statistics | [docs](https://docs.scipy.org/doc/scipy/), [tutorial](https://docs.scipy.org/doc/scipy/tutorial/index.html) |
+| [NumPy](https://github.com/numpy/numpy) ([Harris et al. 2020](https://doi.org/10.1038/s41586-020-2649-2)) | arrays | [docs](https://numpy.org/doc/stable/), [tutorial](https://numpy.org/doc/stable/user/index.html) |
+| [Numba](https://github.com/numba/numba) ([Lam et al. 2015](https://doi.org/10.1145/2833157.2833162)) | compiled kernels | [docs](https://numba.readthedocs.io/en/stable/), [tutorial](https://numba.readthedocs.io/en/stable/user/5minguide.html) |
+| [pandas](https://github.com/pandas-dev/pandas) ([McKinney 2010](https://doi.org/10.25080/Majora-92bf1922-00a)) | tables | [docs](https://pandas.pydata.org/docs/), [tutorial](https://pandas.pydata.org/docs/user_guide/index.html) |
+| [Matplotlib](https://github.com/matplotlib/matplotlib) ([Hunter 2007](https://doi.org/10.1109/MCSE.2007.55)) | figures | [docs](https://matplotlib.org/stable/), [tutorial](https://matplotlib.org/stable/tutorials/index.html) |
+| [seaborn](https://github.com/mwaskom/seaborn) ([Waskom 2021](https://doi.org/10.21105/joss.03021)) | figures | [docs](https://seaborn.pydata.org/), [tutorial](https://seaborn.pydata.org/tutorial.html) |
+| [NetworkX](https://github.com/networkx/networkx) ([Hagberg et al. 2008](https://doi.org/10.25080/TCWV9851)) | graphs | [docs](https://networkx.org/), [tutorial](https://networkx.org/documentation/stable/tutorial.html) |
+| [mpi4py](https://github.com/mpi4py/mpi4py) ([Dalcin and Fang 2021](https://doi.org/10.1109/MCSE.2021.3083216)) | parallel chains | [docs](https://mpi4py.readthedocs.io/en/stable/), [tutorial](https://mpi4py.readthedocs.io/en/stable/tutorial.html) |
+| [h5py](https://github.com/h5py/h5py) | chain checkpoints | [docs](https://docs.h5py.org/en/stable/), [tutorial](https://docs.h5py.org/en/stable/quick.html) |
+| [MyGene.info (mygene)](https://github.com/biothings/mygene.py) ([Xin et al. 2016](https://doi.org/10.1186/s13059-016-0953-9)) | gene symbols in preprocessing | [docs](https://docs.mygene.info/projects/mygene-py/en/latest/) |
+| [CollecTRI](https://github.com/saezlab/CollecTRI) ([Müller-Dott et al. 2023](https://doi.org/10.1093/nar/gkad841)) | TF-target interactions and their signs | [docs](https://github.com/saezlab/CollecTRI#readme) |
+| [OmniPath](https://github.com/saezlab/omnipath) ([Türei et al. 2016](https://doi.org/10.1038/nmeth.4077); [Türei et al. 2021](https://doi.org/10.15252/msb.20209923)) | enzyme-substrate data (an archived developer tool) | [docs](https://omnipath.readthedocs.io/en/latest/), [tutorial](https://omnipath.readthedocs.io/en/latest/api.html) |
+| [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)) | kinase-phosphosite weights (external) | [docs](https://bibymaths.github.io/KinOpt/) |
+| [TFOpt](https://github.com/bibymaths/TFOpt) ([Normann and Mishra 2026](https://doi.org/10.5281/zenodo.24690567)) | TF-target weights (external) | [docs](https://bibymaths.github.io/TFOpt/) |
+
+How to cite PhosKinTime and these works: [Cite](cite.md).
+
+The release DOIs were checked on Zenodo for the versions PhosKinTime pins, the publications on Crossref and Zenodo.
+The tables live in `phoskintime/networkmodel/exchange/credits.py`, and every exported model's notes cite the tools that built it.

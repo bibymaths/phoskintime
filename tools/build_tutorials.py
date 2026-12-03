@@ -51,13 +51,13 @@ CACHE = ROOT / ".tutorials_cache"
 
 def cache_key(path: Path) -> str:
     """Key of an executed notebook: sha256 over the notebook file, the library code (``code_fingerprint``: every
-    Python file of common, config, networkmodel, networkpruning, processing) and this builder.
+    Python file of the phoskintime package) and this builder.
 
     Any change to one of them re-executes the notebook.
     """
     import hashlib
 
-    from common.results import code_fingerprint
+    from phoskintime.common.results import code_fingerprint
 
     h = hashlib.sha256()
     for part in (path.read_bytes(), code_fingerprint().encode(), Path(__file__).read_bytes()):
@@ -96,13 +96,13 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     os.environ["JAX_PLATFORMS"] = "cpu"  # the kernels inherit it: no GPU probing message in the pages
-    os.environ.setdefault("MPLBACKEND", "Agg")
+    os.environ["MPLBACKEND"] = "module://matplotlib_inline.backend_inline"  # plt.show() stores the figure in the page
     os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))
     # Library modules log to the default config's output_dir at import (KNOWN_ISSUES X11): give the kernels a
     # temporary example config, so those logs land in a temporary folder and never in the repository.
     sandbox = Path(tempfile.mkdtemp(prefix="phoskintime-tutorials-"))
     sys.path.insert(0, str(ROOT))
-    from networkmodel.example import write_example_project
+    from phoskintime.networkmodel.example import write_example_project
     os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(write_example_project(sandbox / "default-config"))
     only = {n.strip().zfill(2) for n in args.only.split(",") if n.strip()}
     selected = [nb for nb in notebooks() if not only or nb.name[:2] in only]

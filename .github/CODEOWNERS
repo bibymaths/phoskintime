@@ -11,4 +11,4 @@ zensical.toml @bibymaths
 # Pixi and project configuration
 pixi.toml @bibymaths
 pixi.lock @bibymaths
-config.toml @bibymaths
+configs/ @bibymaths

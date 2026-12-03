@@ -1,6 +1,6 @@
 # Run folder layout
 
-A network-model run (`phoskintime run`, `networkmodel.api.run`, the app) writes one folder (`[networkmodel] output_dir`
+A network-model run (`phoskintime run`, `phoskintime.networkmodel.api.run`, the app) writes one folder (`[networkmodel] output_dir`
 or `--output-dir`). Use a new folder for every run. The main files:
 
 | Path | Contents |
@@ -9,18 +9,18 @@ or `--output-dir`). Use a new folder for every run. The main files:
 | `config_resolved.yaml`, `command.txt`, `console.log`, `logs/` | The configuration the run used, how it was started, its console output and module logs. |
 | `parameter_status.csv` | Every fitted parameter with its value, bounds, identifiability label, data-only value and profile interval (see the README's Known limitations). |
 | `model_parameters_*.csv` | Fitted parameters per gene, per site and per kinase. |
-| `model_trajectories.csv`, `pred_*_picked.csv`, `residuals_table.csv` | Observed and predicted fold changes, predictions per layer, residuals. |
+| `model_trajectories.csv`, `residuals_table.csv` | Observed and predicted fold changes at the observation times, residuals. |
 | `observations_scaled/` | The scaled observations the fit used (the raw inputs are not changed). |
-| `optimization/` | `multistart_summary.csv` (every start: objective, convergence, KKT, acceptance), `multistart_parameters.csv`, `best_fit.csv`, `frechet_selection.csv` (Fréchet distance of every candidate and the selected one). |
+| `optimization/` | `multistart_summary.csv` (every start: objective, convergence, acceptance), `multistart_parameters.csv`, `best_fit.csv`, `sbmlsim_runs/` (sbmlsim's record of every start), `frechet_selection.csv` (the Fréchet distances of the kept fit by layer and in total). |
 | `profiles/` | Profile likelihoods (when `profile_likelihood = true`): `profile_reference.json` (data-only optimum, threshold, rule), `profile_likelihood_*.csv`. |
-| `posterior/` | Posterior samples, summary and diagnostics (when `posterior_sampling = true`). |
+| `posterior/`, `mcmc/<protein>/` | The Laplace posterior and the MCMC chains with their summaries and diagnostics (`[networkmodel.posterior] method = "laplace"` or `"mcmc"`). |
 | `diagnostics/` | Dense trajectories and the dense kinase drive. |
 | `network_W_global.csv`, `network_tf_mat.csv` | The kinase–site and TF–target weights the model used. |
 | `priors_resolved.csv` | The prior of every parameter as resolved for this run. |
-| `posterior_payload/` | What a rebuild of the run needs (profiles, posterior, analyses and exports rebuild the run from it). |
+| `model_spec/` | The run's model specification ([`phoskintime.networkmodel.problem`](reference.md)), written once: `spec.json` (input files with their sha256, the recorded settings and options, parameterisation, observation and noise model, optimizer and its criteria, lambdas, tol, max_iter, seed, the priors file and `priors_resolved.csv` with their sha256, parameter names), `lower.npy`, `upper.npy`, `fixed_mask.npy`, `theta_start.npy` (before the fit); `theta_hat.npy`, `fit.json` (objective, data term and prior term at θ̂) and `multistart_solutions.npy` (after the fit). Profiles, process-parallel multistart workers, LK-2, the PEtab export and the design report rebuild the run from it; a rebuild checks the inputs' sha256 and that its objective at θ̂ equals `fit.json` (relative 1e-8). Paths into the run folder are relative, so a copied or moved run folder is rebuilt in place. Replaces `posterior_payload/` (runs that have only `posterior_payload/` are refused: re-run the fit). |
 | `plots/`, `tables/` | Figures, and copies of the main tables. |
-| `<run name>.pkt.zip` | The [run bundle](Documentation/bundle.md): the run's tables, provenance and checksums in the published format that [PhosKinTime-Vis](https://github.com/bibymaths/phoskintime-vis) reads (`--no-bundle` skips it). |
-| `analysis/<name>/` | Outputs of analyses started from the app. |
+| `<run name>.pkt.zip` | The [run bundle](Documentation/bundle.md): the run's tables, provenance and checksums in the published format that [PhosKinTime-Vis](https://biovisforge.github.io/phoskintime-vis/) reads (`--no-bundle` skips it). |
+| `analysis/<name>/` | Outputs of post-run analyses (`phoskintime analyze`, the app). A finished run is not changed: `profiles`, `design`, `insights` and `temporal` write only here (default) or to an `--out` outside every run folder, each with a `record.json` (inputs, settings, code version, status; `phoskintime/common/posthoc.py`). |
 
-`common/results.py` writes `metadata.json`, `command.txt` and `console.log` and creates the standard folders
+`phoskintime/common/results.py` writes `metadata.json`, `command.txt` and `console.log` and creates the standard folders
 (`tables/`, `plots/`, `logs/`, `reports/`, `artifacts/`).

@@ -33,14 +33,14 @@ This environment is not used by PhosKinTime's workflows; it holds only the cross
 ## VAL: cross-check of a PhosKinTime run (final phase)
 
 ```bash
-# 1. in the PhosKinTime environment: export a finished run (every model family; posterior_payload/ needed)
+# 1. in the PhosKinTime environment: export a finished run (every model family; model_spec/ needed)
 pixi run phoskintime export petab --run <run folder> --out <abs. path>/petab_<run>
 # 2. in this environment: AMICI forward check first, then the optimum (pyPESTO starts) and profiles
 pixi run --manifest-path validation/petab/pixi.toml compare --problem <abs. path>/petab_<run>/problem.yaml \
     [--starts 20] [--profile-parameters "C_i[MAPK3],c_k[MAPK8]" --labels <milestone labels csv>]
 ```
 
-The exporter checks the SBML reaction plan against PhosKinTime's JAX right-hand side and every observable formula
+The exporter checks the written SBML against its reaction plan and every observable formula
 against PhosKinTime's own predictions at θ̂ before writing. `compare_amici.py` writes `amici_comparison.json/.md` next to
 the problem: (1) the simulated observables against `phoskintime_reference.tsv` (pass ≤ 1e-6 relative; AMICI at
 rtol = atol = 1e-12 by default, since at 1e-8 its own integration error reaches ~3e-6), (2) AMICI's −log likelihood at

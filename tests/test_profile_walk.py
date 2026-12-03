@@ -1,83 +1,111 @@
-"""LK-1 profile fix (N30): networkmodel.profile_walk. The continuation walk finds a valley the legacy walk misses;
-on a convex problem both give the exact profile. End-to-end LK-1 runner case gated by PHOSKINTIME_E2E=1."""
+"""The profile walk with restarts (phoskintime.networkmodel.profile_walk, KNOWN_ISSUES V44), on analytic refits."""
+import json
 import os
 
 import numpy as np
 import pytest
 
-jax = pytest.importorskip("jax")
-jax.config.update("jax_enable_x64", True)
-import jax.numpy as jnp  # noqa: E402
+from phoskintime.networkmodel import profile_walk as W
 
 
-def _two_basins(th, tau=0.05):
-    a, b = th[0], th[1]
-    f1 = 1.0 + a ** 2 + 4.0 * (b - 1.0) ** 2
-    f2 = (a - 2.0) ** 2 + 4.0 * (b + 1.0) ** 2
-    return -tau * jnp.logaddexp(-f1 / tau, -f2 / tau)
+def _two_valleys(tasks):
+    """Profile of parameter 0 with one nuisance parameter z. Valley A (z near 0, where the reference lies) rises fast
+    with x; valley B (z near 3) rises slowly. A warm start stays in A; only a restart far enough in z finds B."""
+    out = []
+    for t in tasks:
+        x = t.value
+        in_b = t.start[1] > 1.5
+        cost = 0.05 * x ** 2 if in_b else 4.0 * x ** 2
+        u = np.array([x, 3.0 if in_b else 0.0])
+        out.append(W.Refit(cost=float(cost), u=u, ok=True))
+    return out
 
 
-def test_continuation_finds_the_valley_the_legacy_walk_misses():
-    from networkmodel.profile_walk import walk_profile
-
-    lo, hi = np.array([-3.0, -3.0]), np.array([3.0, 3.0])
-    grid = {"below": [], "above": [0.5, 1.0, 1.5, 2.0, 2.5]}
-    kw = dict(theta_hat=np.array([2.0, -1.0]), f_ref=1.0, threshold=1.92, optimizer="lbfgsb")
-    legacy = walk_profile(_two_basins, lo, hi, np.zeros(2, bool), 0, np.array([0.0, 1.0]), grid, method="legacy", **kw)
-    cont = walk_profile(_two_basins, lo, hi, np.zeros(2, bool), 0, np.array([0.0, 1.0]), grid,
-                        method="continuation", **kw)
-    exact = [min(1.0 + a ** 2, (a - 2.0) ** 2) for a in grid["above"]]
-    got_legacy = [r["objective_value"] for r in legacy]
-    got_cont = [r["objective_value"] for r in sorted(cont, key=lambda r: r["grid_index"])]
-    assert got_cont == pytest.approx(exact, abs=1e-3)
-    assert got_legacy[1] > exact[1] + 0.5  # a = 1: the legacy walk stays in the upper basin
-    assert {r["start_candidate"] for r in cont} & {"theta_hat", "envelope"}
+def _walk(restarts, **kw):
+    settings = W.WalkSettings(restarts=restarts, jitter=(0.5, 3.0), **kw)
+    return W.walk(_two_valleys, u_ref=np.zeros(2), lower=np.array([-4.0, -4.0]), upper=np.array([4.0, 4.0]),
+                  indices=[0], cost_ref=0.0, threshold=0.5, factor=1.0, seed=42, settings=settings)
 
 
-def test_both_walks_give_the_exact_profile_of_a_convex_problem():
-    from networkmodel.profile_walk import walk_profile
-
-    Q = jnp.asarray([[2.0, 0.6], [0.6, 1.0]])
-    f = lambda th: 0.5 * th @ Q @ th  # noqa: E731
-    lo, hi = np.full(2, -5.0), np.full(2, 5.0)
-    grid = {"below": [-1.0, -2.0], "above": [1.0, 2.0]}
-    exact = {a: 0.5 * a * a * (2.0 - 0.36) for a in (-2.0, -1.0, 1.0, 2.0)}  # Schur complement
-    for method in ("legacy", "continuation"):
-        rows = walk_profile(f, lo, hi, np.zeros(2, bool), 0, np.zeros(2), grid, method=method, optimizer="lbfgsb")
-        for r in rows:
-            assert r["objective_value"] == pytest.approx(exact[r["grid_value"]], abs=1e-8)
+def _end(res, side):
+    pts = [p for p in res.points if p.side == side and p.ok]
+    return max(pts, key=lambda p: abs(p.u[0]))
 
 
-def test_early_stop_per_side():
-    from networkmodel.profile_walk import walk_profile
-
-    f = lambda th: th[0] ** 2 + th[1] ** 2  # noqa: E731
-    rows = walk_profile(f, np.full(2, -9.0), np.full(2, 9.0), np.zeros(2, bool), 0, np.zeros(2),
-                        {"below": [], "above": [1.0, 2.0, 3.0, 4.0, 5.0]}, method="continuation", f_ref=0.0,
-                        threshold=1.0, stop_after=2, optimizer="lbfgsb")
-    assert [r["grid_value"] for r in rows] == [1.0, 2.0]  # 1 and 4 are >= 1: two in a row, the side stops
+def test_a_warm_start_alone_stays_in_its_valley_and_restarts_leave_it():
+    narrow = _walk(0)
+    assert abs(_end(narrow, "above").u[0]) < 0.6  # 4 x^2 crosses 0.5 at 0.354
+    wide = _walk(8)
+    assert abs(_end(wide, "above").u[0]) > 2.5  # 0.05 x^2 crosses 0.5 at 3.16
+    assert abs(_end(wide, "below").u[0]) > 2.5
 
 
-E2E = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1",
-                         reason="end-to-end runner runs: set PHOSKINTIME_E2E=1")
+def test_a_side_walks_until_it_crosses_or_reaches_its_bound():
+    res = _walk(0)
+    for side in ("below", "above"):
+        pts = [p for p in res.points if p.side == side and (p.ok or not _end_ok)]
+        assert len(pts) >= 2 and pts[-1].delta >= 0.5
+        assert res.stopped[(0, side)] == "crossed"
+    flat = W.walk(lambda ts: [W.Refit(cost=0.0, u=np.array([t.value, 0.0]), ok=True) for t in ts], u_ref=np.zeros(2),
+                  lower=np.array([-4.0, -4.0]), upper=np.array([4.0, 4.0]), indices=[0], cost_ref=0.0, threshold=0.5,
+                  factor=1.0, seed=1, settings=W.WalkSettings(restarts=1))
+    assert flat.stopped == {(0, "below"): "bound", (0, "above"): "bound"}
+    assert _end(flat, "above").u[0] == 4.0 and _end(flat, "below").u[0] == -4.0
 
 
-@E2E
-def test_log_fc_gaussian_run_end_to_end(tmp_path):
-    """The runner fits the synthetic network under observation_model log_fc_gaussian with priors_likelihood.toml and
-    records sigma per modality; the rebuild (profile/posterior workers) gives the fit's objective."""
-    import json
-    from pathlib import Path
+def test_the_starts_depend_only_on_seed_parameter_side_step_and_restart():
+    a = W.jitter_start(np.zeros(5), np.full(5, -9.0), np.full(5, 9.0), 0, (0.5, 2.0), seed=42, key=(3, 1, 7, 2))
+    b = W.jitter_start(np.zeros(5), np.full(5, -9.0), np.full(5, 9.0), 0, (0.5, 2.0), seed=42, key=(3, 1, 7, 2))
+    c = W.jitter_start(np.zeros(5), np.full(5, -9.0), np.full(5, 9.0), 0, (0.5, 2.0), seed=42, key=(3, 1, 7, 3))
+    assert np.array_equal(a, b) and not np.array_equal(a, c)
+    clipped = W.jitter_start(np.zeros(5), np.full(5, -0.1), np.full(5, 0.1), 0, (9.0,), seed=1, key=(0, 0, 0, 1))
+    assert np.all(np.abs(clipped) <= 0.1)
 
-    from tests.synthetic_network import rebuild, run_networkmodel
 
-    prior = Path(__file__).resolve().parents[1] / "priors_likelihood.toml"
-    out, conf, rc = run_networkmodel(tmp_path / "lk1", until_payload=True,
-                                     flags=["--observation-model", "log_fc_gaussian", "--prior-file", str(prior),
-                                            "--profile-method", "continuation", "--n-eff-rule", "autocorrelation"])
-    assert rc == 0, (tmp_path / "lk1" / "run.log").read_text()[-4000:]
-    meta = json.loads((out / "metadata.json").read_text())
-    assert meta["effective_settings"]["options"]["observation_model"] == "log_fc_gaussian"
-    assert "log likelihood" in meta["effective_settings"]["loss_function"]
-    rb = rebuild(out, conf, tmp_path / "lk1")
-    assert np.isfinite(rb["objective_at_theta0"])
+def test_a_point_below_the_reference_stops_the_walk():
+    def better(tasks):
+        return [W.Refit(cost=-1.0 if t.value > 0.3 else t.value ** 2, u=np.array([t.value, 0.0]), ok=True)
+                for t in tasks]
+
+    kw = dict(u_ref=np.zeros(2), lower=np.array([-4.0, -4.0]), upper=np.array([4.0, 4.0]), indices=[0], cost_ref=0.0,
+              threshold=100.0, factor=1.0, seed=1, settings=W.WalkSettings(restarts=1))
+    res = W.walk(better, abort_below=1e-5, **kw)
+    assert res.beat is not None and res.beat.delta == -1.0
+    assert res.stopped[(0, "above")] == "below reference"
+    assert W.walk(better, abort_below=None, **kw).beat is None  # last refinement round: every side finishes
+
+
+def test_failed_refits_shorten_the_step_and_end_the_side():
+    def failing(tasks):
+        return [W.Refit(cost=0.0, u=np.array([t.value, 0.0]), ok=t.value <= 0.25) for t in tasks]
+
+    res = W.walk(failing, u_ref=np.zeros(2), lower=np.array([-4.0, -4.0]), upper=np.array([4.0, 4.0]), indices=[0],
+                 cost_ref=0.0, threshold=0.5, factor=1.0, seed=1, settings=W.WalkSettings(restarts=0))
+    assert res.stopped[(0, "above")] == "failed"
+    assert 0.2 < _end(res, "above").u[0] <= 0.25  # halved down to min_step before giving up
+    assert res.stopped[(0, "below")] == "bound"
+
+
+@pytest.mark.parametrize("bad", [dict(restarts=-1), dict(jitter=()), dict(min_step=0.0)])
+def test_settings_are_checked(bad):
+    with pytest.raises(ValueError):
+        W.WalkSettings(**bad)
+
+
+@pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1", reason="end-to-end runner runs: set PHOSKINTIME_E2E=1")
+def test_one_worker_and_several_give_identical_profiles(tmp_path, monkeypatch):
+    """Owner requirement: the seeds are per (parameter, side, step, restart), so the number of workers changes
+    nothing."""
+    import pandas as pd
+
+    from phoskintime.networkmodel.profiles_sbmlsim import run_profiles
+    from tests.synthetic_network import run_networkmodel
+
+    out, conf, rc = run_networkmodel(tmp_path / "run")
+    assert rc == 0, (tmp_path / "run" / "run.log").read_text()[-3000:]
+    monkeypatch.setenv("PHOSKINTIME_NETWORKMODEL_CONFIG", str(conf))
+    one = run_profiles(out, [0, 1], cores=1, out_dir=tmp_path / "one", restarts=3)
+    many = run_profiles(out, [0, 1], cores=4, out_dir=tmp_path / "many", restarts=3)
+    pd.testing.assert_frame_equal(one["summary"], many["summary"], check_exact=True)
+    rec = json.loads((tmp_path / "many" / "profiles" / "profile_walk.json").read_text())
+    assert rec["workers"] == 4 and rec["seed"] == one["walk"]["seed"] and rec["walk"] == "restarts"

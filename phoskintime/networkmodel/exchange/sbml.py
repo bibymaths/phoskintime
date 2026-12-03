@@ -1,0 +1,979 @@
+#!/usr/bin/env python3
+"""The reaction plan of the network model and the SBML export of a finished run.
+
+``make_plan`` describes the model of a System as reactions, species, assignment rules (drives, site drives, TF inputs,
+synthesis) and events for every model family (0 distributive, 1 sequential, 2 combinatorial, 4 saturation); it is the
+model definition the run's SBML model is written from (``phoskintime.networkmodel.exchange.sbml_model``, sbmlutils) and that the
+simulations (``phoskintime.networkmodel.simulate_sbml``), the PEtab problem (``phoskintime.networkmodel.exchange.petab``) and the fit use.
+``evaluate_reaction_plan_rhs`` is the plan's right-hand side in numpy; ``verify_rhs`` checks a written SBML model in
+roadrunner against it.
+
+``main`` (``pixi run phoskintime export sbml --run <run folder> [--out <folder>]``) writes the SBML model of a finished
+run at its fitted θ̂: rebuilt from the run's model specification (``phoskintime.networkmodel.problem.load_problem``), written with
+sbmlutils and checked in roadrunner.
+
+See Also:
+    - [SBML](https://github.com/sbmlteam/sbml-specifications) ([Keating et al. 2020](https://doi.org/10.15252/msb.20199110)):
+      [docs](https://sbml.org/documents/specifications/)
+    - [sbmlutils](https://github.com/matthiaskoenig/sbmlutils) ([König 2026](https://doi.org/10.5281/zenodo.24630290)):
+      [docs](https://matthiaskoenig.github.io/sbmlutils/), [tutorial](https://matthiaskoenig.github.io/sbmlutils/creation/)
+    - [libSBML](https://github.com/sbmlteam/libsbml) ([Bornstein et al. 2008](https://doi.org/10.1093/bioinformatics/btn051); [Bergmann et al. 2026](https://doi.org/10.5281/zenodo.22812584)):
+      [docs](https://sbml.org/software/libsbml/), [tutorial](https://sbml.org/software/libsbml/5.18.0/docs/formatted/python-api/)
+    - [libRoadRunner](https://github.com/sys-bio/roadrunner) ([Welsh et al. 2023](https://doi.org/10.1093/bioinformatics/btac770)):
+      [docs](https://libroadrunner.readthedocs.io/en/latest/), [tutorial](https://libroadrunner.readthedocs.io/en/latest/tutorial/tutorial.html)
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+from collections import defaultdict
+from dataclasses import dataclass, field
+import json
+import math
+from pathlib import Path
+import re
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+try:
+    import libsbml
+except ImportError:  # Plan-generation and pure-Python tests still work.
+    libsbml = None
+
+
+
+@dataclass(frozen=True)
+class ReactionDef:
+    """One SBML reaction of an export plan.
+
+    Attributes:
+        id (str): SBML reaction id (built with ``sid("rx", kind, label)``).
+        name (str): Human-readable name, ``"<kind> <label>"``.
+        reactants (tuple[str, ...]): Species ids consumed with stoichiometry 1.
+        products (tuple[str, ...]): Species ids produced with stoichiometry 1.
+        modifiers (tuple[str, ...]): Species ids that appear in the rate law without being consumed (de-duplicated).
+        formula (str): Kinetic law in SBML L3 infix syntax.
+        reversible (bool): SBML ``reversible`` flag; set for phosphorylation reactions of a site whose fitted drive
+            is negative somewhere on the kinase grid.
+        sbo (str | None): SBO term of the reaction (from the mechanism file).
+        go (str | None): GO biological process of the reaction (from the mechanism file).
+    """
+    id: str
+    name: str
+    reactants: tuple[str, ...]
+    products: tuple[str, ...]
+    modifiers: tuple[str, ...]
+    formula: str
+    reversible: bool = False
+    sbo: str | None = None  # the mechanism file's SBO term and GO process of the reaction kind
+    go: str | None = None
+
+
+@dataclass
+class ExportPlan:
+    """Library-independent description of the SBML model to write.
+
+    Built by ``make_plan``; evaluated by ``evaluate_reaction_plan_rhs`` and written by ``write_sbml``.
+
+    Attributes:
+        genes (list[str]): Gene/protein names in model order.
+        sites (dict[str, list[str]]): Phosphosites per gene, in model order.
+        kinases (list[str]): Kinase names in model order.
+        species (dict[str, float | None]): Species id to initial amount; ``None`` marks a boundary species whose
+            value is set by an assignment rule (the kinase inputs).
+        parameters (dict[str, float | None]): Parameter id to value; ``None`` for parameters set by an assignment.
+        assignments (dict[str, str]): Assignment-rule target to SBML formula.
+        reactions (list[ReactionDef]): All reactions.
+        notes (list[str]): Free-text notes written into the SBML model notes.
+        raw_kinase_grid (list[float]): Time grid of the kinase-input matrix.
+        raw_kinase_matrix (list[list[float]]): Kinase-input values, one row per kinase.
+        counts (dict[str, int]): Summary counts (genes, kinases, sites, species, reactions, assignments,
+            reaction_modifiers).
+        model_code (int): networkmodel model family (0, 1, 2 or 4; see ``MODEL_NAMES``).
+        state_map (list[str]): SBML species id of every state index of the System (``sys_obj.idx``).
+        events (list): SBML events as ``(id, trigger formula, [(target, formula), ...])``.
+    """
+    genes: list[str]
+    sites: dict[str, list[str]]
+    kinases: list[str]
+    species: dict[str, float | None] = field(default_factory=dict)
+    parameters: dict[str, float | None] = field(default_factory=dict)
+    assignments: dict[str, str] = field(default_factory=dict)
+    reactions: list[ReactionDef] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    raw_kinase_grid: list[float] = field(default_factory=list)
+    raw_kinase_matrix: list[list[float]] = field(default_factory=list)
+    counts: dict[str, int] = field(default_factory=dict)
+    # VAL (final phase): the model family, the SBML species of every state index (the System's state layout), and events
+    # [(id, trigger formula, [(target, formula)])] (the PEtab export stores R(t_rna_base) with one).
+    model_code: int = 0
+    state_map: list[str] = field(default_factory=list)
+    events: list = field(default_factory=list)
+    # the kinase drive of the plan: extrapolation after the last knot and its time constant (KinaseDrive's values)
+    drive_extrapolation: str = "hold"
+    drive_tau: float = 60.0
+    # tf_orphan_policy "data_drive" (N31): species id -> (grid, values, extrapolation, tau) of a driven protein's
+    # activity, the PCHIP drive through its own data that replaces its activity in the TF input
+    tf_drives: dict = field(default_factory=dict)
+    # initial_condition_policy steady_state_all in PEtab (PHASE_FINAL_ADD7 item 10): rate rules {target: formula},
+    # explicit parameter units {id: "dimensionless" | "per_min" | "min"}, and the symbol the drives read instead of
+    # ``time`` (t_drive = t0 + (time - t0)(1 - preeq_flag): the drive held at t0 during pre-equilibration)
+    rate_rules: dict = field(default_factory=dict)
+    parameter_units: dict = field(default_factory=dict)
+    drive_time: str | None = None
+    # the mechanism file the reactions come from (phoskintime.networkmodel.mechanism): name, family, path, sha256, ptm name
+    mechanism: dict = field(default_factory=dict)
+
+
+def sid(prefix: str, *parts: object) -> str:
+    """Build a valid SBML SId from a prefix and name parts.
+
+    Every part is converted to a string, characters outside ``[A-Za-z0-9_]`` become ``_``, runs of ``_`` are collapsed
+    and leading/trailing ``_`` stripped; the tokens are joined with ``_`` and prefixed with ``id_`` if the result
+    does not start with a letter or ``_``. Uniqueness is not guaranteed here; it is checked explicitly when ids are
+    added to a plan.
+
+    Args:
+        prefix (str): Leading token, e.g. ``"R"``, ``"X"`` or ``"rx"``.
+        *parts (object): Further tokens (gene, site, kinase names, ...).
+
+    Returns:
+        str: The sanitised identifier.
+
+    Raises:
+        ValueError: If a token is empty after sanitising.
+    """
+    tokens = []
+    for part in (prefix,) + parts:
+        s = re.sub(r"[^A-Za-z0-9_]", "_", str(part))
+        s = re.sub(r"_+", "_", s).strip("_")
+        if not s:
+            raise ValueError(f"Empty SBML identifier token: {part!r}")
+        tokens.append(s)
+    result = "_".join(tokens)
+    if not re.match(r"^[A-Za-z_]", result):
+        result = "id_" + result
+    return result
+
+
+def num(value: float) -> str:
+    """Format a number for an SBML formula with full double precision (``.17g``).
+
+    Args:
+        value (float): Value to format.
+
+    Returns:
+        str: The formatted number.
+
+    Raises:
+        ValueError: If the value is not finite.
+    """
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite value in SBML: {value}")
+    return format(value, ".17g")
+
+
+def piecewise_pchip(times, levels, slopes, extrapolation: str = "hold", tau: float = 60.0) -> str:
+    """Exact SBML piecewise cubic of the PCHIP kinase drive (N17; same knots, values and Fritsch–Carlson slopes as
+    phoskintime.networkmodel.kinase_drive.KinaseDrive). One cubic per knot interval in power form about its left knot:
+    y_i + d_i·u + c2·u² + c3·u³ (u = time − t_i); before the first knot the first value; after the last knot the
+    configured extrapolation ("hold": last value; "baseline": 1 + (y_last − 1)·exp(−(time − t_last)/tau)).
+
+    Args:
+        times: Strictly increasing, finite knot times (at least two).
+        levels: Finite value at each knot.
+        slopes: Finite PCHIP slope at each knot.
+        extrapolation (str): ``"hold"`` or ``"baseline"``.
+        tau (float): Decay time constant for ``"baseline"``.
+
+    Returns:
+        str: An SBML ``piecewise`` expression in ``time``.
+
+    Raises:
+        ValueError: If the inputs are invalid or the extrapolation is unknown.
+    """
+    t = np.asarray(times, dtype=float)
+    y = np.asarray(levels, dtype=float)
+    d = np.asarray(slopes, dtype=float)
+    if not (t.ndim == y.ndim == d.ndim == 1 and t.size == y.size == d.size >= 2):
+        raise ValueError("PCHIP drive needs matching times, levels and slopes with at least two knots")
+    if np.any(~np.isfinite(t)) or np.any(~np.isfinite(y)) or np.any(~np.isfinite(d)) or np.any(np.diff(t) <= 0):
+        raise ValueError("Invalid kinase input grid, values or slopes")
+    terms = [num(y[0]), f"lt(time, {num(t[0])})"]
+    for i in range(t.size - 1):
+        h = t[i + 1] - t[i]
+        m = (y[i + 1] - y[i]) / h
+        c2 = (3.0 * m - 2.0 * d[i] - d[i + 1]) / h
+        c3 = (d[i] + d[i + 1] - 2.0 * m) / (h * h)
+        u = f"(time - {num(t[i])})"
+        expr = f"{num(y[i])} + {num(d[i])}*{u} + {num(c2)}*{u}*{u} + {num(c3)}*{u}*{u}*{u}"
+        cond = f"lt(time, {num(t[i + 1])})" if i < t.size - 2 else f"leq(time, {num(t[i + 1])})"
+        terms += [expr, cond]
+    if extrapolation == "hold":
+        terms.append(num(y[-1]))
+    elif extrapolation == "baseline":
+        terms.append(f"1 + ({num(y[-1])} - 1)*exp(-(time - {num(t[-1])})/{num(tau)})")
+    else:
+        raise ValueError(f"Unknown drive_extrapolation {extrapolation!r}")
+    return f"piecewise({', '.join(terms)})"
+
+
+def _species_ids(genes: list[str], sites: dict[str, list[str]], kinases: list[str]):
+    """Raise ValueError if two species get the same SId after sanitising (``sid``)."""
+    all_ids = [sid("R", g) for g in genes] + [sid("P", g) for g in genes]
+    all_ids += [sid("X", g, site) for g in genes for site in sites[g]]
+    all_ids += [sid("K", k) for k in kinases]
+    if len(all_ids) != len(set(all_ids)):
+        raise ValueError("SBML SId collision after sanitizing gene/site names")
+
+
+MODEL_NAMES = {0: "distributive", 1: "sequential", 2: "combinatorial", 4: "saturation"}
+
+
+def kinase_tf_driver(plan, sys_obj, kinase: str) -> str:
+    """The TF-input term of a TF that is itself the kinase ``kinase``, KNOWN_ISSUES V33.
+
+    In the plan ``K_<kinase>`` is the kinase activity c_k·K (1/min); the TF input is dimensionless.
+    ``tf_kinase_input = "activity"`` (the former default): the activity read on a 1-min time scale,
+    ``K_<kinase> * tf_activity_time`` with the constant tf_activity_time = 1 min (the units are consistent).
+    ``"drive"`` (default since v0.7.0): the dimensionless drive ``K_<kinase> / ck_<kinase>`` (c_k no longer scales
+    transcription).
+    """
+    if str(getattr(sys_obj, "tf_kinase_input", "activity")) == "drive":
+        return f"({sid('K', kinase)} / {sid('ck', kinase)})"
+    plan.parameters["tf_activity_time"] = 1.0
+    plan.parameter_units["tf_activity_time"] = "min"
+    return f"({sid('K', kinase)} * tf_activity_time)"
+
+
+def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | None = None,
+              drive_baseline_tau: float | None = None, model_code: int = 0, mechanism=None) -> ExportPlan:
+    """Build reaction and assignment definitions from the System's topology and a mechanism file.
+
+    ``model_code`` selects the state layout: 0 distributive (species R, P, X_<gene>_<site>), 1 sequential (state j+1 =
+    "exactly j+1 sites modified", residue order; species X_<gene>_<site j>), 2 combinatorial (one species
+    M_<gene>_<mask> per modification pattern), 4 saturation (the distributive layout). The reactions and their rate
+    laws come from the mechanism (``phoskintime.networkmodel.mechanism``): ``mechanism`` (a Mechanism or a file), else the System's
+    ``mechanism`` attribute, else PhosKinTime's own file of the model (``models/<family>.toml``); its family must be
+    the model code's.
+
+    Kinase inputs become boundary species set by an assignment ``c_k * <PCHIP drive>``; site drives ``S`` are
+    assignments ``sum(w * K)`` over the row of ``W_global``; TF input, its squashed form ``q`` and the synthesis rate
+    are assignments as in the backend.
+
+    Args:
+        sys_obj: Rebuilt system (needs ``idx``, ``kin``, ``W_global``, ``tf_mat``, ``tf_deg`` and ``y0()``).
+        fitted (dict[str, Any]): Fitted parameters as returned by ``read_fitted_params``.
+        drive_extrapolation (str | None): Extrapolation after the last kinase knot, passed to ``KinaseDrive``
+            (``None``: its default).
+        drive_baseline_tau (float | None): Time constant for the ``"baseline"`` extrapolation, passed to
+            ``KinaseDrive``.
+        model_code (int): Model family, one of ``MODEL_NAMES``.
+        mechanism (Mechanism | str | Path | None): The mechanism file (see above).
+
+    Returns:
+        ExportPlan: The complete plan, with ``state_map`` and ``counts`` filled.
+
+    Raises:
+        ValueError: On an unknown model code, inconsistent or non-finite inputs, negative initial states,
+            identifier collisions, or an empty reaction/modifier graph.
+    """
+    if model_code not in MODEL_NAMES:
+        raise ValueError(f"Unknown model code {model_code}; supported {sorted(MODEL_NAMES)}")
+    from phoskintime.networkmodel import mechanism as _mech
+
+    mech = mechanism if mechanism is not None else getattr(sys_obj, "mechanism", None)
+    mech = mech if isinstance(mech, _mech.Mechanism) else _mech.for_run(str(mech) if mech else "", model_code)
+    if mech.model_code != int(model_code):
+        raise ValueError(f"mechanism {mech.name!r} (family {mech.family}) is not model code {model_code}")
+    idx = sys_obj.idx
+    genes = list(map(str, idx.proteins))
+    kinases = list(map(str, idx.kinases))
+    sites = {str(g): list(map(str, idx.sites[i])) for i, g in enumerate(genes)}
+    _species_ids(genes, sites, kinases)
+    plan = ExportPlan(genes, sites, kinases, model_code=int(model_code),
+                      mechanism={"name": mech.name, "family": mech.family, "path": mech.path, "sha256": mech.sha256,
+                                 "ptm": mech.ptm["name"]})
+    grid = np.asarray(sys_obj.kin.grid, dtype=float)
+    Kmat = np.asarray(sys_obj.kin.Kmat, dtype=float)
+    if Kmat.shape != (len(kinases), len(grid)):
+        raise ValueError("Rebuilt KinaseInput time grid does not match data matrix")
+    plan.raw_kinase_grid = grid.tolist()
+    plan.raw_kinase_matrix = Kmat.tolist()
+    all_drives = np.asarray(sys_obj.W_global @ (Kmat * np.asarray(fitted["c_k"])[:, None]))
+    if not np.all(np.isfinite(all_drives)):
+        raise ValueError("Nonfinite fitted site phosphorylation drives")
+    if np.any(all_drives < -1e-10):
+        plan.notes.append("Some fitted phosphorylation drives are negative; these imply signed ")
+        plan.notes.append("effective reversible fluxes, not conventional nonnegative enzyme rates.")
+    y0 = np.asarray(sys_obj.y0(), dtype=float)
+    if y0.size != idx.state_dim or np.any(~np.isfinite(y0)):
+        raise ValueError("Initial-condition state vector invalid")
+    if np.any(y0 < 0):
+        raise ValueError("Negative initial state would invalidate the reaction interpretation")
+
+    def add_species(key: str, initial: float | None):
+        if key in plan.species or key in plan.parameters:
+            raise ValueError(f"Duplicate SBML identifier: {key}")
+        plan.species[key] = initial
+
+    def add_param(key: str, value: float | None):
+        if key in plan.parameters or key in plan.species:
+            raise ValueError(f"Duplicate SBML identifier: {key}")
+        plan.parameters[key] = value
+
+    def add_assignment(key: str, expr: str):
+        if key not in plan.parameters and key not in plan.species:
+            raise ValueError(f"Undefined assignment target: {key}")
+        if key in plan.assignments:
+            raise ValueError(f"Duplicate assignment target: {key}")
+        plan.assignments[key] = expr
+
+    def add_reaction(kind: str, label: str, reactants: list[str], products: list[str],
+                     modifiers: list[str], formula: str, reversible: bool = False, sbo=None, go=None):
+        rid = sid("rx", kind, label)
+        if any(r.id == rid for r in plan.reactions):
+            raise ValueError(f"Duplicate SBML reaction: {rid}")
+        all_participants = reactants + products + modifiers
+        unknown = set(all_participants) - set(plan.species)
+        if unknown:
+            raise ValueError(f"Reaction {rid} references unknown species {unknown}")
+        plan.reactions.append(ReactionDef(rid, f"{kind} {label}", tuple(reactants),
+                                          tuple(products), tuple(dict.fromkeys(modifiers)), formula, reversible,
+                                          sbo, go))
+
+    # Observed kinase-input time series are boundary species (not inferred states), encoded as the same PCHIP drive
+    # as the fit (N17), with the run's extrapolation policy after the last knot.
+    from phoskintime.networkmodel.kinase_drive import KinaseDrive
+
+    drive = KinaseDrive(grid, Kmat, extrapolation=drive_extrapolation, tau=drive_baseline_tau)
+    plan.drive_extrapolation, plan.drive_tau = str(drive.extrapolation), float(drive.tau)
+    plan.notes.append(f"Kinase drive: PCHIP through the measured points; after the last knot: {drive.extrapolation}"
+                      + (f" (tau = {drive.tau:g} min)" if drive.extrapolation == "baseline" else "") + ".")
+    for k, kinase in enumerate(kinases):
+        kid = sid("K", kinase)
+        ckid = sid("ck", kinase)
+        add_species(kid, None)
+        add_param(ckid, float(fitted["c_k"][k]))
+        add_assignment(kid, f"{ckid} * ({piecewise_pchip(grid, Kmat[k], drive.slopes[k], drive.extrapolation, drive.tau)})")
+
+    # tf_orphan_policy "data_drive" (N31): a driven protein's activity in the TF input is the PCHIP drive through its
+    # own data (backend: P_vec[tf_index] = drive), a boundary input like the kinase drives.
+    driven: dict[str, str] = {}
+    tfd = getattr(sys_obj, "tf_drive", None)
+    if tfd is not None:
+        t_grid = np.asarray(tfd.grid, dtype=float)
+        t_vals = np.atleast_2d(np.asarray(tfd.values, dtype=float))
+        t_drive = KinaseDrive(t_grid, t_vals)
+        for j, name in enumerate(tfd.names):
+            key = sid("TFD", name)
+            add_species(key, None)
+            add_assignment(key, piecewise_pchip(t_grid, t_vals[j], t_drive.slopes[j], t_drive.extrapolation,
+                                                t_drive.tau))
+            plan.tf_drives[key] = (t_grid.tolist(), t_vals[j].tolist(), str(t_drive.extrapolation),
+                                   float(t_drive.tau))
+            driven[str(name)] = key
+
+    # Create all dynamic species/parameters first to make cross-references explicit.
+    state_map = [None] * int(y0.size)
+    protein_states: dict[str, list[str]] = {}
+    for i, gene in enumerate(genes):
+        off = int(idx.offset_y[i])
+        add_species(sid("R", gene), float(y0[off]))
+        state_map[off] = sid("R", gene)
+        if model_code == 2:
+            n_states = 1 << len(sites[gene])
+            protein_states[gene] = [sid("M", gene, m) for m in range(n_states)]
+            for m, name in enumerate(protein_states[gene]):
+                add_species(name, float(y0[off + 1 + m]))
+                state_map[off + 1 + m] = name
+        else:
+            add_species(sid("P", gene), float(y0[off+1]))
+            state_map[off + 1] = sid("P", gene)
+            protein_states[gene] = [sid("P", gene)]
+            for j, site in enumerate(sites[gene]):
+                add_species(sid("X", gene, site), float(y0[off+2+j]))
+                state_map[off + 2 + j] = sid("X", gene, site)
+                protein_states[gene].append(sid("X", gene, site))
+        for pname, short in (("A_i", "A"), ("B_i", "B"), ("C_i", "C"),
+                             ("D_i", "D"), ("E_i", "E")):
+            add_param(sid(short, gene), float(fitted[pname][i]))
+        for j, site in enumerate(sites[gene]):
+            add_param(sid("Dp", gene, site), float(fitted["Dp_i"][int(idx.offset_s[i])+j]))
+        for derived in ("Ptotal", "TFinput", "q", "synth"):
+            add_param(sid(derived, gene), None)
+    add_param("tf_scale", float(fitted["tf_scale"]))
+
+    # Explicit phosphorylating kinases are derived from W and the fitted c_k.
+    W = sys_obj.W_global.tocsr()
+    kinase_by_index = {i: k for i, k in enumerate(kinases)}
+    site_modifiers: dict[tuple[str, str], list[str]] = {}
+    for i, gene in enumerate(genes):
+        for j, site in enumerate(sites[gene]):
+            row = int(idx.offset_s[i]) + j
+            w_row = W.getrow(row)
+            terms = []
+            mods = []
+            for k_idx, w in zip(w_row.indices, w_row.data):
+                if not np.isfinite(w):
+                    raise ValueError("Non-finite W entry")
+                kid = sid("K", kinase_by_index[int(k_idx)])
+                terms.append(f"({num(w)}) * {kid}")
+                mods.append(kid)
+            s_id = sid("S", gene, site)
+            add_param(s_id, None)
+            add_assignment(s_id, " + ".join(terms) if terms else "0")
+            site_modifiers[(gene, site)] = mods
+
+    # TF input: signed degree-normalized TF row @ P_vec, exactly as backend.py.
+    TF = sys_obj.tf_mat.tocsr()
+    tf_deg = np.asarray(sys_obj.tf_deg, dtype=float).ravel()
+    if tf_deg.shape != (len(genes),):
+        raise ValueError("TF degree length mismatch")
+    if np.any(~np.isfinite(tf_deg)) or np.any(tf_deg <= 0):
+        raise ValueError("Invalid TF degree normalization")
+    kinase_set = set(kinases)
+    for i, gene in enumerate(genes):
+        source_terms = []
+        regulators = []
+        for pidx, w in zip(TF.getrow(i).indices, TF.getrow(i).data):
+            source = genes[int(pidx)]
+            kinase_tf = source if source in kinase_set else None  # a TF that is itself a kinase
+            if source in driven:  # data_drive overrides the kinase and the protein activity (backend order)
+                driver_expr = driven[source]
+                regulators.append(driver_expr)
+            elif kinase_tf is not None:
+                driver_expr = kinase_tf_driver(plan, sys_obj, kinase_tf)
+                regulators.append(sid("K", kinase_tf))
+            else:
+                driver_expr = sid("Ptotal", source)
+                regulators.extend(protein_states[source])
+            source_terms.append(f"({num(w)}) * {driver_expr}")
+        tfid = sid("TFinput", gene)
+        qid = sid("q", gene)
+        add_assignment(tfid, f"({' + '.join(source_terms) if source_terms else '0'}) / ({num(tf_deg[i])})")
+        add_assignment(qid, f"{tfid} / (1 + abs({tfid}))")
+        add_assignment(sid("Ptotal", gene), " + ".join(protein_states[gene]))
+        # Directly mirrors phoskintime/networkmodel/backend.py::_synth and phoskintime/networkmodel/models.py.
+        synth = (f"piecewise({sid('A',gene)} * (1 + tf_scale * {qid} / "
+                 f"(1 + {qid} + 0.000001)), geq({qid}, 0), "
+                 f"{sid('A',gene)} / (1 + tf_scale * abs({qid})))")
+        add_assignment(sid("synth", gene), synth)
+
+        # The reactions of the mechanism file (phoskintime.networkmodel.mechanism), scope by scope in file order.
+        base = {"gene": gene, "R": sid("R", gene), "synth": sid("synth", gene),
+                **{s: sid(s, gene) for s in ("A", "B", "C", "D", "E")}}
+        if model_code == 2:
+            base["M0"] = protein_states[gene][0]
+        else:
+            base["P"] = sid("P", gene)
+
+        def emit(rx, label, env, site=None):
+            def ids(names):
+                return [env[n] for n in names]
+            if rx.modifiers == "regulators":
+                mods = list(regulators)
+            elif rx.modifiers == "site_kinases":
+                mods = list(site_modifiers[(gene, site)])
+            else:
+                mods = ids(rx.modifiers)
+            signed = bool(site is not None and rx.reversible_if_signed_drive and signed_sites[site])
+            add_reaction(rx.kind, label, ids(rx.reactants), ids(rx.products), mods, rx.rate.format(**env),
+                         reversible=signed, sbo=rx.sbo, go=rx.go)
+
+        signed_sites = {site: bool(np.any(all_drives[int(idx.offset_s[i]) + j] < -1e-10))
+                        for j, site in enumerate(sites[gene])}
+        for rx in mech.scope("protein"):
+            emit(rx, gene, base)
+        if model_code == 2:
+            # one form per pattern m; state_site: site j of pattern m (bit_clear: modified to m | bit; bit_set:
+            # demodified to m ^ bit); a pattern decays at D + the Dp of its modified sites (N9)
+            M = protein_states[gene]
+            for m, Mm in enumerate(M):
+                dps = [sid("Dp", gene, s) for j, s in enumerate(sites[gene]) if m & (1 << j)]
+                env_m = {**base, "m": m, "M": Mm, "D_state": " + ".join([base["D"]] + dps)}
+                for rx in mech.scope("state"):
+                    emit(rx, f"{gene}_m{m}", env_m)
+                for j, site in enumerate(sites[gene]):
+                    bit = 1 << j
+                    is_set = bool(m & bit)
+                    env_ms = {**env_m, "site": site, "S": sid("S", gene, site), "Dp": sid("Dp", gene, site),
+                              "M_to": M[m ^ bit] if is_set else M[m | bit]}
+                    for rx in mech.scope("state_site"):
+                        if (rx.when == "bit_set") == is_set:
+                            emit(rx, f"{gene}_{site}_m{m}", env_ms, site=site)
+        else:
+            # one form X per site; sequential: the chain P -> X_1 -> X_2 ... ({prev} = the previous form)
+            prev = base["P"]
+            for site in sites[gene]:
+                X = sid("X", gene, site)
+                env_s = {**base, "site": site, "X": X, "S": sid("S", gene, site), "Dp": sid("Dp", gene, site),
+                         "prev": prev if model_code == 1 else base["P"]}
+                for rx in mech.scope("site"):
+                    emit(rx, f"{gene}_{site}", env_s, site=site)
+                prev = X
+
+    plan.counts = {"genes": len(genes), "kinases": len(kinases),
+                   "sites": sum(map(len, sites.values())), "species": len(plan.species),
+                   "reactions": len(plan.reactions), "assignments": len(plan.assignments),
+                   "reaction_modifiers": sum(len(r.modifiers) for r in plan.reactions)}
+    # Basic structural invariants: network requires nonzero reaction and modifier counts.
+    if not plan.reactions or not plan.counts["reaction_modifiers"]:
+        raise ValueError("Empty reaction/modifier graph; cannot export for cy3sbml")
+    if any(v is None for v in state_map):
+        raise ValueError("Not every state of the model has an SBML species")
+    plan.state_map = state_map
+    plan.notes += [f"Exported from fitted PhosKinTime networkmodel (MODEL={model_code} {MODEL_NAMES[model_code]}); "
+                   f"reactions from the mechanism file {Path(mech.path).name} ({mech.name}, PTM {mech.ptm['name']}, "
+                   f"sha256 {mech.sha256[:12]}).",
+                  "Every reaction and modifier is explicit for reaction graph visualization.",
+                  "Fitted physical parameters are read from fitted_params_picked.json.",
+                  "Kinase inputs: the PCHIP drive through the observed kinase fold changes, times the fitted gains c_k.",
+                  "TF input uses TF @ P_vec with degree normalization; a TF that is a kinase enters with its kinase drive.",
+                  "States and time are dimensionless in this SBML representation (fit uses normalized fold changes).",
+                  "Do not reinterpret experimental kinase abundance proxies as measured catalytic activities."]
+    if getattr(sys_obj, "smoothing_targets", None) is not None and ("lambda_kin" in fitted or "lambda_tf" in fitted):
+        smoothing_expressions(plan, sys_obj, fitted)
+    return plan
+
+
+def _distributive_state_map(plan: ExportPlan, idx) -> list[str]:
+    """State layout R, P, X sites per gene (plans built before state_map was recorded).
+
+    Args:
+        plan (ExportPlan): Plan supplying genes and sites.
+        idx: Model index (needs ``state_dim`` and ``offset_y``).
+
+    Returns:
+        list[str]: SBML species id of every state index.
+    """
+    out = [None] * int(idx.state_dim)
+    for i, gene in enumerate(plan.genes):
+        off = int(idx.offset_y[i])
+        out[off], out[off + 1] = sid("R", gene), sid("P", gene)
+        for j, site in enumerate(plan.sites[gene]):
+            out[off + 2 + j] = sid("X", gene, site)
+    return out
+
+
+def evaluate_reaction_plan_rhs(plan: ExportPlan, sys_obj, t: float, y: np.ndarray) -> np.ndarray:
+    """Evaluate the EXPORTED assignment/kinetic-law expressions and stoichiometry.
+
+    A safe AST subset is used solely for validation; arbitrary Python code and
+    unknown functions are rejected.  This checks what the SBML contains rather
+    than retesting a second handwritten model RHS.
+
+    Args:
+        plan (ExportPlan): Plan to evaluate.
+        sys_obj: System; only ``sys_obj.idx`` is used, and only when ``plan.state_map`` is empty.
+        t (float): Time (bound to the SBML symbol ``time``).
+        y (np.ndarray): State vector in the System's state layout.
+
+    Returns:
+        np.ndarray: Net reaction flux into every state, same shape as ``y``.
+
+    Raises:
+        KeyError: If an expression uses an undefined symbol.
+        ValueError: On a cyclic assignment, an unsupported expression or a non-finite value.
+    """
+    y = np.asarray(y, dtype=float)
+    env: dict[str, float] = {k: float(v) for k, v in plan.parameters.items() if v is not None}
+    state_map = plan.state_map or _distributive_state_map(plan, sys_obj.idx)
+    for k, name in enumerate(state_map):
+        env[name] = float(y[k])
+    env["time"] = float(t)
+    visiting: set[str] = set()
+
+    def resolve(name: str) -> float:
+        if name in env:
+            return env[name]
+        if name not in plan.assignments:
+            raise KeyError(f"Undefined symbol in generated SBML expression: {name}")
+        if name in visiting:
+            raise ValueError(f"Cyclic assignment in generated SBML: {name}")
+        visiting.add(name)
+        val = expression(plan.assignments[name])
+        visiting.remove(name)
+        if not np.isfinite(val):
+            raise ValueError(f"Nonfinite assignment evaluation: {name}")
+        env[name] = float(val)
+        return env[name]
+
+    def visit(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.Name):
+            return resolve(node.id)
+        if isinstance(node, ast.UnaryOp):
+            if isinstance(node.op, ast.USub):
+                return -visit(node.operand)
+            if isinstance(node.op, ast.UAdd):
+                return visit(node.operand)
+        if isinstance(node, ast.BinOp):
+            a, b = visit(node.left), visit(node.right)
+            if isinstance(node.op, ast.Add):
+                return a + b
+            if isinstance(node.op, ast.Sub):
+                return a - b
+            if isinstance(node.op, ast.Mult):
+                return a * b
+            if isinstance(node.op, ast.Div):
+                return a / b
+            if isinstance(node.op, ast.Pow):
+                return a ** b
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+            fname = node.func.id
+            if fname == "piecewise":
+                if len(node.args) < 3 or len(node.args) % 2 != 1:
+                    raise ValueError("Invalid SBML piecewise expression")
+                for j in range(0, len(node.args)-1, 2):
+                    if visit(node.args[j+1]):
+                        return visit(node.args[j])
+                return visit(node.args[-1])
+            vals = [visit(arg) for arg in node.args]
+            if fname == "abs" and len(vals) == 1:
+                return abs(vals[0])
+            if fname == "lt" and len(vals) == 2:
+                return float(vals[0] < vals[1])
+            if fname == "leq" and len(vals) == 2:
+                return float(vals[0] <= vals[1])
+            if fname == "exp" and len(vals) == 1:
+                return math.exp(vals[0])
+            if fname == "geq" and len(vals) == 2:
+                return float(vals[0] >= vals[1])
+        raise ValueError(f"Unsupported generated formula AST: {ast.dump(node)}")
+
+    def expression(formula: str) -> float:
+        return float(visit(ast.parse(formula, mode="eval").body))
+
+    for name in plan.assignments:
+        resolve(name)
+    rhs = defaultdict(float)
+    for reaction in plan.reactions:
+        rate = expression(reaction.formula)
+        if not np.isfinite(rate):
+            raise ValueError(f"Nonfinite rate for {reaction.id}")
+        for name in reaction.reactants:
+            rhs[name] -= rate
+        for name in reaction.products:
+            rhs[name] += rate
+    out = np.zeros_like(y)
+    for k, name in enumerate(state_map):
+        out[k] = rhs[name]
+    return out
+
+
+def verify_rhs(plan: ExportPlan, sys_obj, fitted: dict | None = None) -> dict[str, Any]:
+    """Check the written SBML model against the plan: roadrunner's rates of change of the model written with sbmlutils
+    (``phoskintime.networkmodel.exchange.sbml_model.write_sbml``) equal the plan's own right-hand side
+    (``evaluate_reaction_plan_rhs``) at the first kinase-grid time, the midpoint and the second grid time, at the state
+    ``max(y0, 0) + 0.123`` (``np.allclose`` with rtol 1e-8, atol 1e-9). This checks the writer (units, the K -> Kt
+    substitution, rules, events); Gate 1 (tests/standards) checks the model against the former JAX right-hand side.
+
+    Args:
+        plan (ExportPlan): Plan to check.
+        sys_obj: System the plan was built from.
+        fitted (dict | None): Not used (kept for the callers' signature).
+
+    Returns:
+        dict[str, Any]: ``tested_times``, ``max_abs_rhs_error`` and ``reference`` ("roadrunner on the written SBML").
+
+    Raises:
+        RuntimeError: If the written model's right-hand side differs from the plan's.
+    """
+    import shutil
+    import tempfile
+
+    import roadrunner
+
+    from phoskintime.networkmodel.exchange import sbml_model as sm
+
+    tmp = Path(tempfile.mkdtemp(prefix="phoskintime_verify_"))
+    try:
+        res = sm.write_sbml(plan, sys_obj, tmp / "model.xml")
+        if res["errors"]:
+            raise RuntimeError(f"the written SBML has {res['errors']} errors: {res['messages']}")
+        rr = roadrunner.RoadRunner(str(tmp / "model.xml"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    fl = list(rr.model.getFloatingSpeciesIds())
+    order = [fl.index(sp) for sp in plan.state_map]
+    grid = np.asarray(sys_obj.kin.grid, dtype=float)
+    times = [float(grid[0])]
+    if len(grid) > 1:
+        times += [float((grid[0] + grid[1]) / 2), float(grid[1])]
+    y = np.maximum(np.asarray(sys_obj.y0(), dtype=float), 0.0) + 0.123
+    max_err = 0.0
+    for t in times:
+        rr.model.setTime(float(t))
+        state = np.empty(len(fl))
+        state[order] = y
+        rr.model.setFloatingSpeciesAmounts(state)
+        na = rr.getRatesOfChangeNamedArray()
+        cols = [c.strip("[]'").rstrip("'") for c in na.colnames]
+        ref = np.asarray(na, dtype=float).ravel()[[cols.index(sp) for sp in plan.state_map]]
+        alt = evaluate_reaction_plan_rhs(plan, sys_obj, float(t), y)
+        err = float(np.max(np.abs(ref - alt)))
+        max_err = max(max_err, err)
+        if not np.allclose(ref, alt, rtol=1e-8, atol=1e-9):
+            bad = np.argsort(np.abs(ref - alt))[-5:].tolist()
+            raise RuntimeError(f"The written SBML differs from the reaction plan at t={t}: max_abs_error={err}; "
+                               f"state_indices={bad}")
+    return {"tested_times": times, "max_abs_rhs_error": max_err, "reference": "roadrunner on the written SBML"}
+
+def metadata(plan: ExportPlan, fitting: dict, result_dir: Path, verification: dict, sbml_validation=None):
+    """Assemble the export manifest written to ``networkmodel_sbml_manifest.json``.
+
+    The ``model`` field is always ``"networkmodel/distributive"``.
+
+    Args:
+        plan (ExportPlan): Exported plan.
+        fitting (dict): Fitted parameters; only the group names are recorded.
+        result_dir (Path): Source result directory.
+        verification (dict): RHS comparison and table-check results.
+        sbml_validation (dict | None): Result of ``write_sbml``, if written.
+
+    Returns:
+        dict: JSON-serialisable manifest.
+    """
+    return {"source_directory": str(result_dir), "source_fit": str(result_dir/"fitted_params_picked.json"),
+            "model": "networkmodel/distributive", "network": plan.counts,
+            "rhs_comparison": verification, "fit_parameter_groups": sorted(fitting),
+            "SBML_validation": sbml_validation, "transcription_modifier_edges":
+            sum(len(r.modifiers) for r in plan.reactions if r.name.startswith("transcription")),
+            "phosphorylation_modifier_edges":
+            sum(len(r.modifiers) for r in plan.reactions if r.name.startswith("phosphorylation"))}
+
+
+class SavedKinaseInput:
+    """Time-series boundary input reconstructed from the original matrix export.
+
+    Its PCHIP evaluation matches phoskintime.networkmodel.network.KinaseInput.eval, but
+    uses the *saved run's* time grid, not whatever config.toml now specifies.
+    """
+
+    def __init__(self, grid, matrix):
+        """Validate and store the saved grid and matrix.
+
+        Args:
+            grid: Strictly increasing, finite time grid.
+            matrix: Finite kinase-input values, shape (n_kinases, len(grid)).
+
+        Raises:
+            ValueError: If the grid or matrix is invalid.
+        """
+        self.grid = np.asarray(grid, dtype=float)
+        self.Kmat = np.asarray(matrix, dtype=float)
+        if self.grid.ndim != 1 or not len(self.grid) or not np.all(np.isfinite(self.grid)):
+            raise ValueError("Invalid saved kinase input time grid")
+        if np.any(np.diff(self.grid) <= 0):
+            raise ValueError("Saved kinase time grid must be strictly increasing")
+        if self.Kmat.ndim != 2 or self.Kmat.shape[1] != len(self.grid) or not np.all(np.isfinite(self.Kmat)):
+            raise ValueError("Invalid saved kinase input matrix")
+
+    def eval(self, t):
+        """Evaluate the PCHIP kinase drive at time ``t`` with ``KinaseDrive``'s default extrapolation.
+
+        Args:
+            t (float): Time.
+
+        Returns:
+            Kinase-input values at ``t``, one per kinase.
+        """
+        # Same PCHIP drive as the fit (N17).
+        from phoskintime.networkmodel.kinase_drive import KinaseDrive
+
+        return KinaseDrive(self.grid, self.Kmat).evaluate(float(t))
+
+
+def plan_at(problem, theta, eff: dict):
+    """The reaction plan of a problem at the raw parameter vector ``theta``.
+
+    Sets ``theta`` on the problem's System.
+
+    Args:
+        problem: The finalised ``phoskintime.networkmodel.problem.Problem``.
+        theta (array-like): Raw θ (θ̂ for the fitted model).
+        eff (dict): The run's effective settings.
+
+    Returns:
+        tuple: ``(plan, start, fitted)``: the plan, the System at the run's start state (the data-built state, or
+        under initial_condition_policy "steady_state_all" the rest state at θ) and the parameters by group.
+
+    Raises:
+        RuntimeError: Under "steady_state_all", no accepted steady state at θ.
+    """
+    from phoskintime.networkmodel.params import unpack_params
+    from phoskintime.networkmodel.simulate_sbml import _DataStart, _RestStart
+
+    n_model = max(int(sl.stop) for sl in problem.slices.values())
+    fitted = unpack_params(np.asarray(theta, float)[:n_model], problem.slices)
+    sys_obj = problem.sys
+    sys_obj.update(**fitted)
+    # the initial amounts of the model are the state the fit starts from
+    rest = str(getattr(sys_obj, "ic_policy", "data")) == "steady_state_all"
+    start = _RestStart(sys_obj) if rest else _DataStart(sys_obj)
+    plan = make_plan(start, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
+                     drive_baseline_tau=eff.get("drive_baseline_tau"), model_code=int(eff.get("model_code", 0)))
+    return plan, start, fitted
+
+
+def write_fitted_model(problem, theta, run_dir):
+    """Write the run's fitted model to ``<run>/model/model.xml``: the SBML at θ̂ that experiments
+    (``phoskintime.networkmodel.sim``) and the run bundle start from.
+
+    Returns:
+        Path: The file.
+
+    Raises:
+        ValueError: If the written model has SBML errors.
+    """
+    from phoskintime.networkmodel.exchange import sbml_model as sm
+    from phoskintime.networkmodel.run_settings import load_run_settings
+
+    run_dir = Path(run_dir)
+    plan, start, _ = plan_at(problem, theta, load_run_settings(run_dir))
+    path = run_dir / "model" / "model.xml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    result = sm.write_sbml(plan, start, path, provenance={"run": run_dir.name})
+    if result["errors"]:
+        raise ValueError(f"{path}: {result['errors']} SBML errors")
+    return path
+
+
+def fitted_plan(results):
+    """The reaction plan of a finished run at its fitted θ̂ (``make_plan``), rebuilt from its model specification.
+
+    ``phoskintime.networkmodel.problem.load_problem`` rebuilds the run and checks the rebuilt objective at θ̂ against the fit.
+
+    Args:
+        results (str | Path): The run folder.
+
+    Returns:
+        tuple: ``(plan, start, fitted, problem)``: the plan, the System at the run's start state (see ``plan_at``)
+        that the plan was made from, the fitted parameters by group and the rebuilt problem.
+
+    Raises:
+        ModelSpecError: If the fit has not finished.
+    """
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.problem import ModelSpecError, load_problem
+    from phoskintime.networkmodel.run_settings import load_run_settings
+
+    results = Path(results)
+    P.set_mode_from_run(results)
+    problem = load_problem(results)
+    if problem.theta_hat is None:
+        raise ModelSpecError(f"{results}: the fit has not finished (no model_spec/theta_hat.npy)")
+    plan, start, fitted = plan_at(problem, problem.theta_hat, load_run_settings(results))
+    return plan, start, fitted, problem
+
+
+def main(argv=None) -> int:
+    """Command-line entry point: write the SBML model of a finished run at its fitted θ̂ (every model family).
+
+    The run is rebuilt from its model specification (``phoskintime.networkmodel.problem.load_problem``, which checks the rebuilt
+    objective at θ̂ against the fit); the plan at θ̂ is written with sbmlutils (``exchange.sbml_model``, R1/R2:
+    units, annotations, provenance) and checked in roadrunner against the plan (``verify_rhs``). Writes
+    ``networkmodel_reactions.xml``, ``networkmodel_sbml_manifest.json`` and ``networkmodel_reaction_graph_edges.csv``
+    to ``--out`` (default ``<run>/sbml_reactions``).
+
+    Args:
+        argv (list[str] | None): Command-line arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: Exit code 0 on success.
+    """
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--results", "--run", dest="results", required=True, type=Path)
+    ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--check-only", action="store_true", help="Rebuild and check the model; do not write SBML")
+    ap.add_argument("--overwrite", action="store_true", help="Allow replacement of an existing output file")
+    args = ap.parse_args(argv)
+    results = args.results.resolve()
+    output_dir = (args.out if args.out else results / "sbml_reactions").resolve()
+    xml_path = output_dir / "networkmodel_reactions.xml"
+    if not results.is_dir():
+        ap.error(f"Results directory does not exist: {results}")
+    if not args.check_only and xml_path.exists() and not args.overwrite:
+        ap.error(f"Refusing to overwrite {xml_path}; use --overwrite explicitly")
+    from phoskintime.networkmodel.exchange import sbml_model as sm
+
+    plan, start, fitted, _problem = fitted_plan(results)
+    verified = verify_rhs(plan, start)
+    print(json.dumps(metadata(plan, fitted, results, verified), indent=2))
+    if args.check_only:
+        print("Preflight PASS. No SBML written.")
+        return 0
+    output_dir.mkdir(parents=True, exist_ok=True)
+    validation = sm.write_sbml(plan, start, xml_path)
+    (output_dir / "networkmodel_sbml_manifest.json").write_text(
+        json.dumps(metadata(plan, fitted, results, verified, validation), indent=2, default=str))
+    edges = []
+    for r in plan.reactions:
+        for role, names in (("reactant", r.reactants), ("product", r.products), ("modifier", r.modifiers)):
+            for name in names:
+                edges.append({"reaction": r.id, "species": name, "role": role, "kinetic_law": r.formula})
+    pd.DataFrame(edges, columns=["reaction", "species", "role", "kinetic_law"]).to_csv(
+        output_dir / "networkmodel_reaction_graph_edges.csv", index=False)
+    print(f"SBML: {xml_path}\nReactions: {len(plan.reactions)} | Species: {len(plan.species)}")
+    print(f"Manifest: {output_dir / 'networkmodel_sbml_manifest.json'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+def smoothing_expressions(plan, sys_obj, fitted: dict) -> None:
+    """weight_smoothing_estimate (LK-1; PHASE_FINAL_ADD7 item 4): the fitted λ as SBML parameters in the rate laws.
+
+    With ``lambda_kin`` fitted, every site drive is S = Σ_k (w0 + lambda_kin (w1 − w0)) K_k over the edges of W0 and W1;
+    with ``lambda_tf`` fitted, every TF input is (Σ (t0 + lambda_tf (t1 − t0)) driver) / deg(λ), deg(λ) = Σ |t0 +
+    lambda_tf (t1 − t0)| (1 if < 1e-12), the drivers chosen as in ``make_plan``. These are the backend's W(λ), TF(λ)
+    and its row normalisation; the matrices of a λ that is not fitted stay as the System has them.
+
+    Args:
+        plan (ExportPlan): The plan of ``make_plan`` (changed in place).
+        sys_obj: The System (``smoothing_targets`` W0, W1, TF0, TF1).
+        fitted (dict): Physical parameters with ``lambda_kin`` and/or ``lambda_tf``.
+    """
+    T = sys_obj.smoothing_targets
+    idx = sys_obj.idx
+    genes = list(map(str, idx.proteins))
+    kinases = list(map(str, idx.kinases))
+    if "lambda_kin" in fitted and T.get("W1") is not None:
+        plan.parameters["lambda_kin"] = float(fitted["lambda_kin"])
+        W0, W1 = T["W0"].tocsr(), T["W1"].tocsr()
+        for i, gene in enumerate(genes):
+            for j, site in enumerate(idx.sites[i]):
+                row = int(idx.offset_s[i]) + j
+                r0, r1 = W0.getrow(row).toarray().ravel(), W1.getrow(row).toarray().ravel()
+                cols = np.flatnonzero((r0 != 0) | (r1 != 0))
+                terms = [f"({num(r0[k])} + lambda_kin * ({num(r1[k] - r0[k])})) * {sid('K', kinases[k])}"
+                         for k in cols]
+                plan.assignments[sid("S", gene, str(site))] = " + ".join(terms) if terms else "0"
+    if "lambda_tf" in fitted and T.get("TF1") is not None:
+        plan.parameters["lambda_tf"] = float(fitted["lambda_tf"])
+        TF0, TF1 = T["TF0"].tocsr(), T["TF1"].tocsr()
+        kinase_set = set(kinases)
+        driven = {str(n): sid("TFD", n) for n in (getattr(getattr(sys_obj, "tf_drive", None), "names", None) or [])}
+        for i, gene in enumerate(genes):
+            r0, r1 = TF0.getrow(i).toarray().ravel(), TF1.getrow(i).toarray().ravel()
+            cols = np.flatnonzero((r0 != 0) | (r1 != 0))
+            if not cols.size:
+                continue
+            terms, dterms = [], []
+            for c in cols:
+                source = genes[int(c)]
+                kp = source if source in kinase_set else None  # a TF that is itself a kinase
+                drv = driven.get(source) or (kinase_tf_driver(plan, sys_obj, kp) if kp is not None
+                                             else sid("Ptotal", source))
+                wexpr = f"({num(r0[c])} + lambda_tf * ({num(r1[c] - r0[c])}))"
+                terms.append(f"{wexpr} * {drv}")
+                dterms.append(f"abs{wexpr}")
+            deg = " + ".join(dterms)
+            plan.assignments[sid("TFinput", gene)] = f"({' + '.join(terms)}) / piecewise(1, lt({deg}, 1e-12), {deg})"

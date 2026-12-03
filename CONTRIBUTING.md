@@ -119,7 +119,7 @@ Avoid generic messages like `update`, `fix stuff`, or `WIP`.
 - **Do not commit generated results**: output files from model runs belong in
   directories that are `.gitignore`d (e.g. `results_*/`).
 - **Keep model parameters in configuration**: numerical parameters should be in
-  `config.toml` or passed as arguments, not hardcoded in source.
+  `configs/config.toml` or passed as arguments, not hardcoded in source.
 
 ---
 

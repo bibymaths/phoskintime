@@ -1,198 +1,248 @@
-# Configuration Reference
+# Configuration reference
 
-This page documents the `config.toml` configuration file that controls all aspects of the
-PhosKinTime pipeline.
+One file, `config.toml` (the repository's is `configs/config.toml`), configures a network-model run. `phoskintime run --conf <file>` reads it, and so do
+`phoskintime validate`, `phoskintime example`, the library (`phoskintime.networkmodel.api`) and every rebuild of a finished run.
+The comments in the repository's `configs/config.toml` explain each key; this page lists them by section.
 
----
+## How the file is read
 
-## Location and Loading
+- **`phoskintime/config_loader.py`** parses and checks the `[networkmodel]` table (`load_config_toml`). It refuses keys that were
+  removed in v0.7.0 (see [Removed keys](#removed-keys)) and warns about a known key placed in a sub-table, where it is
+  never read.
+- **`phoskintime/networkmodel/config.py`** exposes the parsed values as module constants. The runner points it at the run's file
+  through the environment variable `PHOSKINTIME_NETWORKMODEL_CONFIG`.
+- **`phoskintime/networkmodel/options.py`** declares every run option added in v0.7.0 once: key, type, allowed values, default and
+  help. The command-line flag of an option is `--<key-with-dashes>`. The values used are recorded in `metadata.json`
+  `effective_settings`, and a rebuild of the run reads them back from there.
+- **`[analysis.*]`** sections are read by the analyses on a finished run (`phoskintime analyze ...`).
 
-The configuration file is `config.toml` at the project root. It is loaded by two modules:
+KinOpt and TFOpt are separate tools with their own configuration; PhosKinTime reads only their result workbooks
+([External tools](external_tools.md)).
 
-- **`config_loader.py`** — the root-level loader. Provides `load(mode, section)` (LRU-cached)
-  and `load_config_toml()`. Used by `config/constants.py` (paths) and as the backbone for `networkmodel`.
-- **`networkmodel/config.py`** — loads `config.toml` via `config_loader.load_config_toml()` and
-  exports constants for the global model pipeline.
+## `[paths]`
 
-> **Technical debt:** Both modules load overlapping configuration surfaces from `config.toml`.
-> They should be unified so `networkmodel/config.py` entirely delegates to `config_loader.py`.
-> See `config_loader.py` for the shared loader behavior.
+| key | default | meaning |
+|---|---|---|
+| `data_dir` | `"data"` when empty | input data folder |
 
-### JAX compilation cache (environment variable)
+A network-model run writes into its own `output_dir` (below), its logs included; the stand-alone tools write to
+`results/` and log to `results/logs/`.
 
-Compiled JAX/XLA code is cached on disk so that later runs skip compilation
-(`common/jax_cache.py`, set up when `networkmodel.backend` is imported). The cache holds
-compiled code only and does not change results.
+## `[networkmodel]`
 
-| `PHOSKINTIME_JAX_CACHE_DIR` | Effect |
+### Inputs
+
+| key | meaning |
 |---|---|
-| unset | cache in `<repository root>/.jax_cache` (git-ignored) |
-| a path | cache in that directory |
-| `off`, `0`, `false`, `none` or empty | no persistent cache |
+| `kinase_net` | kinase–site network (input2) |
+| `tf_net` | TF–target network (input4) |
+| `ms` | mass-spectrometry table (input1): rows with an empty `Psite` are protein observations, rows with a site are phosphosite observations |
+| `rna` | mRNA table (input3); `""` when there are no mRNA data |
+| `kinopt`, `tfopt` | KinOpt and TFOpt result workbooks (the fixed network weights α and β) |
+| `mechanism` | mechanism file of the model's reactions; empty: `models/<default_model>.toml` ([Mechanism files](mechanisms.md)) |
 
----
+Relative input paths are read from the working directory (run from the project root); `mechanism` and `prior_file`
+also resolve against the config file's folder. The run records every input with its sha256 in
+`model_spec/spec.json`; a rebuild of the run refuses changed inputs.
 
-## Section: `[paths]`
+### Network weights and regulators
 
-Global project paths. Used by all pipeline stages.
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `data_dir` | string | `"data"` | Input data directory (relative to project root) |
-| `results_dir` | string | `"results_model"` | Output results directory |
-| `logs_dir` | string | `"results_model/logs"` | Log files directory |
-
-> **Tip:** Use distinct `results_dir` / `logs_dir` for each run to avoid overwriting results.
-
----
-
-The `[ode]` section (the protwise ODE pipeline) was removed in v0.7.0 together with protwise; a config file that still
-contains it is read without error, and the section is ignored.
-
-## KinOpt and TFOpt settings
-
-`config.toml` has no `[tfopt]` or `[kinopt]` section. KinOpt and TFOpt are separate tools with
-their own configuration; PhosKinTime only reads their result workbooks. See
-[External tools](external_tools.md).
-
----
-
-## Section: `[networkmodel]`
-
-Controls the global network-scale pipeline (`networkmodel/`). Consumed by `networkmodel/config.py`.
-
-### Core metadata
-
-| Key | Type | Example | Description |
-|---|---|---|---|
-| `app_name` | string | `"Phoskintime-Global"` | Application display name |
-| `version` | string | `"0.4.0"` | Package version |
-| `output_dir` | string | `"results_model_global_distributive_jax"` | Output directory |
-| `cores` | int | `80` | CPU cores to use (0 = all available) |
-| `seed` | int | `42` | Random seed |
-
-### Input files
-
-| Key | Type | Description |
+| key | default | values |
 |---|---|---|
-| `kinase_net` | string | Kinase-substrate network (`input2.csv`) |
-| `tf_net` | string | TF-gene network (`input4.csv`) |
-| `ms` | string | Mass-spec protein data (`input1.csv`) |
-| `rna` | string | RNA/transcriptomics data (`input3.csv`) |
-| `phospho` | string | Phospho data (can be same as `ms`) |
-| `kinopt` | string | KinOpt result workbook (Excel), from the external KinOpt tool |
-| `tfopt` | string | TFOpt result workbook (Excel), from the external TFOpt tool |
+| `missing_alpha_policy` | `one` | `one` \| `row_mean` \| `drop`: an edge without a KinOpt/TFOpt α (KNOWN_ISSUES N35) |
+| `kinopt_alpha_source` | `workbook` | `workbook` \| `ensemble_mean` \| `ensemble_member` |
+| `kinopt_run_dir` | `""` | KinOpt run folder with the per-start results (for the ensemble sources) |
+| `kinopt_ensemble_tol` | `0.01` | relative objective window of the KinOpt ensemble |
+| `kinopt_ensemble_member` | `-1` | KinOpt start used by `ensemble_member` |
+| `tf_sign_source` | `beta` | `beta` \| `network` (CollecTRI) \| `none` |
+| `tf_sign_policy_missing` | `activating` | `activating` \| `drop` \| `error` |
+| `collectri` | `processing/raw/CollecTRI.csv` | CollecTRI file for `tf_sign_source = "network"` |
+| `ck_prior_centre` | `kinopt_beta` | `kinopt_beta` \| `design` |
+| `tf_orphan_policy` | `data_drive` | `data_drive`, the only policy since v0.7.0 (KNOWN_ISSUES N31) |
+| `data_drive_fallback` | `state` | `state` \| `drop`: a TF without the chosen data becomes its own state or loses its edges |
+| `tf_kinase_input` | `drive` | `drive` \| `activity` (the former default): how a TF that is a kinase enters the TF input (KNOWN_ISSUES V33) |
+| `tf_data_drive_measurement` | `mrna` | `mrna` \| `protein` \| `phospho` |
+| `weight_smoothing_kin`, `weight_smoothing_tf` | `0.0` | λ in [0, 1] |
+| `weight_smoothing_signed` | `exclude` | `exclude` \| `magnitude` |
+| `weight_smoothing_estimate` | `false` | fit λ_kin and λ_tf as parameters |
 
-### Optimizer settings
+[Network model options](global/options_v0_7.md) explains each option.
 
-The fit, multistart and profiles use one bounded optimizer (`networkmodel/optimizers.py`, `minimize_bounded`),
-selected by `[networkmodel] optimizer` or `--optimizer`. The default is `jaxopt.ProjectedGradient` with
-`projection=project_bounds`; it stops after `max_iter` iterations (`--max-iter`, the iteration limit) or when its error
-(the norm of the projected-gradient step) is at most 1e-6. `"lbfgsb"` runs `scipy.optimize.minimize(method="L-BFGS-B")`
-on the same raw box bounds with the jax gradient (float64); fixed parameters stay exactly fixed. It stops on
-`pgtol` 1e-6 (maximum projected-gradient component) or `ftol` 1e-15 (near machine precision), with `maxiter` 15000
-and `maxfun` 30000 as caps;
-optional keys `lbfgsb_maxiter`, `lbfgsb_maxfun`, `lbfgsb_ftol`, `lbfgsb_pgtol`, `lbfgsb_maxcor`, `lbfgsb_maxls`
-override these. The optimizer, its criteria (`effective_settings.optimizer_criteria`) and its stop reason, KKT residual
-and active set (`optimizer_result`) are recorded in `metadata.json`.
+### Run
 
-Convergence classes: `converged` (KKT residual ≤ pgtol), `near_converged` (pgtol < KKT ≤ 1e-5: an optimizer stall, a
-line search that can no longer decrease the objective near the optimum; the objective's own noise at tol 1e-8 is
-≈ 3e-9, KNOWN_ISSUES N26), `not_converged`. An L-BFGS-B run that stops `near_converged` is restarted once with a fresh
-L-BFGS-B (new memory) from its end point; the lower objective is kept, and `restarts` / `status_before_restart` are
-recorded per multistart start, reference start and profile point.
-
-```bash
-python -m networkmodel.runner --solver jaxopt --max-iter 30
-```
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `max_iter` | int | `200` in the loader fallback | ProjectedGradient iteration limit (maxiter), exposed as `MAX_ITERATIONS`. Former name `n_gen` (still accepted, deprecated) |
-| `optimizer` | string | `"projected_gradient"` | `"projected_gradient"` (jaxopt) or `"lbfgsb"` (scipy L-BFGS-B) |
-| `hyperparam_scan` | bool | `false` | Enables the compatibility hyperparameter scan entry point |
-
-### Loss and regularization
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `loss` | int | `0` | Loss selector used by the configured loss functions |
-| `lambda_prior` | float | `0.1` | Weight for prior adherence |
-| `lambda_protein` | float | `1.0` | Weight for protein fit error |
-| `lambda_rna` | float | `1.0` | Weight for RNA fit error |
-| `lambda_phospho` | float | `1.0` | Weight for phospho fit error |
-
-### Data flags
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `normalize_fc_steady` | bool | `false` | Normalize data to t=0 |
-| `use_initial_condition_from_data` | bool | `false` | Use data values as t=0 state |
-| `scaling_method` | string | `"raw"` | Data scaling: `raw`, `fc_start`, `robust_fc`, `max_scale`, etc. |
-
-### Weighting methods
-
-| Key | Options | Default |
+| key | default in `config.toml` | meaning |
 |---|---|---|
-| `weighting_method_protein` | `uniform`, `linear_early`, `exp_late`, etc. | `"uniform"` |
-| `weighting_method_rna` | same | `"uniform"` |
+| `output_dir` | — | the run folder |
+| `cores` | `0` | worker processes and sbmlsim-core threads; `0`: all cores available to the process but one (results do not depend on it) |
+| `seed` | `42` | seed of the start values and other random steps |
+| `fit_engine` | `sbmlsim` | `sbmlsim`: sbmlsim's least-squares fit (trust-region reflective) \| `pypesto`: AMICI sensitivities with pyPESTO's fides optimizer; needs the `amici` environment (`pixi run -e amici ...`) |
+| `fit_tolerance` | `1e-12` | `ftol`, `xtol` and `gtol` of sbmlsim's least squares in every fit (main fit, profile reference refits, empirical Bayes); sbmlsim's own default (1e-8) stops above the minimum (KNOWN_ISSUES V40) |
+| `n_starts` | `20` | multistart repeats; the start values are drawn log-uniformly in the bounds (Latin hypercube in ln θ) |
+
+Either engine scores every repeat with PhosKinTime's own objective, and the repeat with the lowest objective among the
+successful ones is kept. Profiles, the posterior and empirical Bayes run in sbmlsim with either engine.
+
+### Objective
+
+| key | default | meaning |
+|---|---|---|
+| `observation_model` | `linear_fc_mse` | `linear_fc_mse`: Σ_m λ_m·MSE_m of the fold changes \| `log_fc_gaussian`: −log likelihood of ln fold changes, z ~ N(ẑ, σ_m²) |
+| `noise_sigma` | `estimated` | `log_fc_gaussian` only: σ_m is fitted with the prior ln σ_m ~ N(ln δ_m, `sigma_prior_sd`) \| `fixed` at δ_m |
+| `noise_delta_protein`, `noise_delta_mrna`, `noise_delta_phospho` | `0.1` | δ_m: the fixed σ_m and the centre of the σ_m prior |
+| `sigma_prior_sd` | `1.0` | sd of the σ_m prior |
+| `observable_reference` | `baseline_time` | `baseline_time` \| `control` |
+| `lambda_protein`, `lambda_rna`, `lambda_phospho` | `1.0` | weight of each modality; `0` leaves it out (under `log_fc_gaussian` they only select modalities) |
+| `lambda_prior` | `0.1` | strength of the prior when the priors file says `strength = "regularization_lambda"` |
+| `prior_file` | `priors_lognormal.toml` | priors file (schema in `phoskintime/networkmodel/priors.py`); `log_fc_gaussian` needs one in mode `likelihood` (`priors_likelihood.toml`) or `none` |
+
+### Data handling
+
+| key | default in `config.toml` | meaning |
+|---|---|---|
+| `scaling_method` | `fc_start` | `fc_start` (each series divided by its value at the baseline time), `robust_fc`, `max_scale`, `mean_scale`, `l2_norm`, `raw` / `none` |
+| `normalize_fc_steady` | `false` | re-normalise protein and phospho series to t = 0 after loading |
+| `initial_condition_policy` | `data` | the initial state: `data` (from the baseline observations) \| `steady_state_all` (the pre-stimulus steady state of the parameters) \| `model_defaults` (the fixed default state: mRNA and the unmodified protein 1.0, every other state 0.01) |
+| `drive_extrapolation` | `hold` | kinase drive after the last measured time: `hold` \| `baseline` (decay to 1 with `drive_baseline_tau` minutes) |
+
+`parameterisation` (`softplus` \| `log`) and `steady_state_tol` are also read from `[networkmodel]`; `config.toml`
+leaves them at their defaults (`softplus`, `1e-8`). The loss is the weighted mean squared error per modality and the
+time-point weighting is uniform (KNOWN_ISSUES N3, N4); a fold-change series whose baseline is below 1e-12 in
+magnitude is skipped and counted. These are not configurable.
+
+### Profiles
+
+| key | default | meaning |
+|---|---|---|
+| `profile_likelihood` | `false` | profile the parameters in `profile_indices` after the fit |
+| `profile_indices` | `""` | comma-separated parameter indices, e.g. `"0,1,5"`, or `"all"` (the app's projects use it) |
+| `n_eff_rule` | `rows` | effective sample size behind the profile threshold: `rows` \| `autocorrelation` |
+| `profile_walk` | `restarts` | `restarts`: every profile step is re-optimised from the previous point and from jittered copies of it (V44) \| `legacy`: sbmlsim's walk, previous point only (intervals can be too narrow) |
+| `profile_restarts` | `8` | jittered restarts per step (sd 0.5, 2, 6 in ln θ) |
+
+The profiles (`phoskintime.networkmodel.profiles_sbmlsim`) choose their own steps; the refits run in parallel over parameters and
+restarts, and the results do not depend on the number of workers.
 
 ### Sensitivity analysis
 
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `sensitivity_analysis` | bool | `true` | Enable post-optimization sensitivity |
-| `sensitivity_perturbation` | float | `0.05` | Perturbation fraction |
-| `sensitivity_trajectories` | int | `100` | Morris trajectories |
-| `sensitivity_levels` | int | `40` | Morris grid levels |
-| `sensitivity_metric` | string | `"total_signal"` | Metric: `total_signal`, `mean`, `variance`, `l2_norm` |
-
-### `[networkmodel.timepoints]`
-
-| Key | Description |
-|---|---|
-| `protein` | Time grid for protein data (minutes) |
-| `phospho_protein` | Time grid for phospho data |
-| `rna` | Time grid for RNA data |
-
-### `[networkmodel.bounds]`
-
-Kinetic parameter bounds for the global ODE. Each entry is `[min, max]`.
-
-| Parameter | Meaning |
-|---|---|
-| `c_k` | Kinase activity multiplier |
-| `A_i` | Basal mRNA transcription rate |
-| `B_i` | mRNA degradation rate |
-| `C_i` | Translation rate |
-| `D_i` | Protein degradation rate (every state) |
-| `Dp_i` | Per-site loss rate of the phosphorylated form |
-| `E_i` | Dephosphorylation rate (one per protein, shared by its sites) |
-| `tf_scale` | TF scaling factor |
-
-### `[networkmodel.models]`
-
-| Key | Values |
-|---|---|
-| `available_models` | `["distributive", "sequential", "combinatorial", "saturation"]` |
-| `default_model` | `"distributive"` |
-
-### `[networkmodel.solver]`
-
-The global path uses Diffrax through `DiffraxSolverConfig`. Current solver names are `Kvaerno4` and `Kvaerno5`; `simulate_diffrax` defaults to `Kvaerno4`.
-
-| Key | Default | Description |
+| key | default in `config.toml` | meaning |
 |---|---|---|
-| `absolute_tolerance` | `1e-8` | ODE absolute tolerance |
-| `relative_tolerance` | `1e-8` | ODE relative tolerance |
-| `max_timesteps` | `200000` | Maximum ODE integration steps |
+| `sensitivity_analysis` | `false` | run the Morris sensitivity analysis after the fit |
+| `sensitivity_perturbation` | `0.05` | relative perturbation |
+| `sensitivity_trajectories` | `100` | Morris trajectories |
+| `sensitivity_levels` | `40` | Morris grid levels |
+| `sensitivity_metric` | `l2_norm` | `total_signal` \| `mean` \| `variance` \| `l2_norm` |
 
+### Metadata
 
----
+The run records PhosKinTime's name, version, citation, DOI and URLs from the installed package and CITATION.cff
+(`phoskintime.config_loader.project_info`); they are not configurable.
 
-## Which module consumes which section
+## `[networkmodel.posterior]` and `[networkmodel.posterior.mcmc]`
 
-| Section | Consumer |
+The posterior needs `observation_model = "log_fc_gaussian"` and a priors file in mode `likelihood` or `none`.
+
+| key | default | meaning |
+|---|---|---|
+| `method` | `none` | `none` \| `laplace` (sbmlsim's Laplace approximation at the MAP; `posterior/`) \| `mcmc` (Laplace, then the zeus ensemble slice sampler started from it; `mcmc/<protein>/`) |
+| `laplace_draws` | `1000` | independent draws from the Laplace normal |
+
+The `mcmc` sub-table (used only with `method = "mcmc"`):
+
+| key | default in `config.toml` | meaning |
+|---|---|---|
+| `proteins` | `["EGFR"]` | gene symbols, or `"all"` |
+| `scope` | `protein` | `protein`: the protein's own rates, the rest fixed at the fit \| `network`: every estimated parameter |
+| `walkers_per_dim` | `4` | walkers = max(2, this) × dimension, rounded up to even |
+| `chains` | `2` | independent chains |
+| `processes` | `1` | worker processes for walker evaluations (without MPI) |
+| `start_scale` | `0.1` | start ball: Laplace mean ± this × Laplace sd |
+| `light_mode` | `true` | zeus light mode |
+| `moves` | `differential` | `differential` \| `differential+global` |
+| `min_steps`, `max_steps` | `1000`, `20000` | no stop before / hard stop |
+| `convergence_act`, `convergence_act_change`, `convergence_split_r` | `50`, `0.01`, `0.01` | stop rule: chain length in autocorrelation times, its change, and the split-R̂ across chains |
+| `burn_in`, `thin` | `0.5`, `1` | discarded fraction and thinning in the summaries |
+| `checkpoint_every` | `100` | steps between saves |
+| `seed` | `0` | chain k on MPI rank r uses seed + 1000 k + r |
+| `max_hours` | `24.0` | refuse to start when the measured cost projects past this |
+
+Long chains on a finished fit run over MPI: `MCMC_NP=8 pixi run posterior-mcmc --run <run folder>`.
+
+## `[networkmodel.hyperedge_preprocessing]`
+
+Optional network pruning before the model is built (`phoskintime/networkpruning/`, [Network pruning](pruning/README.md)). Off by
+default (`enable_hyperedge_preprocessing = false`). Keys: `hyperedge_discovery_threshold`,
+`hyperedge_pruning_threshold`, `motif_detection`, `sparse_tensor_export`, `identifiability_preprocessing`,
+`max_triplets`. The output folder (`network_preprocessing`), batch size (65536), plots and tables are fixed.
+
+## `[networkmodel.timepoints]`
+
+| key | meaning |
 |---|---|
-| `[paths]` | `config_loader.py`, `config/constants.py` (logging and the stand-alone table tool) |
-| `[networkmodel]` | `networkmodel/config.py`, `networkmodel/runner.py` |
+| `protein` | protein observation times (minutes) |
+| `phospho_protein` | phosphosite observation times |
+| `rna` | mRNA observation times |
+
+## Parameter bounds
+
+There is no bounds table: a `[networkmodel.bounds]` table is refused (KNOWN_ISSUES N2). The bounds of A_i, B_i, C_i,
+D_i, E_i, Dp_i, c_k and `tf_scale` are computed from the time grids and the data
+(`phoskintime.networkmodel.utils.calculate_bio_bounds`), logged at the start of the run and recorded in `metadata.json`
+`effective_settings.bounds`. The rule is in the comments of `config.toml`.
+
+## `[networkmodel.models]`
+
+| key | values |
+|---|---|
+| `default_model` | the model family of the run: `distributive` (default), `sequential`, `combinatorial` or `saturation` |
+
+## `[networkmodel.solver]`
+
+The SBML model is solved by libroadrunner (CVODE) for every evaluation.
+
+| key | default | meaning |
+|---|---|---|
+| `absolute_tolerance` | `1e-8` | absolute tolerance |
+| `relative_tolerance` | `1e-8` | relative tolerance |
+| `max_timesteps` | `200000` | maximum internal steps per solve |
+
+## `[analysis.ensemble]`
+
+Read by `phoskintime analyze ensemble --run <run folder>` (or `pixi run ensemble`): the posterior draws simulated on a
+dense time grid.
+
+| key | default in `config.toml` | meaning |
+|---|---|---|
+| `proteins` | `["EGFR"]` | gene symbols, or `"all"` |
+| `source` | `mcmc` | `mcmc` \| `laplace` |
+| `horizon_h` | `72.0` | hours simulated |
+| `n_points`, `spacing` | `10000`, `log` | grid points, `log` \| `linear` |
+| `n_draws` | `500` | posterior draws simulated |
+| `quantiles` | `[0.025, 0.5, 0.975]` | band quantiles |
+| `sites` | `"all"` | sites, or `"all"` |
+| `outputs` | all five | any of `bands`, `phase`, `flux`, `smoothing`, `equations` |
+| `chunk_points` | `10000` | points per simulation chunk |
+| `seed` | `0` | seed of the draw selection |
+
+## CBC December 2026 poster figures
+
+`pixi run cbc-dec-26 --run <run folder>` (`tools/cbc_dec_26.py`) draws the poster figures for any protein of a run.
+Its settings are command-line options (`--proteins`, `--sites`, `--dense-points`, `--output`, `--figures`,
+`--preview-png`; defaults the EGFR protein, all sites, 10000 points, `cbc_dec_26`, all figures, no PNG); a config file given with
+`--conf` may still hold an `[analysis.cbc_dec_26]` section with the same keys.
+
+## Removed keys
+
+A `[networkmodel]` table that sets one of these keys is refused, with the reason (`phoskintime.config_loader.RETIRED_KEYS`). Delete
+them from older config files.
+
+| keys | why |
+|---|---|
+| `optimizer`, `lbfgsb_*`, `slsqp_*`, `kkt_stationarity_tol`, `max_iter`, `n_gen`, `fit_engine = "jax"` | the JAX backend was removed; the fit runs in sbmlsim or pyPESTO |
+| `multistart_parallel` | sbmlsim runs the repeats on `cores` processes |
+| `hyperparam_scan` | the hyperparameter scan was removed |
+| `posterior_sampling`, `posterior_num_samples`, `posterior_num_warmup`, `bayes_chains`, `bayes_target_accept`, `bayes_max_tree_depth`, `bayes_pooling`, `bayes_tau_scale` | the NUTS posterior was replaced by `[networkmodel.posterior]` |
+| `bayes_sigma_prior_sd` | renamed `sigma_prior_sd` |
+| `profile_method`, `profile_stop_after`, `profile_grid_size` | the profiles are sbmlsim's |
+| `observable_scaling` | observable scaling (T1.3) was dropped; the observable is the fold change |
+
+The `[ode]` section of the removed protein-wise workflow is ignored.

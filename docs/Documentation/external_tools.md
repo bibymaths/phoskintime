@@ -6,8 +6,8 @@ contract on this page, and records where they came from.
 
 | Tool | Repository | Status |
 |---|---|---|
-| KinOpt | <https://github.com/bibymaths/KinOpt> | Public. No release is tagged yet, so refer to a KinOpt commit hash. |
-| TFOpt | — | Repository not yet public. |
+| [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)) | <https://github.com/bibymaths/KinOpt>, [docs](https://bibymaths.github.io/KinOpt/) | Use 0.11.0 or later. |
+| [TFOpt](https://github.com/bibymaths/TFOpt) ([Normann and Mishra 2026](https://doi.org/10.5281/zenodo.24690567)) | <https://github.com/bibymaths/TFOpt>, [docs](https://bibymaths.github.io/TFOpt/) | Use 0.2.0 or later. |
 
 The `kinopt/` and `tfopt/` code was last included in PhosKinTime at commit `6eb04fa`.
 Use the tools' own repositories for current code; `git show 6eb04fa:kinopt/...` shows the
@@ -20,23 +20,23 @@ apply to KinOpt/TFOpt are listed in `KNOWN_ISSUES.md` in the repository root, un
 
 ## File contract
 
-The contract is defined in `common/external_results.py` (`KINOPT` and `TFOPT`). It lists
+The contract is defined in `phoskintime/common/external_results.py` (`KINOPT` and `TFOPT`). It lists
 only what PhosKinTime actually reads.
 
 ### KinOpt: `kinopt_results.xlsx`
 
 | Sheet | Required columns | Read by | Used for |
 |---|---|---|---|
-| `Alpha Values` | `Gene`, `Psite`, `Kinase`, `Alpha` | `networkmodel/io.py` | Kinase→site edge weights (merged on Gene/Psite/Kinase). |
-| `Beta Values` | `Kinase`, `Psite`, `Beta` | `networkmodel/io.py` | Kinase priors. Rows with an empty `Psite` are the kinase-level values. |
-| `Estimated` | `Gene`, `Psite` (+ time columns `x1`..`x14`) | `phoskintime analyze similarity` (`networkmodel/analysis/curve_similarity.py`) | Fitted phosphosite time courses, compared with `Observed` (not a model input). |
+| `Alpha Values` | `Gene`, `Psite`, `Kinase`, `Alpha` | `phoskintime/networkmodel/io.py` | Kinase→site edge weights (merged on Gene/Psite/Kinase). |
+| `Beta Values` | `Kinase`, `Psite`, `Beta` | `phoskintime/networkmodel/io.py` | Kinase priors. Rows with an empty `Psite` are the kinase-level values. |
+| `Estimated` | `Gene`, `Psite` (+ time columns `x1`..`x14`) | `phoskintime analyze similarity` (`phoskintime/networkmodel/analysis/curve_similarity.py`) | Fitted phosphosite time courses, compared with `Observed` (not a model input). |
 
 ### TFOpt: `tfopt_results.xlsx`
 
 | Sheet | Required columns | Read by | Used for |
 |---|---|---|---|
-| `Alpha Values` | `mRNA`, `TF`, `Value` | `networkmodel/io.py` | TF→target edge weights (merged on mRNA/TF). |
-| `Beta Values` | `TF`, `PSite`, `Value` | `networkmodel/io.py` | TF priors. Rows with an empty `PSite` are the TF-level values. |
+| `Alpha Values` | `mRNA`, `TF`, `Value` | `phoskintime/networkmodel/io.py` | TF→target edge weights (merged on mRNA/TF). |
+| `Beta Values` | `TF`, `PSite`, `Value` | `phoskintime/networkmodel/io.py` | TF priors. Rows with an empty `PSite` are the TF-level values. |
 | `Estimated` | `mRNA` (+ time columns `x1`..`x9`) | `phoskintime analyze similarity` | Fitted mRNA time courses, compared with `Observed` (not a model input). |
 
 Notes:
@@ -96,7 +96,7 @@ the `Beta Values` rows, in workbook order; `start_id`) and `General/multistart_s
 
 ## Where the paths are configured
 
-All in `config.toml`. Relative paths are resolved against the repository root.
+All in `config.toml` (the repository's: `configs/config.toml`). Relative paths are resolved against the repository root.
 
 | Key | Tool | Read by | Default |
 |---|---|---|---|
@@ -123,11 +123,11 @@ Both messages point back to this page.
 
 ## Other places that read the workbooks
 
-- **`phoskintime analyze kinopt-tables <kinopt_results.xlsx> [--outdir DIR]`** (`common/utils/tables.py`): per-site
+- **`phoskintime analyze kinopt-tables <kinopt_results.xlsx> [--outdir DIR]`** (`phoskintime/common/utils/tables.py`): per-site
   LaTeX/CSV tables from `Alpha Values` and `Beta Values`.
-- **`phoskintime analyze counts`** (`networkmodel/analysis/analyze_tf_kin_counts.py`): reads `Alpha Values` and
+- **`phoskintime analyze counts`** (`phoskintime/networkmodel/analysis/analyze_tf_kin_counts.py`): reads `Alpha Values` and
   `Beta Values` from both workbooks (`--kinopt-xlsx`, `--tfopt-xlsx`).
-- **`phoskintime analyze similarity`** (`networkmodel/analysis/curve_similarity.py`): reads `Observed` and
+- **`phoskintime analyze similarity`** (`phoskintime/networkmodel/analysis/curve_similarity.py`): reads `Observed` and
   `Estimated` from both workbooks (`--kinopt-xlsx`, `--tfopt-xlsx`). `Observed` is not part of the contract, so this
   analysis needs it in addition.
 

@@ -1,17 +1,21 @@
-# Run bundle (schema 1.0)
+# Run bundle (schema 1.1)
+
+Schema 1.1 (PhosKinTime 0.7.0) adds the identifiability columns of the `parameters` and `profile_likelihood` tables,
+the walk's record (`provenance/profiles/profile_walk.json`) and the fitted model (`provenance/model/model.xml`).
+`bundle verify` still checks 1.0 bundles; the published 1.0 contract is unchanged.
 
 A **run bundle** is the external, versioned form of a network-model run: one self-contained folder or zip with the
 results as typed tables, the run's configuration and provenance, and (when small enough) its inputs. It is the input
-of [phoskintime-vis](https://github.com/bibymaths/phoskintime-vis) and follows the bundle conventions shared with
+of [phoskintime-vis](https://biovisforge.github.io/phoskintime-vis/) and follows the bundle conventions shared with
 KinOpt and TFOpt. This page is the reference for developers of readers.
 
 - **Written by every run:** `phoskintime run` ends by writing `<run>/<run folder name>.pkt.zip`
   (`--no-bundle` skips it). A failure to write the bundle is logged as a warning and never fails the run.
 - **From any finished run folder:** `pixi run phoskintime bundle create <run> [--zip] [--out PATH]
-  [--max-input-mb 50]` (library: `common.bundle.make_bundle`). The run folder is read, never changed; an existing
+  [--max-input-mb 50]` (library: `phoskintime.common.bundle.make_bundle`). The run folder is read, never changed; an existing
   output is refused.
 - **Checked with** `pixi run phoskintime bundle verify <bundle folder or .pkt.zip>` (library:
-  `common.bundle.check_bundle`): the manifest against the schema, every file's sha256 and size, unlisted or missing
+  `phoskintime.common.bundle.check_bundle`): the manifest against the schema, every file's sha256 and size, unlisted or missing
   files, every table's columns, dtypes and nullability against `tables.json`, every contract table present or
   declared missing, the parameter and state order hashes, and the copied inputs. Plain Python.
 - **Summarised with** `pixi run phoskintime bundle inspect <bundle>`.
@@ -19,11 +23,11 @@ KinOpt and TFOpt. This page is the reference for developers of readers.
   `network.pkt.zip` from a small synthetic run (invented numbers; warning `synthetic`). phoskintime-vis's upstream
   contract check runs this command.
 - **The contract** is published as
-  [`contracts/phoskintime/1.0/manifest.schema.json`](https://github.com/bibymaths/phoskintime/blob/global/contracts/phoskintime/1.0/manifest.schema.json)
+  [`contracts/phoskintime/1.1/manifest.schema.json`](https://github.com/bibymaths/phoskintime/blob/global/contracts/phoskintime/1.1/manifest.schema.json)
   (JSON Schema 2020-12) and
-  [`contracts/phoskintime/1.0/tables.json`](https://github.com/bibymaths/phoskintime/blob/global/contracts/phoskintime/1.0/tables.json);
-  the schema is also at `common/bundle/schema/manifest-1.0.schema.json`, where phoskintime-vis's
-  `npm run sync-contracts` reads it. The packaged copy (`common/bundle/contract/1.0/`) is the source;
+  [`contracts/phoskintime/1.1/tables.json`](https://github.com/bibymaths/phoskintime/blob/global/contracts/phoskintime/1.1/tables.json);
+  the schema is also at `phoskintime/common/bundle/schema/manifest-1.1.schema.json`, where phoskintime-vis's
+  `npm run sync-contracts` reads it. The packaged copy (`phoskintime/common/bundle/contract/1.1/`) is the source;
   `pixi run build-contract` writes the published copies and the table section of this page.
 
 !!! warning "Inputs travel with the bundle"
@@ -50,7 +54,7 @@ KinOpt and TFOpt. This page is the reference for developers of readers.
 
 | field | meaning |
 |---|---|
-| `bundle_schema` | `"1.0"` |
+| `bundle_schema` | `"1.1"` |
 | `bundle_id` | `pkt-` + the first 16 hex digits of the sha256 over the files' sha256s |
 | `created_utc` / `run_created_utc` | when the bundle was written (`YYYY-MM-DDTHH:MM:SSZ`) / the run's timestamp |
 | `producer` | `phoskintime_version`, `git_commit` (the commit of the code that produced the run, from `metadata.json`; required), `git_dirty`, `code_fingerprint`, `repository`, `doi`, `bundle_writer_version` |
@@ -93,7 +97,7 @@ KinOpt and TFOpt. This page is the reference for developers of readers.
 | `steady_state` | `steady_state_summary/steady_state_protein_summary.csv` | per protein the states R, P_unphos, P_phos, P_total at the end of the long steady-state simulation (`time`, min); values are model levels, not fold changes; `dydt_abs` null |
 
 Declared missing in every network-model bundle: `embeddings` (protwise only, removed in v0.7.0), `convergence` (no
-per-iteration history is recorded), `pareto` (one scalar objective), `knockouts`, `perturbations`,
+per-iteration history is recorded), `pareto` (the fit keeps one vector with one scalar objective; no front exists), `knockouts`, `perturbations`,
 `parameter_profiles`, `perturbation_samples` (not produced); `sensitivity` when the sensitivity analysis was not run;
 `steady_state` for runs before v0.7.0 (no time column); `posterior_draws` when no posterior was sampled.
 
@@ -120,7 +124,7 @@ Observed and predicted values per state over time. value_obs and value_pred are 
 
 ### `parameters` (core)
 
-Fitted parameter values. name is the key; label/group/unit are copied from the manifest parameter metadata and may be null.
+Fitted parameter values. name is the key; label/group/unit are copied from the manifest parameter metadata and may be null. identifiability_label is the label of the data-only profile (estimate (two-sided), upper limit only, ..., not assessed); value_data_only, profile_lower and profile_upper are the data-only optimum and its interval; null without profiles and for multistart rows.
 
 | column | dtype | nullable | unit |
 |---|---|---|---|
@@ -137,6 +141,11 @@ Fitted parameter values. name is the key; label/group/unit are copied from the m
 | `lower` | float64 | yes |  |
 | `upper` | float64 | yes |  |
 | `unit` | string | yes |  |
+| `identifiability_label` | string | yes |  |
+| `status` | string | yes |  |
+| `value_data_only` | float64 | yes |  |
+| `profile_lower` | float64 | yes |  |
+| `profile_upper` | float64 | yes |  |
 
 ### `state_index` (core)
 
@@ -229,6 +238,8 @@ Optimizer objective per iteration and start.
 
 ### `profile_likelihood`
 
+ Data-only profiles; side is below, above or reference; delta is null for a point whose refit did not converge; threshold is on delta.
+
 | column | dtype | nullable | unit |
 |---|---|---|---|
 | `workflow` | string | no |  |
@@ -237,6 +248,9 @@ Optimizer objective per iteration and start.
 | `delta` | float64 | yes |  |
 | `space` | string | no |  |
 | `statistic` | string | no |  |
+| `side` | string | yes |  |
+| `convergence_status` | string | yes |  |
+| `threshold` | float64 | yes |  |
 
 ### `kinase_activity`
 

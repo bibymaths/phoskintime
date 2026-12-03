@@ -13,10 +13,6 @@ out/
 # Ignore all bash scripts in the project root
 /*.sh
 
-# But keep the root __init__.py and __main__.py so the package remains valid
-!/__init__.py
-!/__main__.py
-
 # Ignore runtime logs
 logs/
 
@@ -53,6 +49,8 @@ site/
 # Tutorials rendered from notebooks/ by tools/build_tutorials.py
 /docs/tutorials/
 /.tutorials_cache/
+# Equation pages generated from the SBML models by tools/build_equations.py
+/docs/Documentation/equations/
 # Ignore generated educational notebook outputs while preserving directory structure
 /notebooks/outputs/**
 !/notebooks/outputs/

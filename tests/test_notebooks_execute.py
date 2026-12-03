@@ -1,3 +1,6 @@
+"""The tutorial notebooks that build no fit execute from top to bottom (00-06: overview, model creation, inputs,
+validation, network, parameters, objective; each builds the example problem in a few seconds). The tutorials 07-12 run
+fits and are executed by the docs build (tools/build_tutorials.py) and `pixi run -e dev test-notebooks`."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,10 +13,11 @@ from nbclient import NotebookClient
 # working directory or on the checkout folder's name.
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-NOTEBOOKS = [
-    REPO_ROOT / "notebooks/11_networkmodel_building_blocks.ipynb",  # fast (dummy data); the tutorials 00-10
-    # run fits and are executed by the docs build (tools/build_tutorials.py) and `pixi run -e dev test-notebooks`.
-]
+NOTEBOOKS = sorted(p for p in (REPO_ROOT / "notebooks").glob("0[0-6]_*.ipynb"))
+
+
+def test_the_fast_tutorials_are_listed():
+    assert [p.name[:2] for p in NOTEBOOKS] == ["00", "01", "02", "03", "04", "05", "06"]
 
 
 @pytest.mark.parametrize("notebook_path", NOTEBOOKS, ids=[p.name for p in NOTEBOOKS])

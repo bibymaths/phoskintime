@@ -1,0 +1,71 @@
+# Log-normal networkmodel prior in mode "likelihood" (LK-1): the PRIOR-B centres and widths as normalized densities,
+# for observation_model = "log_fc_gaussian" (the data term is a −log likelihood in nats, so the prior must be too).
+# Schema and semantics: phoskintime/networkmodel/priors.py. The penalty-mode file (priors_lognormal.toml) is
+# refused with log_fc_gaussian.
+#
+# −log p(θ) = Σ_j [ (ln θ_j − ln c_j)² / (2 w_j²) + ln w_j + ½ ln 2π ] with c_j, w_j as in priors_lognormal.toml: the
+# normal density on ln θ (no 1/θ Jacobian; V28, owner decision 2026-12-02), so each prior's mode is its centre and the
+# fit is the MAP in log coordinates. PEtab, NumPyro and LK-2 use the same density.
+# (design geometric middle, sd_log = design range / 4; c_k on the KinOpt β unless ck_prior_centre = "design").
+# strength = 1: one pseudo-observation per parameter (precision multiplier; widths w / sqrt(strength)).
+# The fitted weight-smoothing λ (weight_smoothing_estimate) has an implicit flat prior in [1e-6, 1].
+
+[global]
+mode = "likelihood"
+aggregation = "sum"
+strength = 1.0
+source = "LK-1: PRIOR-B (DECISIONS_M2 1) log-normal centres and widths as normalized densities, strength 1"
+
+[initialization]
+family = "log_uniform"
+within = "bounds"
+source = "networkmodel multistart: log-uniform starts inside the bounds (owner decision 0e8b81e); n_starts from the config"
+
+[group.A_i]
+family = "lognormal"
+center = "design_geomean"
+width = "design_range/4"
+source = "design bounds (N22; coupled A_i box): geometric middle, sd_log = range/4"
+
+[group.B_i]
+family = "lognormal"
+center = "design_geomean"
+width = "design_range/4"
+source = "design bounds (N22): geometric middle, sd_log = range/4"
+
+[group.C_i]
+family = "lognormal"
+center = "design_geomean"
+width = "design_range/4"
+source = "design bounds (N22; coupled C_i box): geometric middle, sd_log = range/4"
+
+[group.D_i]
+family = "lognormal"
+center = "design_geomean"
+width = "design_range/4"
+source = "design bounds (N22): geometric middle, sd_log = range/4"
+
+[group.Dp_i]
+family = "lognormal"
+center = "design_geomean"
+width = "design_range/4"
+source = "design bounds (N22): geometric middle, sd_log = range/4"
+
+[group.E_i]
+family = "lognormal"
+center = "design_geomean"
+width = "design_range/4"
+source = "design bounds (N22): geometric middle, sd_log = range/4"
+
+[group.c_k]
+family = "lognormal"
+center = "kinopt_beta"
+center_fallback = "design_geomean"
+width = "design_range/4"
+pooling = "none"
+source = "KinOpt β per kinase (kinopt_results.xlsx); sd_log = design range/4"
+waiver = "a KinOpt β away from the design middle puts more than 5 % of the mass outside the box"
+
+[group.tf_scale]
+family = "flat"
+source = "flat unless justified (DECISIONS_M2 1)"

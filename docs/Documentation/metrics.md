@@ -4,7 +4,7 @@ This page documents the metrics used in PhosKinTime to evaluate model fit qualit
 
 ---
 
-## Fréchet Distance (`common/frechet/distance.py`)
+## Fréchet Distance (`phoskintime/common/frechet/distance.py`)
 
 ### What it is
 
@@ -24,10 +24,10 @@ where $\alpha$ and $\beta$ are monotone traversals of the two curves.
 
 ### Implementation
 
-`common/frechet/distance.py` provides a Numba JIT-compiled function:
+`phoskintime/common/frechet/distance.py` provides a Numba JIT-compiled function:
 
 ```python
-from common.frechet import frechet_distance
+from phoskintime.common.frechet import frechet_distance
 
 score = frechet_distance(true_coords, pred_coords)  # returns float
 ```
@@ -51,11 +51,10 @@ The final result is `cost[-1, -1]`.
 
 ### Where it is used
 
-- **`networkmodel/runner.py`**: After optimization, Fréchet scores are computed between observed
-  and predicted time-series trajectories of every candidate solution; the candidate with the smallest weighted
-  distance is selected. The scores are saved in `optimization/frechet_selection.csv` (per candidate and layer) and
-  the selected candidate's distances in the run bundle's `metrics` table.
-- **`phoskintime analyze similarity`** (`networkmodel/analysis/curve_similarity.py`): computes per-row Fréchet distances
+- **`phoskintime/networkmodel/runner.py`**: Fréchet distances between the observed and predicted time series are computed for the
+  kept fit (the repeat with the lowest PhosKinTime objective; they do not select it). They are saved in
+  `optimization/frechet_selection.csv` (per layer and in total) and in the run bundle's `metrics` table.
+- **`phoskintime analyze similarity`** (`phoskintime/networkmodel/analysis/curve_similarity.py`): computes per-row Fréchet distances
   between observed and estimated columns in `tfopt_results.xlsx` / `kinopt_results.xlsx` (result
   workbooks of the external TFOpt/KinOpt tools; see [External tools](external_tools.md)).
 
@@ -92,24 +91,29 @@ to contextualize individual scores.
 
 ## Loss Functions (Optimization)
 
-See the [Configuration Reference](configuration.md) for how to set `loss` (global).
+The network model has one loss, the weighted mean squared error per modality (KNOWN_ISSUES N3); it is not
+configurable.
 
 The KinOpt and TFOpt loss codes (`loss_type`) belong to those separate tools and are documented
 there; see [External tools](external_tools.md).
 
-### Global model loss terms (`networkmodel/backend.py`)
+### Network model data terms (`phoskintime/networkmodel/objective_np.py`)
 
-The current scalar JAX path reports weighted MSE terms from `multimodal_loss_from_trajectory`:
+The objective reports one data term per modality in its breakdown (`Problem.terms(theta)["breakdown"]`, and
+`picked_objectives.json` of a run):
 
-| Term | Description |
-|---|---|
-| `mrna_loss` | Weighted MSE on mRNA fold changes |
-| `protein_loss` | Weighted MSE on protein fold changes |
-| `phospho_loss` | Weighted MSE on phosphosite fold changes |
+| Term | `linear_fc_mse` | `log_fc_gaussian` |
+|---|---|---|
+| `protein` | weighted MSE on protein fold changes | −log likelihood of the protein ln fold changes |
+| `mrna` | weighted MSE on mRNA fold changes | −log likelihood of the mRNA ln fold changes |
+| `phospho` | weighted MSE on phosphosite fold changes | −log likelihood of the phosphosite ln fold changes |
+
+Under `linear_fc_mse` the data term is Σ_m λ_m·MSE_m; under `log_fc_gaussian` it is the sum of the modality terms, and
+the breakdown also gives σ_m, RSS_m and n_m per modality.
 
 ---
 
-## Sensitivity Metrics (`networkmodel/sensitivity.py`)
+## Sensitivity Metrics (`phoskintime/networkmodel/sensitivity.py`)
 
 After global optimization, trajectory-based sensitivity is computed. The sensitivity metric
 aggregates the model output into a scalar before computing Morris elementary effects:

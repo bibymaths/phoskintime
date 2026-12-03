@@ -18,7 +18,7 @@ def test_third_party_notice_names_what_is_included():
     for name in ("phoskintime-vis", "KaTeX", "Mermaid", "Zensical"):
         assert name in text
     # the notice the app stylesheet carries is also in the stylesheet itself
-    assert "BioVisForge" in (ROOT / "networkmodel" / "app" / "static" / "app.css").read_text()
+    assert "BioVisForge" in (ROOT / "phoskintime" / "networkmodel" / "app" / "static" / "app.css").read_text()
 
 
 def test_licence_is_bsd_3_clause():

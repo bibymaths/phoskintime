@@ -4,7 +4,7 @@
 
 The `network_preprocessing` module is a pre-fit network quality-control and compression layer for the PhosKinTime network ODE workflow.
 
-It does **not** solve the ODE and it does **not** estimate dynamic model parameters by itself. Its role is to take the raw kinase–protein–phosphosite network, convert it into a structured triplet representation, score and prune candidate kinase effects, detect simple graph motifs, build a sparse tensor representation, and export diagnostics before the downstream ODE model and JAXopt fitting stage.
+It does **not** solve the ODE and it does **not** estimate dynamic model parameters by itself. Its role is to take the raw kinase–protein–phosphosite network, convert it into a structured triplet representation, score and prune candidate kinase effects, detect simple graph motifs, build a sparse tensor representation, and export diagnostics before the network model is built and its SBML model fitted in sbmlsim. The kernels are numpy (`phoskintime/networkpruning/kernels.py`).
 
 In practical terms, the module answers this question:
 
@@ -61,13 +61,13 @@ flowchart TD
     A[Raw kinase network df_kin<br/>columns: kinase, protein, psite, alpha] --> B[encode_kinase_network]
 
     B --> C[Grouped triplets<br/>group by kinase, protein, psite]
-    C --> D[EncodedNetwork<br/>JAX arrays + label maps]
+    C --> D[EncodedNetwork<br/>numpy arrays + label maps]
 
     D --> E[discover_hyperedges]
-    E --> F[score_triplets<br/>JAX kernel]
+    E --> F[score_triplets<br/>numpy kernel]
 
     F --> G[prune_triplets]
-    G --> H[pruning_flags<br/>JAX kernel]
+    G --> H[pruning_flags<br/>numpy kernel]
 
     H --> I[Retained TripletTable]
     I --> J[build_sparse_theta]
@@ -131,7 +131,7 @@ The default behavior is permissive except for self-loop pruning. In the default 
 
 ### `EncodedNetwork`
 
-This is the internal JAX-friendly representation of the kinase network.
+This is the internal array representation of the kinase network (numpy arrays plus label tuples).
 
 It contains:
 
@@ -317,7 +317,7 @@ The score is computed immediately during discovery.
 
 ## Step 3: Triplet Scoring
 
-Scoring is performed by the JAX kernel:
+Scoring is performed by the numpy kernel (`phoskintime/networkpruning/kernels.py`):
 
 ```python
 score_triplets(
