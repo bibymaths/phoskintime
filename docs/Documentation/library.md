@@ -7,17 +7,18 @@ files: a `config.toml` and a run folder. Nothing here changes the model or its n
 ```python
 from networkmodel import api
 
-conf = api.write_example("my-project")       # a synthetic example project; or your own config.toml
-report = api.validate_inputs(conf)            # what a run would read, checked without fitting
-assert report.ok, report.errors
+if __name__ == "__main__":  # needed: a run starts worker processes that import your script
+    conf = api.write_example("my-project")       # a synthetic example project; or your own config.toml
+    report = api.validate_inputs(conf)            # what a run would read, checked without fitting
+    assert report.ok, report.errors
 
-run_dir = api.run(conf, log="run.log")        # one network-model run (a subprocess); returns the run folder
-tables = api.read_results(run_dir)            # the run's tables as pandas DataFrames
-print(tables["parameters"].query("sample_id == 'best'")[["name", "value", "identifiability_label"]])
-print(tables["missing"])                      # tables the run does not have, with the reason
+    run_dir = api.run(conf, log="run.log")        # one network-model run (a subprocess); returns the run folder
+    tables = api.read_results(run_dir)            # the run's tables as pandas DataFrames
+    print(tables["parameters"].query("sample_id == 'best'")[["name", "value", "identifiability_label"]])
+    print(tables["missing"])                      # tables the run does not have, with the reason
 
-bundle = api.bundle_path(run_dir)             # <run>/<run name>.pkt.zip, written by the run
-check = api.check_bundle(bundle)              # the bundle against contracts/phoskintime/1.0
+    bundle = api.bundle_path(run_dir)             # <run>/<run name>.pkt.zip, written by the run
+    check = api.check_bundle(bundle)              # the bundle against contracts/phoskintime/1.0
 ```
 
 | function | returns |

@@ -2,7 +2,7 @@
 
 A **run bundle** is the external, versioned form of a network-model run: one self-contained folder or zip with the
 results as typed tables, the run's configuration and provenance, and (when small enough) its inputs. It is the input
-of [phoskintime-vis](https://github.com/bibymaths/phoskintime-vis) and follows the bundle conventions shared with
+of [phoskintime-vis](https://biovisforge.github.io/phoskintime-vis/) and follows the bundle conventions shared with
 KinOpt and TFOpt. This page is the reference for developers of readers.
 
 - **Written by every run:** `phoskintime run` ends by writing `<run>/<run folder name>.pkt.zip`

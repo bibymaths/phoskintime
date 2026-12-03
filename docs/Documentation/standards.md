@@ -28,7 +28,7 @@ writes one COMBINE archive, `<folder>/phoskintime_model.omex`, with the model of
 
 | location | content |
 |---|---|
-| `model.xml` (master) | the SBML Level 3 Version 2 model |
+| `model.xml` (master) | the SBML Level 3 Version 1 model |
 | `equations.md` | its ordinary differential equations |
 | `diagrams/model_pd.sbgn`, `model_af.sbgn` | SBGN Process Description and Activity Flow maps |
 | `cellml/model.cellml` | the model in CellML 2.0, with its metadata (`model.rdf`) |

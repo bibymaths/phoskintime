@@ -98,7 +98,7 @@ flowchart TD
 | Fit TF → mRNA regulation | External TFOpt tool ([External tools](external_tools.md)) |
 | System-level network simulation | `networkmodel` (requires KinOpt/TFOpt result workbooks) |
 | Sensitivity of global coupled model parameters | `networkmodel/sensitivity.py` |
-| Plots and interactive exploration of a run | [PhosKinTime-Vis](https://github.com/bibymaths/phoskintime-vis) (reads the run bundle) |
+| Plots and interactive exploration of a run | [PhosKinTime-Vis](https://biovisforge.github.io/phoskintime-vis/) (reads the run bundle) |
 
 ---
 
