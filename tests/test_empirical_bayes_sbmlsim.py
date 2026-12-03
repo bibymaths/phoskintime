@@ -34,8 +34,12 @@ def test_empirical_bayes_runs_around_sbmlsim_fits(tmp_path, mode):
     flags = ["--seed", "3", "--prior-file", str(_pooled_priors(tmp_path, source))]
     if mode == "likelihood":
         flags += ["--observation-model", "log_fc_gaussian"]
-    out, _conf, rc = run_networkmodel(tmp_path / "run", cores=4,
-                                      settings={"n_starts": 2}, flags=flags)
+    settings = {"n_starts": 2}
+    if mode == "likelihood":
+        # both repeats of this synthetic case's final fit end in sbmlsim's SolverFailed at the default fit_tolerance
+        # 1e-12; at 1e-8 one of the two succeeds (KNOWN_ISSUES V43; owner decision: this test only)
+        settings["fit_tolerance"] = 1e-8
+    out, _conf, rc = run_networkmodel(tmp_path / "run", cores=4, settings=settings, flags=flags)
     assert rc == 0, (tmp_path / "run" / "run.log").read_text()[-3000:]
     meta = json.loads((out / "metadata.json").read_text())
     pooling = meta["pooling"]
