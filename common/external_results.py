@@ -35,6 +35,12 @@ Errors
     ExternalResultsError (a ValueError): the file exists but cannot be read as a workbook,
         or a required sheet or column is missing. The message names the file, the sheet and
         the missing columns.
+
+See Also:
+    - [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)):
+      [docs](https://bibymaths.github.io/KinOpt/)
+    - [TFOpt](https://github.com/bibymaths/TFOpt) ([Normann and Mishra 2026](https://doi.org/10.5281/zenodo.24690567)):
+      [docs](https://bibymaths.github.io/TFOpt/)
 """
 from __future__ import annotations
 
@@ -206,6 +212,12 @@ def read_external_results(path: Any, contract: ToolContract, sheets: Iterable[st
         KeyError: a requested sheet is not part of the contract.
         ExternalResultsMissing: no path configured, or the file does not exist.
         ExternalResultsError: unreadable workbook, or a missing sheet or column.
+
+    See Also:
+        - [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)):
+          [docs](https://bibymaths.github.io/KinOpt/)
+        - [TFOpt](https://github.com/bibymaths/TFOpt) ([Normann and Mishra 2026](https://doi.org/10.5281/zenodo.24690567)):
+          [docs](https://bibymaths.github.io/TFOpt/)
     """
     sheets = list(sheets)
     unknown = [s for s in sheets if s not in contract.sheets]

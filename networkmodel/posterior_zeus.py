@@ -34,6 +34,14 @@ column), posterior_summary.csv (the Laplace summary's columns plus ess, act, spl
 (against the Laplace normal of the same target: conditional on the parameters held at θ̂ under scope "protein"),
 diagnostics.json, corner.pdf/.png (ℓ; the Laplace 95 % ellipses on the 2-D panels; one figure per parameter group above
 12 parameters), state.json. Entry points: ``run_mcmc``, ``main``.
+
+See Also:
+    - [zeus](https://github.com/minaskar/zeus) ([Karamanis et al. 2021](https://doi.org/10.1093/mnras/stab2867); [Karamanis and Beutler 2021](https://doi.org/10.1007/s11222-021-10038-2)):
+      [docs](https://zeus-mcmc.readthedocs.io/en/latest/), [tutorial](https://zeus-mcmc.readthedocs.io/en/latest/cookbook.html)
+    - [mpi4py](https://github.com/mpi4py/mpi4py) ([Dalcin and Fang 2021](https://doi.org/10.1109/MCSE.2021.3083216)):
+      [docs](https://mpi4py.readthedocs.io/en/stable/), [tutorial](https://mpi4py.readthedocs.io/en/stable/tutorial.html)
+    - [h5py](https://github.com/h5py/h5py):
+      [docs](https://docs.h5py.org/en/stable/), [tutorial](https://docs.h5py.org/en/stable/quick.html)
 """
 from __future__ import annotations
 
@@ -450,6 +458,10 @@ def run_mcmc(run_dir, settings: dict, *, log=None, chainmanager=None, pool=None,
 
     Raises:
         ValueError: If the run's objective is not a log-density, or a resume has other settings.
+
+    See Also:
+        - [zeus](https://github.com/minaskar/zeus) ([Karamanis et al. 2021](https://doi.org/10.1093/mnras/stab2867); [Karamanis and Beutler 2021](https://doi.org/10.1007/s11222-021-10038-2)):
+          [docs](https://zeus-mcmc.readthedocs.io/en/latest/), [tutorial](https://zeus-mcmc.readthedocs.io/en/latest/cookbook.html)
     """
     import zeus
 

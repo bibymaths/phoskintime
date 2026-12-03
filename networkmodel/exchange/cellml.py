@@ -12,8 +12,13 @@ event whose math is not valid CellML or a formula with a delay; an initial value
 
 Entry point: ``write_cellml``. Command line: ``python -m networkmodel.exchange.cellml <model.xml> <model.cellml>``.
 
-Credits: sbml2cellml (König, M., Zenodo, https://doi.org/10.5281/zenodo.22829187) and libcellml
-(https://libcellml.org).
+See Also:
+    - [sbml2cellml](https://github.com/matthiaskoenig/sbml2cellml) ([König 2026](https://doi.org/10.5281/zenodo.24485925)):
+      [docs](https://matthiaskoenig.github.io/sbml2cellml/), [tutorial](https://matthiaskoenig.github.io/sbml2cellml/conversion/)
+    - [libCellML](https://github.com/cellml/libcellml) ([libCellML Contributors 2026](https://doi.org/10.5281/zenodo.23490502)):
+      [docs](https://libcellml.org/)
+    - [CellML](https://github.com/cellml/cellml-specification) ([Clerx et al. 2020](https://doi.org/10.1515/jib-2020-0021)):
+      [docs](https://www.cellml.org/specifications)
 """
 from __future__ import annotations
 
@@ -51,6 +56,12 @@ def write_cellml(sbml_path, out_path, *, metadata: bool = True) -> dict[str, Any
 
     Raises:
         sbml2cellml.sbml2cellml.SBML2CellMLConversionError: If the SBML file cannot be converted at all.
+
+    See Also:
+        - [sbml2cellml](https://github.com/matthiaskoenig/sbml2cellml) ([König 2026](https://doi.org/10.5281/zenodo.24485925)):
+          [docs](https://matthiaskoenig.github.io/sbml2cellml/), [tutorial](https://matthiaskoenig.github.io/sbml2cellml/conversion/)
+        - [libCellML](https://github.com/cellml/libcellml) ([libCellML Contributors 2026](https://doi.org/10.5281/zenodo.23490502)):
+          [docs](https://libcellml.org/)
     """
     import libcellml
     import sbml2cellml

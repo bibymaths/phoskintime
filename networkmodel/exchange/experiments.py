@@ -14,6 +14,16 @@ sbmlsim reads back (``Simulation.from_dict``) and runs on the SBML model alone, 
 (``sbmlsim.sensitivity.indices``).
 
 ``run_experiment`` is what a reader of the archive does: load the JSON, simulate it in sbmlsim.
+
+See Also:
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/experiments/)
+    - Morris method ([Morris 1991](https://doi.org/10.1080/00401706.1991.10484804)):
+      [docs](https://salib.readthedocs.io/en/latest/user_guide/basics.html)
+    - Sobol indices ([Sobol 2001](https://doi.org/10.1016/S0378-4754(00)00270-6); [Saltelli et al. 2010](https://doi.org/10.1016/j.cpc.2009.09.018)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/sensitivity/)
+    - [libSBML](https://github.com/sbmlteam/libsbml) ([Bornstein et al. 2008](https://doi.org/10.1093/bioinformatics/btn051); [Bergmann et al. 2026](https://doi.org/10.5281/zenodo.22812584)):
+      [docs](https://sbml.org/software/libsbml/), [tutorial](https://sbml.org/software/libsbml/5.18.0/docs/formatted/python-api/)
 """
 from __future__ import annotations
 

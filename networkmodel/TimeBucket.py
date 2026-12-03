@@ -2,6 +2,10 @@
 
 `build_S_cache_into` fills the per-site, per-bucket weighted sum of kinase activities from a CSR weight matrix;
 `kin_eval_step` returns the kinase input column of the bucket that contains a time point.
+
+See Also:
+    - [Numba](https://github.com/numba/numba) ([Lam et al. 2015](https://doi.org/10.1145/2833157.2833162)):
+      [docs](https://numba.readthedocs.io/en/stable/), [tutorial](https://numba.readthedocs.io/en/stable/user/5minguide.html)
 """
 
 import numpy as np

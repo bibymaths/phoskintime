@@ -23,6 +23,10 @@ lambda_m·sigma_m²/N_m is equal across modalities and an approximation otherwis
 
 tau hyperprior: ln tau ~ N(ln tau0, s_tau²), tau0 = 1, s_tau = 1, MAP taken in ln tau (no 1/tau Jacobian), so a pool
 without information stays at tau0.
+
+See Also:
+    - [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)):
+      [docs](https://docs.scipy.org/doc/scipy/), [tutorial](https://docs.scipy.org/doc/scipy/tutorial/index.html)
 """
 
 from __future__ import annotations

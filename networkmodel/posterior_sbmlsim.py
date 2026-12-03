@@ -19,6 +19,12 @@ Writes to ``out_dir`` (the files the bundle and the reports read):
   a bound), "clean" = no problem, the settings and versions.
 
 Entry point: ``run_posterior``.
+
+See Also:
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/uncertainty/)
+    - [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)):
+      [docs](https://docs.scipy.org/doc/scipy/), [tutorial](https://docs.scipy.org/doc/scipy/tutorial/index.html)
 """
 from __future__ import annotations
 
@@ -112,6 +118,10 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
 
     Raises:
         FileNotFoundError: If the run was not fitted in sbmlsim.
+
+    See Also:
+        - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+          [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/uncertainty/)
     """
     from importlib.metadata import version
 

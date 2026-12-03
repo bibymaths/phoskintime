@@ -6,6 +6,10 @@ transform (``softplus``, ``inv_softplus``), the physical optimizer bounds (``des
 data-only profile-likelihood rules (``profile_threshold``, ``n_eff_*``, ``profile_grid_physical``,
 ``identifiability_from_profile``, ``parameter_status``) and ``get_optimized_sets``. Importing the module runs no
 optimization; it depends on ``networkmodel.config``.
+
+See Also:
+    - [Numba](https://github.com/numba/numba) ([Lam et al. 2015](https://doi.org/10.1145/2833157.2833162)):
+      [docs](https://numba.readthedocs.io/en/stable/), [tutorial](https://numba.readthedocs.io/en/stable/user/5minguide.html)
 """
 
 from __future__ import annotations

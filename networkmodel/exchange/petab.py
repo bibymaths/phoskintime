@@ -33,6 +33,12 @@ observations are not measurements (the fit's loss does not have them either).
 
 Usage: pixi run phoskintime export petab --run <run folder> --out <folder>
 Then:  pixi run --manifest-path validation/petab/pixi.toml compare -- --problem <folder>/problem.yaml
+
+See Also:
+    - [PEtab](https://github.com/PEtab-dev/PEtab) ([Schmiester et al. 2021](https://doi.org/10.1371/journal.pcbi.1008646)):
+      [docs](https://petab.readthedocs.io/en/latest/), [tutorial](https://petab.readthedocs.io/en/latest/v1/tutorial/tutorial.html)
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/petab/)
 """
 from __future__ import annotations
 
@@ -199,6 +205,10 @@ def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "",
 
     Returns:
         dict: The content of ``phoskintime_reference.json``.
+
+    See Also:
+        - [PEtab](https://github.com/PEtab-dev/PEtab) ([Schmiester et al. 2021](https://doi.org/10.1371/journal.pcbi.1008646)):
+          [docs](https://petab.readthedocs.io/en/latest/), [tutorial](https://petab.readthedocs.io/en/latest/v1/tutorial/tutorial.html)
     """
     from networkmodel import parameterisation as P
     from networkmodel.exchange import sbml_model as sm

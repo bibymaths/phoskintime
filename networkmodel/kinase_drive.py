@@ -20,6 +20,10 @@ Extrapolation after the last knot (``[networkmodel] drive_extrapolation``, owner
   τ = ``[networkmodel] drive_baseline_tau`` (minutes).
 
 Before the first knot the first value is held. Simulations past the last knot log a WARNING (simulate_trajectory).
+
+See Also:
+    - PCHIP interpolation ([Fritsch and Carlson 1980](https://doi.org/10.1137/0717021)):
+      [docs](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html)
 """
 from __future__ import annotations
 
@@ -80,6 +84,10 @@ class KinaseDrive:
         grid (np.ndarray): Knots, shape (n,).
         Kmat (np.ndarray): Values per kinase, shape (n_kinases, n).
         slopes (np.ndarray): PCHIP slopes at the knots (`pchip_slopes`), shape (n_kinases, n).
+
+    See Also:
+        - PCHIP interpolation ([Fritsch and Carlson 1980](https://doi.org/10.1137/0717021)):
+          [docs](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html)
     """
 
     def __init__(self, grid, Kmat, extrapolation=None, tau=None):

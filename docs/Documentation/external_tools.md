@@ -6,8 +6,8 @@ contract on this page, and records where they came from.
 
 | Tool | Repository | Status |
 |---|---|---|
-| KinOpt | <https://github.com/bibymaths/KinOpt> | Use 0.11.0 or later. |
-| TFOpt | <https://github.com/bibymaths/TFOpt> | Use 0.2.0 or later. |
+| [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)) | <https://github.com/bibymaths/KinOpt>, [docs](https://bibymaths.github.io/KinOpt/) | Use 0.11.0 or later. |
+| [TFOpt](https://github.com/bibymaths/TFOpt) ([Normann and Mishra 2026](https://doi.org/10.5281/zenodo.24690567)) | <https://github.com/bibymaths/TFOpt>, [docs](https://bibymaths.github.io/TFOpt/) | Use 0.2.0 or later. |
 
 The `kinopt/` and `tfopt/` code was last included in PhosKinTime at commit `6eb04fa`.
 Use the tools' own repositories for current code; `git show 6eb04fa:kinopt/...` shows the

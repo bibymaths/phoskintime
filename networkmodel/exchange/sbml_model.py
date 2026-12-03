@@ -20,6 +20,18 @@ other TFs. The model notes say so; the unit check reports it as the only unit wa
 
 Entry points: ``build_model`` (sbmlutils ``Model``), ``write_sbml`` (create, validate, return the validation result),
 ``drive_formula`` (the unit-correct PCHIP piecewise).
+
+See Also:
+    - [sbmlutils](https://github.com/matthiaskoenig/sbmlutils) ([König 2026](https://doi.org/10.5281/zenodo.24630290)):
+      [docs](https://matthiaskoenig.github.io/sbmlutils/), [tutorial](https://matthiaskoenig.github.io/sbmlutils/creation/)
+    - [pymetadata](https://github.com/matthiaskoenig/pymetadata) ([König 2026](https://doi.org/10.5281/zenodo.24630578)):
+      [docs](https://matthiaskoenig.github.io/pymetadata/), [tutorial](https://matthiaskoenig.github.io/pymetadata/annotations/)
+    - [libSBML](https://github.com/sbmlteam/libsbml) ([Bornstein et al. 2008](https://doi.org/10.1093/bioinformatics/btn051); [Bergmann et al. 2026](https://doi.org/10.5281/zenodo.22812584)):
+      [docs](https://sbml.org/software/libsbml/), [tutorial](https://sbml.org/software/libsbml/5.18.0/docs/formatted/python-api/)
+    - [SBML](https://github.com/sbmlteam/sbml-specifications) ([Keating et al. 2020](https://doi.org/10.15252/msb.20199110)):
+      [docs](https://sbml.org/documents/specifications/)
+    - PCHIP interpolation ([Fritsch and Carlson 1980](https://doi.org/10.1137/0717021)):
+      [docs](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html)
 """
 from __future__ import annotations
 
@@ -447,6 +459,10 @@ def write_sbml(plan, sys_obj, path: str | Path, **kwargs) -> dict[str, Any]:
 
     Returns:
         dict: ``{"path", "errors", "warnings", "messages"}`` from the validation.
+
+    See Also:
+        - [sbmlutils](https://github.com/matthiaskoenig/sbmlutils) ([König 2026](https://doi.org/10.5281/zenodo.24630290)):
+          [docs](https://matthiaskoenig.github.io/sbmlutils/), [tutorial](https://matthiaskoenig.github.io/sbmlutils/creation/)
     """
     import libsbml
     from sbmlutils.factory import create_model

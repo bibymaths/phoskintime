@@ -16,6 +16,14 @@ it reads only the exported files and never imports PhosKinTime. In the order of 
 
 Writes <problem dir>/amici_comparison.json and .md; exit code 0 when the forward check (and, if run, the optimum
 check: pyPESTO's objective at PhosKinTime's θ̂ within --objective-tol of pyPESTO's best) passes.
+
+See Also:
+    - [AMICI](https://github.com/AMICI-dev/AMICI) ([Fröhlich et al. 2021](https://doi.org/10.1093/bioinformatics/btab227)):
+      [docs](https://amici.readthedocs.io/en/latest/), [tutorial](https://amici.readthedocs.io/en/latest/python_examples.html)
+    - [pyPESTO](https://github.com/ICB-DCM/pyPESTO) ([Schälte et al. 2023](https://doi.org/10.1093/bioinformatics/btad711)):
+      [docs](https://pypesto.readthedocs.io/en/latest/), [tutorial](https://pypesto.readthedocs.io/en/latest/example.html)
+    - [PEtab](https://github.com/PEtab-dev/PEtab) ([Schmiester et al. 2021](https://doi.org/10.1371/journal.pcbi.1008646)):
+      [docs](https://petab.readthedocs.io/en/latest/), [tutorial](https://petab.readthedocs.io/en/latest/v1/tutorial/tutorial.html)
 """
 from __future__ import annotations
 

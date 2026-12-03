@@ -6,6 +6,12 @@ with. A runtime passes when every trajectory agrees within ``TOLERANCE_REL`` of 
 Runtimes: ``roadrunner`` (PhosKinTime's own), ``sbmlsim`` (local experiments) and ``browser`` (the WebAssembly
 engine under Node.js; skipped, and reported as skipped, without Node.js). ``tools/build_sim_golden.py`` rebuilds
 the golden files when the model's mathematics changes on purpose.
+
+See Also:
+    - [libRoadRunner](https://github.com/sys-bio/roadrunner) ([Welsh et al. 2023](https://doi.org/10.1093/bioinformatics/btac770)):
+      [docs](https://libroadrunner.readthedocs.io/en/latest/), [tutorial](https://libroadrunner.readthedocs.io/en/latest/tutorial/tutorial.html)
+    - [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (König 2026):
+      [docs](https://matthiaskoenig.github.io/sbmlsim-core/), [tutorial](https://matthiaskoenig.github.io/sbmlsim-core/simulating/)
 """
 from __future__ import annotations
 

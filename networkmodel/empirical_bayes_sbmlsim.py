@@ -18,6 +18,10 @@ The "none" fit (independent prior) is the baseline of the reported shifts and th
 1 (the M-step assumes the members' prior is N(μ, τ²) in likelihood units).
 
 Entry point: ``fit_pools_sbmlsim`` (returns what ``empirical_bayes.fit_pools`` returns).
+
+See Also:
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/uncertainty/)
 """
 from __future__ import annotations
 

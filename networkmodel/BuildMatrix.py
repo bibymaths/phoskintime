@@ -2,6 +2,10 @@
 
 Entry points: `build_W_parallel` (sites × kinases, alpha-weighted), `tf_edge_weights` and `build_tf_matrix`
 (targets × TFs). Depends on `networkmodel.config` (``RESULTS_DIR`` for the logger).
+
+See Also:
+    - [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)):
+      [docs](https://docs.scipy.org/doc/scipy/), [tutorial](https://docs.scipy.org/doc/scipy/tutorial/index.html)
 """
 
 import re

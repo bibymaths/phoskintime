@@ -21,6 +21,10 @@ Entry points: ``main`` (command line) and ``export_subnetworks``.
 
 Usage: ``pixi run phoskintime analyze subnetworks --input2 <input2> --input4 <input4> --outdir <outdir> --hops 2``
 
+See Also:
+    - [NetworkX](https://github.com/networkx/networkx) ([Hagberg et al. 2008](https://doi.org/10.25080/TCWV9851)):
+      [docs](https://networkx.org/), [tutorial](https://networkx.org/documentation/stable/tutorial.html)
+
 License: BSD-3-Clause
 Author: Abhinav Mishra
 """

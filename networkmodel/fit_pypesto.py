@@ -21,6 +21,18 @@ The same problem as the sbmlsim fit, fitted with exact gradients:
 
 Not supported (``unsupported``): pooling ``fixed_tau`` (a prior correlation, which pyPESTO's priors cannot express), and
 whatever the PEtab export refuses. Entry points: ``fit``, ``available``.
+
+See Also:
+    - [AMICI](https://github.com/AMICI-dev/AMICI) ([Fröhlich et al. 2021](https://doi.org/10.1093/bioinformatics/btab227)):
+      [docs](https://amici.readthedocs.io/en/latest/), [tutorial](https://amici.readthedocs.io/en/latest/python_examples.html)
+    - [pyPESTO](https://github.com/ICB-DCM/pyPESTO) ([Schälte et al. 2023](https://doi.org/10.1093/bioinformatics/btad711)):
+      [docs](https://pypesto.readthedocs.io/en/latest/), [tutorial](https://pypesto.readthedocs.io/en/latest/example.html)
+    - [fides](https://github.com/fides-dev/fides) ([Fröhlich and Sorger 2022](https://doi.org/10.1371/journal.pcbi.1010322)):
+      [docs](https://fides-optimizer.readthedocs.io/en/latest/)
+    - [PEtab](https://github.com/PEtab-dev/PEtab) ([Schmiester et al. 2021](https://doi.org/10.1371/journal.pcbi.1008646)):
+      [docs](https://petab.readthedocs.io/en/latest/), [tutorial](https://petab.readthedocs.io/en/latest/v1/tutorial/tutorial.html)
+    - [SUNDIALS CVODE](https://github.com/LLNL/sundials) ([Hindmarsh et al. 2005](https://doi.org/10.1145/1089014.1089020)):
+      [docs](https://sundials.readthedocs.io/en/latest/cvode/index.html)
 """
 from __future__ import annotations
 
@@ -123,6 +135,14 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     Raises:
         RuntimeError: If AMICI/pyPESTO are missing, the run has a setting without a pyPESTO form, or every repeat
             failed.
+
+    See Also:
+        - [pyPESTO](https://github.com/ICB-DCM/pyPESTO) ([Schälte et al. 2023](https://doi.org/10.1093/bioinformatics/btad711)):
+          [docs](https://pypesto.readthedocs.io/en/latest/), [tutorial](https://pypesto.readthedocs.io/en/latest/example.html)
+        - [AMICI](https://github.com/AMICI-dev/AMICI) ([Fröhlich et al. 2021](https://doi.org/10.1093/bioinformatics/btab227)):
+          [docs](https://amici.readthedocs.io/en/latest/), [tutorial](https://amici.readthedocs.io/en/latest/python_examples.html)
+        - [fides](https://github.com/fides-dev/fides) ([Fröhlich and Sorger 2022](https://doi.org/10.1371/journal.pcbi.1010322)):
+          [docs](https://fides-optimizer.readthedocs.io/en/latest/)
     """
     reason = available()
     if reason:

@@ -27,6 +27,14 @@ and the settings used. The posterior bands, phase portraits and flux figures are
 
 This module draws only: every number in a figure is read from the run's tables (or, for the steady-state panel,
 simulated with the run's own model and tolerances).
+
+See Also:
+    - PCHIP interpolation ([Fritsch and Carlson 1980](https://doi.org/10.1137/0717021)):
+      [docs](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html)
+    - [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)):
+      [docs](https://docs.scipy.org/doc/scipy/), [tutorial](https://docs.scipy.org/doc/scipy/tutorial/index.html)
+    - [Matplotlib](https://github.com/matplotlib/matplotlib) ([Hunter 2007](https://doi.org/10.1109/MCSE.2007.55)):
+      [docs](https://matplotlib.org/stable/), [tutorial](https://matplotlib.org/stable/tutorials/index.html)
 """
 from __future__ import annotations
 

@@ -14,6 +14,10 @@ does not depend on them):
 Reads (never modifies) data/input1-4.csv and the TFOpt results workbook (read in place, not copied); writes only into
 the output folder (default networks/kinase_tf_sites/). Source: omnipath.requests.Enzsub
 (https://github.com/saezlab/omnipath, https://omnipath.readthedocs.io/en/latest/api.html).
+
+See Also:
+    - [OmniPath](https://github.com/saezlab/omnipath) ([Türei et al. 2016](https://doi.org/10.1038/nmeth.4077); [Türei et al. 2021](https://doi.org/10.15252/msb.20209923)):
+      [docs](https://omnipath.readthedocs.io/en/latest/), [tutorial](https://omnipath.readthedocs.io/en/latest/api.html)
 """
 import argparse
 import datetime

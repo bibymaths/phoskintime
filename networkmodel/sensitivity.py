@@ -13,6 +13,12 @@ Important behavior:
 - The default sensitivity target is l2_norm, not raw total signal.
 - Failed simulations abort the Morris analysis because dropping arbitrary rows
   invalidates the Morris design.
+
+See Also:
+    - [SALib](https://github.com/SALib/SALib) ([Herman and Usher 2017](https://doi.org/10.21105/joss.00097); [Iwanaga et al. 2022](https://doi.org/10.18174/sesmo.18155)):
+      [docs](https://salib.readthedocs.io/en/latest/), [tutorial](https://salib.readthedocs.io/en/latest/user_guide/basics.html)
+    - Morris method ([Morris 1991](https://doi.org/10.1080/00401706.1991.10484804)):
+      [docs](https://salib.readthedocs.io/en/latest/user_guide/basics.html)
 """
 
 from __future__ import annotations
@@ -394,6 +400,12 @@ def run_sensitivity_analysis(sys, idx, fitted_params, output_dir, metric="l2_nor
     Raises:
         RuntimeError: A simulation failed (listed in sensitivity_failed_simulations.csv) or gave a non-finite
             response.
+
+    See Also:
+        - [SALib](https://github.com/SALib/SALib) ([Herman and Usher 2017](https://doi.org/10.21105/joss.00097); [Iwanaga et al. 2022](https://doi.org/10.18174/sesmo.18155)):
+          [docs](https://salib.readthedocs.io/en/latest/), [tutorial](https://salib.readthedocs.io/en/latest/user_guide/basics.html)
+        - Morris method ([Morris 1991](https://doi.org/10.1080/00401706.1991.10484804)):
+          [docs](https://salib.readthedocs.io/en/latest/user_guide/basics.html)
     """
     output_dir = str(output_dir)
     os.makedirs(output_dir, exist_ok=True)

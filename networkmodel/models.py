@@ -6,6 +6,10 @@ Kernels: `distributive_rhs` (MODEL 0), `sequential_rhs` (MODEL 1), `combinatoria
 remain as test oracles only (KNOWN_ISSUES N10). `build_random_transitions`, `iter_random_transitions_for_sites`
 and `count_random_transitions_for_sites` enumerate the combinatorial phosphorylation edges. No other networkmodel
 module is imported.
+
+See Also:
+    - [Numba](https://github.com/numba/numba) ([Lam et al. 2015](https://doi.org/10.1145/2833157.2833162)):
+      [docs](https://numba.readthedocs.io/en/stable/), [tutorial](https://numba.readthedocs.io/en/stable/user/5minguide.html)
 """
 
 import numpy as np

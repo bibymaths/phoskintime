@@ -5,6 +5,12 @@
 JavaScript host) and ``THIRD_PARTY.md`` (the engine's notices). The model definition stays the run's SBML model.
 ``simulate_node`` runs an experiment in that engine under Node.js (when installed), the way a browser runs it; the
 conformance suite and the go/no-go check compare it with sbmlsim.
+
+See Also:
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/webapp/)
+    - [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (König 2026):
+      [docs](https://matthiaskoenig.github.io/sbmlsim-core/), [tutorial](https://matthiaskoenig.github.io/sbmlsim-core/simulating/)
 """
 from __future__ import annotations
 
@@ -58,7 +64,14 @@ def _compiled(sbml: str):
 
 
 def compile_web(model, out) -> Path:
-    """Write the browser engine of a model into the folder ``out`` (see the module docstring)."""
+    """Write the browser engine of a model into the folder ``out`` (see the module docstring).
+
+    See Also:
+        - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+          [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/webapp/)
+        - [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (König 2026):
+          [docs](https://matthiaskoenig.github.io/sbmlsim-core/), [tutorial](https://matthiaskoenig.github.io/sbmlsim-core/simulating/)
+    """
     import sbmlsim_core
     from sbmlsim_core import web
 

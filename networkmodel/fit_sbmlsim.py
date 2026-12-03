@@ -21,6 +21,14 @@ The likelihood of the PEtab problem equals PhosKinTime's data term plus a consta
 ``constant_offset``); the posterior adds the prior in its PEtab form (``networkmodel.priors.Prior.to_petab``).
 
 Entry point: ``fit``.
+
+See Also:
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/fitting/)
+    - [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) (König 2026):
+      [docs](https://matthiaskoenig.github.io/sbmlsim-core/), [tutorial](https://matthiaskoenig.github.io/sbmlsim-core/simulating/)
+    - [PEtab](https://github.com/PEtab-dev/PEtab) ([Schmiester et al. 2021](https://doi.org/10.1371/journal.pcbi.1008646)):
+      [docs](https://petab.readthedocs.io/en/latest/), [tutorial](https://petab.readthedocs.io/en/latest/v1/tutorial/tutorial.html)
 """
 from __future__ import annotations
 
@@ -128,6 +136,10 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
 
     Raises:
         RuntimeError: If no repeat succeeded.
+
+    See Also:
+        - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+          [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/fitting/)
     """
     from dataclasses import replace
 

@@ -25,6 +25,10 @@ Entry points: ``main`` (command line) and ``run_mechanistic_discovery``; the rep
 
 Usage: ``pixi run phoskintime analyze insights --output-dir <run folder>``
 
+See Also:
+    - [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)):
+      [docs](https://docs.scipy.org/doc/scipy/), [tutorial](https://docs.scipy.org/doc/scipy/tutorial/index.html)
+
 License: BSD-3-Clause
 Author: Abhinav Mishra
 """

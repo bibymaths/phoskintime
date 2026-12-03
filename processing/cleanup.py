@@ -8,6 +8,12 @@ changes the working directory to ``processing/`` (``os.chdir``); the intermediat
 
 Steps (run in this order by ``__main__``): ``process_collecttri``, ``process_msgauss``, ``process_msgauss_std``,
 ``process_routlimma``, ``update_gene_symbols`` and ``move_processed_files``.
+
+See Also:
+    - [CollecTRI](https://github.com/saezlab/CollecTRI) ([Müller-Dott et al. 2023](https://doi.org/10.1093/nar/gkad841)):
+      [docs](https://github.com/saezlab/CollecTRI#readme)
+    - [MyGene.info (mygene)](https://github.com/biothings/mygene.py) ([Xin et al. 2016](https://doi.org/10.1186/s13059-016-0953-9)):
+      [docs](https://docs.mygene.info/projects/mygene-py/en/latest/)
 """
 import os
 import shutil

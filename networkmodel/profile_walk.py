@@ -20,6 +20,12 @@ residuals sbmlsim-core evaluates for the run's data-only PEtab problem, one per 
 
 Entry points: ``walk`` (the algorithm, on any refit function), ``Refitter`` (the refits of a PEtab problem in a pool
 of processes).
+
+See Also:
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/identifiability/)
+    - [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)):
+      [docs](https://docs.scipy.org/doc/scipy/), [tutorial](https://docs.scipy.org/doc/scipy/tutorial/index.html)
 """
 from __future__ import annotations
 

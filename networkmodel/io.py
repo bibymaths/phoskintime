@@ -38,6 +38,14 @@ non-finite values (dropped), time columns, edges without α and how the policy t
 wide file with more time columns than its time grid is an error (the surplus columns were dropped silently before).
 
 The removed ``phospho`` input key was never read: phosphosite rows come from the MS file.
+
+See Also:
+    - [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)):
+      [docs](https://bibymaths.github.io/KinOpt/)
+    - [TFOpt](https://github.com/bibymaths/TFOpt) ([Normann and Mishra 2026](https://doi.org/10.5281/zenodo.24690567)):
+      [docs](https://bibymaths.github.io/TFOpt/)
+    - [CollecTRI](https://github.com/saezlab/CollecTRI) ([Müller-Dott et al. 2023](https://doi.org/10.1093/nar/gkad841)):
+      [docs](https://github.com/saezlab/CollecTRI#readme)
 """
 from __future__ import annotations
 
@@ -380,6 +388,10 @@ def read_kinopt(path, args=None, report: dict | None = None):
 
     Returns:
         tuple[pd.DataFrame | None, dict]: The α table and the kinase-level β.
+
+    See Also:
+        - [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)):
+          [docs](https://bibymaths.github.io/KinOpt/)
     """
     report = {} if report is None else report
     if is_absent(path):
@@ -423,6 +435,10 @@ def read_tfopt(path, report: dict | None = None):
 
     Returns:
         tuple[pd.DataFrame | None, dict]: The α table and the TF-level β.
+
+    See Also:
+        - [TFOpt](https://github.com/bibymaths/TFOpt) ([Normann and Mishra 2026](https://doi.org/10.5281/zenodo.24690567)):
+          [docs](https://bibymaths.github.io/TFOpt/)
     """
     report = {} if report is None else report
     if is_absent(path):
@@ -464,6 +480,10 @@ def read_collectri_signs(path, report: dict | None = None) -> dict:
 
     Raises:
         InputError: If the path is absent or not a file.
+
+    See Also:
+        - [CollecTRI](https://github.com/saezlab/CollecTRI) ([Müller-Dott et al. 2023](https://doi.org/10.1093/nar/gkad841)):
+          [docs](https://github.com/saezlab/CollecTRI#readme)
     """
     report = {} if report is None else report
     if _is_missing_input_path(path) or not Path(str(path)).expanduser().is_file():

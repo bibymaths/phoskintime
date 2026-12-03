@@ -11,6 +11,14 @@ PHASE_FINAL_ADD4).
 
 pymetadata does not write OMEX metadata (RDF); the archive's ``README.md`` and the SBML model's history and notes carry
 the creators, licence and provenance.
+
+See Also:
+    - [pymetadata](https://github.com/matthiaskoenig/pymetadata) ([König 2026](https://doi.org/10.5281/zenodo.24630578)):
+      [docs](https://matthiaskoenig.github.io/pymetadata/), [tutorial](https://matthiaskoenig.github.io/pymetadata/omex/)
+    - [COMBINE archive (OMEX)](https://github.com/combine-org/combine-specifications) ([Bergmann et al. 2014](https://doi.org/10.1186/s12859-014-0369-z)):
+      [docs](https://co.mbine.org/standards/omex/)
+    - [libSBML](https://github.com/sbmlteam/libsbml) ([Bornstein et al. 2008](https://doi.org/10.1093/bioinformatics/btn051); [Bergmann et al. 2026](https://doi.org/10.5281/zenodo.22812584)):
+      [docs](https://sbml.org/software/libsbml/), [tutorial](https://sbml.org/software/libsbml/5.18.0/docs/formatted/python-api/)
 """
 from __future__ import annotations
 
@@ -139,6 +147,12 @@ def write_omex(path, entries: list[Entry]) -> Path:
 
     Raises:
         ValueError: Without exactly one master, or a master that is not SBML.
+
+    See Also:
+        - [pymetadata](https://github.com/matthiaskoenig/pymetadata) ([König 2026](https://doi.org/10.5281/zenodo.24630578)):
+          [docs](https://matthiaskoenig.github.io/pymetadata/), [tutorial](https://matthiaskoenig.github.io/pymetadata/omex/)
+        - [COMBINE archive (OMEX)](https://github.com/combine-org/combine-specifications) ([Bergmann et al. 2014](https://doi.org/10.1186/s12859-014-0369-z)):
+          [docs](https://co.mbine.org/standards/omex/)
     """
     from pymetadata.omex import ManifestEntry, Omex
 

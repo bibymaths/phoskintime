@@ -31,6 +31,12 @@ refits and why each side stopped), with walk "legacy" ``profiles/sbmlsim_identif
 intervals and Raue classification on its threshold), and the PEtab problems under ``profiles/petab/``.
 
 Entry point: ``run_profiles``.
+
+See Also:
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/identifiability/)
+    - [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)):
+      [docs](https://docs.scipy.org/doc/scipy/), [tutorial](https://docs.scipy.org/doc/scipy/tutorial/index.html)
 """
 from __future__ import annotations
 
@@ -350,6 +356,10 @@ def run_profiles(run_dir, parameter_indices, *, cores: int | None = None, rtol: 
     Returns:
         dict: summary (all points), output_dir, reference, refinement, walk (its record: kind, settings, workers,
         seed, rounds) and sbmlsim (sbmlsim's result; None for walk "restarts").
+
+    See Also:
+        - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+          [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/identifiability/)
     """
     from networkmodel.problem import load_problem
     from networkmodel.run_settings import load_run_settings

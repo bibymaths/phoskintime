@@ -19,6 +19,10 @@ Usage:
 
     pixi run phoskintime analyze kinopt-ensemble --conf config.toml --kinopt <workbook> \
         --kinopt-run-dir <KinOpt run folder> --out <folder> [--tol 0.01] [--max-members 20] [-- <runner flags>]
+
+See Also:
+    - [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)):
+      [docs](https://bibymaths.github.io/KinOpt/)
 """
 from __future__ import annotations
 

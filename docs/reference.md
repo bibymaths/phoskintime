@@ -83,6 +83,28 @@
 ::: networkmodel.exchange.sbml
 ::: networkmodel.exchange.petab
 
+## External tools: exchange standards, experiments and analyses
+
+::: networkmodel.exchange.credits
+::: networkmodel.exchange.combine
+::: networkmodel.exchange.sbgn
+::: networkmodel.exchange.cellml
+::: networkmodel.exchange.experiments
+::: networkmodel.exchange.standards
+::: networkmodel.sim.model
+::: networkmodel.sim.experiments
+::: networkmodel.sim.run
+::: networkmodel.sim.web
+::: networkmodel.sim.conformance
+::: networkmodel.profile_walk
+::: networkmodel.analysis.temporal_sensitivity
+::: networkmodel.analysis.posterior_ensemble
+::: networkmodel.analysis.mechanistic_insights
+::: networkmodel.analysis.curve_similarity
+::: networkmodel.analysis.kinopt_ensemble
+::: networkmodel.analysis.export_subnetworks
+::: common.frechet.distance
+
 ## Options, profiles and the posterior (v0.7.0)
 
 ::: networkmodel.options

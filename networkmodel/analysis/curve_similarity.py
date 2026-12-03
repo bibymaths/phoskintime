@@ -37,6 +37,12 @@ Entry points: ``main`` (the analysis), ``cli`` (command line), ``compute_frechet
 
 Usage: ``pixi run phoskintime analyze similarity [--tfopt-xlsx=<path>] [--kinopt-xlsx=<path>] [--out-dir=<path>]``
 
+See Also:
+    - [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)):
+      [docs](https://bibymaths.github.io/KinOpt/)
+    - [TFOpt](https://github.com/bibymaths/TFOpt) ([Normann and Mishra 2026](https://doi.org/10.5281/zenodo.24690567)):
+      [docs](https://bibymaths.github.io/TFOpt/)
+
 License: BSD-3-Clause
 Author: Abhinav Mishra
 """

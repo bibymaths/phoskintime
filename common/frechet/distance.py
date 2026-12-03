@@ -1,6 +1,10 @@
 """Discrete Fréchet distance between two polylines (Numba-compiled).
 
 Entry point: ``frechet_distance``; used by ``networkmodel.analysis.curve_similarity``.
+
+See Also:
+    - [Numba](https://github.com/numba/numba) ([Lam et al. 2015](https://doi.org/10.1145/2833157.2833162)):
+      [docs](https://numba.readthedocs.io/en/stable/), [tutorial](https://numba.readthedocs.io/en/stable/user/5minguide.html)
 """
 import numpy as np
 from numba import njit, prange

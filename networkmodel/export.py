@@ -7,6 +7,10 @@ Main entry points: `export_results` (model_trajectories.csv and the model_parame
 `export_dense_diagnostics`, `export_residuals`, `plot_goodness_of_fit` and `save_gene_timeseries_plots`. Depends on
 `networkmodel.config`,
 `networkmodel.params`, `networkmodel.simulate` and `networkmodel.TimeBucket`.
+
+See Also:
+    - [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)):
+      [docs](https://docs.scipy.org/doc/scipy/), [tutorial](https://docs.scipy.org/doc/scipy/tutorial/index.html)
 """
 
 import json

@@ -26,6 +26,12 @@ analysed (logged), as is one whose total amount is constant.
 
 Usage: ``pixi run phoskintime analyze temporal --results-dir <run> [--out <folder>] [--samples 128] [--seed 0]``
 
+See Also:
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/sensitivity/)
+    - Sobol indices ([Sobol 2001](https://doi.org/10.1016/S0378-4754(00)00270-6); [Saltelli et al. 2010](https://doi.org/10.1016/j.cpc.2009.09.018)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/sensitivity/)
+
 License: BSD-3-Clause
 Author: Abhinav Mishra
 """
@@ -91,6 +97,12 @@ def run_gsa(sbml_path, parameters, proteins, *, n_samples: int = 128, seed: int 
     Returns:
         tuple[dict[str, pandas.DataFrame], dict, dict[str, int]]: Per protein a long table (time, parameter, S1,
         S1_conf, ST, ST_conf), the record of the design, and per protein the number of failed samples.
+
+    See Also:
+        - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+          [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/sensitivity/)
+        - Sobol indices ([Sobol 2001](https://doi.org/10.1016/S0378-4754(00)00270-6); [Saltelli et al. 2010](https://doi.org/10.1016/j.cpc.2009.09.018)):
+          [docs](https://matthiaskoenig.github.io/sbmlsim/sensitivity/)
     """
     from sbmlsim.sensitivity import indices
     from sbmlsim.simulation import Scan

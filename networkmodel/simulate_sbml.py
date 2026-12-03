@@ -7,6 +7,14 @@ parameters (c_k, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale; the derived quantities
 state, and integrates with CVODE.
 
 Entry points: ``simulate`` (trajectory at given times, PhosKinTime's state order) and ``rates`` (dy/dt at (t, y)).
+
+See Also:
+    - [libRoadRunner](https://github.com/sys-bio/roadrunner) ([Welsh et al. 2023](https://doi.org/10.1093/bioinformatics/btac770)):
+      [docs](https://libroadrunner.readthedocs.io/en/latest/), [tutorial](https://libroadrunner.readthedocs.io/en/latest/tutorial/tutorial.html)
+    - [SUNDIALS CVODE](https://github.com/LLNL/sundials) ([Hindmarsh et al. 2005](https://doi.org/10.1145/1089014.1089020)):
+      [docs](https://sundials.readthedocs.io/en/latest/cvode/index.html)
+    - [SBML](https://github.com/sbmlteam/sbml-specifications) ([Keating et al. 2020](https://doi.org/10.15252/msb.20199110)):
+      [docs](https://sbml.org/documents/specifications/)
 """
 from __future__ import annotations
 
@@ -175,7 +183,14 @@ def model_of(sys) -> SbmlModel:
 
 def simulate(sys, t_eval, *, rtol: float, atol: float, max_steps: int, y0=None) -> np.ndarray:
     """Trajectory of the System's SBML model from ``y0`` (default ``sys.y0()``) at ``t_eval`` (see
-    ``SbmlModel.simulate``)."""
+    ``SbmlModel.simulate``).
+
+    See Also:
+        - [libRoadRunner](https://github.com/sys-bio/roadrunner) ([Welsh et al. 2023](https://doi.org/10.1093/bioinformatics/btac770)):
+          [docs](https://libroadrunner.readthedocs.io/en/latest/), [tutorial](https://libroadrunner.readthedocs.io/en/latest/tutorial/tutorial.html)
+        - [SUNDIALS CVODE](https://github.com/LLNL/sundials) ([Hindmarsh et al. 2005](https://doi.org/10.1145/1089014.1089020)):
+          [docs](https://sundials.readthedocs.io/en/latest/cvode/index.html)
+    """
     return model_of(sys).simulate(sys, t_eval, rtol=rtol, atol=atol, max_steps=max_steps, y0=y0)
 
 
