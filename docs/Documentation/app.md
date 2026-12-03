@@ -14,9 +14,21 @@ only inside the workspace. Closing it (Ctrl+C) stops a run it started.
 
 ## Video tutorial
 
-A complete run on the synthetic example (`phoskintime example`), from creating the project to the bundle download
-(1 min 45 s, no sound; the captions are part of the recording; the few minutes of the run's waiting are cut). The
-example's values are invented curves, so the fit itself means nothing. Recorded with `tools/record_app_video.cjs`.
+The three ways to use PhosKinTime on the synthetic example (`phoskintime example`), about 5 minutes, no sound (the
+captions are part of the recording; waits are cut):
+
+1. the app: project, settings, validation, run (the fit in sbmlsim), results, the **Experiments** card (kinase
+   knockout and inhibition, dose response, gene knockdown, pulse, design D5; each in sbmlsim, with an experiment
+   bundle to download), the `profiles` analysis (profile likelihoods) and the run bundle;
+2. a Python script with `networkmodel.api` and `networkmodel.sim`
+   ([example_library.py](../assets/video/example_library.py)): fit, tables, a drug washed out, a removed edge, a dose
+   response, and the figure it draws;
+3. the command line: `phoskintime example`, `validate`, `run`, `bundle verify`, `simulate run` / `show`,
+   `analyze summary` and the identifiability counts of the app's profiles.
+
+The example's values are invented curves, so neither the fit nor any prediction means anything. The script and
+command-line parts show the real output of the commands, drawn as a terminal page (paths shortened to `~`, long log
+stretches left out). Recorded with `tools/record_app_video.cjs` and the `tools/video_*` helpers.
 
 <video controls preload="metadata" width="100%">
   <source src="../assets/video/phoskintime-app.webm" type="video/webm">
@@ -40,7 +52,7 @@ finished, failed, stopped) with the exit code. **Stop** ends the run. One run at
 **Results and bundle.** For a finished run: the objective, the multistart record (starts, converged, accepted), the
 fitted parameters with their identifiability labels, and what the run does not have. **Bundle** writes and checks the
 run bundle `<run>/<run name>.pkt.zip` (every run writes it unless run with `--no-bundle`) and downloads it. Plots
-and interactive views are in [PhosKinTime-Vis](https://github.com/bibymaths/phoskintime-vis), which reads the bundle.
+and interactive views are in [PhosKinTime-Vis](https://biovisforge.github.io/phoskintime-vis/), which reads the bundle.
 
 **Analyses.** The run-based analyses and exports of `phoskintime analyze` / `export` run in the background with their
 own log and a stop button: `summary`, `profiles`, `design`, `insights`, `temporal`, `accumulators`, `sbml`, `petab`.
