@@ -138,6 +138,15 @@ The profiles use `profile_walk = "restarts"` (the default): every point is re-op
 from several shaken copies of it (`profile_restarts = 8`). This costs time and avoids intervals that look narrower
 than they are. See [Configuration reference](../Documentation/configuration.md#profiles).
 
+!!! tip "Profiles are slow on a laptop"
+    Every step is fitted nine times. The work runs in parallel, so the time depends on your number of cores: a model
+    with about 20 parameters takes minutes on a server with many cores, and can take hours on a few.
+
+    - Profile only the parameters you care about: `--indices 0,3` (or `profile_indices` in the config).
+    - Run it overnight, or on a server; the results do not depend on the number of cores.
+    - `--restarts 2` is faster for a first look. Repeat with the default before you report intervals: fewer restarts
+      can give intervals that look narrower than they are.
+
 ### Profile every parameter of a finished run
 
 No refit is needed, and the run is not changed. Results go into `<run>/analysis/profiles/`:
