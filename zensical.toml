@@ -18,6 +18,22 @@ Copyright &copy; 2025-2026 <a href="https://bibymaths.github.io">Abhinav Mishra<
 """
 nav = [
   { "Home" = "index.md" },
+  { "Learn (beginners)" = [
+    { "Start here" = "Learn/index.md" },
+    { "1. What is a model?" = "Learn/what_is_a_model.md" },
+    { "2. Install from zero" = "Learn/install.md" },
+    { "3. Your first model" = "Learn/first_model.md" },
+    { "4. Prepare your own inputs" = "Learn/your_data.md" },
+    { "5. Build the model" = "Learn/build_model.md" },
+    { "6. Validate and fit" = "Learn/validate_and_fit.md" },
+    { "7. Read the results" = "Learn/results.md" },
+    { "8. Simulate experiments" = "Learn/experiments.md" },
+    { "9. Save and share" = "Learn/save_and_share.md" },
+    { "10. App, command line or Python" = "Learn/three_ways.md" },
+    { "Troubleshooting" = "Learn/troubleshooting.md" },
+    { "Glossary" = "Learn/glossary.md" },
+    { "Learn the underlying tools" = "Learn/further_reading.md" },
+  ] },
   { "Command line" = "Documentation/cli.md" },
   { "The PhosKinTime app" = "Documentation/app.md" },
   { "Library" = "Documentation/library.md" },
