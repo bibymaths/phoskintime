@@ -8,7 +8,7 @@ This script analyzes a fitted networkmodel run to extract 4 biological insights:
 3. Transcriptional Saturation (Digital switching behavior).
 4. Feedback Gain (Revolving door loops).
 
-The fitted System is rebuilt by the code the fit used (networkmodel.PosteriorObjective.load_run_system: the run's
+The fitted System is rebuilt by the code the fit used (phoskintime.networkmodel.PosteriorObjective.load_run_system: the run's
 inputs, weights, scaling, tf_orphan_policy, weight smoothing and fitted parameters; final phase A5, KNOWN_ISSUES N31);
 the script no longer builds its own proxy network.
 
@@ -41,9 +41,9 @@ import numpy as np
 import pandas as pd
 from scipy.signal import correlate
 
-from networkmodel.network import Index, System
-from networkmodel.simulate import simulate_and_measure
-from config.logconf import setup_logger
+from phoskintime.networkmodel.network import Index, System
+from phoskintime.networkmodel.simulate import simulate_and_measure
+from phoskintime.config.logconf import setup_logger
 
 logger = setup_logger()
 
@@ -62,9 +62,9 @@ def _transcription_gain(ode_sys, idx, time_grid):
     Returns:
         np.ndarray: One gain per protein.
     """
-    from networkmodel.config import ODE_ABS_TOL, ODE_MAX_STEPS, ODE_REL_TOL
-    from networkmodel.exchange.sbml import sid
-    from networkmodel.simulate_sbml import model_of
+    from phoskintime.networkmodel.config import ODE_ABS_TOL, ODE_MAX_STEPS, ODE_REL_TOL
+    from phoskintime.networkmodel.exchange.sbml import sid
+    from phoskintime.networkmodel.simulate_sbml import model_of
 
     sm = model_of(ode_sys)
     rr = sm.rr
@@ -271,7 +271,7 @@ def main(argv=None):
     parser.add_argument("--cores", type=int, default=1)
     args = parser.parse_args(argv)
 
-    from common.posthoc import PostHoc
+    from phoskintime.common.posthoc import PostHoc
 
     run_dir = Path(args.output_dir)
     if not (run_dir / "fitted_params_picked.json").exists():
@@ -282,8 +282,8 @@ def main(argv=None):
                      inputs=[run_dir / "fitted_params_picked.json"])
     except ValueError as exc:
         parser.error(str(exc))
-    from networkmodel import parameterisation as P
-    from networkmodel.PosteriorObjective import load_run_system
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.PosteriorObjective import load_run_system
 
     with ph:
         P.set_mode_from_run(run_dir)

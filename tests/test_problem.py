@@ -1,5 +1,5 @@
-"""networkmodel.problem: one problem definition for the fit and every rebuild; the model specification written once
-(D1, D2 P2). Synthetic data only (networkmodel.example)."""
+"""phoskintime.networkmodel.problem: one problem definition for the fit and every rebuild; the model specification written once
+(D1, D2 P2). Synthetic data only (phoskintime.networkmodel.example)."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import shutil
 import numpy as np
 import pytest
 
-from networkmodel import problem as pm
+from phoskintime.networkmodel import problem as pm
 
 
 # ---- files ------------------------------------------------------------------------------------------------------------
@@ -59,7 +59,7 @@ def test_an_old_run_with_only_posterior_payload_is_refused(tmp_path):
 
 
 def test_check_rebuild_uses_the_documented_relative_tolerance():
-    from networkmodel.utils import REBUILD_TOLERANCE_REL
+    from phoskintime.networkmodel.utils import REBUILD_TOLERANCE_REL
 
     assert REBUILD_TOLERANCE_REL == 1e-8
     pm.check_rebuild(100.0 * (1 + 0.5e-8), 100.0, what="x")
@@ -76,20 +76,20 @@ def build_synthetic(tmp_path, monkeypatch, *, extra=(), prior_file="priors_logno
     build_problem -> fit_prior -> write_model_spec), inputs inside the run folder. Returns (run, problem, args)."""
     import logging
 
-    from networkmodel.PosteriorObjective import build_run_system, live_settings
-    from networkmodel.example import write_inputs
-    from networkmodel.run_settings import load_run_settings
-    from networkmodel.runner import _record_effective_settings, initialize_run_contract, parse_runtime_args
+    from phoskintime.networkmodel.PosteriorObjective import build_run_system, live_settings
+    from phoskintime.networkmodel.example import write_inputs
+    from phoskintime.networkmodel.run_settings import load_run_settings
+    from phoskintime.networkmodel.runner import _record_effective_settings, initialize_run_contract, parse_runtime_args
     from tests.synthetic_network import ROOT
 
-    monkeypatch.setenv("PHOSKINTIME_NETWORKMODEL_CONFIG", str(ROOT / "config.toml"))
+    monkeypatch.setenv("PHOSKINTIME_NETWORKMODEL_CONFIG", str(ROOT / "configs" / "config.toml"))
     run = tmp_path / "run"
     p = write_inputs(run / "in")
-    argv = ["--conf", str(ROOT / "config.toml"), "--output-dir", str(run), "--cores", "1",
+    argv = ["--conf", str(ROOT / "configs" / "config.toml"), "--output-dir", str(run), "--cores", "1",
             *[x for k in ("kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt")
               for x in (f"--{k.replace('_', '-')}", str(p[k]))], *extra]
     args, _ = parse_runtime_args(argv)
-    args.prior_file = str(ROOT / prior_file)
+    args.prior_file = str(ROOT / "configs" / prior_file)
     args = initialize_run_contract(args)
     log = logging.getLogger("test_problem")
     net = build_run_system(args, {}, live_settings(args), log=log)

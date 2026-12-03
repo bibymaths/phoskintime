@@ -9,7 +9,7 @@ from tests.test_parameter_status import _case
 
 
 def test_without_profiles_nothing_is_called_estimate():
-    from networkmodel.utils import parameter_status
+    from phoskintime.networkmodel.utils import parameter_status
 
     d, names, slices, th, xl, xu = _case()
     st = parameter_status(names, th, xl, xu, slices, d, fixed_names=["c_k[K3]"]).set_index("parameter")
@@ -20,7 +20,7 @@ def test_without_profiles_nothing_is_called_estimate():
 
 
 def test_with_profiles_interior_labels_follow_the_profile():
-    from networkmodel.utils import parameter_status
+    from phoskintime.networkmodel.utils import parameter_status
 
     d, names, slices, th, xl, xu = _case()
     ident = {"c_k[K1]": "estimate (two-sided)", "tf_scale": "upper limit only"}

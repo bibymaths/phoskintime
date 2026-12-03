@@ -14,7 +14,7 @@ NONE = pd.DataFrame(columns=["protein", "time", "fc"])
 
 
 def test_phospho_drive_uses_the_orphans_own_sites_which_the_kinase_net_filter_removes():
-    from networkmodel.tf_orphans import prepare_regulators
+    from phoskintime.networkmodel.tf_orphans import prepare_regulators
 
     filtered = PHO[PHO["protein"] == "ABL2"]  # what the runner keeps for the loss
     _, tf, _, info = prepare_regulators(KIN, TF, NONE, filtered, NONE, policy="data_drive", measurement="phospho",
@@ -24,7 +24,7 @@ def test_phospho_drive_uses_the_orphans_own_sites_which_the_kinase_net_filter_re
 
 
 def test_driven_tf_observations_leave_the_loss_frames():
-    from networkmodel.tf_orphans import drop_driven_observations
+    from phoskintime.networkmodel.tf_orphans import drop_driven_observations
 
     out = drop_driven_observations({"driven": {"TP53": {}}}, PHO)[0]
     assert list(out["protein"]) == ["ABL2"]
@@ -33,7 +33,7 @@ def test_driven_tf_observations_leave_the_loss_frames():
 def test_runner_and_rebuild_pass_the_unfiltered_phospho_data():
     import inspect
 
-    from networkmodel import PosteriorObjective, runner
+    from phoskintime.networkmodel import PosteriorObjective, runner
 
     # Final phase A1: the runner builds its network through PosteriorObjective.build_run_system (one data path).
     assert "drive_pho=df_pho_unfiltered" in inspect.getsource(PosteriorObjective.build_run_system)
@@ -41,7 +41,7 @@ def test_runner_and_rebuild_pass_the_unfiltered_phospho_data():
 
 
 def test_indefinite_members_are_left_out_of_mu_and_tau():
-    from networkmodel.empirical_bayes import pool_update
+    from phoskintime.networkmodel.empirical_bayes import pool_update
 
     m, V = np.array([-1.0, 1.0, 5.0]), np.array([0.5, 0.5, np.nan])
     mu, tau, n = pool_update(m, V, indefinite=np.array([False, False, True]))
@@ -51,7 +51,7 @@ def test_indefinite_members_are_left_out_of_mu_and_tau():
 
 
 def test_outer_loop_keeps_mu_and_tau_when_every_member_is_indefinite():
-    from networkmodel.empirical_bayes import run_empirical_bayes
+    from phoskintime.networkmodel.empirical_bayes import run_empirical_bayes
 
     def inner(values, theta):
         return {"theta": theta, "objective": 1.0, "ln_members": {"g": np.array([7.0, 9.0])},
@@ -63,11 +63,11 @@ def test_outer_loop_keeps_mu_and_tau_when_every_member_is_indefinite():
 
 def test_temporal_sensitivity_uses_the_shared_rebuild(monkeypatch):
     """DECISIONS_S6 3c: no redirection of its own; since R7 the analysis rebuilds the run through the shared problem
-    rebuild (networkmodel.exchange.sbml.fitted_plan -> load_problem) and simulates its SBML model in sbmlsim
+    rebuild (phoskintime.networkmodel.exchange.sbml.fitted_plan -> load_problem) and simulates its SBML model in sbmlsim
     (end to end in tests/test_temporal_sensitivity.py)."""
     import inspect
 
-    import networkmodel.analysis.temporal_sensitivity as ts
+    import phoskintime.networkmodel.analysis.temporal_sensitivity as ts
 
     assert not hasattr(ts, "redirect_orphan_tfs")
     assert "fitted_plan(results_dir)" in inspect.getsource(ts) and "load_run_system" not in inspect.getsource(ts)

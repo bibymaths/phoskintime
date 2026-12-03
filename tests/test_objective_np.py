@@ -1,4 +1,4 @@
-"""networkmodel.objective_np (PhosKinTime's objective on the SBML model, without JAX) equals the JAX objective it
+"""phoskintime.networkmodel.objective_np (PhosKinTime's objective on the SBML model, without JAX) equals the JAX objective it
 replaces (PHASE_FINAL_ADD6 A: "replace and reorient when the numbers are checked").
 
 The trajectories come from two integrators at the run's rtol 1e-8, so the objectives agree within integration error
@@ -23,10 +23,10 @@ _CHECK = r"""
 import json, sys
 from pathlib import Path
 import numpy as np
-from networkmodel import parameterisation as P
+from phoskintime.networkmodel import parameterisation as P
 run = Path(sys.argv[1]); P.set_mode_from_run(run)
-from networkmodel.problem import load_problem
-from networkmodel.objective_np import Objective
+from phoskintime.networkmodel.problem import load_problem
+from phoskintime.networkmodel.objective_np import Objective
 pb = load_problem(run, check=False)
 lo, hi = np.asarray(pb.lower, float), np.asarray(pb.upper, float)
 rng = np.random.default_rng(1)
@@ -61,7 +61,7 @@ SMOOTHING = ["--weight-smoothing-estimate", "true", "--weight-smoothing-kin", "0
 
 def pooled_priors(folder, pooling: str, source: str = "priors_lognormal.toml"):
     """The repository's priors file with the D_i group pooled (``pooling = "<pooling>"``)."""
-    text = (ROOT / source).read_text(encoding="utf-8")
+    text = (ROOT / "configs" / source).read_text(encoding="utf-8")
     head = "[group.D_i]\n"
     assert text.count(head) == 1
     folder.mkdir(parents=True, exist_ok=True)
@@ -76,7 +76,7 @@ def test_the_numpy_objective_equals_the_jax_objective(tmp_path, case):
     ``steady_state``: initial_condition_policy steady_state_all (roadrunner's rest point under the drive held at t0,
     accepted with PhosKinTime's rule, against the JAX Newton solve); ``fixed_tau``: pooling fixed_tau of D_i (the pooled
     penalty term with mu on the tail of θ)."""
-    log = ["--observation-model", "log_fc_gaussian", "--prior-file", str(ROOT / "priors_likelihood.toml")]
+    log = ["--observation-model", "log_fc_gaussian", "--prior-file", str(ROOT / "configs" / "priors_likelihood.toml")]
     flags = {"linear": [], "smoothing": SMOOTHING, "log": log,
              "steady_state": ["--initial-condition-policy", "steady_state_all"],
              "fixed_tau": ["--prior-file", str(pooled_priors(tmp_path / "priors", "fixed_tau"))]}[case]

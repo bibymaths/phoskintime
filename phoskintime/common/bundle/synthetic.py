@@ -1,7 +1,7 @@
 """A small synthetic network-model run folder, for bundle tests and phoskintime-vis's upstream fixtures.
 
 The numbers are invented (smooth deterministic curves, no data, no model fit); the folder has the file layout of a
-finished ``networkmodel.runner`` run so that `make_bundle` exercises every mapping. Bundles built from it carry the
+finished ``phoskintime.networkmodel.runner`` run so that `make_bundle` exercises every mapping. Bundles built from it carry the
 warning ``synthetic``.
 
 Entry points: ``write_synthetic_run`` and ``write_synthetic_fixtures``.
@@ -37,7 +37,7 @@ def write_synthetic_run(folder, git_commit: str | None = None) -> Path:
     Returns:
         Path: the run folder.
     """
-    from common.results import code_provenance, git_commit as head
+    from phoskintime.common.results import code_provenance, git_commit as head
 
     run = Path(folder)
     run.mkdir(parents=True, exist_ok=True)
@@ -116,7 +116,7 @@ def write_synthetic_run(folder, git_commit: str | None = None) -> Path:
                   for i, g in enumerate(GENES)]).to_csv(run / "steady_state_summary/steady_state_protein_summary.csv",
                                                        index=False)
     (run / "config_resolved.yaml").write_text("# synthetic run (bundle fixture)\nnetworkmodel:\n  model: distributive\n")
-    (run / "command.txt").write_text("synthetic fixture: common.bundle.synthetic.write_synthetic_run\n")
+    (run / "command.txt").write_text("synthetic fixture: phoskintime.common.bundle.synthetic.write_synthetic_run\n")
     (run / "console.log").write_text("synthetic run: no model was fitted\n")
     inp = run / "inputs"
     inp.mkdir(exist_ok=True)
@@ -149,7 +149,7 @@ def write_synthetic_fixtures(out_dir) -> list[Path]:
     """
     import tempfile
 
-    from common.bundle.build import make_bundle
+    from phoskintime.common.bundle.build import make_bundle
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)

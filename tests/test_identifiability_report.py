@@ -1,6 +1,6 @@
 """P1 (orchestration audit): one identifiability report for the runner and the milestone profiles.
 
-``networkmodel.utils.identifiability_report`` gives the labels (with the unstable-reference override,
+``phoskintime.networkmodel.utils.identifiability_report`` gives the labels (with the unstable-reference override,
 DECISIONS_C1_REFINE A), the profile intervals, the rebuild check (data term at theta-hat from the rebuild vs the
 fit; a mismatch sets every label to "not assessed") and the fit-inside-interval verdict (only with a usable
 reference, DECISIONS_S3 item 1). The runner's former inline block is the reference behaviour: ``_legacy_runner`` below
@@ -61,7 +61,7 @@ def _inputs(*, usable=True, status="converged", rebuild_delta=0.0, unstable=(), 
 def _legacy_runner(profile_summary, profile_reference, profile_refinement, parameter_names, theta_best, xl, xu,
                    best_f, loss_breakdown, n_total_obs):
     """runner.py before P1 (the identifiability block), verbatim apart from logging and the inputs."""
-    from networkmodel.utils import PROFILE_LABEL_RULE, PROFILE_RULE, identifiability_from_profile
+    from phoskintime.networkmodel.utils import PROFILE_LABEL_RULE, PROFILE_RULE, identifiability_from_profile
 
     _ident, _ident_meta, _profile_info, _fit_gap = {}, {"profiles_run": False}, {}, None
     if profile_summary is not None and len(profile_summary) and profile_reference is not None:
@@ -69,7 +69,7 @@ def _legacy_runner(profile_summary, profile_reference, profile_refinement, param
         _details, _better = {}, []
         _ref_status = str(profile_reference.get("status", ""))
         _th_ref = np.asarray(profile_reference.get("theta_ref", theta_best), dtype=float)
-        from networkmodel import parameterisation as _param2
+        from phoskintime.networkmodel import parameterisation as _param2
 
         _sp = lambda _x: _param2.to_physical_np(_x, "logaddexp")  # noqa: E731
         if profile_reference.get("usable", profile_reference.get("converged", False)):
@@ -85,7 +85,7 @@ def _legacy_runner(profile_summary, profile_reference, profile_refinement, param
             if _pname in _profile_info:
                 _profile_info[_pname].update(lower=_r["interval"][0], upper=_r["interval"][1])
             _better += _r["better_points"]
-        from networkmodel.utils import UNSTABLE_REFERENCE_LABEL
+        from phoskintime.networkmodel.utils import UNSTABLE_REFERENCE_LABEL
 
         for _pname in (profile_refinement or {}).get("unstable_parameters", []):
             if _pname in _ident:
@@ -131,7 +131,7 @@ def _canon(x):
 
 
 def _report(i, **kw):
-    from networkmodel.utils import identifiability_report
+    from phoskintime.networkmodel.utils import identifiability_report
 
     return identifiability_report(i["summary"], i["reference"], i["refinement"], NAMES, i["theta"], i["xl"], i["xu"],
                                   data_fit=i["best_f"] - i["breakdown"]["prior"], **kw)
@@ -161,7 +161,7 @@ def test_report_reproduces_the_runner_block(case):
 
 
 def test_parameter_status_is_unchanged_for_a_representative_run():
-    from networkmodel.utils import parameter_status
+    from phoskintime.networkmodel.utils import parameter_status
 
     i = _inputs(unstable=("p3",))
     ident, _, info, gap = _legacy_runner(i["summary"], i["reference"], i["refinement"], NAMES, i["theta"],
@@ -177,7 +177,7 @@ def test_parameter_status_is_unchanged_for_a_representative_run():
 
 
 def test_without_profiles_or_without_reference():
-    from networkmodel.utils import identifiability_report
+    from phoskintime.networkmodel.utils import identifiability_report
 
     i = _inputs()
     args = (NAMES, i["theta"], i["xl"], i["xu"])
@@ -208,7 +208,7 @@ def test_report_table_and_verdicts():
 def test_runner_uses_the_shared_report():
     from pathlib import Path
 
-    import networkmodel.runner as runner
+    import phoskintime.networkmodel.runner as runner
 
     src = Path(runner.__file__).read_text(encoding="utf-8")
     assert "identifiability_report(" in src

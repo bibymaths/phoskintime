@@ -20,10 +20,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from networkmodel.sim.experiments import Experiment, apply_structure, parameter_changes, read_spec
-from networkmodel.sim.model import FittedModel, load
-from networkmodel.sim.run import TOLERANCES, outputs, simulate
-from networkmodel.sim.web import WebError, node, simulate_node
+from phoskintime.networkmodel.sim.experiments import Experiment, apply_structure, parameter_changes, read_spec
+from phoskintime.networkmodel.sim.model import FittedModel, load
+from phoskintime.networkmodel.sim.run import TOLERANCES, outputs, simulate
+from phoskintime.networkmodel.sim.web import WebError, node, simulate_node
 
 GOLDEN = Path(__file__).resolve().parent / "golden"
 MODELS = ("distributive", "sequential", "combinatorial", "saturation")

@@ -1,13 +1,13 @@
 # Utils
 
-Helpers in `common/utils/`.
+Helpers in `phoskintime/common/utils/`.
 
 ### `display.py`
-- `format_duration(seconds)`: human-readable durations for the log formatter (`config/logconf.py`).
+- `format_duration(seconds)`: human-readable durations for the log formatter (`phoskintime/config/logconf.py`).
 
 ### `tables.py`
 - **Purpose**: Generates hierarchical tables for alpha and beta values of a KinOpt result workbook and saves them in
-  LaTeX and CSV formats (`pixi run python common/utils/tables.py <kinopt_results.xlsx> [--outdir <dir>]`; default
+  LaTeX and CSV formats (`pixi run python -m phoskintime.common.utils.tables <kinopt_results.xlsx> [--outdir <dir>]`; default
   output: the `[paths]` results directory).
 - **Key Features**:
   - Processes alpha and beta values from Excel files.

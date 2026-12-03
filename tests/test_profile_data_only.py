@@ -19,14 +19,14 @@ CHI2 = 3.841458820694124
 
 # ---------------------------------------------------------------- item 1
 def test_threshold_is_chi2_times_reference_over_n_eff():
-    from networkmodel.utils import profile_threshold
+    from phoskintime.networkmodel.utils import profile_threshold
 
     assert np.isclose(profile_threshold(f_ref=0.04, n_eff=100), CHI2 * 0.04 / 100)
     assert profile_threshold(f_ref=float("nan"), n_eff=10) != profile_threshold(f_ref=float("nan"), n_eff=10)
 
 
 def test_n_eff_counts_residuals_of_active_terms_without_baseline_rows():
-    from networkmodel.utils import n_eff_from_loss_data
+    from phoskintime.networkmodel.utils import n_eff_from_loss_data
 
     ld = {"t_prot": np.array([0, 1, 2, 0, 1]), "obs_prot": np.array([1.0, 1.2, 0.9, 1.0, 1.1]),
           "w_prot": np.ones(5), "prot_base_idx": 0,
@@ -40,7 +40,7 @@ def test_n_eff_counts_residuals_of_active_terms_without_baseline_rows():
 
 @pytest.mark.parametrize("v,lo,hi", [(0.07, 1e-4, 50.0), (2.0, 1.5, 3.0), (1e-3, 1e-4, 1e4)])
 def test_grid_is_log_spaced_to_both_bounds_with_three_points_per_decade(v, lo, hi):
-    from networkmodel.utils import profile_grid_physical
+    from phoskintime.networkmodel.utils import profile_grid_physical
 
     below, above = profile_grid_physical(v, lo, hi, n_per_side=5)
     for side, bound in ((below, lo), (above, hi)):
@@ -52,7 +52,7 @@ def test_grid_is_log_spaced_to_both_bounds_with_three_points_per_decade(v, lo, h
 
 
 def test_grid_side_is_empty_at_a_bound():
-    from networkmodel.utils import profile_grid_physical
+    from phoskintime.networkmodel.utils import profile_grid_physical
 
     below, above = profile_grid_physical(1e-4, 1e-4, 10.0, n_per_side=5)
     assert len(below) == 0 and len(above) == 5
@@ -79,14 +79,14 @@ def _prof(below_f, above_f, conv_b=None, conv_a=None):
     ([1.0], [1.0, 1.0], "not assessed"),
 ])
 def test_side_rules(b, a, label):
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     out = identifiability_from_profile(_prof(b, a), f_ref=1.0, threshold=0.1)
     assert out["label"] == label
 
 
 def test_non_converged_points_do_not_count():
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     out = identifiability_from_profile(_prof([1.5, 5.0], [1.5, 5.0], conv_b=[False, False], conv_a=[True, False]),
                                        f_ref=1.0, threshold=0.1)
@@ -95,7 +95,7 @@ def test_non_converged_points_do_not_count():
 
 
 def test_nonfinite_reference_or_threshold_is_not_assessed():
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     for f_ref, thr in ((float("nan"), 0.1), (1.0, float("nan")), (float("inf"), 0.1)):
         assert identifiability_from_profile(_prof([2, 3], [2, 3]), f_ref=f_ref, threshold=thr)["label"] == \
@@ -103,7 +103,7 @@ def test_nonfinite_reference_or_threshold_is_not_assessed():
 
 
 def test_points_better_than_reference_are_flagged():
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     out = identifiability_from_profile(_prof([0.9, 2.0], [1.3, 3.0]), f_ref=1.0, threshold=0.1)
     assert out["label"] == "estimate (two-sided)"  # labelled against the reference, but flagged
@@ -113,7 +113,7 @@ def test_points_better_than_reference_are_flagged():
 
 # ---------------------------------------------------------------- review C1-review MJ-1, MJ-2
 def test_n_eff_skips_modalities_with_zero_weight():
-    from networkmodel.utils import n_eff_from_loss_data
+    from phoskintime.networkmodel.utils import n_eff_from_loss_data
 
     ld = {"t_prot": np.array([1, 2]), "obs_prot": np.array([1.2, 0.9]), "w_prot": np.ones(2), "prot_base_idx": 0,
           "t_rna": np.array([1, 3]), "obs_rna": np.array([1.5, 2.0]), "w_rna": np.ones(2), "rna_base_idx": 0}
@@ -123,7 +123,7 @@ def test_n_eff_skips_modalities_with_zero_weight():
 
 
 def test_non_converged_points_below_the_reference_are_flagged_too():
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     out = identifiability_from_profile(_prof([0.8, 2.0, 3.0], [1.3, 3.0], conv_b=[False, True, True]),
                                        f_ref=1.0, threshold=0.1)

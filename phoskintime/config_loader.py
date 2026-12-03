@@ -1,8 +1,9 @@
-"""Loader of ``config.toml``, the single configuration file of all PhosKinTime workflows.
+"""Loader of ``config.toml``, the single configuration file of all PhosKinTime workflows (``configs/config.toml`` in a
+clone, ``config.toml`` in a project folder of your own).
 
 ``load`` returns one table (with its ``modes`` overrides merged) plus the ``[paths]`` table and the project root;
-``config.constants`` uses it. ``load_config_toml`` parses and validates the `[networkmodel]` table into a
-``PhosKinConfig``; ``networkmodel.config`` uses it.
+``phoskintime.config.constants`` uses it. ``load_config_toml`` parses and validates the `[networkmodel]` table into a
+``PhosKinConfig``; ``phoskintime.networkmodel.config`` uses it.
 """
 from __future__ import annotations
 
@@ -19,36 +20,54 @@ except ModuleNotFoundError:  # pragma: no cover
     import tomli as tomllib  # py<3.11
 
 
+def find_config(folder: Path) -> Path | None:
+    """The configuration file of the project folder ``folder``: ``configs/config.toml`` (a clone of PhosKinTime), else
+    ``config.toml`` (a project of your own, e.g. from ``phoskintime example``).
+
+    Args:
+        folder (Path): A candidate project root.
+
+    Returns:
+        Path | None: The file, or None if the folder has neither.
+    """
+    for rel in ("configs/config.toml", "config.toml"):
+        if (folder / rel).is_file():
+            return folder / rel
+    return None
+
+
 def _project_root() -> Path:
     """
-    Find the project root: the folder with ``config.toml``.
+    Find the project root: the folder with ``configs/config.toml`` or ``config.toml`` (``find_config``).
 
-    Order: the folders above this file (a clone: the config.toml next to the code is the project's); else the working
-    directory and its parents (an installed wheel has no config.toml next to the code); else the working directory.
+    Order: the folder above the package and its parents (a clone: its ``configs/config.toml`` is the project's); else
+    the working directory and its parents (an installed wheel has no config.toml next to the code); else the working
+    directory.
 
     Returns:
         The root directory of the project.
     """
-    start = Path(__file__).resolve().parent
+    start = _code_root()
     for p in [start, *start.parents]:
-        if (p / "config.toml").is_file():
+        if (p / "configs" / "config.toml").is_file():
             return p
     cwd = Path.cwd().resolve()
     for p in [cwd, *cwd.parents]:
-        if (p / "config.toml").is_file():
+        if find_config(p):
             return p
     return cwd
 
 
 def _code_root() -> Path:
-    """The folder of this file: the repository root in a clone, site-packages in an installed wheel."""
-    return Path(__file__).resolve().parent
+    """The folder holding the ``phoskintime`` package: the repository root in a clone, site-packages in an installed
+    wheel."""
+    return Path(__file__).resolve().parents[1]
 
 
 #: initial state of a run: from the data, the pre-stimulus steady state, or the fixed default state
 INITIAL_CONDITION_POLICIES = ("data", "steady_state_all", "model_defaults")
 
-#: the project's concept DOI (all versions, Zenodo); the same constant as the run bundle's (common.bundle.build)
+#: the project's concept DOI (all versions, Zenodo); the same constant as the run bundle's (phoskintime.common.bundle.build)
 PROJECT_DOI = "10.5281/zenodo.15334702"
 
 
@@ -91,7 +110,7 @@ def project_info() -> dict[str, str]:
 def shipped_file(name: str) -> Path:
     """A default file shipped with PhosKinTime: ``config.toml`` and the ``priors_*.toml`` files.
 
-    In a clone they sit next to the code; an installed wheel carries them in ``<prefix>/share/phoskintime/``
+    In a clone they sit in ``configs/``; an installed wheel carries them in ``<prefix>/share/phoskintime/``
     (``[tool.setuptools.data-files]`` in pyproject.toml).
 
     Args:
@@ -105,10 +124,11 @@ def shipped_file(name: str) -> Path:
     """
     import sysconfig
 
-    for folder in (_code_root(), Path(sysconfig.get_path("data")) / "share" / "phoskintime"):
+    for folder in (_code_root() / "configs", Path(sysconfig.get_path("data")) / "share" / "phoskintime"):
         if (folder / name).is_file():
             return folder / name
-    raise FileNotFoundError(f"{name} is neither next to the code nor in the installed share/phoskintime folder")
+    raise FileNotFoundError(f"{name} is neither in the configs/ folder next to the code nor in the installed "
+                            "share/phoskintime folder")
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -136,7 +156,7 @@ def load(mode: str, section: str) -> dict[str, Any]:
     """
     Load configuration for a specific mode and section.
 
-    Reads ``config.toml`` from the project root (``_project_root``; none: empty tables), takes the table ``section``, merges
+    Reads the configuration file of the project root (``_project_root``, ``find_config``; none: empty tables), takes the table ``section``, merges
     ``<section>.modes.<mode>`` over it (recursively) and adds ``_paths`` (the ``[paths]`` table) and ``_root`` (the
     project root as a string). Results are cached per (mode, section).
 
@@ -148,9 +168,9 @@ def load(mode: str, section: str) -> dict[str, Any]:
         dict[str, Any]: The loaded configuration.
     """
     root = _project_root()
-    config = root / "config.toml"
+    config = find_config(root)
     raw = {}
-    if config.is_file():  # an installed package without a project (phoskintime example, --help) has none
+    if config:  # an installed package without a project (phoskintime example, --help) has none
         with config.open("rb") as f:
             raw = tomllib.load(f)
 
@@ -165,10 +185,10 @@ def load(mode: str, section: str) -> dict[str, Any]:
 
 
 # Phokintime Global Config
-# sync with networkmodel/config.py
-# TODO: Both config_loader.py and networkmodel/config.py load overlapping configuration
+# sync with phoskintime/networkmodel/config.py
+# TODO: Both phoskintime/config_loader.py and phoskintime/networkmodel/config.py load overlapping configuration
 # surfaces from config.toml. They should be unified in a future refactor so that
-# networkmodel/config.py imports from config_loader.py rather than duplicating logic.
+# phoskintime/networkmodel/config.py imports from phoskintime/config_loader.py rather than duplicating logic.
 # See: https://github.com/bibymaths/phoskintime/issues (technical debt)
 
 @dataclass(frozen=True)
@@ -199,7 +219,7 @@ class PhosKinConfig:
         regularization_rna (float): Key ``lambda_rna`` (or ``regularization.rna``).
         regularization_phospho (float): Key ``lambda_phospho`` (or ``regularization.phospho``).
         results_dir (str | Path): Key ``output_dir`` (or ``output_directory``).
-        options (dict): Registered run options (``networkmodel.options.parse_config``); ``tf_orphan_policy``,
+        options (dict): Registered run options (``phoskintime.networkmodel.options.parse_config``); ``tf_orphan_policy``,
             ``tf_data_drive_measurement``, ``data_drive_fallback``, ``weight_smoothing_kin`` and
             ``weight_smoothing_tf`` are copies of its entries.
         enable_hyperedge_preprocessing (bool): The ``hyperedge_*`` fields come from
@@ -245,7 +265,7 @@ class PhosKinConfig:
     profile_likelihood: bool = False
     profile_indices: str = ""
     # [networkmodel.posterior], [networkmodel.posterior.mcmc], [analysis.ensemble], [analysis.cbc_dec_26]
-    # (networkmodel.sections; validated, defaults filled in)
+    # (phoskintime.networkmodel.sections; validated, defaults filled in)
     sections: dict = field(default_factory=dict)
 
     # Data scaling & weighting
@@ -261,8 +281,8 @@ class PhosKinConfig:
     data_drive_fallback: str = "state"  # DECISIONS_S6 3b: TFs without the chosen data: "state" | "drop"
     weight_smoothing_kin: float = 0.0  # N32: λ of the kinase-site weights
     weight_smoothing_tf: float = 0.0  # N32: λ of the TF-target weights
-    # Registered run options (networkmodel.options.OPTIONS), validated; the five fields above are copies kept for
-    # networkmodel.config constants.
+    # Registered run options (phoskintime.networkmodel.options.OPTIONS), validated; the five fields above are copies kept for
+    # phoskintime.networkmodel.config constants.
     options: dict = field(default_factory=dict)
 
     # Sensitivity analysis
@@ -360,13 +380,13 @@ _NETWORKMODEL_TOP_LEVEL_KEYS = frozenset({
     "sensitivity_metric", "sensitivity_perturbation", "sensitivity_trajectories",
     "lambda_prior", "lambda_protein", "lambda_rna", "lambda_phospho", "prior_file", "parameterisation",
     "initial_condition_policy", "steady_state_tol",
-}) | frozenset(__import__("networkmodel.options", fromlist=["OPTIONS"]).BY_KEY)
+}) | frozenset(__import__("phoskintime.networkmodel.options", fromlist=["OPTIONS"]).BY_KEY)
 
 
 # [networkmodel] keys removed in v0.7.0: a config that still sets one is refused with the reason (owner decisions
 # PHASE_FINAL_ADD5/ADD6 D: the JAX backend and its options went; 2026-12-02: observable scaling T1.3 dropped).
-_JAX_FIT = "the fit runs in sbmlsim (least squares on the run's PEtab problem; networkmodel.fit_sbmlsim)"
-_NUTS = "the posterior is sbmlsim's Laplace approximation (networkmodel.posterior_sbmlsim)"
+_JAX_FIT = "the fit runs in sbmlsim (least squares on the run's PEtab problem; phoskintime.networkmodel.fit_sbmlsim)"
+_NUTS = "the posterior is sbmlsim's Laplace approximation (phoskintime.networkmodel.posterior_sbmlsim)"
 RETIRED_KEYS = {
     "optimizer": _JAX_FIT,
     **{f"lbfgsb_{k}": _JAX_FIT for k in ("maxiter", "maxfun", "ftol", "pgtol", "maxcor", "maxls")},
@@ -387,8 +407,8 @@ RETIRED_KEYS = {
     "bayes_tau_scale": _NUTS + "; hierarchical pooling has no Laplace form (PHASE_FINAL_ADD7 item 7)",
     "bayes_target_accept": _NUTS + " (no sampler)",
     "bayes_max_tree_depth": _NUTS + " (no sampler)",
-    "profile_method": "profiles are sbmlsim's profile likelihood (networkmodel.profiles_sbmlsim)",
-    "profile_stop_after": "profiles are sbmlsim's profile likelihood (networkmodel.profiles_sbmlsim)",
+    "profile_method": "profiles are sbmlsim's profile likelihood (phoskintime.networkmodel.profiles_sbmlsim)",
+    "profile_stop_after": "profiles are sbmlsim's profile likelihood (phoskintime.networkmodel.profiles_sbmlsim)",
     "profile_grid_size": "profiles are sbmlsim's profile likelihood, which chooses its own steps",
     "observable_scaling": "observable scaling (T1.3) was dropped (owner decision 2026-12-02); the observable is the "
                           "fold change",
@@ -525,7 +545,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     n_starts = int(cfg.get("n_starts", 5))
     profile_likelihood = bool(cfg.get("profile_likelihood", False))
     profile_indices = str(cfg.get("profile_indices", ""))
-    from networkmodel.sections import SectionError, from_toml
+    from phoskintime.networkmodel.sections import SectionError, from_toml
 
     try:
         sections = from_toml(full_cfg)
@@ -557,7 +577,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     if cfg.get("bounds"):
         raise ValueError(
             "[networkmodel.bounds] is not used: the optimizer bounds are computed from the data by "
-            "networkmodel.utils.calculate_bio_bounds (logged at run start, recorded in metadata.json). "
+            "phoskintime.networkmodel.utils.calculate_bio_bounds (logged at run start, recorded in metadata.json). "
             "Remove the [networkmodel.bounds] table; see KNOWN_ISSUES.md N2."
         )
     bounds_config: dict[str, tuple[float, float]] = {}
@@ -578,7 +598,7 @@ def load_config_toml(path: str | Path) -> PhosKinConfig:
     # "model_defaults": the fixed default state (mRNA and the unmodified protein 1.0, every other state 0.01) instead
     # of the data; formerly use_initial_condition_from_data = false
     use_initial_condition_from_data = initial_condition_policy != "model_defaults"
-    from networkmodel.options import OptionError, check_combinations, parse_config
+    from phoskintime.networkmodel.options import OptionError, check_combinations, parse_config
 
     try:
         options = parse_config(cfg)

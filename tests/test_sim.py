@@ -1,4 +1,4 @@
-"""networkmodel.sim (issues #90-#92, #95, #96): experiments on a fitted SBML model, through the library, the command
+"""phoskintime.networkmodel.sim (issues #90-#92, #95, #96): experiments on a fitted SBML model, through the library, the command
 line and the app; every runtime reproduces the golden trajectories; the layer imports nothing from the fitting stack."""
 import os
 import shutil
@@ -10,11 +10,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from networkmodel import sim
-from networkmodel.sim import conformance
-from networkmodel.sim.bundle import ExperimentBundleError, read_bundle, write_bundle
-from networkmodel.sim.experiments import SpecError, apply_structure, parameter_changes
-from networkmodel.sim.web import node
+from phoskintime.networkmodel import sim
+from phoskintime.networkmodel.sim import conformance
+from phoskintime.networkmodel.sim.bundle import ExperimentBundleError, read_bundle, write_bundle
+from phoskintime.networkmodel.sim.experiments import SpecError, apply_structure, parameter_changes
+from phoskintime.networkmodel.sim.web import node
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = conformance.GOLDEN / "distributive.xml"
@@ -27,11 +27,12 @@ def model():
 
 
 def test_the_layer_imports_nothing_from_the_fitting_stack():
-    code = ("import sys; from networkmodel import sim; m = sim.load(r'%s'); "
+    code = ("import sys; from phoskintime.networkmodel import sim; m = sim.load(r'%s'); "
             "sim.simulate(m, sim.preset('knockout', m, target='MAPK1', times=(0, 10)));"
-            "bad = sorted(n for n in sys.modules if n.startswith(('config_loader', 'networkmodel.config', "
-            "'networkmodel.runner', 'networkmodel.problem', 'networkmodel.fit_', 'networkmodel.exchange', "
-            "'networkmodel.Posterior', 'networkmodel.priors', 'networkmodel.io')));"
+            "bad = sorted(n for n in sys.modules if n.startswith(('phoskintime.config_loader', 'phoskintime.networkmodel.config', "
+            "'phoskintime.networkmodel.runner', 'phoskintime.networkmodel.problem', 'phoskintime.networkmodel.fit_', "
+            "'phoskintime.networkmodel.exchange', 'phoskintime.networkmodel.Posterior', "
+            "'phoskintime.networkmodel.priors', 'phoskintime.networkmodel.io')));"
             "print(bad); sys.exit(bool(bad))") % GOLDEN
     p = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=600)
     assert p.returncode == 0, p.stdout + p.stderr[-2000:]
@@ -102,11 +103,11 @@ def test_bands_over_draws_and_the_experiment_bundle(tmp_path, model):
 
 
 def test_api_and_command_line(tmp_path):
-    from networkmodel import api
+    from phoskintime.networkmodel import api
 
     res = api.simulate(GOLDEN, preset="timecourse", times=TIMES, out=tmp_path / "api")
     assert (tmp_path / "api" / "manifest.json").is_file() and len(res.trajectories)
-    cli = [sys.executable, "-m", "config.cli", "simulate"]
+    cli = [sys.executable, "-m", "phoskintime.config.cli", "simulate"]
     p = subprocess.run([*cli, "run", "--model", str(GOLDEN), "--preset", "knockout", "--target", "MAPK1",
                         "--out", str(tmp_path / "ko.pke.zip")], cwd=ROOT, capture_output=True, text=True, timeout=600)
     assert p.returncode == 0, p.stdout + p.stderr
@@ -117,7 +118,7 @@ def test_api_and_command_line(tmp_path):
 
 @pytest.mark.skipif(node() is None, reason="the browser engine needs Node.js here")
 def test_browser_engine_compile_and_go_no_go(tmp_path, model):
-    from networkmodel.sim.web import compile_web, go_no_go
+    from phoskintime.networkmodel.sim.web import compile_web, go_no_go
 
     out = compile_web(model, tmp_path / "web")
     for f in ("model.wasm", "model.json", "engine.wasm", "mathlib.wasm", "sbmlsim-core.js", "lineage.json"):
@@ -127,12 +128,12 @@ def test_browser_engine_compile_and_go_no_go(tmp_path, model):
 
 
 def test_app_runs_an_experiment_on_a_run(tmp_path):
-    from networkmodel.app import backend
+    from phoskintime.networkmodel.app import backend
 
     session = backend.Session(tmp_path)
     run = session.workspace / "p" / "runs" / "r1"
     (run / "model").mkdir(parents=True)
-    (session.workspace / "p" / "config.toml").write_text((ROOT / "config.toml").read_text())
+    (session.workspace / "p" / "config.toml").write_text((ROOT / "configs" / "config.toml").read_text())
     shutil.copy(GOLDEN, run / "model" / "model.xml")
     (run / "scalar_objective.csv").write_text("scalar_objective\n0.1\n")
     info = session.experiments("p", "r1")

@@ -27,18 +27,18 @@ pytestmark = [pytest.mark.slow,
 def test_profile_intervals_agree_with_pypesto(tmp_path, monkeypatch):
     pytest.importorskip("amici")
     pytest.importorskip("pypesto")
-    from networkmodel.exchange.petab import export
-    from networkmodel.analysis.milestone_profiles import report
-    from networkmodel.profiles_sbmlsim import run_profiles
+    from phoskintime.networkmodel.exchange.petab import export
+    from phoskintime.networkmodel.analysis.milestone_profiles import report
+    from phoskintime.networkmodel.profiles_sbmlsim import run_profiles
     from tests.synthetic_network import run_networkmodel
 
     out, conf, rc = run_networkmodel(tmp_path / "run", flags=["--seed", "3", "--observation-model",
                                                              "log_fc_gaussian", "--prior-file",
-                                                             str(ROOT / "priors_likelihood.toml")])
+                                                             str(ROOT / "configs" / "priors_likelihood.toml")])
     assert rc == 0, (tmp_path / "run" / "run.log").read_text()[-3000:]
     monkeypatch.setenv("PHOSKINTIME_NETWORKMODEL_CONFIG", str(conf))
     names = ["c_k[K1]", "A_i[A]", "D_i[B]"]
-    from networkmodel.problem import read_spec
+    from phoskintime.networkmodel.problem import read_spec
 
     indices = [list(read_spec(out)["parameter_names"]).index(n) for n in names]
     res = run_profiles(out, indices, out_dir=tmp_path / "walk")

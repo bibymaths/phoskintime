@@ -1,4 +1,4 @@
-"""Preprocessing of the raw inputs into input1-4 (``pixi run phoskintime prep``, i.e. ``python -m processing.cleanup``).
+"""Preprocessing of the raw inputs into input1-4 (``pixi run phoskintime prep``, i.e. ``python -m phoskintime.processing.cleanup``).
 
 Reads the raw files from ``processing/raw/`` (CollecTRI.csv, input2.csv, MS_Gaussian_updated_09032023.csv,
 Rout_LimmaTable.csv), writes input1.csv (phosphosite/protein time series, fold changes 2**log2), input1_wstd.csv
@@ -22,12 +22,13 @@ import numpy as np
 import mygene, os, concurrent.futures
 from tqdm import tqdm
 from pathlib import Path
-from config.logconf import setup_logger
+from phoskintime.config.logconf import setup_logger
 
 logger = setup_logger()
 
-ROOT = Path(__file__).resolve().parent.parent  # …/phoskintime
-BASE = Path(__file__).parent  # …/processing
+ROOT = Path(__file__).resolve().parents[2]  # the repository root (the folder holding the phoskintime package)
+BASE = ROOT / "processing"  # the data folder of preprocessing (git-ignored inputs and intermediates; not the code)
+BASE.mkdir(parents=True, exist_ok=True)
 os.chdir(BASE)
 
 # Directory where the raw data files should be located

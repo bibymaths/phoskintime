@@ -130,7 +130,7 @@ const hidden = [[workspace, '~/phoskintime-app'], [path.resolve(__dirname, '..')
   await page.click('#tabs button:nth-child(2)');
   await caption('Every multistart start: objective, convergence status, acceptance', 3000);
 
-  // ---- in-silico experiments (networkmodel.sim, sbmlsim)
+  // ---- in-silico experiments (phoskintime.networkmodel.sim, sbmlsim)
   const experiment = async (preset, target, text, extra) => {
     await page.selectOption('#experiment-preset', preset);
     if (target) await page.selectOption('#experiment-target', target);

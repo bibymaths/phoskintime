@@ -6,9 +6,9 @@ import numpy as np
 
 
 def test_legacy_writers_are_gone():
-    import networkmodel.export as ex
-    import networkmodel.Insights as ins
-    import networkmodel.mode_outputs as mo
+    import phoskintime.networkmodel.export as ex
+    import phoskintime.networkmodel.Insights as ins
+    import phoskintime.networkmodel.mode_outputs as mo
 
     for name in ("export_pareto_front_to_excel", "plot_gof_from_pareto_excel", "process_convergence_history",
                  "export_param_correlations", "export_parameter_distributions"):
@@ -17,8 +17,8 @@ def test_legacy_writers_are_gone():
 
 
 def test_scalar_objective_table_without_pareto_file(tmp_path):
-    from networkmodel.backend import detect_data_mode
-    from networkmodel.mode_outputs import write_scalar_result_tables
+    from phoskintime.networkmodel.backend import detect_data_mode
+    from phoskintime.networkmodel.mode_outputs import write_scalar_result_tables
 
     import pandas as pd
 

@@ -8,14 +8,14 @@ community. PhosKinTime itself keeps what is specific to it: building the model f
 
 | task | tool | where in PhosKinTime |
 |---|---|---|
-| the SBML model of a run (units, SBO terms, the PCHIP drive as piecewise functions) | sbmlutils | `networkmodel/exchange/sbml_model.py` |
-| MIRIAM annotations checked against the identifiers.org registry; COMBINE archives | pymetadata | `sbml_model.py`, `networkmodel/exchange/combine.py` |
-| simulation of every evaluation (CVODE) | libRoadRunner | `networkmodel/simulate_sbml.py` |
-| the fit, profile likelihoods, Laplace posterior, empirical Bayes | sbmlsim | `networkmodel/fit_sbmlsim.py`, `profiles_sbmlsim.py`, `posterior_sbmlsim.py` |
-| simulation experiments, global and temporal sensitivity | sbmlsim | `networkmodel/exchange/experiments.py`, `networkmodel/analysis/temporal_sensitivity.py` |
-| SBGN Process Description and Activity Flow maps | libsbgnpy | `networkmodel/exchange/sbgn.py` |
+| the SBML model of a run (units, SBO terms, the PCHIP drive as piecewise functions) | sbmlutils | `phoskintime/networkmodel/exchange/sbml_model.py` |
+| MIRIAM annotations checked against the identifiers.org registry; COMBINE archives | pymetadata | `sbml_model.py`, `phoskintime/networkmodel/exchange/combine.py` |
+| simulation of every evaluation (CVODE) | libRoadRunner | `phoskintime/networkmodel/simulate_sbml.py` |
+| the fit, profile likelihoods, Laplace posterior, empirical Bayes | sbmlsim | `phoskintime/networkmodel/fit_sbmlsim.py`, `profiles_sbmlsim.py`, `posterior_sbmlsim.py` |
+| simulation experiments, global and temporal sensitivity | sbmlsim | `phoskintime/networkmodel/exchange/experiments.py`, `phoskintime/networkmodel/analysis/temporal_sensitivity.py` |
+| SBGN Process Description and Activity Flow maps | libsbgnpy | `phoskintime/networkmodel/exchange/sbgn.py` |
 | the ordinary differential equations of a model | sbmlode | `tools/build_equations.py` (the [model equations](equations/index.md) pages), the standards archive |
-| CellML | sbml2cellml, libCellML | `networkmodel/exchange/cellml.py` |
+| CellML | sbml2cellml, libCellML | `phoskintime/networkmodel/exchange/cellml.py` |
 | SBML reading, writing and consistency checks | libSBML | throughout |
 
 ## The standards archive
@@ -124,4 +124,4 @@ Other tools, standards, inputs and methods PhosKinTime runs on (GitHub repositor
 How to cite PhosKinTime and these works: [Cite](cite.md).
 
 The release DOIs were checked on Zenodo for the versions PhosKinTime pins, the publications on Crossref and Zenodo.
-The tables live in `networkmodel/exchange/credits.py`, and every exported model's notes cite the tools that built it.
+The tables live in `phoskintime/networkmodel/exchange/credits.py`, and every exported model's notes cite the tools that built it.

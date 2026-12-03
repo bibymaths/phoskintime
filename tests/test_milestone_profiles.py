@@ -1,7 +1,7 @@
-"""networkmodel/analysis/milestone_profiles.py: label counting (a greedy regex once dropped "(two-sided)" and "(flat)")."""
+"""phoskintime/networkmodel/analysis/milestone_profiles.py: label counting (a greedy regex once dropped "(two-sided)" and "(flat)")."""
 import pytest
 
-from networkmodel.analysis.milestone_profiles import base_label
+from phoskintime.networkmodel.analysis.milestone_profiles import base_label
 
 
 @pytest.mark.parametrize("label, base", [

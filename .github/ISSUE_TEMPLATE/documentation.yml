@@ -54,7 +54,7 @@ body:
       description: |
         If the documentation issue is tied to a specific module or function,
         name it here.
-      placeholder: "e.g. common.external_results.inspect_external_results"
+      placeholder: "e.g. phoskintime.common.external_results.inspect_external_results"
     validations:
       required: false
 

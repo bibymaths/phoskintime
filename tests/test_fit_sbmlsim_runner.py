@@ -1,4 +1,4 @@
-"""The runner's main fit in sbmlsim (fit_engine "sbmlsim", networkmodel.fit_sbmlsim; owner decision PHASE_FINAL_ADD4).
+"""The runner's main fit in sbmlsim (fit_engine "sbmlsim", phoskintime.networkmodel.fit_sbmlsim; owner decision PHASE_FINAL_ADD4).
 
 On the synthetic network (tests/synthetic_network):
 
@@ -88,13 +88,13 @@ def test_the_runner_fits_a_data_drive_run_with_sbmlsim(tmp_path):
 
 
 def test_the_runner_profiles_with_sbmlsim(tmp_path):
-    """profile_likelihood with fit_engine "sbmlsim" (networkmodel.profiles_sbmlsim): the profile files the
+    """profile_likelihood with fit_engine "sbmlsim" (phoskintime.networkmodel.profiles_sbmlsim): the profile files the
     identifiability report and the bundle read; the threshold rule of the run (linear_fc_mse: chi2(1, .95) f_ref /
     n_eff); every point's objective is PhosKinTime's data term at the point's parameters; each profiled parameter
     gets a label; sbmlsim's own result is kept."""
     from scipy.stats import chi2
 
-    from networkmodel.problem import load_problem
+    from phoskintime.networkmodel.problem import load_problem
 
     out, _conf, rc = run_networkmodel(tmp_path, cores=4, profile=True,
                                       settings={"n_starts": 3, "profile_indices": '"0,1,5"'}, flags=["--seed", "3"])
@@ -133,7 +133,7 @@ def _log_run(tmp_path, *, settings=None):
 
     return run_networkmodel(tmp_path, cores=4, profile=True,
                             flags=["--seed", "3", "--observation-model", "log_fc_gaussian",
-                                   "--prior-file", str(ROOT / "priors_likelihood.toml"), "--posterior-method", "laplace"],
+                                   "--prior-file", str(ROOT / "configs" / "priors_likelihood.toml"), "--posterior-method", "laplace"],
                             settings={"n_starts": 3, "profile_indices": '"0,1"', "laplace_draws": 100,
                                       **(settings or {})})
 
@@ -142,7 +142,7 @@ def test_log_model_fit_profiles_and_laplace_posterior_in_sbmlsim(tmp_path):
     """observation_model log_fc_gaussian (estimated σ_m) with fit_engine "sbmlsim": the fit (constant offset between
     the objectives), the profiles (likelihood threshold χ²(1, .95)/2) and the Laplace posterior with the layout the
     bundle reads (posterior_samples.csv with chains, posterior_summary.csv, posterior_diagnostics.json)."""
-    from common.bundle.build import BuiltTables, _posterior
+    from phoskintime.common.bundle.build import BuiltTables, _posterior
 
     out, _conf, rc = _log_run(tmp_path)
     assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
@@ -171,7 +171,7 @@ def test_log_model_fit_profiles_and_laplace_posterior_in_sbmlsim(tmp_path):
     assert sorted(samples["chain"].unique()) == [0] and len(samples) == 100  # laplace_draws independent draws
     # the median of the Laplace log-normal is the MAP (the kept repeat)
     theta_hat = np.load(out / "model_spec" / "theta_hat.npy")
-    from networkmodel import parameterisation as P
+    from phoskintime.networkmodel import parameterisation as P
 
     P.set_mode_from_run(out)
     phys = dict(zip(names, np.asarray(P.to_physical_np(theta_hat), float)))

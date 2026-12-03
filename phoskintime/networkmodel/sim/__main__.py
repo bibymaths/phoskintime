@@ -1,4 +1,4 @@
-"""``phoskintime simulate``: experiments on a fitted model from the command line (see ``networkmodel.sim``).
+"""``phoskintime simulate``: experiments on a fitted model from the command line (see ``phoskintime.networkmodel.sim``).
 
 ::
 
@@ -53,9 +53,9 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     """Run the command; exit code 1 when a check fails, 2 on a bad request."""
     args = _parser().parse_args(argv)
-    from networkmodel import sim
-    from networkmodel.sim.bundle import read_bundle, write_bundle
-    from networkmodel.sim.model import ModelError
+    from phoskintime.networkmodel import sim
+    from phoskintime.networkmodel.sim.bundle import read_bundle, write_bundle
+    from phoskintime.networkmodel.sim.model import ModelError
 
     try:
         if args.command == "run":
@@ -83,7 +83,7 @@ def main(argv=None) -> int:
             print(json.dumps({k: man[k] for k in ("format", "created_utc", "lineage", "engine", "draws", "scenarios")},
                              indent=2))
         elif args.command == "web":
-            from networkmodel.sim.web import compile_web, go_no_go
+            from phoskintime.networkmodel.sim.web import compile_web, go_no_go
 
             out = compile_web(args.model, args.out)
             print(f"browser engine written to {out}")
@@ -93,7 +93,7 @@ def main(argv=None) -> int:
                 print(json.dumps(report, indent=2))
                 return 0 if report["go"] else 1
         else:
-            from networkmodel.sim.conformance import run as conformance
+            from phoskintime.networkmodel.sim.conformance import run as conformance
 
             r = conformance(runtimes=tuple(args.runtimes.split(",")))
             print(r.to_string(index=False))

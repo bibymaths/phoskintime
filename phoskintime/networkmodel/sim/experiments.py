@@ -27,7 +27,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from networkmodel.sim.model import FittedModel, ModelError, sbml_id
+from phoskintime.networkmodel.sim.model import FittedModel, ModelError, sbml_id
 
 KINDS = ("inhibit", "knockout", "knockdown", "remove_edge", "set", "pulse")
 SPEC_FORMAT = "phoskintime.experiment/1"

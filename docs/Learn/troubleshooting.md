@@ -21,7 +21,7 @@ error: ms: file not found ('data/input1.csv')
 INVALID
 ```
 
-You validated the repository's own `config.toml` (it points at data that are not shipped). Give your project's file:
+You validated the repository's own `configs/config.toml` (it points at data that are not shipped). Give your project's file:
 `--conf my-project/config.toml`.
 
 ```text
@@ -70,7 +70,7 @@ An old key from an earlier release:
 
 ```text
 ValueError: [networkmodel] sets options removed in v0.7.0; delete them from the config file:
-  - max_iter: the fit runs in sbmlsim (least squares on the run's PEtab problem; networkmodel.fit_sbmlsim); its iteration limit is sbmlsim's
+  - max_iter: the fit runs in sbmlsim (least squares on the run's PEtab problem; phoskintime.networkmodel.fit_sbmlsim); its iteration limit is sbmlsim's
 ```
 
 Delete the line.

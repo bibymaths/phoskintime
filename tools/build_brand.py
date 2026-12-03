@@ -11,7 +11,7 @@ font. All shapes are original; no third-party logo, glyph or font file is used o
 
 Usage:
     pixi run -e dev python tools/build_brand.py
-The app's favicon (networkmodel/app/static/favicon.svg) is written too. Rasters (logo-512.png, apple-touch-icon.png,
+The app's favicon (phoskintime/networkmodel/app/static/favicon.svg) is written too. Rasters (logo-512.png, apple-touch-icon.png,
 favicon.ico) are made from the SVGs with Inkscape when it is on PATH.
 """
 import argparse
@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "assets" / "brand"
-APP_FAVICON = ROOT / "networkmodel" / "app" / "static" / "favicon.svg"
+APP_FAVICON = ROOT / "phoskintime" / "networkmodel" / "app" / "static" / "favicon.svg"
 NAVY, COPPER = "#1f2a44", "#c4692f"
 ORANGE, AMBER, RED, TEAL, BLUE, EDGE = "#ff9f1c", "#ffbf69", "#e71d36", "#2ec4b6", "#3a8fd6", "#8fa3c7"
 # Second line of the wordmark: a neutral description (PhosKinTime lives at bibymaths/phoskintime).

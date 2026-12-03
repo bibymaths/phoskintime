@@ -1,6 +1,6 @@
 """CellML export of a PhosKinTime SBML model (R5, owner decision PHASE_FINAL_ADD4), with sbml2cellml and libcellml.
 
-The SBML model (``networkmodel.exchange.sbml_model.write_sbml``) is converted to CellML 2.0 by sbml2cellml
+The SBML model (``phoskintime.networkmodel.exchange.sbml_model.write_sbml``) is converted to CellML 2.0 by sbml2cellml
 (``convert_sbml2cellml``: one component ``sbml`` holding every compartment, parameter and species; assignment rules
 become equations, reactions the rates of the species' differential equations, events become CellML resets) and the
 result is checked as sbml2cellml documents it: libcellml's Validator (the CellML specification) and Analyser (every
@@ -10,7 +10,7 @@ Nothing is hidden: every warning sbml2cellml logs during the conversion (a const
 event whose math is not valid CellML or a formula with a delay; an initial value that is not set) is returned in
 ``unconverted`` with its message, and every libcellml issue is returned by level.
 
-Entry point: ``write_cellml``. Command line: ``python -m networkmodel.exchange.cellml <model.xml> <model.cellml>``.
+Entry point: ``write_cellml``. Command line: ``python -m phoskintime.networkmodel.exchange.cellml <model.xml> <model.cellml>``.
 
 See Also:
     - [sbml2cellml](https://github.com/matthiaskoenig/sbml2cellml) ([König 2026](https://doi.org/10.5281/zenodo.24485925)):
@@ -91,7 +91,7 @@ def main(argv=None) -> int:
     """Convert ``argv[0]`` (SBML) to ``argv[1]`` (CellML) and print the result; exit 1 on CellML errors."""
     argv = sys.argv[1:] if argv is None else list(argv)
     if len(argv) != 2:
-        print("usage: python -m networkmodel.exchange.cellml <model.xml> <model.cellml>", file=sys.stderr)
+        print("usage: python -m phoskintime.networkmodel.exchange.cellml <model.xml> <model.cellml>", file=sys.stderr)
         return 2
     res = write_cellml(argv[0], argv[1])
     print(json.dumps(res, indent=2))

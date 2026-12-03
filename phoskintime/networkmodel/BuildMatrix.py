@@ -1,7 +1,7 @@
 """Build the kinase-to-site weight matrix W and the TF regulatory matrix from interaction tables and the network index.
 
 Entry points: `build_W_parallel` (sites × kinases, alpha-weighted), `tf_edge_weights` and `build_tf_matrix`
-(targets × TFs). Depends on `networkmodel.config` (``RESULTS_DIR`` for the logger).
+(targets × TFs). Depends on `phoskintime.networkmodel.config` (``RESULTS_DIR`` for the logger).
 
 See Also:
     - [SciPy](https://github.com/scipy/scipy) ([Virtanen et al. 2020](https://doi.org/10.1038/s41592-019-0686-2)):
@@ -13,8 +13,8 @@ import multiprocessing as mp
 
 import pandas as pd
 from scipy import sparse
-from config.logconf import setup_logger
-from networkmodel.config import RESULTS_DIR
+from phoskintime.config.logconf import setup_logger
+from phoskintime.networkmodel.config import RESULTS_DIR
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 

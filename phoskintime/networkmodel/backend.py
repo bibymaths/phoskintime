@@ -1,8 +1,8 @@
 """The loss data of the network model: which layers a run fits (``DataMode``, ``detect_data_mode``), their validation
 (``validate_loss_data``) and the rows of the log_fc_gaussian likelihood (``likelihood_rows``); numpy only.
 
-The model, its simulation and its objective are the run's SBML model (``networkmodel.exchange``,
-``networkmodel.simulate_sbml``, ``networkmodel.objective_np``); the former JAX right-hand side, solver, objective and
+The model, its simulation and its objective are the run's SBML model (``phoskintime.networkmodel.exchange``,
+``phoskintime.networkmodel.simulate_sbml``, ``phoskintime.networkmodel.objective_np``); the former JAX right-hand side, solver, objective and
 optimizer were removed in v0.7.0 (PHASE_FINAL_ADD6 D).
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Mapping
 
 import numpy as np
 
-logger = logging.getLogger("networkmodel.backend")
+logger = logging.getLogger("phoskintime.networkmodel.backend")
 
 LAYERS = ("mrna", "protein", "phospho")
 ALIASES = {"rna": "mrna", "mrna": "mrna", "protein": "protein", "prot": "protein", "phospho": "phospho",

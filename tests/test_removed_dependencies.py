@@ -31,4 +31,4 @@ def test_lock_has_no_removed_packages():
 
 
 def test_yaml_still_imports():
-    import yaml  # noqa: F401  (common/results.py)
+    import yaml  # noqa: F401  (phoskintime/common/results.py)

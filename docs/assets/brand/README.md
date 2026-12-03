@@ -9,7 +9,7 @@ copper angle brackets (the model as SBML): a kinase (blue) catalyses the phospho
 phosphoprotein (amber P), as a transcription factor, regulates a target gene (red), and below, a fitted time course runs
 through observations. The colours are those shared with the sibling projects KinOpt, TFOpt and PhosKinTime-Vis. The
 wordmark's second line reads "Signalling and gene-regulation network dynamics". The app's favicon
-(`networkmodel/app/static/favicon.svg`) is written by the same tool.
+(`phoskintime/networkmodel/app/static/favicon.svg`) is written by the same tool.
 
 The marks are original work of this project (BSD-3-Clause, as all of PhosKinTime). The letters "PhosKinTime" are
 drawn by `tools/build_brand.py` as monoline strokes; no font outlines are used. The subtitle is SVG text set in the

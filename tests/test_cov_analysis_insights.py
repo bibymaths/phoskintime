@@ -1,5 +1,5 @@
-"""networkmodel.Insights (topology, parameter and trajectory reports) and the pure parts of
-networkmodel.sensitivity and networkmodel.sensitivity_matrix, on a hand-made network."""
+"""phoskintime.networkmodel.Insights (topology, parameter and trajectory reports) and the pure parts of
+phoskintime.networkmodel.sensitivity and phoskintime.networkmodel.sensitivity_matrix, on a hand-made network."""
 from __future__ import annotations
 
 import json
@@ -10,9 +10,9 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
-from networkmodel import Insights as I
-from networkmodel import sensitivity as S
-from networkmodel import sensitivity_matrix as SM
+from phoskintime.networkmodel import Insights as I
+from phoskintime.networkmodel import sensitivity as S
+from phoskintime.networkmodel import sensitivity_matrix as SM
 
 
 class Idx:

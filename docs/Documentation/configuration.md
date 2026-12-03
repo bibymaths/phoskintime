@@ -1,17 +1,17 @@
 # Configuration reference
 
-One file, `config.toml`, configures a network-model run. `phoskintime run --conf <file>` reads it, and so do
-`phoskintime validate`, `phoskintime example`, the library (`networkmodel.api`) and every rebuild of a finished run.
-The comments in the repository's `config.toml` explain each key; this page lists them by section.
+One file, `config.toml` (the repository's is `configs/config.toml`), configures a network-model run. `phoskintime run --conf <file>` reads it, and so do
+`phoskintime validate`, `phoskintime example`, the library (`phoskintime.networkmodel.api`) and every rebuild of a finished run.
+The comments in the repository's `configs/config.toml` explain each key; this page lists them by section.
 
 ## How the file is read
 
-- **`config_loader.py`** parses and checks the `[networkmodel]` table (`load_config_toml`). It refuses keys that were
+- **`phoskintime/config_loader.py`** parses and checks the `[networkmodel]` table (`load_config_toml`). It refuses keys that were
   removed in v0.7.0 (see [Removed keys](#removed-keys)) and warns about a known key placed in a sub-table, where it is
   never read.
-- **`networkmodel/config.py`** exposes the parsed values as module constants. The runner points it at the run's file
+- **`phoskintime/networkmodel/config.py`** exposes the parsed values as module constants. The runner points it at the run's file
   through the environment variable `PHOSKINTIME_NETWORKMODEL_CONFIG`.
-- **`networkmodel/options.py`** declares every run option added in v0.7.0 once: key, type, allowed values, default and
+- **`phoskintime/networkmodel/options.py`** declares every run option added in v0.7.0 once: key, type, allowed values, default and
   help. The command-line flag of an option is `--<key-with-dashes>`. The values used are recorded in `metadata.json`
   `effective_settings`, and a rebuild of the run reads them back from there.
 - **`[analysis.*]`** sections are read by the analyses on a finished run (`phoskintime analyze ...`).
@@ -93,7 +93,7 @@ successful ones is kept. Profiles, the posterior and empirical Bayes run in sbml
 | `observable_reference` | `baseline_time` | `baseline_time` \| `control` |
 | `lambda_protein`, `lambda_rna`, `lambda_phospho` | `1.0` | weight of each modality; `0` leaves it out (under `log_fc_gaussian` they only select modalities) |
 | `lambda_prior` | `0.1` | strength of the prior when the priors file says `strength = "regularization_lambda"` |
-| `prior_file` | `priors_lognormal.toml` | priors file (schema in `networkmodel/priors.py`); `log_fc_gaussian` needs one in mode `likelihood` (`priors_likelihood.toml`) or `none` |
+| `prior_file` | `priors_lognormal.toml` | priors file (schema in `phoskintime/networkmodel/priors.py`); `log_fc_gaussian` needs one in mode `likelihood` (`priors_likelihood.toml`) or `none` |
 
 ### Data handling
 
@@ -119,7 +119,7 @@ magnitude is skipped and counted. These are not configurable.
 | `profile_walk` | `restarts` | `restarts`: every profile step is re-optimised from the previous point and from jittered copies of it (V44) \| `legacy`: sbmlsim's walk, previous point only (intervals can be too narrow) |
 | `profile_restarts` | `8` | jittered restarts per step (sd 0.5, 2, 6 in ln θ) |
 
-The profiles (`networkmodel.profiles_sbmlsim`) choose their own steps; the refits run in parallel over parameters and
+The profiles (`phoskintime.networkmodel.profiles_sbmlsim`) choose their own steps; the refits run in parallel over parameters and
 restarts, and the results do not depend on the number of workers.
 
 ### Sensitivity analysis
@@ -135,7 +135,7 @@ restarts, and the results do not depend on the number of workers.
 ### Metadata
 
 The run records PhosKinTime's name, version, citation, DOI and URLs from the installed package and CITATION.cff
-(`config_loader.project_info`); they are not configurable.
+(`phoskintime.config_loader.project_info`); they are not configurable.
 
 ## `[networkmodel.posterior]` and `[networkmodel.posterior.mcmc]`
 
@@ -169,7 +169,7 @@ Long chains on a finished fit run over MPI: `MCMC_NP=8 pixi run posterior-mcmc -
 
 ## `[networkmodel.hyperedge_preprocessing]`
 
-Optional network pruning before the model is built (`networkpruning/`, [Network pruning](pruning/README.md)). Off by
+Optional network pruning before the model is built (`phoskintime/networkpruning/`, [Network pruning](pruning/README.md)). Off by
 default (`enable_hyperedge_preprocessing = false`). Keys: `hyperedge_discovery_threshold`,
 `hyperedge_pruning_threshold`, `motif_detection`, `sparse_tensor_export`, `identifiability_preprocessing`,
 `max_triplets`. The output folder (`network_preprocessing`), batch size (65536), plots and tables are fixed.
@@ -186,7 +186,7 @@ default (`enable_hyperedge_preprocessing = false`). Keys: `hyperedge_discovery_t
 
 There is no bounds table: a `[networkmodel.bounds]` table is refused (KNOWN_ISSUES N2). The bounds of A_i, B_i, C_i,
 D_i, E_i, Dp_i, c_k and `tf_scale` are computed from the time grids and the data
-(`networkmodel.utils.calculate_bio_bounds`), logged at the start of the run and recorded in `metadata.json`
+(`phoskintime.networkmodel.utils.calculate_bio_bounds`), logged at the start of the run and recorded in `metadata.json`
 `effective_settings.bounds`. The rule is in the comments of `config.toml`.
 
 ## `[networkmodel.models]`
@@ -232,7 +232,7 @@ Its settings are command-line options (`--proteins`, `--sites`, `--dense-points`
 
 ## Removed keys
 
-A `[networkmodel]` table that sets one of these keys is refused, with the reason (`config_loader.RETIRED_KEYS`). Delete
+A `[networkmodel]` table that sets one of these keys is refused, with the reason (`phoskintime.config_loader.RETIRED_KEYS`). Delete
 them from older config files.
 
 | keys | why |

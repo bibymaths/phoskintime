@@ -1,15 +1,15 @@
 """Shared PhosKinTime utilities.
 
-Subpackages and modules: ``common.results`` (result-directory contract), ``common.external_results`` (KinOpt/TFOpt
-file contract), ``common.bundle`` (dashboard bundles), ``common.frechet`` (Fréchet distance), ``common.utils``
-(tables, display helpers) and ``common.initial_conditions``.
+Subpackages and modules: ``phoskintime.common.results`` (result-directory contract), ``phoskintime.common.external_results`` (KinOpt/TFOpt
+file contract), ``phoskintime.common.bundle`` (dashboard bundles), ``phoskintime.common.frechet`` (Fréchet distance), ``phoskintime.common.utils``
+(tables, display helpers) and ``phoskintime.common.initial_conditions``.
 """
 
 
 def format_duration(seconds):
     """Format a duration in seconds without importing heavy common utilities at package import time.
 
-    Delegates to ``common.utils.display.format_duration``.
+    Delegates to ``phoskintime.common.utils.display.format_duration``.
 
     Args:
         seconds (float): Duration in seconds.
@@ -17,6 +17,6 @@ def format_duration(seconds):
     Returns:
         str: E.g. ``"12.00 sec"``, ``"2.50 min"`` or ``"1.20 hr"``.
     """
-    from common.utils.display import format_duration as _format_duration
+    from phoskintime.common.utils.display import format_duration as _format_duration
 
     return _format_duration(seconds)

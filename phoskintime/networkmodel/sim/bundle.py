@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from networkmodel.sim.experiments import Experiment
+from phoskintime.networkmodel.sim.experiments import Experiment
 
 FORMAT = "phoskintime.experiment_bundle/1"
 
@@ -67,7 +67,7 @@ def _parent(source: str) -> dict:
 
 
 def write_bundle(result, path) -> Path:
-    """Write the experiment bundle of a ``networkmodel.sim.Result`` to ``path`` (a folder, or a ``.zip``).
+    """Write the experiment bundle of a ``phoskintime.networkmodel.sim.Result`` to ``path`` (a folder, or a ``.zip``).
 
     Raises:
         ExperimentBundleError: If ``path`` exists.

@@ -1,9 +1,9 @@
 """Milestone profile likelihoods of finished networkmodel runs (S8; DECISIONS_S3: profiles at milestones).
 
 For each run folder (it needs model_spec/ with fit.json, written by every fit): data-only profiles of every free
-parameter (or ``--indices``) through the runner's own machinery (networkmodel.profiles_sbmlsim: the data-only reference
+parameter (or ``--indices``) through the runner's own machinery (phoskintime.networkmodel.profiles_sbmlsim: the data-only reference
 with refinement rounds in sbmlsim; it builds the run's PEtab problem from model_spec/, so runs fitted before the move to
-sbmlsim are profiled the same way), then the run's identifiability report (P1: networkmodel.utils.identifiability_report, the
+sbmlsim are profiled the same way), then the run's identifiability report (P1: phoskintime.networkmodel.utils.identifiability_report, the
 runner's own): labels with the unstable-reference override (profiles/profile_reference_refinement.json), intervals,
 the rebuild check (data term at θ̂ from the rebuild vs the fit's, model_spec/fit.json; a mismatch -> every label
 "not assessed") and the exact fit-inside-interval verdict (DECISIONS_S3 1: data(θ̂_fit) − f_ref <= threshold holds
@@ -12,7 +12,7 @@ settings (n_eff_rule, observation model) are the run's own (metadata.json); ``--
 available cores but one).
 
 A finished run is not changed (D2 P6): the profiles of each run go to <out>/<run name>/ (profiles/ and plots/profile_likelihood/, the layout the runner uses in the run folder), with
-<out>/<run name>_labels.csv, <out>/milestone_profiles.md and <out>/record.json (common.posthoc). <out> defaults to
+<out>/<run name>_labels.csv, <out>/milestone_profiles.md and <out>/record.json (phoskintime.common.posthoc). <out> defaults to
 <run>/analysis/profiles/ for a single run; any other folder must lie outside every run folder.
 
 Entry points: ``main`` (command line), ``report`` / ``labels`` (report / label table of one run), ``base_label``.
@@ -41,7 +41,7 @@ def free_indices(run: Path) -> list[int]:
     Returns:
         list[int]: Parameter indices.
     """
-    from networkmodel.problem import read_arrays
+    from phoskintime.networkmodel.problem import read_arrays
 
     arrays = read_arrays(run)
     return [int(i) for i in np.flatnonzero(arrays["upper"] > arrays["lower"])]
@@ -74,7 +74,7 @@ def fit_data_term(run: Path) -> float:
     Returns:
         float: The data term, NaN if the run has no fit.json (the rebuild check then fails).
     """
-    from networkmodel.problem import read_fit
+    from phoskintime.networkmodel.problem import read_fit
 
     rec = read_fit(run)
     return float("nan") if rec is None else float(rec["data_term"])
@@ -94,7 +94,7 @@ def read_refinement(run: Path) -> dict | None:
 
 
 def report(run: Path, summary: pd.DataFrame, reference: dict, refinement: dict | None = None) -> dict:
-    """The identifiability report of one run (``networkmodel.utils.identifiability_report``, as the runner uses it).
+    """The identifiability report of one run (``phoskintime.networkmodel.utils.identifiability_report``, as the runner uses it).
 
     Args:
         run (Path): Run folder (reads ``model_spec/`` and, without ``refinement``,
@@ -107,9 +107,9 @@ def report(run: Path, summary: pd.DataFrame, reference: dict, refinement: dict |
     Returns:
         dict: The report (labels, table, fit_inside_interval, rebuild_check, note, meta, ...).
     """
-    from networkmodel.utils import identifiability_report
+    from phoskintime.networkmodel.utils import identifiability_report
 
-    from networkmodel.problem import read_arrays, read_spec
+    from phoskintime.networkmodel.problem import read_arrays, read_spec
 
     names = list(read_spec(run)["parameter_names"])
     arrays = read_arrays(run)
@@ -122,7 +122,7 @@ def report(run: Path, summary: pd.DataFrame, reference: dict, refinement: dict |
 
 def labels(run: Path, summary: pd.DataFrame, reference: dict, refinement: dict | None = None) -> pd.DataFrame:
     """Identifiability label, interval and fit-inside-interval verdict of every profiled parameter (P1: the same
-    report as the runner's, ``networkmodel.utils.identifiability_report``).
+    report as the runner's, ``phoskintime.networkmodel.utils.identifiability_report``).
 
     Values are on the physical scale (``logaddexp`` mapping). Parameters still beaten after the last refinement round
     are "not assessed (reference unstable)" without an interval; if the data term at θ̂ from the rebuild
@@ -153,7 +153,7 @@ def main(argv=None) -> int:
     Returns:
         int: Exit code 0.
     """
-    from common.posthoc import PostHoc
+    from phoskintime.common.posthoc import PostHoc
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--runs", nargs="+", required=True)
@@ -177,8 +177,8 @@ def main(argv=None) -> int:
 
 def _profile_runs(args, ph) -> None:
     """Profile every run of ``args.runs`` into ``ph.dir`` (see ``main``)."""
-    from networkmodel import parameterisation as P
-    from networkmodel.profiles_sbmlsim import run_profiles
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.profiles_sbmlsim import run_profiles
 
     out = ph.dir
     md = ["# Milestone profiles (data-only profile likelihoods)", "",

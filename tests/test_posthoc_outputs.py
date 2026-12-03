@@ -1,12 +1,12 @@
 """P6: post-hoc analyses write only under <run>/analysis/<name>/ (or a --out outside every run); a finished run is
-never rewritten (common/posthoc.py)."""
+never rewritten (phoskintime/common/posthoc.py)."""
 from __future__ import annotations
 
 import json
 
 import pytest
 
-from common.posthoc import (FinishedRunWriteError, PostHoc, analysis_dir, find_run_root, is_run_folder,
+from phoskintime.common.posthoc import (FinishedRunWriteError, PostHoc, analysis_dir, find_run_root, is_run_folder,
                             output_dir)
 
 
@@ -136,7 +136,7 @@ def test_posthoc_leaves_the_run_unchanged(tmp_path):
 def test_design_report_finds_the_profile_reference(tmp_path):
     """T1.6 reads the in-run reference (profiles/), else the post-hoc one (analysis/profiles/<run>/profiles/), else
     the one under --profiles-dir; the file used is reported."""
-    from networkmodel.analysis.design_report import profile_reference_file
+    from phoskintime.networkmodel.analysis.design_report import profile_reference_file
 
     run = _run(tmp_path / "run")
     assert profile_reference_file(run) is None

@@ -1,7 +1,7 @@
-"""The references of the external tools (networkmodel.exchange.credits) and the pages written from them."""
+"""The references of the external tools (phoskintime.networkmodel.exchange.credits) and the pages written from them."""
 from pathlib import Path
 
-from networkmodel.exchange import credits
+from phoskintime.networkmodel.exchange import credits
 
 ROOT = Path(__file__).resolve().parents[1]
 

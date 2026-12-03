@@ -1,7 +1,7 @@
 """The posterior of a networkmodel fit in sbmlsim: the Laplace approximation (owner decision PHASE_FINAL_ADD4: it
 replaces the NUTS sampler of LK-2 when the fit ran in sbmlsim).
 
-``sbmlsim.fit.posterior.posterior_laplace`` at the kept repeat of the fit (networkmodel.fit_sbmlsim), on the fit's own
+``sbmlsim.fit.posterior.posterior_laplace`` at the kept repeat of the fit (phoskintime.networkmodel.fit_sbmlsim), on the fit's own
 PEtab problem (``problem/petab_v2``: ℓ = ln θ estimated, the priors of the run on ℓ) and objective (the negative log
 posterior with an active prior): a multivariate normal of ℓ with the precision J'J/σ² + H_prior at the MAP, i.e. a
 log-normal of θ. The observation model must be log_fc_gaussian (LK-2: the legacy data term is no likelihood; the
@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from config.logconf import setup_logger
+from phoskintime.config.logconf import setup_logger
 
 logger = setup_logger()
 
@@ -128,13 +128,13 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
     from sbmlsim.fit.fisher import DEFAULT_RANK_TOLERANCE, fisher_information
     from sbmlsim.fit.options import ObjectiveType
     from sbmlsim.fit.parameters import ParameterSet
-    from networkmodel.exchange.petab import load_sbmlsim
+    from phoskintime.networkmodel.exchange.petab import load_sbmlsim
     from sbmlsim.fit.posterior import posterior_laplace
     from sbmlsim.fit.result import OptimizationResult
 
-    from networkmodel import fit_sbmlsim as fs
-    from networkmodel.exchange.petab import name_map
-    from networkmodel.problem import load_problem
+    from phoskintime.networkmodel import fit_sbmlsim as fs
+    from phoskintime.networkmodel.exchange.petab import name_map
+    from phoskintime.networkmodel.problem import load_problem
 
     run, out = Path(run_dir), Path(out_dir)
     yaml_file = run / fs.PETAB_V2 / "problem.yaml"
@@ -143,7 +143,7 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
                                 "(runs of v0.7.0 and later).")
     out.mkdir(parents=True, exist_ok=True)
     if rtol is None or atol is None:
-        from networkmodel.config import ODE_ABS_TOL, ODE_REL_TOL
+        from phoskintime.networkmodel.config import ODE_ABS_TOL, ODE_REL_TOL
 
         rtol = float(ODE_REL_TOL) if rtol is None else rtol
         atol = float(ODE_ABS_TOL) if atol is None else atol

@@ -1,20 +1,20 @@
 """Gate 1 on a finished synthetic run (subprocess of tests/standards/test_sbml_gate1_runs.py).
 
-Rebuilds the run's problem from model_spec/ (networkmodel.problem.load_problem: the System exactly as the run built
-it, with its options), writes its SBML with sbmlutils (networkmodel.exchange.sbml_model) at the fitted θ̂, and checks
+Rebuilds the run's problem from model_spec/ (phoskintime.networkmodel.problem.load_problem: the System exactly as the run built
+it, with its options), writes its SBML with sbmlutils (phoskintime.networkmodel.exchange.sbml_model) at the fitted θ̂, and checks
 it against independent references (the former JAX right-hand side was removed in v0.7.0; the parity with it was
 established on these cases before, and tests/standards/test_sbml_gate1.py keeps the recorded JAX reference):
 
 - validation: libsbml all categories (errors; warnings other than KNOWN_ISSUES V33);
 - right-hand side: roadrunner's rates of change vs the reaction plan's own numpy evaluator
-  (networkmodel.exchange.sbml.evaluate_reaction_plan_rhs) at 300 random states and times at θ̂ (the writer: units,
+  (phoskintime.networkmodel.exchange.sbml.evaluate_reaction_plan_rhs) at 300 random states and times at θ̂ (the writer: units,
   K -> Kt, rules, events);
 - trajectories in roadrunner and sbmlsim (both rtol 1e-12 / atol 1e-14) vs scipy's Radau on the
   plan's right-hand side at rtol 1e-12 / atol 1e-14, integrated knot interval by knot interval (an independent
   integrator), at the data time points, a dense grid and every PCHIP knot;
-- steady_state_all: the rest point from roadrunner's solver (networkmodel.simulate_sbml.steady_state) vs a scipy root of
+- steady_state_all: the rest point from roadrunner's solver (phoskintime.networkmodel.simulate_sbml.steady_state) vs a scipy root of
   the plan's right-hand side at t0;
-- the fold-change observables of the fit (networkmodel.objective_np.predict_observables) from each trajectory.
+- the fold-change observables of the fit (phoskintime.networkmodel.objective_np.predict_observables) from each trajectory.
 
 Usage: python tests/standards/gate1_case.py <run_dir> <model_code> <out.json>
 """
@@ -34,14 +34,14 @@ def main(run_dir: str, model_code: int, out_path: str) -> None:
     from sbmlsim.simulation import Simulation
     from sbmlsim.simulator.simulator import Simulator
 
-    import networkmodel.exchange.sbml as ex
-    from common.initial_conditions import STEADY_STATE_TOL
-    from networkmodel import parameterisation as P
-    from networkmodel.exchange import sbml_model as sm
-    from networkmodel.objective_np import predict_observables
-    from networkmodel.params import unpack_params
-    from networkmodel.problem import load_problem
-    from networkmodel.simulate_sbml import _DataStart, steady_state
+    import phoskintime.networkmodel.exchange.sbml as ex
+    from phoskintime.common.initial_conditions import STEADY_STATE_TOL
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.exchange import sbml_model as sm
+    from phoskintime.networkmodel.objective_np import predict_observables
+    from phoskintime.networkmodel.params import unpack_params
+    from phoskintime.networkmodel.problem import load_problem
+    from phoskintime.networkmodel.simulate_sbml import _DataStart, steady_state
 
     run = Path(run_dir)
     P.set_mode_from_run(run)

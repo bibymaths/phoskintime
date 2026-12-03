@@ -20,7 +20,7 @@ data_dir = ""
 
 # ============================================================
 # NETWORK MODEL
-# Used by: networkmodel.runner
+# Used by: phoskintime.networkmodel.runner
 # ============================================================
 
 [networkmodel]
@@ -30,7 +30,7 @@ data_dir = ""
 # ------------------------------------------------------------
 # Relative paths are read from the working directory (run from the project root).
 #
-# The inputs are read by networkmodel.io.load_data() (one loader per input; documented in networkmodel/io.py and on
+# The inputs are read by phoskintime.networkmodel.io.load_data() (one loader per input; documented in phoskintime/networkmodel/io.py and on
 # the docs page "Configuration reference"). Rows of the MS file with an empty Psite are protein observations, rows with a Psite phosphosite
 # observations; RNA may be "" when transcriptomics are not available. Counts of what was read, dropped or defaulted
 # are written to metadata.json "inputs_report".
@@ -99,7 +99,7 @@ kinopt = "data/kinopt_results.xlsx"
 tfopt  = "data/tfopt_results.xlsx"
 
 # Mechanism file: the reactions and rate laws of the model, per protein (models/*.toml, format
-# phoskintime-mechanism/1; networkmodel/mechanism.py). Empty (default): PhosKinTime's own file of default_model
+# phoskintime-mechanism/1; phoskintime/networkmodel/mechanism.py). Empty (default): PhosKinTime's own file of default_model
 # (MODEL SELECTION below), i.e. models/<default_model>.toml. A file of your own (another PTM type, other
 # rate laws) must name the same family as default_model; relative paths resolve against this file's folder, then the
 # repository. A file set here is recorded with its sha256 (model_spec/spec.json), and a rebuild checks it.
@@ -163,8 +163,8 @@ seed = 42
 # ------------------------------------------------------------
 # The fit: the run's PEtab problem, n_starts repeats on `cores` processes.
 # fit_engine:
-#   "sbmlsim" (default): trust-region reflective least squares in sbmlsim (networkmodel.fit_sbmlsim).
-#   "pypesto": AMICI forward/adjoint sensitivities with the fides optimizer (networkmodel.fit_pypesto); needs the
+#   "sbmlsim" (default): trust-region reflective least squares in sbmlsim (phoskintime.networkmodel.fit_sbmlsim).
+#   "pypesto": AMICI forward/adjoint sensitivities with the fides optimizer (phoskintime.networkmodel.fit_pypesto); needs the
 #              amici environment (pixi run -e amici ...). Profiles, the posterior and empirical Bayes run in sbmlsim.
 # Both engines score every repeat with PhosKinTime's own objective. Keys of the former JAX optimizers (optimizer,
 # max_iter, lbfgsb_*, slsqp_*, multistart_parallel; fit_engine = "jax") were removed in v0.7.0 and are refused.
@@ -202,7 +202,7 @@ fit_tolerance = 1e-12
 # phospho), in nats; needs a priors file in mode "likelihood" (priors_likelihood.toml) or "none". The lambdas only
 # select modalities there (0 = left out). noise_sigma: "estimated" (sigma_m is a parameter of the problem, optimised
 # with theta in the fit and the profiles, with the prior ln sigma_m ~ N(ln noise_delta_<m>, sigma_prior_sd) that
-# LK-2 samples and PEtab estimates; networkmodel/noise.py) or "fixed" (sigma_m = noise_delta_<m>). linear_fc_mse has no
+# LK-2 samples and PEtab estimates; phoskintime/networkmodel/noise.py) or "fixed" (sigma_m = noise_delta_<m>). linear_fc_mse has no
 # noise parameter (fixed weights lambda_m).
 observation_model = "linear_fc_mse"
 noise_sigma = "estimated"
@@ -228,9 +228,9 @@ observable_reference = "baseline_time"
 # Increase it for stronger regularization; decrease it for more data-driven fitting.
 lambda_prior   = 0.1
 
-# Declarative prior specification (PRIOR-A; schema in networkmodel/priors.py), relative to this file's folder.
-# lambda_prior is its strength when the file says strength = "regularization_lambda". priors_legacy.toml
-# reproduces the prior of v0.6.0 exactly; priors_lognormal.toml is the default since PRIOR-B (owner DECISIONS_M2 1).
+# Declarative prior specification (PRIOR-A; schema in phoskintime/networkmodel/priors.py), relative to this file's folder.
+# lambda_prior is its strength when the file says strength = "regularization_lambda". priors_lognormal.toml is the
+# default since PRIOR-B (owner DECISIONS_M2 1).
 # Empty: priors_lognormal.toml.
 prior_file = "priors_lognormal.toml"
 lambda_protein = 1.0
@@ -388,7 +388,7 @@ profile_likelihood = false
 # Leave empty to disable profiling even if profile_likelihood is true.
 profile_indices = ""
 
-# Data-only profile likelihoods (networkmodel.profiles_sbmlsim) with PhosKinTime's reference, threshold and refinement
+# Data-only profile likelihoods (phoskintime.networkmodel.profiles_sbmlsim) with PhosKinTime's reference, threshold and refinement
 # rules; the refits run on sbmlsim-core's residuals.
 # profile_walk: "restarts" (default): adaptive steps from the reference; every step is re-optimised from the previous
 #   point and from profile_restarts copies of it jittered with standard deviations 0.5, 2 and 6 in ln theta, in turn,
@@ -415,8 +415,8 @@ sigma_prior_sd = 1.0
 # The posterior after the fit. Needs observation_model = "log_fc_gaussian" and a priors file in mode "likelihood" or
 # "none" (under the legacy data term the run stops at start, KNOWN_ISSUES N6). The density is the fit's objective
 # on ln θ (normal prior on ln θ, no Jacobian; KNOWN_ISSUES V28), so the MAP, Laplace and MCMC agree by construction.
-# laplace: sbmlsim's Laplace approximation at the MAP (posterior/; networkmodel.posterior_sbmlsim).
-# mcmc: Laplace, then zeus (ensemble slice sampling) from it (mcmc/<protein>/; networkmodel.posterior_zeus); for long
+# laplace: sbmlsim's Laplace approximation at the MAP (posterior/; phoskintime.networkmodel.posterior_sbmlsim).
+# mcmc: Laplace, then zeus (ensemble slice sampling) from it (mcmc/<protein>/; phoskintime.networkmodel.posterior_zeus); for long
 # runs over MPI on a finished fit: MCMC_NP=8 pixi run posterior-mcmc --run <run folder>.
 # Every key below is refused if misspelled; the values used are recorded in metadata.json effective_settings.
 [networkmodel.posterior]
@@ -536,7 +536,7 @@ rna = [4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0]
 # ------------------------------------------------------------
 # The fit bounds of all eight parameter groups (A_i, B_i, C_i, D_i, E_i,
 # c_k, tf_scale, Dp_i) are computed from the data and network by
-# networkmodel.utils.calculate_bio_bounds and logged at the start of each run;
+# phoskintime.networkmodel.utils.calculate_bio_bounds and logged at the start of each run;
 # they are recorded in metadata.json (effective_settings.bounds). A bounds
 # table under [networkmodel] is not used and is rejected (KNOWN_ISSUES N2).
 #

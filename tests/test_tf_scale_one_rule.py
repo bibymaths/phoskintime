@@ -10,7 +10,7 @@ from tests.test_design_bounds import GRIDS, _inputs
 
 
 def _bounds(monkeypatch, model):
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     monkeypatch.setattr(u, "MODEL", model)
     import scipy.sparse as sp

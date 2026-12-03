@@ -1,6 +1,6 @@
 """SBGN-ML maps of a PhosKinTime model, written with libsbgnpy (R3, owner decision PHASE_FINAL_ADD4).
 
-Two maps per model, built from the reaction plan of ``networkmodel.exchange.sbml.make_plan`` (every model family 0, 1,
+Two maps per model, built from the reaction plan of ``phoskintime.networkmodel.exchange.sbml.make_plan`` (every model family 0, 1,
 2 and 4), each with a deterministic grid layout (every glyph has a bounding box) and validated with libsbgnpy:
 
 - **Process Description** (``<stem>_pd.sbgn``, SBGN PD L1V2.1): one entity pool node per SBML species and one process
@@ -49,7 +49,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from networkmodel.exchange.sbml import sid
+from phoskintime.networkmodel.exchange.sbml import sid
 
 # ---------------------------------------------------------------------------------------------------------------------
 # layout constants (deterministic grid)
@@ -343,7 +343,7 @@ def write_sbgn(plan, out_dir: str | Path, stem: str = "model") -> dict[str, Any]
     """Write the PD and AF maps of a plan and validate them.
 
     Args:
-        plan: An ``ExportPlan`` (``networkmodel.exchange.sbml.make_plan``).
+        plan: An ``ExportPlan`` (``phoskintime.networkmodel.exchange.sbml.make_plan``).
         out_dir (str | Path): Output folder (created).
         stem (str): File stem: ``<stem>_pd.sbgn`` and ``<stem>_af.sbgn``.
 

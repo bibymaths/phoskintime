@@ -1,10 +1,10 @@
 """PhosKinTime's objective without JAX (owner decisions PHASE_FINAL_ADD4/ADD6: A, "replace and reorient when the numbers
 are checked").
 
-The trajectory is the System's SBML model in roadrunner (``networkmodel.simulate_sbml``) on the problem's solver grid;
-the observables, the data term and the prior term are the formulas of ``networkmodel.backend`` (predict_observables,
+The trajectory is the System's SBML model in roadrunner (``phoskintime.networkmodel.simulate_sbml``) on the problem's solver grid;
+the observables, the data term and the prior term are the formulas of ``phoskintime.networkmodel.backend`` (predict_observables,
 multimodal_loss_from_trajectory, likelihood_rows / log_fc_gaussian_nll, prior_term_from_theta) and of
-``networkmodel.noise`` (the σ_m prior) in numpy. ``tests/test_objective_np.py`` checks them against the JAX objective.
+``phoskintime.networkmodel.noise`` (the σ_m prior) in numpy. ``tests/test_objective_np.py`` checks them against the JAX objective.
 
 Pooling fixed_tau is covered in mode 'penalty' (the only mode it is defined in).
 
@@ -22,7 +22,7 @@ LOG2PI = math.log(2.0 * math.pi)
 # ---- observables (backend.predict_observables, numpy) ----
 
 def _fold(value, base):
-    from networkmodel.baselines import model_fold_change
+    from phoskintime.networkmodel.baselines import model_fold_change
 
     return model_fold_change(value, base, xp=np)
 
@@ -100,7 +100,7 @@ def linear_fc_mse(preds, weights) -> tuple[float, dict]:
 
 def log_fc_gaussian(preds, rows, sigma) -> tuple[float, dict]:
     """−log likelihood of the ln fold changes with σ_m given (backend._log_fc_gaussian)."""
-    from networkmodel.baselines import FC_FLOOR
+    from phoskintime.networkmodel.baselines import FC_FLOOR
 
     total, br = 0.0, {}
     for m, r in rows.items():
@@ -118,12 +118,12 @@ def log_fc_gaussian(preds, rows, sigma) -> tuple[float, dict]:
 
 
 class Objective:
-    """PhosKinTime's objective of a ``networkmodel.problem.Problem`` without JAX (see the module docstring)."""
+    """PhosKinTime's objective of a ``phoskintime.networkmodel.problem.Problem`` without JAX (see the module docstring)."""
 
     def __init__(self, problem, *, prior_off: bool = False):
-        from networkmodel import parameterisation as P
-        from networkmodel.backend import likelihood_rows
-        from networkmodel.config import ODE_ABS_TOL, ODE_MAX_STEPS, ODE_REL_TOL
+        from phoskintime.networkmodel import parameterisation as P
+        from phoskintime.networkmodel.backend import likelihood_rows
+        from phoskintime.networkmodel.config import ODE_ABS_TOL, ODE_MAX_STEPS, ODE_REL_TOL
 
         self.p = problem
         self.P = P
@@ -137,8 +137,8 @@ class Objective:
             raise NotImplementedError("pooling fixed_tau is defined in mode 'penalty' only")
         self.prior = None if prior_off or prior is None or not prior.active else prior
         self.obs_model = str(getattr(self.sys, "observation_model", "linear_fc_mse"))
-        from networkmodel.backend import OBSERVATION_MODELS
-        from networkmodel.noise import NOISE_SIGMA_MODES
+        from phoskintime.networkmodel.backend import OBSERVATION_MODELS
+        from phoskintime.networkmodel.noise import NOISE_SIGMA_MODES
 
         if self.obs_model not in OBSERVATION_MODELS:
             raise ValueError(f"observation_model must be one of {OBSERVATION_MODELS}, got {self.obs_model!r}")
@@ -171,9 +171,9 @@ class Objective:
         """(solver times, the SBML trajectory on them) at raw ``theta``. Under initial_condition_policy
         "steady_state_all" it starts at the accepted rest point under the drive held at the first solver time (as the
         JAX objective), and the trajectory is all NaN when there is none."""
-        from common.initial_conditions import STEADY_STATE_TOL
-        from networkmodel.params import unpack_params
-        from networkmodel.simulate_sbml import simulate, steady_state
+        from phoskintime.common.initial_conditions import STEADY_STATE_TOL
+        from phoskintime.networkmodel.params import unpack_params
+        from phoskintime.networkmodel.simulate_sbml import simulate, steady_state
 
         theta = np.asarray(theta, dtype=float)
         self.sys.update(**unpack_params(theta[: self.n_model], self.p.slices))
@@ -239,8 +239,8 @@ class Objective:
         residual, in_likelihood)} (``GlobalODEScalarObjective.residual_table`` on the SBML trajectory)."""
         import pandas as pd
 
-        from networkmodel.backend import OBS_KEYS, likelihood_rows
-        from networkmodel.baselines import FC_FLOOR
+        from phoskintime.networkmodel.backend import OBS_KEYS, likelihood_rows
+        from phoskintime.networkmodel.baselines import FC_FLOOR
 
         _, Y = self.trajectory(theta)
         preds = predict_observables(Y, self.loss_data, self.data_mode)

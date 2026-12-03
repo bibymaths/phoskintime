@@ -1,4 +1,4 @@
-"""Mapping of KinOpt/TFOpt optimisation results into Cytoscape edge and node tables (``python -m processing.map``).
+"""Mapping of KinOpt/TFOpt optimisation results into Cytoscape edge and node tables (``python -m phoskintime.processing.map``).
 
 Run as a script, it reads ``data/tfopt_results.xlsx`` and ``data/kinopt_results.xlsx`` ("Alpha Values" sheets, read
 directly with pandas), and writes ``mapping/mapping.csv`` (merged kinase/TF table), ``mapping/mapping_.csv`` (edge
@@ -14,12 +14,11 @@ from os.path import exists
 
 import pandas as pd
 from pathlib import Path
-from config.logconf import setup_logger
+from phoskintime.config.logconf import setup_logger
 
 logger = setup_logger()
 
-ROOT = Path(__file__).resolve().parent.parent  # …/phoskintime
-BASE = Path(__file__).parent  # …/processing
+ROOT = Path(__file__).resolve().parents[2]  # the repository root (the folder holding the phoskintime package)
 MAPPING = ROOT / "mapping"
 os.makedirs(MAPPING, exist_ok=True)
 

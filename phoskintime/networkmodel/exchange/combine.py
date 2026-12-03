@@ -183,7 +183,7 @@ def validate_omex(path) -> dict[str, Any]:
 
     from pymetadata.omex import Omex
 
-    from networkmodel.exchange.sbml_model import validate_sbml
+    from phoskintime.networkmodel.exchange.sbml_model import validate_sbml
 
     path = Path(path)
     errors: list[str] = []
@@ -235,7 +235,7 @@ def _strip(location: str) -> str:
 
 
 def main(argv=None) -> int:
-    """``python -m networkmodel.exchange.combine <archive.omex>``: validate an archive and print the result."""
+    """``python -m phoskintime.networkmodel.exchange.combine <archive.omex>``: validate an archive and print the result."""
     import argparse
 
     ap = argparse.ArgumentParser(description="Validate a COMBINE archive (pymetadata).")

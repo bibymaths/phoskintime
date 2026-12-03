@@ -1,4 +1,4 @@
-"""networkmodel.exchange on the synthetic System of tests/test_export_petab: the checks of the COMBINE archive and of
+"""phoskintime.networkmodel.exchange on the synthetic System of tests/test_export_petab: the checks of the COMBINE archive and of
 the standards export fail when they should, and the tool citations."""
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ import zipfile
 import numpy as np
 import pytest
 
-import networkmodel.exchange.sbml as ex
-from networkmodel.exchange import combine as cb
-from networkmodel.exchange import credits as cr
-from networkmodel.exchange import sbml_model as sm
-from networkmodel.exchange import standards
+import phoskintime.networkmodel.exchange.sbml as ex
+from phoskintime.networkmodel.exchange import combine as cb
+from phoskintime.networkmodel.exchange import credits as cr
+from phoskintime.networkmodel.exchange import sbml_model as sm
+from phoskintime.networkmodel.exchange import standards
 from tests.test_export_petab import Sys
 
 SBML_FORMAT = "http://identifiers.org/combine.specifications/sbml.level-3.version-2"
@@ -177,7 +177,7 @@ def test_negative_drives_are_noted():
 
 
 def test_the_saved_kinase_input_is_checked_and_is_the_fits_drive():
-    from networkmodel.kinase_drive import KinaseDrive
+    from phoskintime.networkmodel.kinase_drive import KinaseDrive
 
     grid, matrix = [0.0, 1.0, 5.0], [[1.0, 2.0, 1.5], [1.0, 0.5, 0.7]]
     kin = ex.SavedKinaseInput(grid, matrix)

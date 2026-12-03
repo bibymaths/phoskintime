@@ -18,7 +18,7 @@ pip = "==26.2.2"
 # Core numerical/scientific stack
 numpy = "==2.5.5"
 pandas = "==3.1.2"
-# Parquet tables of the run bundle (common/bundle); was already installed as a dependency of another package.
+# Parquet tables of the run bundle (phoskintime/common/bundle); was already installed as a dependency of another package.
 pyarrow = "==26.0.0"
 scipy = "==1.18.1"
 numba = "==0.68.1"
@@ -109,8 +109,8 @@ zensical = "==0.1.4"
 docs-tutorials = "python tools/build_tutorials.py"
 
 # Make the repository root importable in every environment and from any working
-# directory: library packages (networkmodel, config, ...) are imported by
-# their top-level names. Applies to `pixi run`, `pixi shell` and `pixi shell-hook`.
+# directory: the library is the package phoskintime/ (import phoskintime.networkmodel, ...).
+# Applies to `pixi run`, `pixi shell` and `pixi shell-hook`.
 [activation.env]
 PYTHONPATH = "$PIXI_PROJECT_ROOT"
 
@@ -140,44 +140,44 @@ coverage-badge = "mkdir -p docs/assets && coverage-badge -o docs/assets/coverage
 coverage-all = "pytest --cov=. --cov-report=term-missing --cov-report=xml && mkdir -p docs/assets && coverage-badge -o docs/assets/coverage.svg -f"
 
 # Smoke-test core package imports.
-check-import = "python -c \"import networkmodel, networkpruning, common, config, processing; print('project imports ok')\""
+check-import = "python -c \"import phoskintime.networkmodel, phoskintime.networkpruning, phoskintime.common, phoskintime.config, phoskintime.processing; print('project imports ok')\""
 
 # Run preprocessing cleanup.
-prep = "python -m processing.cleanup"
+prep = "python -m phoskintime.processing.cleanup"
 
-# Run the network model: pixi run run --conf config.toml (or: pixi run phoskintime run ...).
-run = "python -m config.cli run"
+# Run the network model: pixi run run --conf configs/config.toml (or: pixi run phoskintime run ...).
+run = "python -m phoskintime.config.cli run"
 # Former name of `run`.
-networkmodel = "python -m networkmodel.runner"
+networkmodel = "python -m phoskintime.networkmodel.runner"
 
 # Run bundles (<run>.pkt / .pkt.zip) for phoskintime-vis: create / verify / inspect.
-bundle = "python -m config.cli bundle"
+bundle = "python -m phoskintime.config.cli bundle"
 
 # Write .zenodo.json from CITATION.cff; before tagging: pixi run check-release v0.7.0 (versions, Zenodo metadata, notes).
 build-zenodo = "python tools/build_zenodo.py"
 check-release = "python tools/check_release.py"
 
-# Publish the bundle contract (contracts/phoskintime/, common/bundle/schema/) and regenerate its docs table.
+# Publish the bundle contract (contracts/phoskintime/, phoskintime/common/bundle/schema/) and regenerate its docs table.
 build-contract = "python tools/build_contract.py"
 
 # Regenerate the brand marks in docs/assets/brand/ (SVGs; rasters with Inkscape when on PATH).
 build-brand = "python tools/build_brand.py"
 
 # Time-resolved export of a finished networkmodel run (no refit): --run-dir <dir> [--t-end] [--export-fluxes].
-time-resolved = "python -m networkmodel.time_resolved"
-# zeus MCMC on a finished fit over MPI (MCMC_NP processes; networkmodel.posterior_zeus)
-posterior-mcmc = "mpiexec -n ${MCMC_NP:-4} python -m networkmodel.posterior_zeus"
+time-resolved = "python -m phoskintime.networkmodel.time_resolved"
+# zeus MCMC on a finished fit over MPI (MCMC_NP processes; phoskintime.networkmodel.posterior_zeus)
+posterior-mcmc = "mpiexec -n ${MCMC_NP:-4} python -m phoskintime.networkmodel.posterior_zeus"
 # dense posterior ensemble, phase portraits, flux, smoothing and equations ([analysis.ensemble])
-ensemble = "python -m config.cli analyze ensemble"
+ensemble = "python -m phoskintime.config.cli analyze ensemble"
 # the CBC Dec 2026 poster figures for the proteins of [analysis.cbc_dec_26]
 cbc-dec-26 = "python tools/cbc_dec_26.py"
 
 # The PhosKinTime command line: pixi run phoskintime --help.
-phoskintime = "python -m config.cli"
+phoskintime = "python -m phoskintime.config.cli"
 
 
 # The guided app in the browser (set up, validate, run, results and bundle): pixi run app [--port 8765].
-app = "python -m config.cli app"
+app = "python -m phoskintime.config.cli app"
 
 # Serve documentation locally (pixi run -e docs docs-serve): generates the equation pages and executes the tutorials first.
 docs-serve = "python tools/build_equations.py && python tools/build_tutorials.py && zensical serve"

@@ -1,4 +1,4 @@
-"""Gate 1 (owner decision PHASE_FINAL_ADD4): the SBML model written with sbmlutils (networkmodel.exchange.sbml_model)
+"""Gate 1 (owner decision PHASE_FINAL_ADD4): the SBML model written with sbmlutils (phoskintime.networkmodel.exchange.sbml_model)
 is the same model as PhosKinTime's JAX right-hand side, for the families 0 (distributive), 1 (sequential),
 2 (combinatorial, fully expanded) and 4 (saturation).
 
@@ -22,8 +22,8 @@ from pathlib import Path  # noqa: E402
 
 roadrunner = pytest.importorskip("roadrunner")
 
-import networkmodel.exchange.sbml as ex  # noqa: E402
-from networkmodel.exchange import sbml_model as sm  # noqa: E402
+import phoskintime.networkmodel.exchange.sbml as ex  # noqa: E402
+from phoskintime.networkmodel.exchange import sbml_model as sm  # noqa: E402
 
 REFERENCE = np.load(Path(__file__).resolve().parents[1] / "fixtures" / "gate1" / "jax_reference.npz")
 

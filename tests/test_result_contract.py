@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from common.results import (
+from phoskintime.common.results import (
     STANDARD_SUBDIRS,
     ensure_result_dir,
     populate_standard_subdirs,
@@ -74,7 +74,7 @@ def test_populate_standard_subdirs_copies_legacy_outputs(tmp_path):
 
 def test_major_cli_parsers_expose_outdir_flags():
     parser_files = [
-        Path("networkmodel/runner.py"),  # `phoskintime run` passes every option through to the runner
+        Path("phoskintime/networkmodel/runner.py"),  # `phoskintime run` passes every option through to the runner
     ]
     for path in parser_files:
         text = path.read_text(encoding="utf-8")

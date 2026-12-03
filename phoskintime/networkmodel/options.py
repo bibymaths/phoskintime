@@ -3,13 +3,13 @@
 Every option is declared once, here: its config key (``[networkmodel]`` table), type, allowed values, the default (the
 legacy behaviour until the v0.7.0 freeze decision), the value a rebuild assumes when a finished run did not record the
 option (runs made before the option existed), and a one-line help text. The config loader, the runner's command line,
-metadata.json ("effective_settings") and the rebuild of a finished run (networkmodel.run_settings) all read this table,
+metadata.json ("effective_settings") and the rebuild of a finished run (phoskintime.networkmodel.run_settings) all read this table,
 so an option cannot be parsed in one place and forgotten in another.
 
 The command-line flag of an option is ``--<key with _ replaced by ->``.
 
 Options that live elsewhere (lambdas, time grids, solver tolerances, parameterisation, initial_condition_policy) keep
-their own parsing; they predate this registry. Keys removed in v0.7.0 are listed in config_loader.RETIRED_KEYS.
+their own parsing; they predate this registry. Keys removed in v0.7.0 are listed in phoskintime.config_loader.RETIRED_KEYS.
 """
 from __future__ import annotations
 
@@ -67,11 +67,11 @@ NOISE_MODALITIES = ("protein", "mrna", "phospho")
 OPTIONS: tuple[Option, ...] = (
     # --- the fit engine (owner decision, AMICI_PYPESTO_WIRING) --------------------------------------------------
     _opt("fit_engine", "choice", "sbmlsim",
-         "Engine of the main fit: sbmlsim (least squares on the run's PEtab problem; networkmodel.fit_sbmlsim) | "
-         "pypesto (AMICI forward/adjoint sensitivities with fides; networkmodel.fit_pypesto; the amici environment). "
+         "Engine of the main fit: sbmlsim (least squares on the run's PEtab problem; phoskintime.networkmodel.fit_sbmlsim) | "
+         "pypesto (AMICI forward/adjoint sensitivities with fides; phoskintime.networkmodel.fit_pypesto; the amici environment). "
          "Profiles, the posterior and empirical Bayes run in sbmlsim either way.", choices=("sbmlsim", "pypesto"),
          run_default="sbmlsim"),
-    # --- the model's reactions (networkmodel.mechanism; PHASE_FINAL_ADD5) ---------------------------------------
+    # --- the model's reactions (phoskintime.networkmodel.mechanism; PHASE_FINAL_ADD5) ---------------------------------------
     _opt("fit_tolerance", "float", 1e-12,
          "ftol, xtol and gtol of sbmlsim's least squares in every PhosKinTime fit (the main fit, the profiles' "
          "reference refits, empirical Bayes); sbmlsim's own default is max(relative_tolerance, 1e-8), which stops "
@@ -86,7 +86,7 @@ OPTIONS: tuple[Option, ...] = (
          "the repository); empty = PhosKinTime's own file of default_model (models/<default_model>.toml)."),
     # --- regulators (N31, N32), moved here from config_loader / runner (same keys and defaults) -------------------
     # run_default "proxy": a finished run that did not record the option used the former default, which was removed
-    # in v0.7.0; its rebuild stops with that message (networkmodel.tf_orphans) instead of silently using data_drive
+    # in v0.7.0; its rebuild stops with that message (phoskintime.networkmodel.tf_orphans) instead of silently using data_drive
     _opt("tf_orphan_policy", "choice", "data_drive",
          "TFs that are not proteins with phosphosites: data_drive (driven by the TF's own measurement, "
          "tf_data_drive_measurement; the only policy since v0.7.0: proxy, state and drop were removed, N31).",
@@ -141,7 +141,7 @@ OPTIONS: tuple[Option, ...] = (
          "fold changes, z ~ N(ẑ, σ_m²), per-modality σ_m; LK-1).", choices=("linear_fc_mse", "log_fc_gaussian")),
     _opt("noise_sigma", "choice", "estimated",
          "log_fc_gaussian: estimated (σ_m a parameter of the problem with LK-2's prior ln σ_m ~ N(ln δ_m, "
-         "sigma_prior_sd), optimised with θ in the fit and the profiles; networkmodel.noise) | fixed at "
+         "sigma_prior_sd), optimised with θ in the fit and the profiles; phoskintime.networkmodel.noise) | fixed at "
          "noise_delta_<m>.", choices=("estimated", "fixed")),
     _opt("noise_delta_protein", "float", 0.1, "Per-modality δ (sd of ln FC) for protein: fixed σ and LK-2 σ prior.",
          low=0.0),
@@ -149,7 +149,7 @@ OPTIONS: tuple[Option, ...] = (
     _opt("noise_delta_phospho", "float", 0.1, "Per-modality δ (sd of ln FC) for phosphosites.", low=0.0),
     _opt("profile_walk", "choice", "restarts",
          "Walk of the profile likelihoods: restarts (every step re-optimised from the previous point and from "
-         "profile_restarts jittered copies of it; networkmodel.profile_walk, KNOWN_ISSUES V44) | legacy (sbmlsim's "
+         "profile_restarts jittered copies of it; phoskintime.networkmodel.profile_walk, KNOWN_ISSUES V44) | legacy (sbmlsim's "
          "walk, previous point only: its intervals can be too narrow; for reproducing earlier results).",
          choices=("restarts", "legacy")),
     _opt("profile_restarts", "int", 8, "Jittered restarts at every step of profile_walk = restarts.", low=0),

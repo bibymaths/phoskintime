@@ -1,4 +1,4 @@
-"""``python -m networkmodel.app`` (and ``phoskintime app``): start the guided app and open it in the browser."""
+"""``python -m phoskintime.networkmodel.app`` (and ``phoskintime app``): start the guided app and open it in the browser."""
 from __future__ import annotations
 
 import argparse
@@ -14,10 +14,10 @@ def main(argv=None) -> int:
     Returns:
         int: Exit status.
     """
-    from networkmodel.app.backend import DEFAULT_MAX_UPLOAD_BYTES
-    from networkmodel.app.server import serve
+    from phoskintime.networkmodel.app.backend import DEFAULT_MAX_UPLOAD_BYTES
+    from phoskintime.networkmodel.app.server import serve
 
-    p = argparse.ArgumentParser(prog="python -m networkmodel.app",
+    p = argparse.ArgumentParser(prog="python -m phoskintime.networkmodel.app",
                                 description="PhosKinTime's guided app in the browser (local only, 127.0.0.1).")
     p.add_argument("--port", type=int, default=8765, help="port on 127.0.0.1 (default 8765; 0: a free port)")
     p.add_argument("--workspace", type=Path, default=Path.cwd(),

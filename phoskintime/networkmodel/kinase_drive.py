@@ -97,16 +97,16 @@ class KinaseDrive:
             grid (array-like): Strictly increasing knots, at least two.
             Kmat (array-like): Values per kinase and knot, shape (n_kinases, n).
             extrapolation (str | None): "hold" or "baseline"; ``None`` reads ``DRIVE_EXTRAPOLATION`` from
-                `networkmodel.config`.
+                `phoskintime.networkmodel.config`.
             tau (float | None): Time constant for "baseline"; ``None`` reads ``DRIVE_BASELINE_TAU`` from
-                `networkmodel.config`.
+                `phoskintime.networkmodel.config`.
 
         Raises:
             ValueError: Unknown ``extrapolation``, ``tau`` not > 0 with "baseline", or a grid that is not 1-D, strictly
                 increasing and of length >= 2.
         """
         if extrapolation is None or tau is None:
-            from networkmodel.config import DRIVE_BASELINE_TAU, DRIVE_EXTRAPOLATION
+            from phoskintime.networkmodel.config import DRIVE_BASELINE_TAU, DRIVE_EXTRAPOLATION
 
             extrapolation = DRIVE_EXTRAPOLATION if extrapolation is None else extrapolation
             tau = DRIVE_BASELINE_TAU if tau is None else tau

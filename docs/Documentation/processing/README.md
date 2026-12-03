@@ -1,6 +1,6 @@
 # PhosKinTime Data Preprocessing & Mapping
 
-> **Note for contributors:** The canonical version of this file is `processing/README.md` at the
+> **Note for contributors:** The canonical version of this file is `phoskintime/processing/README.md` at the
 > repository root. This docs copy mirrors it. Keep both in sync when updating documentation.
 
 This workflow prepares and maps time-series data for kinase and transcription factor optimization models from raw
@@ -11,12 +11,13 @@ proteomics and transcriptomics datasets.
 ## Structure
 
 ```
-phoskintime/
-├── processing/
-│   ├── cleanup.py     # Data cleaning and preparation
-│   ├── map.py         # Optimization result mapping and network table generation
-│   └── raw/           # Input CSVs (CollecTRI, MS Gaussian, Rout Limma); not distributed
-└── data/              # Processed inputs (input1-input4) and network export for Cytoscape
+<repository>/
+├── phoskintime/processing/   # the code
+│   ├── cleanup.py            # Data cleaning and preparation
+│   └── map.py                # Optimization result mapping and network table generation
+├── processing/               # data folder of preprocessing (git-ignored)
+│   └── raw/                  # Input CSVs (CollecTRI, MS Gaussian, Rout Limma); not distributed
+└── data/                     # Processed inputs (input1-input4) and network export for Cytoscape
 ```
 
 ---

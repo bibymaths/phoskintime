@@ -1,5 +1,5 @@
 """The Python script of the PhosKinTime video tutorial (docs/Documentation/app.md): a fit of the synthetic example with
-``networkmodel.api`` and in-silico experiments with ``networkmodel.sim``. The example's data are invented curves, so
+``phoskintime.networkmodel.api`` and in-silico experiments with ``phoskintime.networkmodel.sim``. The example's data are invented curves, so
 neither the fit nor the predictions mean anything.
 
     pixi run python docs/assets/video/example_library.py <new folder>
@@ -12,7 +12,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from networkmodel import api, sim
+from phoskintime.networkmodel import api, sim
 
 
 def main():

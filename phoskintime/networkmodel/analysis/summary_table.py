@@ -48,7 +48,7 @@ def run_row(label: str, run: Path, labels_dir: Path | None) -> dict:
     Returns:
         dict: Column name to value.
     """
-    from networkmodel.options import OPTIONS
+    from phoskintime.networkmodel.options import OPTIONS
 
     meta = json.loads((run / "metadata.json").read_text(encoding="utf-8"))
     eff = meta.get("effective_settings") or {}
@@ -76,7 +76,7 @@ def run_row(label: str, run: Path, labels_dir: Path | None) -> dict:
     elif ((meta.get("parameter_status") or {}).get("identifiability") or {}).get("labels"):
         lab = pd.DataFrame({"label": list(meta["parameter_status"]["identifiability"]["labels"].values())})
     if lab is not None and len(lab):
-        from networkmodel.analysis.milestone_profiles import base_label
+        from phoskintime.networkmodel.analysis.milestone_profiles import base_label
 
         c = lab["label"].astype(str).map(base_label).value_counts()
         row.update({"two_sided": int(c.get("estimate (two-sided)", 0)), "upper_only": int(c.get("upper limit only", 0)),

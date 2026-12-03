@@ -1,4 +1,4 @@
-"""networkmodel.app (what tests/test_app.py leaves out): analyses and experiments started on a synthetic run folder
+"""phoskintime.networkmodel.app (what tests/test_app.py leaves out): analyses and experiments started on a synthetic run folder
 (their commands replaced), results and logs read from the files, the HTTP routes and their error statuses, the
 validation entry point, and the server's start."""
 from __future__ import annotations
@@ -20,9 +20,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from networkmodel.app import backend, server, validate
-from networkmodel.app.backend import BusyError, PathError, Session
-from networkmodel.sim import conformance
+from phoskintime.networkmodel.app import backend, server, validate
+from phoskintime.networkmodel.app.backend import BusyError, PathError, Session
+from phoskintime.networkmodel.sim import conformance
 
 QUICK = [sys.executable, "-c", "print('done')"]
 SLEEPER = [sys.executable, "-c", "import time; time.sleep(60)"]
@@ -37,7 +37,7 @@ def session(tmp_path):
 
 
 def _run_folder(session, name="syn"):
-    from common.bundle.synthetic import write_synthetic_run
+    from phoskintime.common.bundle.synthetic import write_synthetic_run
 
     return write_synthetic_run(session.workspace / "ex" / "runs" / name, git_commit="a" * 40)
 
@@ -106,7 +106,7 @@ def test_experiments_of_a_run_and_what_they_refuse(session, monkeypatch):
     monkeypatch.setattr(backend, "module_command", fake)
     started = session.start_experiment("ex", "syn", "inhibit", target="MAPK1", fraction=0.25, bands=True)
     module, argv = commands[0]
-    assert module == "networkmodel.sim" and argv[:3] == ["run", "--model", str(run)]
+    assert module == "phoskintime.networkmodel.sim" and argv[:3] == ["run", "--model", str(run)]
     assert argv[argv.index("--target") + 1] == "MAPK1" and argv[argv.index("--fraction") + 1] == "0.25"
     assert argv[argv.index("--draws") + 1] == str(run)
     assert started["state"] == "running" and started["bundle"].startswith("inhibit_MAPK1_")
@@ -148,7 +148,7 @@ def test_analyses_are_started_in_their_own_folder(session, monkeypatch):
         session.job_status("ex", "syn", "counts")
     st = session.start_analysis("ex", "syn", "summary")
     assert st["state"] == "running" and (run / "analysis" / "summary" / backend.CONSOLE).is_file()
-    assert commands[0][0].startswith("networkmodel.analysis") and f"syn={run}" in commands[0][1]
+    assert commands[0][0].startswith("phoskintime.networkmodel.analysis") and f"syn={run}" in commands[0][1]
     with pytest.raises(BusyError, match="summary is already running"):
         session.start_analysis("ex", "syn", "summary")
     # an app restarted while the analysis ran reads it as interrupted
@@ -223,10 +223,10 @@ def test_the_log_tail_shows_only_the_last_state_of_a_progress_bar(session):
     assert session.job_status("ex", "bar")["log"] == ["100%"]
 
 
-@pytest.mark.xfail(strict=True, reason="BUG networkmodel/__init__.py: `app = main` hides the subpackage "
-                                       "networkmodel.app until something has imported it")
+@pytest.mark.xfail(strict=True, reason="BUG phoskintime/networkmodel/__init__.py: `app = main` hides the subpackage "
+                                       "phoskintime.networkmodel.app until something has imported it")
 def test_from_networkmodel_import_app_is_the_app_package():
-    p = subprocess.run([sys.executable, "-c", "from networkmodel import app; import types; "
+    p = subprocess.run([sys.executable, "-c", "from phoskintime.networkmodel import app; import types; "
                         "raise SystemExit(not isinstance(app, types.ModuleType))"], cwd=backend.ROOT,
                        env=backend.subprocess_env(), capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr
@@ -341,13 +341,13 @@ def test_serve_takes_a_free_port_and_stops_everything_on_ctrl_c(tmp_path, monkey
     out = capsys.readouterr()
     assert f"port {port} is not available" in out.err and "?token=" in out.out
     assert len(opened) == 1 and f":{port}/" not in opened[0] and stopped == [True]
-    assert importlib.import_module("networkmodel.app").main(["--port", "0", "--workspace", str(tmp_path / "w2"), "--no-browser",
+    assert importlib.import_module("phoskintime.networkmodel.app").main(["--port", "0", "--workspace", str(tmp_path / "w2"), "--no-browser",
                              "--max-upload-mb", "1"]) == 0
     assert len(opened) == 1 and (tmp_path / "w2").is_dir()
 
 
 def test_the_validation_entry_point_writes_the_report(tmp_path, monkeypatch, capsys):
-    from networkmodel import api
+    from phoskintime.networkmodel import api
 
     assert validate.main([]) == 2
     assert "usage" in capsys.readouterr().err

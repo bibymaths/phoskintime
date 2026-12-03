@@ -1,12 +1,12 @@
 """Build the raw optimizer vector with its slices and bounds, and unpack a raw vector into physical parameters.
 
-Entry points: `init_raw_params` and `unpack_params`. Raw coordinates follow `networkmodel.parameterisation` (log or
-softplus). Depends on `networkmodel.utils` (softplus) and `networkmodel.parameterisation`.
+Entry points: `init_raw_params` and `unpack_params`. Raw coordinates follow `phoskintime.networkmodel.parameterisation` (log or
+softplus). Depends on `phoskintime.networkmodel.utils` (softplus) and `phoskintime.networkmodel.parameterisation`.
 """
 
 import numpy as np
 
-from networkmodel.utils import inv_softplus, softplus
+from phoskintime.networkmodel.utils import inv_softplus, softplus
 
 # Optional scalar groups after Dp_i: the weight-smoothing λ of W and of the TF matrix when they are fitted
 # (weight_smoothing_estimate, LK-1), with their physical box.
@@ -16,14 +16,14 @@ LAMBDA_BOUNDS = (1e-6, 1.0)
 
 def _to_raw(y):
     """Physical -> raw: ln (parameterisation "log", T1.1) or the previous numba inverse softplus (default)."""
-    from networkmodel import parameterisation as P
+    from phoskintime.networkmodel import parameterisation as P
 
     return np.log(np.asarray(y, dtype=float)) if P.is_log() else inv_softplus(y)
 
 
 def _to_phys(x):
     """Raw -> physical: exp (parameterisation "log", T1.1) or the previous numba softplus (default)."""
-    from networkmodel import parameterisation as P
+    from phoskintime.networkmodel import parameterisation as P
 
     return np.exp(np.asarray(x, dtype=float)) if P.is_log() else softplus(x)
 

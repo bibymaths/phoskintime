@@ -1,6 +1,6 @@
 """The PhosKinTime library interface (the third way to use PhosKinTime, next to the command line and the app).
 
-    from networkmodel import api
+    from phoskintime.networkmodel import api
 
     conf = api.write_example("my-project")          # or your own config.toml
     report = api.validate_inputs(conf)               # what a run would read, checked without fitting
@@ -21,19 +21,20 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG = ROOT / "configs" / "config.toml"  # the repository's configuration
 
 
 def load_config(path=None) -> dict:
     """Read the ``[networkmodel]`` table of a config.toml (default: the repository's config.toml).
 
     Args:
-        path (str | Path | None): Config file; ``None`` uses ``config.toml`` at the repository root.
+        path (str | Path | None): Config file; ``None`` uses ``configs/config.toml`` of the repository.
 
     Returns:
         dict: the table, plus ``_config_path`` (the resolved file).
     """
-    p = Path(path).expanduser().resolve() if path else ROOT / "config.toml"
+    p = Path(path).expanduser().resolve() if path else DEFAULT_CONFIG
     with p.open("rb") as fh:
         raw = tomllib.load(fh)
     return {**(raw.get("networkmodel") or {}), "_config_path": str(p)}
@@ -57,7 +58,7 @@ class ValidationReport:
 
 
 def _runtime_args(config, extra_args=(), output_dir=None):
-    """Parse runner options for ``config`` exactly as the runner would (`networkmodel.runner.parse_runtime_args`).
+    """Parse runner options for ``config`` exactly as the runner would (`phoskintime.networkmodel.runner.parse_runtime_args`).
 
     Args:
         config (str | Path): config.toml passed as ``--conf``.
@@ -67,7 +68,7 @@ def _runtime_args(config, extra_args=(), output_dir=None):
     Returns:
         argparse.Namespace: The parsed runtime arguments.
     """
-    from networkmodel.runner import parse_runtime_args
+    from phoskintime.networkmodel.runner import parse_runtime_args
 
     argv = ["--conf", str(config)] + [str(a) for a in extra_args]
     if output_dir is not None:
@@ -85,20 +86,20 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
     the contract is an error. Runner options are parsed with a temporary output folder.
 
     Args:
-        config (str | Path | None): config.toml (default: the repository's).
+        config (str | Path | None): config.toml (default: the repository's configs/config.toml).
         extra_args (Iterable): Command-line options of the run that override the config (e.g. ``["--kinopt", path]``).
 
     Returns:
         ValidationReport: ``ok`` is False if the options do not parse, a required input file is missing, a workbook
             breaks the contract, or the network cannot be built.
     """
-    config = Path(config).expanduser().resolve() if config else ROOT / "config.toml"
-    os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(config)  # read when networkmodel.config is first imported
+    config = Path(config).expanduser().resolve() if config else DEFAULT_CONFIG
+    os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(config)  # read when phoskintime.networkmodel.config is first imported
     try:  # the import reads the config: removed keys and TOML errors are reported, not raised
-        import networkmodel.io as nm_io
+        import phoskintime.networkmodel.io as nm_io
     except Exception as exc:  # noqa: BLE001
         return ValidationReport(False, [f"{config}: {exc}"])
-    from common.external_results import KINOPT, TFOPT, ExternalResultsError, ExternalResultsMissing, \
+    from phoskintime.common.external_results import KINOPT, TFOPT, ExternalResultsError, ExternalResultsMissing, \
         read_external_results
 
     errors, warnings = [], []
@@ -114,13 +115,13 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
             if not p or not Path(p).is_file():
                 errors.append(f"{key}: file not found ({p!r})")
         if str(getattr(args, "fit_engine", "sbmlsim")) == "pypesto":
-            from networkmodel.fit_pypesto import available
+            from phoskintime.networkmodel.fit_pypesto import available
 
             reason = available()
             if reason:
                 errors.append(reason)
         if getattr(args, "mechanism", ""):
-            from networkmodel import mechanism as _mechanism
+            from phoskintime.networkmodel import mechanism as _mechanism
 
             try:
                 # the path as a run uses it: relative to the config file's folder
@@ -143,7 +144,7 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
         if errors:
             return ValidationReport(False, errors, warnings)
         try:
-            from networkmodel.PosteriorObjective import build_run_system, live_settings
+            from phoskintime.networkmodel.PosteriorObjective import build_run_system, live_settings
 
             net = build_run_system(args, {}, live_settings(args))
             counts = {**dict(nm_io.INPUT_REPORT), **(net.report or {})}
@@ -163,25 +164,25 @@ def problem(config=None, extra_args=(), *, work_dir=None):
 
     The same steps as the start of ``phoskintime run``: the network and the System
     (``PosteriorObjective.build_run_system``), with the model's reactions from its mechanism file
-    (``networkmodel.mechanism``; ``[networkmodel] mechanism`` or the built-in file of the model), then the loss data,
-    the bounds, the start θ and the parameter names (``networkmodel.problem.build_problem``) and the resolved prior
-    (``networkmodel.problem.fit_prior``). The result's objective (``Problem.value``, ``Problem.terms``,
+    (``phoskintime.networkmodel.mechanism``; ``[networkmodel] mechanism`` or the built-in file of the model), then the loss data,
+    the bounds, the start θ and the parameter names (``phoskintime.networkmodel.problem.build_problem``) and the resolved prior
+    (``phoskintime.networkmodel.problem.fit_prior``). The result's objective (``Problem.value``, ``Problem.terms``,
     ``Problem.numpy_objective()``) is the one the fit minimises, evaluated on the run's SBML model in roadrunner
-    (``networkmodel.simulate_sbml.model_of(problem.sys)`` holds that model, with its SBML text in ``.sbml``).
+    (``phoskintime.networkmodel.simulate_sbml.model_of(problem.sys)`` holds that model, with its SBML text in ``.sbml``).
 
-    ``networkmodel.config`` reads its settings (model family, solver tolerances) from the config file named here only
+    ``phoskintime.networkmodel.config`` reads its settings (model family, solver tolerances) from the config file named here only
     when it is first imported in the process, as for `validate_inputs`. For a finished run, rebuild its own problem
-    with ``networkmodel.problem.load_problem(run_dir)`` instead.
+    with ``phoskintime.networkmodel.problem.load_problem(run_dir)`` instead.
 
     Args:
-        config (str | Path | None): config.toml (default: the repository's).
+        config (str | Path | None): config.toml (default: the repository's configs/config.toml).
         extra_args (Iterable): Command-line options of the run that override the config (e.g.
             ``["--mechanism", path]``).
         work_dir (str | Path | None): Folder for the files the prior resolution writes (``priors_resolved.csv``,
             ``metadata.json``); default: a new temporary folder.
 
     Returns:
-        networkmodel.problem.Problem: The finalised problem (prior resolved, θ layout fixed).
+        phoskintime.networkmodel.problem.Problem: The finalised problem (prior resolved, θ layout fixed).
 
     Raises:
         ValueError: If the config enables network preprocessing (the pruned network is written by a run; rebuild a
@@ -189,22 +190,22 @@ def problem(config=None, extra_args=(), *, work_dir=None):
     """
     import logging
 
-    config = Path(config).expanduser().resolve() if config else ROOT / "config.toml"
-    os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(config)  # read when networkmodel.config is first imported
-    from networkmodel import problem as pm
-    from networkmodel.PosteriorObjective import build_run_system, live_settings
+    config = Path(config).expanduser().resolve() if config else DEFAULT_CONFIG
+    os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(config)  # read when phoskintime.networkmodel.config is first imported
+    from phoskintime.networkmodel import problem as pm
+    from phoskintime.networkmodel.PosteriorObjective import build_run_system, live_settings
 
     work = Path(work_dir) if work_dir is not None else Path(tempfile.mkdtemp(prefix="phoskintime-problem-"))
     work.mkdir(parents=True, exist_ok=True)
     args = _runtime_args(config, extra_args, output_dir=work)
     if getattr(args, "enable_network_preprocessing", False):
         raise ValueError("api.problem does not run the network preprocessing; rebuild a finished run's problem with "
-                         "networkmodel.problem.load_problem(run_dir)")
+                         "phoskintime.networkmodel.problem.load_problem(run_dir)")
     if getattr(args, "mechanism", ""):  # an absolute path, as the runner records it
-        from networkmodel.mechanism import resolve_path
+        from phoskintime.networkmodel.mechanism import resolve_path
 
         args.mechanism = resolve_path(args.mechanism, getattr(args, "resolved_config_path", None))
-    log = logging.getLogger("networkmodel.api")
+    log = logging.getLogger("phoskintime.networkmodel.api")
     settings = live_settings(args)
     net = build_run_system(args, {}, settings, log=log)
     lambdas = {"protein": args.lambda_protein, "rna": args.lambda_rna, "phospho": args.lambda_phospho,
@@ -218,14 +219,14 @@ def problem(config=None, extra_args=(), *, work_dir=None):
 def run(config=None, output_dir=None, extra_args=(), *, log=None) -> Path:
     """Run one network-model fit, as ``phoskintime run`` runs it.
 
-    Runs ``python -m networkmodel.runner`` in a subprocess (with the repository root on ``PYTHONPATH``), so its worker
+    Runs ``python -m phoskintime.networkmodel.runner`` in a subprocess (with the repository root on ``PYTHONPATH``), so its worker
     processes and solver state stay out of the caller.
 
     Args:
-        config (str | Path | None): config.toml (default: the repository's).
+        config (str | Path | None): config.toml (default: the repository's configs/config.toml).
         output_dir (str | Path | None): Run folder (default: the config's ``output_dir``, else ``results``, relative
             paths taken from the repository root).
-        extra_args (Iterable): Further runner options (``python -m networkmodel.runner --help``).
+        extra_args (Iterable): Further runner options (``python -m phoskintime.networkmodel.runner --help``).
         log (str | Path | TextIO | None): A path or open text file for the run's console output (stdout and stderr);
             default: inherit the caller's.
 
@@ -235,8 +236,8 @@ def run(config=None, output_dir=None, extra_args=(), *, log=None) -> Path:
     Raises:
         subprocess.CalledProcessError: the run failed.
     """
-    config = Path(config).expanduser().resolve() if config else ROOT / "config.toml"
-    cmd = [sys.executable, "-m", "networkmodel.runner", "--conf", str(config), *[str(a) for a in extra_args]]
+    config = Path(config).expanduser().resolve() if config else DEFAULT_CONFIG
+    cmd = [sys.executable, "-m", "phoskintime.networkmodel.runner", "--conf", str(config), *[str(a) for a in extra_args]]
     if output_dir is not None:
         cmd += ["--output-dir", str(output_dir)]
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
@@ -255,7 +256,7 @@ def read_results(run_dir) -> dict:
     """Read the tables of a finished run as pandas DataFrames, without writing a bundle.
 
     These are the run bundle's tables (``trajectories``, ``parameters``, ``metrics``, ``multistart``,
-    ``profile_likelihood``, ``kinase_activity``, ...), built by `common.bundle.build_tables`.
+    ``profile_likelihood``, ``kinase_activity``, ...), built by `phoskintime.common.bundle.build_tables`.
 
     Args:
         run_dir (str | Path): The run folder.
@@ -263,30 +264,30 @@ def read_results(run_dir) -> dict:
     Returns:
         dict: table name -> DataFrame, plus ``missing`` (table -> reason, for missing and skipped tables).
     """
-    from common.bundle import build_tables
+    from phoskintime.common.bundle import build_tables
 
     built = build_tables(run_dir)
     return {**built.tables, "missing": {m["artifact"]: m["reason"] for m in built.missing + built.skipped}}
 
 
 def simulate(model, experiments=None, *, preset: str | None = None, draws=None, out=None, **preset_options):
-    """Run in-silico experiments on a fitted model, as ``phoskintime simulate run`` does (``networkmodel.sim``).
+    """Run in-silico experiments on a fitted model, as ``phoskintime simulate run`` does (``phoskintime.networkmodel.sim``).
 
     Args:
-        model: A run folder, run bundle, COMBINE archive, SBML file or ``networkmodel.sim.FittedModel``.
-        experiments: ``networkmodel.sim.Experiment`` or a list; or give ``preset``.
-        preset (str | None): A built-in experiment (``networkmodel.sim.preset``), with ``preset_options``
+        model: A run folder, run bundle, COMBINE archive, SBML file or ``phoskintime.networkmodel.sim.FittedModel``.
+        experiments: ``phoskintime.networkmodel.sim.Experiment`` or a list; or give ``preset``.
+        preset (str | None): A built-in experiment (``phoskintime.networkmodel.sim.preset``), with ``preset_options``
             (``target``, ``fraction``, ``times``, ``t_off``, ``tau``).
-        draws: Posterior draws for bands (``networkmodel.sim.load_draws``) or None.
+        draws: Posterior draws for bands (``phoskintime.networkmodel.sim.load_draws``) or None.
         out (str | Path | None): Also write the experiment bundle here (a folder or ``.pke.zip``).
 
     Returns:
-        networkmodel.sim.Result: Trajectories (and bands).
+        phoskintime.networkmodel.sim.Result: Trajectories (and bands).
 
     Raises:
         ValueError: Without experiments or a preset, or an experiment the model cannot run.
     """
-    from networkmodel import sim
+    from phoskintime.networkmodel import sim
 
     fitted = model if isinstance(model, sim.FittedModel) else sim.load(model)
     if (experiments is None) == (preset is None):
@@ -295,7 +296,7 @@ def simulate(model, experiments=None, *, preset: str | None = None, draws=None, 
         experiments = sim.preset(preset, fitted, **preset_options)
     result = sim.simulate(fitted, experiments, draws=draws)
     if out is not None:
-        from networkmodel.sim.bundle import write_bundle
+        from phoskintime.networkmodel.sim.bundle import write_bundle
 
         write_bundle(result, out)
     return result
@@ -308,48 +309,48 @@ def bundle_path(run_dir) -> Path:
         run_dir (str | Path): The run folder.
 
     Returns:
-        Path: The zipped bundle path (`common.bundle.default_output` with ``zip=True``).
+        Path: The zipped bundle path (`phoskintime.common.bundle.default_output` with ``zip=True``).
     """
-    from common.bundle import default_output
+    from phoskintime.common.bundle import default_output
 
     return default_output(run_dir, zip=True)
 
 
 def write_example(folder, **kwargs) -> Path:
-    """Write a synthetic example project (`networkmodel.example.write_example_project`).
+    """Write a synthetic example project (`phoskintime.networkmodel.example.write_example_project`).
 
     Args:
         folder (str | Path): Folder to write the project into.
-        **kwargs (Any): Passed on to `networkmodel.example.write_example_project` (``n_starts``, ``cores``).
+        **kwargs (Any): Passed on to `phoskintime.networkmodel.example.write_example_project` (``n_starts``, ``cores``).
 
     Returns:
         Path: The project's config.toml.
     """
-    from networkmodel.example import write_example_project
+    from phoskintime.networkmodel.example import write_example_project
 
     return write_example_project(folder, **kwargs)
 
 
 def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0) -> Path:  # noqa: A002
-    """Write a run bundle (`common.bundle.make_bundle`).
+    """Write a run bundle (`phoskintime.common.bundle.make_bundle`).
 
     Args:
         run_dir (str | Path): The run folder.
-        out (str | Path | None): Bundle folder or, with ``zip``, zip file (default: `common.bundle.default_output`).
+        out (str | Path | None): Bundle folder or, with ``zip``, zip file (default: `phoskintime.common.bundle.default_output`).
         zip (bool): Write ``<name>.pkt.zip`` instead of a folder.
         max_input_mb (float): Inputs up to this size (MB) are copied into the bundle; larger ones are referenced.
 
     Returns:
-        Path: the bundle folder or zip; `common.bundle.make_bundle` raises ``BundleError`` if ``run_dir`` is not a
+        Path: the bundle folder or zip; `phoskintime.common.bundle.make_bundle` raises ``BundleError`` if ``run_dir`` is not a
             finished run, no git commit is recorded, or the output exists.
     """
-    from common.bundle import make_bundle as _make
+    from phoskintime.common.bundle import make_bundle as _make
 
     return _make(run_dir, out, zip=zip, max_input_mb=max_input_mb)
 
 
 def check_bundle(path):
-    """Check a run bundle (`common.bundle.check_bundle`).
+    """Check a run bundle (`phoskintime.common.bundle.check_bundle`).
 
     Args:
         path (str | Path): Bundle folder or ``.zip`` file.
@@ -357,6 +358,6 @@ def check_bundle(path):
     Returns:
         BundleCheck: ``ok`` with the errors and warnings found.
     """
-    from common.bundle import check_bundle as _check
+    from phoskintime.common.bundle import check_bundle as _check
 
     return _check(path)

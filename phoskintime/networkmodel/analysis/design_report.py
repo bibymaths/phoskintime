@@ -1,7 +1,7 @@
-"""T1.6 experiment-design report for finished networkmodel runs (report only; networkmodel.experiment_design).
+"""T1.6 experiment-design report for finished networkmodel runs (report only; phoskintime.networkmodel.experiment_design).
 
 For each run folder (it needs model_spec/ with fit.json, written by every fit): rebuild the run's problem
-(networkmodel.problem.load_problem, which checks the rebuilt objective at θ̂ against the fit),
+(phoskintime.networkmodel.problem.load_problem, which checks the rebuilt objective at θ̂ against the fit),
 then at θ̂, at the data-only profile reference (``profile_reference_file``: the run's in-run profiles/, else the
 post-hoc profiles of ``phoskintime analyze profiles`` under --profiles-dir or <run>/analysis/profiles/; the file used is
 recorded) and at ``--points``
@@ -35,13 +35,13 @@ def _noise(problem, theta_raw) -> tuple[dict, str]:
     """Noise level per modality at ``theta_raw`` and a description of the rule used (see the module docstring).
 
     Args:
-        problem (networkmodel.problem.Problem): The run's rebuilt problem.
+        problem (phoskintime.networkmodel.problem.Problem): The run's rebuilt problem.
         theta_raw: Parameter vector on the optimiser's scale.
 
     Returns:
         tuple[dict, str]: σ per modality (``protein``, ``mrna``, ``phospho``) and the rule text.
     """
-    from networkmodel.utils import n_eff_per_modality
+    from phoskintime.networkmodel.utils import n_eff_per_modality
 
     br = problem.terms(np.asarray(theta_raw, dtype=float))["breakdown"]
     if str(getattr(problem.sys, "observation_model", "linear_fc_mse")) == "log_fc_gaussian":
@@ -81,7 +81,7 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float,
                 profiles_dir: Path | None = None) -> dict:
     """Score the experiment designs for one finished run and write ``<out>/experiment_design.json``.
 
-    Evaluates ``networkmodel.experiment_design.score_designs`` at θ̂, at the profile reference (if present) and at
+    Evaluates ``phoskintime.networkmodel.experiment_design.score_designs`` at θ̂, at the profile reference (if present) and at
     ``points`` seeded log-uniform draws in the physical box (mapped back and clipped to the raw bounds). A point that
     fails is recorded as ``{"failed": repr(exc)}``. Lognormal priors with finite width enter as prior precision
     ``1 / width**2``.
@@ -100,11 +100,11 @@ def analyse_run(run: Path, out: Path, points: int, seed: int, rank_tol: float,
 
     Raises:
         FileNotFoundError: If the run has no model specification.
-        networkmodel.problem.ModelSpecError: If the run has not finished its fit, or the rebuild is not the fit.
+        phoskintime.networkmodel.problem.ModelSpecError: If the run has not finished its fit, or the rebuild is not the fit.
     """
-    from networkmodel import parameterisation as P
-    from networkmodel.experiment_design import score_designs
-    from networkmodel.problem import ModelSpecError, load_problem
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.experiment_design import score_designs
+    from phoskintime.networkmodel.problem import ModelSpecError, load_problem
 
     P.set_mode_from_run(run)
     problem_def = load_problem(run)  # P2: the rebuilt objective at θ̂ equals the fit's
@@ -187,7 +187,7 @@ def main(argv=None) -> int:
     Returns:
         int: Exit code 0.
     """
-    from common.posthoc import PostHoc
+    from phoskintime.common.posthoc import PostHoc
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--runs", nargs="+", required=True)

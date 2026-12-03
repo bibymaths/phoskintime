@@ -7,24 +7,24 @@ Contract (sheet -> required columns), derived from what PhosKinTime actually rea
 
 ``kinopt_results.xlsx`` (KinOpt)
     "Alpha Values": Gene, Psite, Kinase, Alpha
-        networkmodel/io.py: kinase->site edge weights (merged on Gene/Psite/Kinase).
+        phoskintime/networkmodel/io.py: kinase->site edge weights (merged on Gene/Psite/Kinase).
     "Beta Values":  Kinase, Psite, Beta
-        networkmodel/io.py: kinase priors; rows with an empty Psite are the kinase-level values.
+        phoskintime/networkmodel/io.py: kinase priors; rows with an empty Psite are the kinase-level values.
     "Estimated":    Gene, Psite (+ time columns x1..x14)
-        networkmodel/analysis/curve_similarity.py (`phoskintime analyze similarity`): fitted phosphosite time courses,
+        phoskintime/networkmodel/analysis/curve_similarity.py (`phoskintime analyze similarity`): fitted phosphosite time courses,
         compared with "Observed" (not a model input since protwise was removed, v0.7.0).
 
 ``tfopt_results.xlsx`` (TFOpt)
     "Alpha Values": mRNA, TF, Value
-        networkmodel/io.py: TF->target edge weights (merged on mRNA/TF).
+        phoskintime/networkmodel/io.py: TF->target edge weights (merged on mRNA/TF).
     "Beta Values":  TF, PSite, Value
-        networkmodel/io.py: TF priors; rows with an empty PSite are the TF-level values.
+        phoskintime/networkmodel/io.py: TF priors; rows with an empty PSite are the TF-level values.
     "Estimated":    mRNA (+ time columns x1..x9)
-        networkmodel/analysis/curve_similarity.py: fitted mRNA time courses (comparison only, as above).
+        phoskintime/networkmodel/analysis/curve_similarity.py: fitted mRNA time courses (comparison only, as above).
 
 Each consumer validates only the sheets it reads. Extra sheets and extra columns are allowed. TFOpt 0.2.0's optional
 "Beta Values" column ``Source`` (protein | mrna | site) is counted, not required. The summary sheet ("Summary" in
-KinOpt, "Optimization Results" in TFOpt) is read for provenance only (networkmodel.io).
+KinOpt, "Optimization Results" in TFOpt) is read for provenance only (phoskintime.networkmodel.io).
 
 Optional sheet "Metadata" (any capitalisation): two columns, key and value, e.g. rows
 ``tool``, ``version``, ``git_commit``. If present, its contents are returned and recorded
@@ -50,7 +50,7 @@ from typing import Any, Iterable, Mapping
 
 import pandas as pd
 
-from common.results import file_sha256
+from phoskintime.common.results import file_sha256
 
 DOCS_HINT = ("See the 'External tools' page of the PhosKinTime documentation "
              "(docs/Documentation/external_tools.md) for the file contract.")

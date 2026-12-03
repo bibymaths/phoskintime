@@ -10,8 +10,8 @@ __project_name__ = "phoskintime"
 
 
 def main(*args, **kwargs):
-    """The phoskintime command line (config.cli: prep, networkmodel, clean)."""
-    from config.cli import app
+    """The phoskintime command line (phoskintime.config.cli: prep, networkmodel, clean)."""
+    from phoskintime.config.cli import app
     return app(*args, **kwargs)
 
 

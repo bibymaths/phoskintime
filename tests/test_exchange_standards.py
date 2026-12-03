@@ -8,11 +8,11 @@ import zipfile
 import numpy as np
 import pytest
 
-import networkmodel.exchange.sbml as ex
-from networkmodel.exchange import combine as cb
-from networkmodel.exchange import experiments as E
-from networkmodel.exchange import sbml_model as sm
-from networkmodel.exchange.standards import kinetic_parameters, write_bundle
+import phoskintime.networkmodel.exchange.sbml as ex
+from phoskintime.networkmodel.exchange import combine as cb
+from phoskintime.networkmodel.exchange import experiments as E
+from phoskintime.networkmodel.exchange import sbml_model as sm
+from phoskintime.networkmodel.exchange.standards import kinetic_parameters, write_bundle
 from tests.test_export_petab import Sys
 
 TIMES = [0.0, 5.0, 15.0, 30.0, 60.0, 120.0]
@@ -112,7 +112,7 @@ def test_the_standards_archive_passes_every_check(tmp_path, model):
 def test_export_standards_end_to_end(tmp_path):
     """A finished synthetic run exports as one archive whose checks all pass, including its PEtab v2 problem read
     and simulated by sbmlsim from the extracted archive."""
-    from networkmodel.exchange.standards import export
+    from phoskintime.networkmodel.exchange.standards import export
     from tests.synthetic_network import run_networkmodel
 
     out, _conf, rc = run_networkmodel(tmp_path / "run")

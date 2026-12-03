@@ -98,7 +98,7 @@ extra_javascript = [
   "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js",
   "js/mermaid-setup.js",
 ]
-watch = ["docs", "networkmodel", "common", "config", "processing", "networkpruning", "config_loader.py"]
+watch = ["docs", "phoskintime", "configs", "models"]
 
 [project.theme]
 variant = "modern"

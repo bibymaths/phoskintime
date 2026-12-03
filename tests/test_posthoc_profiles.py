@@ -13,7 +13,7 @@ def _snapshot(root):
 
 @pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1", reason="end-to-end runner runs: set PHOSKINTIME_E2E=1")
 def test_post_hoc_analyses_leave_the_finished_run_unchanged(tmp_path, monkeypatch):
-    from networkmodel.analysis import run_analysis
+    from phoskintime.networkmodel.analysis import run_analysis
     from tests.synthetic_network import run_networkmodel
 
     out, conf, rc = run_networkmodel(tmp_path / "run")

@@ -15,9 +15,9 @@ import pytest
 pytest.importorskip("sbml2cellml")
 pytest.importorskip("libcellml")
 
-import networkmodel.exchange.sbml as ex  # noqa: E402
-from networkmodel.exchange.cellml import write_cellml  # noqa: E402
-from networkmodel.exchange.sbml_model import write_sbml  # noqa: E402
+import phoskintime.networkmodel.exchange.sbml as ex  # noqa: E402
+from phoskintime.networkmodel.exchange.cellml import write_cellml  # noqa: E402
+from phoskintime.networkmodel.exchange.sbml_model import write_sbml  # noqa: E402
 from tests.test_export_petab import Sys  # noqa: E402
 
 
@@ -52,7 +52,7 @@ def test_cellml_of_every_family_is_valid(model, tmp_path):
 
 
 def test_cli_exit_code(tmp_path, capsys):
-    from networkmodel.exchange.cellml import main
+    from phoskintime.networkmodel.exchange.cellml import main
 
     s = Sys(0)
     write_sbml(ex.make_plan(s, s.p, model_code=0), s, tmp_path / "m.xml")

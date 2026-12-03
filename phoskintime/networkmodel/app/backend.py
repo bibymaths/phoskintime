@@ -2,15 +2,15 @@
 KinOpt's app backends).
 
 Everything the app does goes through `Session` and calls the functions the command line and the library use
-(``networkmodel.api.write_example``, ``networkmodel.example.config_text``, ``networkmodel.api.validate_inputs``,
-``python -m networkmodel.runner``, ``networkmodel.api.read_results``, ``networkmodel.api.make_bundle`` /
+(``phoskintime.networkmodel.api.write_example``, ``phoskintime.networkmodel.example.config_text``, ``phoskintime.networkmodel.api.validate_inputs``,
+``python -m phoskintime.networkmodel.runner``, ``phoskintime.networkmodel.api.read_results``, ``phoskintime.networkmodel.api.make_bundle`` /
 ``check_bundle``, the analysis and export registries). Nothing here changes the model or its numbers.
 
 Workspace layout::
 
     <workspace>/<project>/config.toml           the project's configuration (written from the repository template)
     <workspace>/<project>/data/                 uploaded inputs (or the example's synthetic inputs)
-    <workspace>/<project>/runs/<run>/           one run folder per run (python -m networkmodel.runner --output-dir)
+    <workspace>/<project>/runs/<run>/           one run folder per run (python -m phoskintime.networkmodel.runner --output-dir)
     <workspace>/<project>/runs/<run>/analysis/<name>/   post-run analyses and exports, with their console log
 
 Files are only read from and written to the workspace: names and paths from the browser are resolved against it and
@@ -39,9 +39,9 @@ import tomllib
 from datetime import datetime
 from pathlib import Path
 
-from config_loader import shipped_file
+from phoskintime.config_loader import shipped_file
 
-ROOT = Path(__file__).resolve().parents[2]  # the repository root (on PYTHONPATH for every subprocess)
+ROOT = Path(__file__).resolve().parents[3]  # the repository root (on PYTHONPATH for every subprocess)
 
 #: Inputs of a project: config key -> accepted file type.
 INPUT_ROLES = {"kinase_net": ".csv", "tf_net": ".csv", "ms": ".csv", "rna": ".csv", "kinopt": ".xlsx",
@@ -54,7 +54,7 @@ INPUT_LABELS = {"kinase_net": "Kinase-substrate network (CSV: GeneID, Psite, Kin
                 "rna": "RNA data (CSV: GeneID, x1 ...; optional)",
                 "kinopt": "KinOpt result workbook (.xlsx; optional)",
                 "tfopt": "TFOpt result workbook (.xlsx; optional)"}
-#: Settings shown first; the other registered options (networkmodel.options.OPTIONS) are folded away as advanced.
+#: Settings shown first; the other registered options (phoskintime.networkmodel.options.OPTIONS) are folded away as advanced.
 MAIN_SETTINGS = ("default_model", "fit_engine", "n_starts", "cores", "seed", "profile_likelihood",
                  "tf_data_drive_measurement", "observation_model")
 #: Model families of [networkmodel.models] default_model (config.toml).
@@ -90,18 +90,18 @@ class BusyError(RuntimeError):
 # ------------------------------------------------------------------------------------- subprocess commands
 
 def runner_command(config: Path, output_dir: Path) -> list[str]:
-    """The command of one network-model run (as ``networkmodel.api.run``); tests replace it."""
-    return [sys.executable, "-m", "networkmodel.runner", "--conf", str(config), "--output-dir", str(output_dir)]
+    """The command of one network-model run (as ``phoskintime.networkmodel.api.run``); tests replace it."""
+    return [sys.executable, "-m", "phoskintime.networkmodel.runner", "--conf", str(config), "--output-dir", str(output_dir)]
 
 
 def module_command(module: str, argv) -> list[str]:
-    """``python -m <module> <argv>`` (``networkmodel.analysis.command``); tests replace it."""
-    from networkmodel.analysis import command
+    """``python -m <module> <argv>`` (``phoskintime.networkmodel.analysis.command``); tests replace it."""
+    from phoskintime.networkmodel.analysis import command
     return command(module, argv)
 
 
 def subprocess_env(config: Path | None = None) -> dict:
-    """The environment of a subprocess: the repository root on PYTHONPATH (as ``networkmodel.analysis.run_module``),
+    """The environment of a subprocess: the repository root on PYTHONPATH (as ``phoskintime.networkmodel.analysis.run_module``),
     a non-interactive Matplotlib backend and, for analyses, the run's configuration."""
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")])),
            "MPLBACKEND": "Agg", "PYTHONUNBUFFERED": "1"}
@@ -111,7 +111,7 @@ def subprocess_env(config: Path | None = None) -> dict:
 
 
 def validation_report(config: Path, timeout: float = 900.0) -> dict:
-    """``networkmodel.api.validate_inputs(config)`` in a subprocess (``networkmodel.app.validate``): the network
+    """``phoskintime.networkmodel.api.validate_inputs(config)`` in a subprocess (``phoskintime.networkmodel.app.validate``): the network
     model's modules are configured at import time (from PHOSKINTIME_NETWORKMODEL_CONFIG, as the runner sets it), so
     each validation gets a fresh interpreter with the project's config.
 
@@ -120,7 +120,7 @@ def validation_report(config: Path, timeout: float = 900.0) -> dict:
     """
     with tempfile.TemporaryDirectory(prefix="phoskintime-app-") as tmp:
         out = Path(tmp) / "report.json"
-        proc = subprocess.run([sys.executable, "-m", "networkmodel.app.validate", str(config), str(out)],
+        proc = subprocess.run([sys.executable, "-m", "phoskintime.networkmodel.app.validate", str(config), str(out)],
                               cwd=Path(config).parent, env=subprocess_env(config), capture_output=True, text=True,
                               timeout=timeout)
         if not out.is_file():
@@ -169,8 +169,8 @@ def analysis_argv(name: str, run_dir: Path, out_dir: Path, config: Path) -> list
 
 
 def _registry(name: str):
-    from networkmodel.analysis import ANALYSES
-    from networkmodel.exchange import EXPORTS
+    from phoskintime.networkmodel.analysis import ANALYSES
+    from phoskintime.networkmodel.exchange import EXPORTS
     kind = RUN_ANALYSES[name][0]
     return (ANALYSES if kind == "analysis" else EXPORTS)[name]
 
@@ -179,7 +179,7 @@ def _registry(name: str):
 
 def settings_schema() -> list[dict]:
     """The editable settings: main ones first, then every registered option that is not a path or a table."""
-    from networkmodel.options import OPTIONS
+    from phoskintime.networkmodel.options import OPTIONS
     out = [
         {"key": "default_model", "kind": "choice", "choices": list(MODELS), "default": "distributive",
          "help": "Phosphorylation model family ([networkmodel.models] default_model)."},
@@ -204,7 +204,7 @@ def settings_schema() -> list[dict]:
 def _coerce_setting(spec: dict, value):
     """A browser value checked against its setting (type, choices, bounds); raises ValueError."""
     key, kind = spec["key"], spec["kind"]
-    from networkmodel.options import BY_KEY, coerce
+    from phoskintime.networkmodel.options import BY_KEY, coerce
     if kind == "int" and (isinstance(value, bool) or not isinstance(value, (int, float))
                           or isinstance(value, float) and not value.is_integer()):
         raise ValueError(f"{key} must be a whole number, got {value!r}")
@@ -240,16 +240,16 @@ def _toml_value(data: dict, key: str):
 
 
 def write_settings(config: Path, values: dict) -> None:
-    """Write settings into a project's config.toml with ``networkmodel.example.config_text`` (which replaces existing
+    """Write settings into a project's config.toml with ``phoskintime.networkmodel.example.config_text`` (which replaces existing
     ``key = value`` lines); a registered option the file does not list yet is added to the ``[networkmodel]`` table.
     The result is checked before it replaces the file: valid TOML, every value where the loader reads it, and the
-    option combinations (``networkmodel.options.parse_config``).
+    option combinations (``phoskintime.networkmodel.options.parse_config``).
 
     Raises:
         ValueError: The file could not be updated consistently.
     """
-    from networkmodel.example import config_text
-    from networkmodel.options import OptionError, parse_config
+    from phoskintime.networkmodel.example import config_text
+    from phoskintime.networkmodel.options import OptionError, parse_config
     text = config.read_text(encoding="utf-8")
     for key in values:
         if not re.search(rf"(?m)^{re.escape(key)}\s*=", text):
@@ -405,9 +405,9 @@ class Session:
         return out
 
     def create_example(self, project) -> dict:
-        """A project from the synthetic example (``networkmodel.api.write_example``): invented curves, for trying the
+        """A project from the synthetic example (``phoskintime.networkmodel.api.write_example``): invented curves, for trying the
         app."""
-        from networkmodel import api
+        from phoskintime.networkmodel import api
         folder = self.project_dir(project, must_exist=False)
         if folder.exists():
             raise ValueError(f"{project} already exists in the workspace")
@@ -423,7 +423,7 @@ class Session:
             project (str): Name of the project folder.
             files (dict | None): role -> path relative to the workspace (roles: `INPUT_ROLES`).
         """
-        from networkmodel.example import config_text
+        from phoskintime.networkmodel.example import config_text
         folder = self.project_dir(project, must_exist=False)
         if folder.exists():
             raise ValueError(f"{project} already exists in the workspace")
@@ -519,7 +519,7 @@ class Session:
     # ------------------------------------------------------------------------------------- validation
 
     def validate(self, project) -> dict:
-        """``networkmodel.api.validate_inputs`` on the project's config.toml (errors, warnings, counts)."""
+        """``phoskintime.networkmodel.api.validate_inputs`` on the project's config.toml (errors, warnings, counts)."""
         conf = self.project_dir(project) / "config.toml"
         report = validation_report(conf)
         report["errors"] = [self._hide(str(e)) for e in report.get("errors") or []]
@@ -561,7 +561,7 @@ class Session:
                     and (key is None or j.key == key)]
 
     def start_run(self, project, name=None) -> dict:
-        """Start a network-model run of a project (``python -m networkmodel.runner --conf <config> --output-dir
+        """Start a network-model run of a project (``python -m phoskintime.networkmodel.runner --conf <config> --output-dir
         <project>/runs/<name>``); one run at a time.
 
         Raises:
@@ -611,11 +611,11 @@ class Session:
         return self.job_status(project, run, name)
 
     def experiments(self, project, run) -> dict:
-        """What in-silico experiments the app can run on a finished run (``networkmodel.sim``): the model's kinases and
+        """What in-silico experiments the app can run on a finished run (``phoskintime.networkmodel.sim``): the model's kinases and
         genes, whether posterior draws exist for bands, the presets, the experiment bundles written so far and the
         state of the running or last experiment."""
-        from networkmodel import sim
-        from networkmodel.sim.model import ModelError
+        from phoskintime.networkmodel import sim
+        from phoskintime.networkmodel.sim.model import ModelError
 
         run_dir = self._finished(project, run)
         try:
@@ -653,7 +653,7 @@ class Session:
         if bands:
             argv += ["--draws", str(run_dir)]
         out = run_dir / "analysis" / EXPERIMENT_JOB
-        job = _Job(key, "experiment", EXPERIMENT_JOB, project, run, out, module_command("networkmodel.sim", argv))
+        job = _Job(key, "experiment", EXPERIMENT_JOB, project, run, out, module_command("phoskintime.networkmodel.sim", argv))
         self._start(job, out, subprocess_env(self.project_dir(project) / "config.toml"))
         return {**self.job_status(project, run, EXPERIMENT_JOB), "bundle": name}
 
@@ -765,7 +765,7 @@ class Session:
             ``bundle`` (file name or None) and ``analyses`` (what the app can run on it, with their state).
         """
         import pandas as pd
-        from networkmodel import api
+        from phoskintime.networkmodel import api
         run_dir = self._finished(project, run)
         summary = {"objective": _objective(run_dir)}
         ms_path = run_dir / "optimization" / "multistart_summary.csv"
@@ -817,9 +817,9 @@ class Session:
         return out
 
     def make_bundle(self, project, run) -> dict:
-        """Write the run bundle ``<run>/<run name>.pkt.zip`` if absent (``networkmodel.api.make_bundle``) and check
-        it (``networkmodel.api.check_bundle``)."""
-        from networkmodel import api
+        """Write the run bundle ``<run>/<run name>.pkt.zip`` if absent (``phoskintime.networkmodel.api.make_bundle``) and check
+        it (``phoskintime.networkmodel.api.check_bundle``)."""
+        from phoskintime.networkmodel import api
         run_dir = self._finished(project, run)
         path = api.bundle_path(run_dir)
         if not self._inside(path):
@@ -870,7 +870,7 @@ def _terminate(proc, grace=10.0) -> None:
 
 
 def _bundle_file(run_dir: Path) -> Path:
-    return Path(run_dir) / f"{Path(run_dir).name}.pkt.zip"  # as common.bundle.default_output(run_dir, zip=True)
+    return Path(run_dir) / f"{Path(run_dir).name}.pkt.zip"  # as phoskintime.common.bundle.default_output(run_dir, zip=True)
 
 
 def _objective(run_dir: Path):

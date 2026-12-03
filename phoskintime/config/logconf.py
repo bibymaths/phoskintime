@@ -10,8 +10,8 @@ import re
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
-from config.constants import LOG_DIR
-from common.utils.display import format_duration
+from phoskintime.config.constants import LOG_DIR
+from phoskintime.common.utils.display import format_duration
 
 # Color mapping for console output
 LOG_COLORS = {

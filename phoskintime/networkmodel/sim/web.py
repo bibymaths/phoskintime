@@ -22,9 +22,9 @@ from pathlib import Path
 
 import numpy as np
 
-from networkmodel.sim.experiments import Experiment, apply_structure, parameter_changes
-from networkmodel.sim.model import FittedModel, load
-from networkmodel.sim.run import TOLERANCES, _simulation, outputs, simulate
+from phoskintime.networkmodel.sim.experiments import Experiment, apply_structure, parameter_changes
+from phoskintime.networkmodel.sim.model import FittedModel, load
+from phoskintime.networkmodel.sim.run import TOLERANCES, _simulation, outputs, simulate
 
 _RUNNER = """
 const fs = require('fs');
@@ -159,7 +159,7 @@ LIMIT_REL = 1e-6
 def go_no_go(model, experiments=None, *, repeat: int = 20) -> dict:
     """The go/no-go check of the browser engine on a model: compiled size, time per simulation and the largest
     difference from local sbmlsim (relative to the largest value), against ``LIMIT_MS`` and ``LIMIT_REL``."""
-    from networkmodel.sim.experiments import preset
+    from phoskintime.networkmodel.sim.experiments import preset
 
     model = model if isinstance(model, FittedModel) else load(model)
     experiments = experiments or preset("timecourse", model)

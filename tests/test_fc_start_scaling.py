@@ -12,14 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_config_uses_fc_start():
-    from config_loader import load_config_toml
+    from phoskintime.config_loader import load_config_toml
 
-    assert load_config_toml(ROOT / "config.toml").scaling_method == "fc_start"
+    assert load_config_toml(ROOT / "configs" / "config.toml").scaling_method == "fc_start"
 
 
 def test_baseline_times_defined_once():
-    import networkmodel.config as nc
-    from networkmodel.baselines import BASELINE_TIMES, baseline_index
+    import phoskintime.networkmodel.config as nc
+    from phoskintime.networkmodel.baselines import BASELINE_TIMES, baseline_index
 
     assert BASELINE_TIMES == {"protein": float(nc.TIME_POINTS_PROTEIN[0]), "phospho": float(nc.TIME_POINTS_PHOSPHO[0]),
                               "rna": float(nc.TIME_POINTS_RNA[0])}
@@ -27,7 +27,7 @@ def test_baseline_times_defined_once():
     assert baseline_index(times, "rna") == 2 and baseline_index(times, "protein") == 0
 
 
-@pytest.mark.parametrize("module", ["networkmodel.runner", "networkmodel.PosteriorObjective", "networkmodel.simulate"])
+@pytest.mark.parametrize("module", ["phoskintime.networkmodel.runner", "phoskintime.networkmodel.PosteriorObjective", "phoskintime.networkmodel.simulate"])
 def test_no_hard_coded_baseline_times(module):
     import importlib
 
@@ -36,7 +36,7 @@ def test_no_hard_coded_baseline_times(module):
 
 
 def test_fc_start_skips_bad_baselines_and_counts_them():
-    from networkmodel.utils import process_and_scale_raw_data
+    from phoskintime.networkmodel.utils import process_and_scale_raw_data
 
     df = pd.DataFrame({"GeneID": ["A", "B", "C", "D"], "Psite": ["", "", "", ""],
                        "x1": [2.0, 0.0, np.nan, 1e-15], "x2": [4.0, 1.0, 1.0, 1.0], "x3": [1.0, 1.0, 1.0, 1.0]})
@@ -50,6 +50,6 @@ def test_fc_start_skips_bad_baselines_and_counts_them():
 
 def test_near_zero_threshold_is_a_code_constant():
     """The key fc_baseline_near_zero was removed in v0.7.0; the threshold is 1e-12, the value in effect since N7."""
-    import networkmodel.baselines as nb
+    import phoskintime.networkmodel.baselines as nb
 
     assert nb.DATA_BASELINE_NEAR_ZERO == 1e-12

@@ -8,12 +8,13 @@ proteomics and transcriptomics datasets.
 ## Structure
 
 ```
-phoskintime/
-├── processing/
-│   ├── cleanup.py     # Data cleaning and preparation
-│   ├── map.py         # Optimization result mapping and network table generation
-│   └── raw/           # Input CSVs (CollecTRI, MS Gaussian, Rout Limma); not distributed
-└── data/              # Processed inputs (input1-input4) and network export for Cytoscape
+<repository>/
+├── phoskintime/processing/   # the code
+│   ├── cleanup.py            # Data cleaning and preparation
+│   └── map.py                # Optimization result mapping and network table generation
+├── processing/               # data folder of preprocessing (git-ignored)
+│   └── raw/                  # Input CSVs (CollecTRI, MS Gaussian, Rout Limma); not distributed
+└── data/                     # Processed inputs (input1-input4) and network export for Cytoscape
 ```
 
 ---

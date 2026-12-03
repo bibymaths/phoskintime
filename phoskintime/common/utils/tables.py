@@ -6,9 +6,9 @@ import os
 import pandas as pd
 from pandas import MultiIndex, concat
 
-from config.constants import OUT_DIR
-from common.external_results import KINOPT, read_external_results
-from config.logconf import setup_logger
+from phoskintime.config.constants import OUT_DIR
+from phoskintime.common.external_results import KINOPT, read_external_results
+from phoskintime.config.logconf import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -29,7 +29,7 @@ def generate_tables(xlsx_file_path):
         values of the site's kinases and the beta values of those kinases under a two-level column index.
     """
     # Load alpha and beta values from the KinOpt result workbook (file contract:
-    # common/external_results.py; raises with file/sheet/columns if malformed).
+    # phoskintime/common/external_results.py; raises with file/sheet/columns if malformed).
     workbook = read_external_results(xlsx_file_path, KINOPT, sheets=("Alpha Values", "Beta Values"))
     alpha_values = workbook.sheets["Alpha Values"]
     beta_values = workbook.sheets["Beta Values"]
@@ -71,7 +71,7 @@ def generate_tables(xlsx_file_path):
 
         return merged_data
 
-    # the KinOpt file contract names the column "Gene" (common.external_results); older workbooks "Protein"
+    # the KinOpt file contract names the column "Gene" (phoskintime.common.external_results); older workbooks "Protein"
     if "Protein" not in alpha_values.columns:
         alpha_values = alpha_values.rename(columns={"Gene": "Protein"})
 

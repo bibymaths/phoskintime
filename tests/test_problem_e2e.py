@@ -1,4 +1,4 @@
-"""End to end on the synthetic network (no real data): every consumer rebuilds the run through networkmodel.problem
+"""End to end on the synthetic network (no real data): every consumer rebuilds the run through phoskintime.networkmodel.problem
 (model_spec/), and the log_fc_gaussian noise model is one definition (σ_m estimated with LK-2's prior) through the
 fit, the profiles, LK-2 and the PEtab export. Runs the runner in its own process (minutes), so the module runs only
 with PHOSKINTIME_E2E=1."""
@@ -19,12 +19,12 @@ pytestmark = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1",
 
 
 def test_log_model_run_fits_profiles_samples_and_exports_with_estimated_sigma(tmp_path):
-    from networkmodel.exchange.petab import export
-    from networkmodel.problem import load_problem, read_fit, read_spec
+    from phoskintime.networkmodel.exchange.petab import export
+    from phoskintime.networkmodel.problem import load_problem, read_fit, read_spec
 
     out, conf, rc = run_networkmodel(
         tmp_path / "log", flags=["--observation-model", "log_fc_gaussian",
-                                 "--prior-file", str(ROOT / "priors_likelihood.toml"), "--posterior-method", "laplace"],
+                                 "--prior-file", str(ROOT / "configs" / "priors_likelihood.toml"), "--posterior-method", "laplace"],
         profile=True, settings={"laplace_draws": 10})
     assert rc == 0, (tmp_path / "log" / "run.log").read_text()[-4000:]
     spec = read_spec(out)
@@ -39,7 +39,7 @@ def test_log_model_run_fits_profiles_samples_and_exports_with_estimated_sigma(tm
     assert ident.get("profiles_run") and (ident.get("rebuild_check") or {}).get("ok", True)
     status = pd.read_csv(out / "parameter_status.csv")
     assert set(sig_names) <= set(status["parameter"])
-    # LK-2: its outputs keep their layout (common/bundle reads them)
+    # LK-2: its outputs keep their layout (phoskintime/common/bundle reads them)
     samples = pd.read_csv(out / "posterior" / "posterior_samples.csv")
     assert "chain" in samples and {"sigma[protein]", "sigma[mrna]", "sigma[phospho]"} <= set(samples.columns)
     # PEtab: σ_m estimated with the problem's prior
@@ -62,8 +62,8 @@ def test_log_model_run_fits_profiles_samples_and_exports_with_estimated_sigma(tm
 
 
 def test_a_moved_run_is_profiled_in_place_and_a_changed_fit_record_fails_the_rebuild(tmp_path, monkeypatch):
-    from networkmodel.analysis import milestone_profiles
-    from networkmodel.problem import ModelSpecError, load_problem
+    from phoskintime.networkmodel.analysis import milestone_profiles
+    from phoskintime.networkmodel.problem import ModelSpecError, load_problem
 
     out, conf, rc = run_networkmodel(tmp_path / "orig")
     assert rc == 0, (tmp_path / "orig" / "run.log").read_text()[-4000:]

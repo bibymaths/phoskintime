@@ -1,4 +1,4 @@
-"""networkmodel.analysis.posterior_ensemble on one synthetic fit with a Laplace posterior (in-process; short grid,
+"""phoskintime.networkmodel.analysis.posterior_ensemble on one synthetic fit with a Laplace posterior (in-process; short grid,
 few draws)."""
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from networkmodel.analysis import posterior_ensemble as pe
+from phoskintime.networkmodel.analysis import posterior_ensemble as pe
 from tests import cov_analysis_helpers as H
 
 

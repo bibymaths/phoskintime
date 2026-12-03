@@ -11,32 +11,32 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 #: name -> (module, one-line description)
 ANALYSES = {
-    "summary": ("networkmodel.analysis.summary_table",
+    "summary": ("phoskintime.networkmodel.analysis.summary_table",
                 "One row per run: objective, convergence, accepted starts, KKT, wall time, labels (--runs NAME=DIR ...)."),
-    "profiles": ("networkmodel.analysis.milestone_profiles",
+    "profiles": ("phoskintime.networkmodel.analysis.milestone_profiles",
                  "Data-only profile likelihoods of every free parameter of finished runs, with labels and intervals."),
-    "design": ("networkmodel.analysis.design_report",
+    "design": ("phoskintime.networkmodel.analysis.design_report",
                "Experiment-design report (T1.6): local Fisher information, near-null directions, designs D1-D6."),
-    "insights": ("networkmodel.analysis.mechanistic_insights",
+    "insights": ("phoskintime.networkmodel.analysis.mechanistic_insights",
                  "Mechanistic discovery on a fitted run (--output-dir RUN)."),
-    "temporal": ("networkmodel.analysis.temporal_sensitivity",
+    "temporal": ("phoskintime.networkmodel.analysis.temporal_sensitivity",
                  "Global sensitivity analysis over time (Saltelli/Sobol) of a fitted run (--results-dir RUN)."),
-    "ensemble": ("networkmodel.analysis.posterior_ensemble",
+    "ensemble": ("phoskintime.networkmodel.analysis.posterior_ensemble",
                  "Dense posterior ensemble of a run: bands, phase portraits, flux, smoothing, equations (--run RUN)."),
-    "kinopt-ensemble": ("networkmodel.analysis.kinopt_ensemble",
+    "kinopt-ensemble": ("phoskintime.networkmodel.analysis.kinopt_ensemble",
                         "One fit per accepted KinOpt start and the spread of parameters and labels."),
-    "counts": ("networkmodel.analysis.analyze_tf_kin_counts",
+    "counts": ("phoskintime.networkmodel.analysis.analyze_tf_kin_counts",
                "Kinase and TF counts and weights from the KinOpt/TFOpt workbooks."),
-    "similarity": ("networkmodel.analysis.curve_similarity",
+    "similarity": ("phoskintime.networkmodel.analysis.curve_similarity",
                    "Fréchet distance between Observed and Estimated curves of the KinOpt/TFOpt workbooks."),
-    "kinopt-tables": ("common.utils.tables", "Per-site LaTeX/CSV alpha/beta tables from a KinOpt workbook."),
-    "subnetworks": ("networkmodel.analysis.export_subnetworks",
+    "kinopt-tables": ("phoskintime.common.utils.tables", "Per-site LaTeX/CSV alpha/beta tables from a KinOpt workbook."),
+    "subnetworks": ("phoskintime.networkmodel.analysis.export_subnetworks",
                     "Per-node subnetworks of the kinase (input2) and TF (input4) networks, in the input layouts."),
-    "accumulators": ("networkmodel.analysis.find_protein_accumulators",
+    "accumulators": ("phoskintime.networkmodel.analysis.find_protein_accumulators",
                      "Proteins whose predicted protein rises while mRNA does not (the run's model_trajectories.csv)."),
 }
 

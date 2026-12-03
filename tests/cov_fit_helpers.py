@@ -1,7 +1,7 @@
 """Helpers of the tests/test_cov_fit_*.py files: in-process runs of the runner on the synthetic example inputs
-(networkmodel.example), isolated from the rest of the test session.
+(phoskintime.networkmodel.example), isolated from the rest of the test session.
 
-``networkmodel.config`` reads PHOSKINTIME_NETWORKMODEL_CONFIG once per import and the runner reloads it for its own
+``phoskintime.networkmodel.config`` reads PHOSKINTIME_NETWORKMODEL_CONFIG once per import and the runner reloads it for its own
 config. ``isolated_runtime`` first imports the runtime modules under the repository's config.toml (so that no module
 binds a constant of a temporary config) and afterwards restores the environment, the config module, the
 parameterisation mode, the log redirections and numpy's global random state.
@@ -19,24 +19,24 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 
 import numpy as np
 
-from networkmodel.example import write_inputs
+from phoskintime.networkmodel.example import write_inputs
 from tests.synthetic_network import write_config
 
 ROOT = Path(__file__).resolve().parents[1]
-_RUNTIME = ("networkmodel.config", "networkmodel.utils", "networkmodel.io", "networkmodel.params",
-            "networkmodel.network", "networkmodel.simulate", "networkmodel.PosteriorObjective", "networkmodel.problem",
-            "networkmodel.export", "networkmodel.sensitivity", "networkmodel.runner")
+_RUNTIME = ("phoskintime.networkmodel.config", "phoskintime.networkmodel.utils", "phoskintime.networkmodel.io", "phoskintime.networkmodel.params",
+            "phoskintime.networkmodel.network", "phoskintime.networkmodel.simulate", "phoskintime.networkmodel.PosteriorObjective", "phoskintime.networkmodel.problem",
+            "phoskintime.networkmodel.export", "phoskintime.networkmodel.sensitivity", "phoskintime.networkmodel.runner")
 
 
 @contextlib.contextmanager
 def isolated_runtime():
     """Run code that selects its own networkmodel config; restore the process state afterwards."""
-    from config import logconf
-    from networkmodel import parameterisation
+    from phoskintime.config import logconf
+    from phoskintime.networkmodel import parameterisation
 
     saved = dict(os.environ)
     argv, cwd = list(sys.argv), os.getcwd()
-    os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(ROOT / "config.toml")
+    os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(ROOT / "configs" / "config.toml")
     for name in _RUNTIME:
         importlib.import_module(name)
     mode = parameterisation.get_mode()
@@ -47,22 +47,22 @@ def isolated_runtime():
     finally:
         sys.argv[:] = argv
         os.chdir(cwd)
-        os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(ROOT / "config.toml")
-        importlib.reload(sys.modules["networkmodel.config"])
+        os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(ROOT / "configs" / "config.toml")
+        importlib.reload(sys.modules["phoskintime.networkmodel.config"])
         os.environ.clear()
         os.environ.update(saved)
         parameterisation.set_mode(mode)
         logconf._LOG_DIR_REDIRECTS.clear()
         logconf._LOG_DIR_REDIRECTS.update(redirects)
         np.random.set_state(rng)
-        zeus_module = sys.modules.get("networkmodel.posterior_zeus")
+        zeus_module = sys.modules.get("phoskintime.networkmodel.posterior_zeus")
         if zeus_module is not None:
             zeus_module._CACHE.clear()
 
 
 def small_walk():
     """The profile walk's settings, cut to a few refits (the walk's rules are unchanged)."""
-    from networkmodel import profile_walk
+    from phoskintime.networkmodel import profile_walk
 
     return functools.partial(profile_walk.WalkSettings, max_points=2, max_nfev=25, tolerance=1e-5)
 
@@ -75,22 +75,22 @@ def make_project(folder: Path, *, settings: dict, priors: str | Path = "priors_l
     all_settings = {"output_dir": f'"{(folder / "default_results").as_posix()}"', **settings}
     conf = write_config(folder / "config.toml", n_starts=n_starts, profile=profile, profile_indices=profile_indices,
                         settings=all_settings)
-    priors = Path(priors) if Path(priors).is_absolute() else ROOT / priors
-    text = conf.read_text(encoding="utf-8").replace((ROOT / "priors_lognormal.toml").as_posix(), priors.as_posix())
+    priors = Path(priors) if Path(priors).is_absolute() else ROOT / "configs" / priors
+    text = conf.read_text(encoding="utf-8").replace((ROOT / "configs" / "priors_lognormal.toml").as_posix(), priors.as_posix())
     conf.write_text(text, encoding="utf-8")
     return paths, conf
 
 
 def runner_argv(paths: dict, conf: Path, out: Path, *flags) -> list[str]:
-    return ["networkmodel.runner", "--conf", str(conf), "--kinase-net", str(paths["kinase_net"]),
+    return ["phoskintime.networkmodel.runner", "--conf", str(conf), "--kinase-net", str(paths["kinase_net"]),
             "--tf-net", str(paths["tf_net"]), "--ms", str(paths["ms"]), "--rna", str(paths["rna"]),
             "--kinopt", str(paths["kinopt"]), "--tfopt", str(paths["tfopt"]), "--output-dir", str(out),
             "--cores", "1", "--seed", "3", *map(str, flags)]
 
 
 def run_main(paths, conf, out, *flags):
-    """``networkmodel.runner.main`` in this process (inside ``isolated_runtime``)."""
-    from networkmodel import runner
+    """``phoskintime.networkmodel.runner.main`` in this process (inside ``isolated_runtime``)."""
+    from phoskintime.networkmodel import runner
 
     sys.argv[:] = runner_argv(paths, conf, out, *flags)
     runner.main()

@@ -1,4 +1,4 @@
-"""File contract for external KinOpt/TFOpt result workbooks (common/external_results.py).
+"""File contract for external KinOpt/TFOpt result workbooks (phoskintime/common/external_results.py).
 
 The tiny fixture workbooks are written to tmp_path at test time (no binary fixtures in git).
 """
@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from common.external_results import (
+from phoskintime.common.external_results import (
     KINOPT,
     TFOPT,
     ExternalResultsError,
@@ -119,11 +119,11 @@ def test_required_columns_override_checks_sheet_presence_only(tmp_path):
     assert "Gene" not in res.sheets["Estimated"].columns
 
 
-# --------------------------------------------------------------------------- networkmodel/io.py
+# --------------------------------------------------------------------------- phoskintime/networkmodel/io.py
 
 @pytest.fixture()
 def nm_io(monkeypatch):
-    import networkmodel.io as io_mod
+    import phoskintime.networkmodel.io as io_mod
     monkeypatch.setattr(io_mod, "logger", logging.getLogger("test_external_results.networkmodel_io"))
     return io_mod
 

@@ -9,7 +9,7 @@ The rules are PhosKinTime's (DECISIONS_C1, DECISIONS_C1_FINAL, DECISIONS_C1_REFI
    χ²(1, 0.95) f_ref / n_eff, with n_eff_rule "autocorrelation" the adjusted count, N36; log_fc_gaussian:
    χ²(1, 0.95)/2 nats times the inflation).
 3. Profiles from the reference, the other parameters re-optimised at every point. ``profile_walk = "restarts"``
-   (default; ``networkmodel.profile_walk``, KNOWN_ISSUES V44): adaptive steps, every step from the previous point and
+   (default; ``phoskintime.networkmodel.profile_walk``, KNOWN_ISSUES V44): adaptive steps, every step from the previous point and
    from jittered copies of it, in parallel over parameters and restarts. ``"legacy"``:
    ``sbmlsim.fit.identifiability.profile_likelihood`` (previous point only). sbmlsim's threshold is the likelihood ratio
    χ²(1, α)/2 on its cost; the problem is written so that it is PhosKinTime's threshold on the data term: under
@@ -50,7 +50,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from config.logconf import setup_logger
+from phoskintime.config.logconf import setup_logger
 
 logger = setup_logger()
 
@@ -60,7 +60,7 @@ CHI2_1_95 = 3.841458820694124  # χ²(1, 0.95), as utils.profile_threshold
 def select_reference(records):
     """DECISIONS_C1_FINAL item 2: the best (lowest objective) usable refit (status in ``utils.USABLE_STATUSES``, finite
     "f"), or None if no refit is usable."""
-    from networkmodel.utils import USABLE_STATUSES
+    from phoskintime.networkmodel.utils import USABLE_STATUSES
 
     usable = [r for r in records if r["status"] in USABLE_STATUSES and np.isfinite(float(r["f"]))]
     return min(usable, key=lambda r: float(r["f"])) if usable else None
@@ -69,7 +69,7 @@ def select_reference(records):
 def _petab(problem_def, theta, folder: Path, *, eff: dict, noise_variance: float = 0.5):
     """Write the data-only PEtab problem at ``theta`` (θ, no ln-parameters) in ``folder``/v1 and v2; returns
     (v2 YAML, the export's reference record)."""
-    from networkmodel.exchange.petab import convert, export_problem
+    from phoskintime.networkmodel.exchange.petab import convert, export_problem
 
     if folder.exists():
         shutil.rmtree(folder)
@@ -81,7 +81,7 @@ def _petab(problem_def, theta, folder: Path, *, eff: dict, noise_variance: float
 def _settings(yaml_file: Path, *, rtol: float, atol: float):
     from sbmlsim.fit.options import ObjectiveType
 
-    from networkmodel.exchange.petab import load_sbmlsim
+    from phoskintime.networkmodel.exchange.petab import load_sbmlsim
 
     problem, settings = load_sbmlsim(yaml_file)
     return problem, replace(settings, objective=ObjectiveType.LIKELIHOOD, relative_tolerance=float(rtol),
@@ -90,8 +90,8 @@ def _settings(yaml_file: Path, *, rtol: float, atol: float):
 
 def _values(problem_def, raw, pids) -> dict[str, float]:
     """sbmlsim values (SBML ids, physical θ) of the raw vector, for the estimated parameters ``pids``."""
-    from networkmodel import parameterisation as P
-    from networkmodel.exchange.petab import name_map
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.exchange.petab import name_map
 
     nm = name_map(problem_def.idx)
     phys = np.asarray(P.to_physical_np(np.asarray(raw, float)), float)
@@ -109,7 +109,7 @@ def _refit(problem_def, yaml_file, starts, *, out: Path, eff: dict, rtol, atol, 
     from sbmlsim.fit.result import OptimizationResult
     from sbmlsim.fit.runner import run_optimization
 
-    from networkmodel.fit_sbmlsim import _raw_vector, lsq_options
+    from phoskintime.networkmodel.fit_sbmlsim import _raw_vector, lsq_options
 
     records, thetas = [], {}
     for label, th0 in starts:
@@ -144,14 +144,14 @@ def _refit(problem_def, yaml_file, starts, *, out: Path, eff: dict, rtol, atol, 
 
 def _reference(problem_def, starts, *, out: Path, eff: dict, rtol, atol, cores) -> dict:
     """The data-only reference and the threshold (profile_reference.json's content)."""
-    from networkmodel.options import from_run
-    from networkmodel.utils import PROFILE_RULE, PROFILE_RULE_LIKELIHOOD, n_eff_autocorrelation, profile_threshold
+    from phoskintime.networkmodel.options import from_run
+    from phoskintime.networkmodel.utils import PROFILE_RULE, PROFILE_RULE_LIKELIHOOD, n_eff_autocorrelation, profile_threshold
 
     theta_hat = np.asarray(problem_def.theta_hat, float)
     yaml_file, _ = _petab(problem_def, theta_hat, out / "petab" / "reference", eff=eff)
     records, thetas = _refit(problem_def, yaml_file, starts, out=out, eff=eff, rtol=rtol, atol=atol, cores=cores)
     best = select_reference(records)
-    from networkmodel.utils import n_eff_from_loss_data
+    from phoskintime.networkmodel.utils import n_eff_from_loss_data
 
     lam = problem_def.lambdas
     n_eff = int(n_eff_from_loss_data(problem_def.loss_data, problem_def.data_mode,
@@ -193,9 +193,9 @@ def _profiles(problem_def, reference: dict, indices, *, out: Path, eff: dict, rt
     from sbmlsim.fit.identifiability import ProfileSettings, profile_likelihood
     from sbmlsim.fit.parameters import ParameterSet
 
-    from networkmodel import parameterisation as P
-    from networkmodel.exchange.petab import name_map
-    from networkmodel.fit_sbmlsim import _raw_vector
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.exchange.petab import name_map
+    from phoskintime.networkmodel.fit_sbmlsim import _raw_vector
 
     threshold, f_ref = float(reference["threshold"]), float(reference["f_ref"])
     th_ref = np.asarray(reference["theta_ref"], float)
@@ -249,12 +249,12 @@ def _profiles(problem_def, reference: dict, indices, *, out: Path, eff: dict, rt
 
 def _walk_profiles(problem_def, reference: dict, indices, *, out: Path, eff: dict, rtol, atol, cores, restarts: int,
                    seed: int, abort_below: float | None):
-    """The walk with restarts (``networkmodel.profile_walk``) of ``indices`` from the reference; returns (summary
+    """The walk with restarts (``phoskintime.networkmodel.profile_walk``) of ``indices`` from the reference; returns (summary
     DataFrame, record of the round)."""
-    from networkmodel import parameterisation as P
-    from networkmodel import profile_walk as W
-    from networkmodel.exchange.petab import name_map
-    from networkmodel.fit_sbmlsim import _raw_vector
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel import profile_walk as W
+    from phoskintime.networkmodel.exchange.petab import name_map
+    from phoskintime.networkmodel.fit_sbmlsim import _raw_vector
 
     threshold, f_ref = float(reference["threshold"]), float(reference["f_ref"])
     th_ref = np.asarray(reference["theta_ref"], float)
@@ -361,9 +361,9 @@ def run_profiles(run_dir, parameter_indices, *, cores: int | None = None, rtol: 
         - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
           [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/identifiability/)
     """
-    from networkmodel.problem import load_problem
-    from networkmodel.run_settings import load_run_settings
-    from networkmodel.utils import REFERENCE_BEAT_TOL, REFINE_MAX_ROUNDS, points_beating_reference
+    from phoskintime.networkmodel.problem import load_problem
+    from phoskintime.networkmodel.run_settings import load_run_settings
+    from phoskintime.networkmodel.utils import REFERENCE_BEAT_TOL, REFINE_MAX_ROUNDS, points_beating_reference
 
     run = Path(run_dir).resolve()
     cores = resolve_cores(cores)
@@ -371,13 +371,13 @@ def run_profiles(run_dir, parameter_indices, *, cores: int | None = None, rtol: 
     out = root / "profiles"
     out.mkdir(parents=True, exist_ok=True)
     if rtol is None or atol is None:
-        from networkmodel.config import ODE_ABS_TOL, ODE_REL_TOL
+        from phoskintime.networkmodel.config import ODE_ABS_TOL, ODE_REL_TOL
 
         rtol = float(ODE_REL_TOL) if rtol is None else rtol
         atol = float(ODE_ABS_TOL) if atol is None else atol
     eff = load_run_settings(run)
     problem_def = load_problem(run, prior_off=True)
-    from networkmodel.options import from_run
+    from phoskintime.networkmodel.options import from_run
 
     opts = from_run(problem_def.settings)
     walk = str(walk or opts["profile_walk"])

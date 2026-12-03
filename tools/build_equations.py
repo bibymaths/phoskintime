@@ -2,8 +2,8 @@
 """Generate the equation pages of the model families from their SBML models (R4, owner decision PHASE_FINAL_ADD4).
 
 For each model family (0 distributive, 1 sequential, 2 combinatorial, 4 saturation) this builds the SBML model of one
-small synthetic network with PhosKinTime's own exporter (``networkmodel.exchange.sbml.make_plan`` with the family's
-built-in mechanism file, written by ``networkmodel.exchange.sbml_model.write_sbml``) and renders its ODE system as
+small synthetic network with PhosKinTime's own exporter (``phoskintime.networkmodel.exchange.sbml.make_plan`` with the family's
+built-in mechanism file, written by ``phoskintime.networkmodel.exchange.sbml_model.write_sbml``) and renders its ODE system as
 Markdown with sbmlode (``OdeSystem.from_sbml(...).render("markdown")``). No equation is written by hand: the pages show
 exactly what the SBML model says.
 
@@ -83,8 +83,8 @@ def family_page(model_code: int, out: Path) -> Path:
     """Write ``<family>.xml`` and ``<family>.md`` of one model family; returns the page."""
     from sbmlode import OdeSystem
 
-    from networkmodel.exchange import sbml as ex
-    from networkmodel.exchange import sbml_model as sm
+    from phoskintime.networkmodel.exchange import sbml as ex
+    from phoskintime.networkmodel.exchange import sbml_model as sm
 
     name = FAMILIES[model_code]
     system = SyntheticSystem(model_code)

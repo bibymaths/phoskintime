@@ -6,8 +6,8 @@ pytest.importorskip("libsbgnpy")
 
 import libsbgnpy as L  # noqa: E402
 
-import networkmodel.exchange.sbml as ex  # noqa: E402
-from networkmodel.exchange import sbgn  # noqa: E402
+import phoskintime.networkmodel.exchange.sbml as ex  # noqa: E402
+from phoskintime.networkmodel.exchange import sbgn  # noqa: E402
 from tests.test_export_petab import Sys  # noqa: E402
 
 

@@ -1,6 +1,6 @@
 """Discrete Fréchet distance between two polylines (Numba-compiled).
 
-Entry point: ``frechet_distance``; used by ``networkmodel.analysis.curve_similarity``.
+Entry point: ``frechet_distance``; used by ``phoskintime.networkmodel.analysis.curve_similarity``.
 
 See Also:
     - [Numba](https://github.com/numba/numba) ([Lam et al. 2015](https://doi.org/10.1145/2833157.2833162)):

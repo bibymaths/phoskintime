@@ -8,23 +8,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_uniform_accepted():
-    from networkmodel.PosteriorObjective import build_weight_functions
+    from phoskintime.networkmodel.PosteriorObjective import build_weight_functions
 
     assert build_weight_functions("uniform", "uniform")["protein"] == "uniform"
 
 
 @pytest.mark.parametrize("prot,rna", [("inverse", "uniform"), ("uniform", "early_emphasis")])
 def test_other_methods_rejected(prot, rna):
-    from networkmodel.PosteriorObjective import build_weight_functions
+    from phoskintime.networkmodel.PosteriorObjective import build_weight_functions
 
     with pytest.raises(ValueError, match="N4"):
         build_weight_functions(prot, rna)
 
 
 def test_an_old_weighting_key_is_ignored(tmp_path):
-    from config_loader import load_config_toml
+    from phoskintime.config_loader import load_config_toml
 
-    src = (ROOT / "config.toml").read_text()
+    src = (ROOT / "configs" / "config.toml").read_text()
     p = tmp_path / "c.toml"
     p.write_text(src.replace("[networkmodel]\n", '[networkmodel]\nweighting_method_rna = "inverse"\n', 1))
     assert not hasattr(load_config_toml(p), "weighting_method_rna")

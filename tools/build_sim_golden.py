@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild the golden files of the conformance suite (``networkmodel/sim/golden``, issue #96).
+"""Rebuild the golden files of the conformance suite (``phoskintime/networkmodel/sim/golden``, issue #96).
 
 The models are the synthetic networks of every family used by the export tests (invented rates, no data); the
 reference trajectories come from libroadrunner. Run only when the model's mathematics changes on purpose, and say so
@@ -20,11 +20,11 @@ TIMES = (0.0, 1.0, 4.0, 8.0, 15.0, 30.0, 60.0, 120.0, 240.0)
 
 
 def main() -> int:
-    import networkmodel.exchange.sbml as ex
-    from networkmodel.exchange import sbml_model as sm
-    from networkmodel.sim import Experiment, Perturbation, load, write_spec
-    from networkmodel.sim.conformance import GOLDEN, MODELS, simulate_roadrunner
-    from networkmodel.sim.run import outputs
+    import phoskintime.networkmodel.exchange.sbml as ex
+    from phoskintime.networkmodel.exchange import sbml_model as sm
+    from phoskintime.networkmodel.sim import Experiment, Perturbation, load, write_spec
+    from phoskintime.networkmodel.sim.conformance import GOLDEN, MODELS, simulate_roadrunner
+    from phoskintime.networkmodel.sim.run import outputs
     from tests.test_export_petab import Sys
 
     GOLDEN.mkdir(exist_ok=True)

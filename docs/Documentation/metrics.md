@@ -4,7 +4,7 @@ This page documents the metrics used in PhosKinTime to evaluate model fit qualit
 
 ---
 
-## Fréchet Distance (`common/frechet/distance.py`)
+## Fréchet Distance (`phoskintime/common/frechet/distance.py`)
 
 ### What it is
 
@@ -24,10 +24,10 @@ where $\alpha$ and $\beta$ are monotone traversals of the two curves.
 
 ### Implementation
 
-`common/frechet/distance.py` provides a Numba JIT-compiled function:
+`phoskintime/common/frechet/distance.py` provides a Numba JIT-compiled function:
 
 ```python
-from common.frechet import frechet_distance
+from phoskintime.common.frechet import frechet_distance
 
 score = frechet_distance(true_coords, pred_coords)  # returns float
 ```
@@ -51,10 +51,10 @@ The final result is `cost[-1, -1]`.
 
 ### Where it is used
 
-- **`networkmodel/runner.py`**: Fréchet distances between the observed and predicted time series are computed for the
+- **`phoskintime/networkmodel/runner.py`**: Fréchet distances between the observed and predicted time series are computed for the
   kept fit (the repeat with the lowest PhosKinTime objective; they do not select it). They are saved in
   `optimization/frechet_selection.csv` (per layer and in total) and in the run bundle's `metrics` table.
-- **`phoskintime analyze similarity`** (`networkmodel/analysis/curve_similarity.py`): computes per-row Fréchet distances
+- **`phoskintime analyze similarity`** (`phoskintime/networkmodel/analysis/curve_similarity.py`): computes per-row Fréchet distances
   between observed and estimated columns in `tfopt_results.xlsx` / `kinopt_results.xlsx` (result
   workbooks of the external TFOpt/KinOpt tools; see [External tools](external_tools.md)).
 
@@ -97,7 +97,7 @@ configurable.
 The KinOpt and TFOpt loss codes (`loss_type`) belong to those separate tools and are documented
 there; see [External tools](external_tools.md).
 
-### Network model data terms (`networkmodel/objective_np.py`)
+### Network model data terms (`phoskintime/networkmodel/objective_np.py`)
 
 The objective reports one data term per modality in its breakdown (`Problem.terms(theta)["breakdown"]`, and
 `picked_objectives.json` of a run):
@@ -113,7 +113,7 @@ the breakdown also gives σ_m, RSS_m and n_m per modality.
 
 ---
 
-## Sensitivity Metrics (`networkmodel/sensitivity.py`)
+## Sensitivity Metrics (`phoskintime/networkmodel/sensitivity.py`)
 
 After global optimization, trajectory-based sensitivity is computed. The sensitivity metric
 aggregates the model output into a scalar before computing Morris elementary effects:

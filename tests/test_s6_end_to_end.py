@@ -138,7 +138,7 @@ def _fitted_networks_equal(out, rb):
 ANALYSIS_SCRIPT = r'''
 import json, sys
 import numpy as np
-from networkmodel.exchange.sbml import fitted_plan  # the rebuild temporal_sensitivity uses (R7)
+from phoskintime.networkmodel.exchange.sbml import fitted_plan  # the rebuild temporal_sensitivity uses (R7)
 
 _plan, _start, _fitted, problem = fitted_plan(sys.argv[1])
 s, idx = problem.sys, problem.net.idx
@@ -151,7 +151,7 @@ json.dump({"proteins": list(idx.proteins), "kinases": list(idx.kinases),
 
 def test_analysis_scripts_use_the_fitted_network(tmp_path):
     """3c: temporal_sensitivity rebuilds the fitted network (the run's policy, weights, scaling) with its fitted
-    parameters (networkmodel.exchange.sbml.fitted_plan since R7). 3f (the network mechanistic_insights builds): its
+    parameters (phoskintime.networkmodel.exchange.sbml.fitted_plan since R7). 3f (the network mechanistic_insights builds): its
     report takes transcriptional strength from the model's TF terms, not from E_i (N8)."""
     import os
     import subprocess
@@ -171,7 +171,7 @@ def test_analysis_scripts_use_the_fitted_network(tmp_path):
     fitted = json.loads((out / "fitted_params_picked.json").read_text())
     np.testing.assert_allclose(rb["c_k"], fitted["c_k"], rtol=1e-12)
     # A5: the script rebuilds the run's own network (load_run_system); it takes only the run folder.
-    cmd = [sys.executable, "-m", "networkmodel.analysis.mechanistic_insights", "--output-dir", str(out), "--cores", "1"]
+    cmd = [sys.executable, "-m", "phoskintime.networkmodel.analysis.mechanistic_insights", "--output-dir", str(out), "--cores", "1"]
     proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
     assert proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
     report = out / "analysis" / "insights" / "Mechanistic_Discovery_Report.xlsx"  # P6: not in the run's own files

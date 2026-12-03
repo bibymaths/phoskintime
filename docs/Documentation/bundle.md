@@ -12,10 +12,10 @@ KinOpt and TFOpt. This page is the reference for developers of readers.
 - **Written by every run:** `phoskintime run` ends by writing `<run>/<run folder name>.pkt.zip`
   (`--no-bundle` skips it). A failure to write the bundle is logged as a warning and never fails the run.
 - **From any finished run folder:** `pixi run phoskintime bundle create <run> [--zip] [--out PATH]
-  [--max-input-mb 50]` (library: `common.bundle.make_bundle`). The run folder is read, never changed; an existing
+  [--max-input-mb 50]` (library: `phoskintime.common.bundle.make_bundle`). The run folder is read, never changed; an existing
   output is refused.
 - **Checked with** `pixi run phoskintime bundle verify <bundle folder or .pkt.zip>` (library:
-  `common.bundle.check_bundle`): the manifest against the schema, every file's sha256 and size, unlisted or missing
+  `phoskintime.common.bundle.check_bundle`): the manifest against the schema, every file's sha256 and size, unlisted or missing
   files, every table's columns, dtypes and nullability against `tables.json`, every contract table present or
   declared missing, the parameter and state order hashes, and the copied inputs. Plain Python.
 - **Summarised with** `pixi run phoskintime bundle inspect <bundle>`.
@@ -26,8 +26,8 @@ KinOpt and TFOpt. This page is the reference for developers of readers.
   [`contracts/phoskintime/1.1/manifest.schema.json`](https://github.com/bibymaths/phoskintime/blob/global/contracts/phoskintime/1.1/manifest.schema.json)
   (JSON Schema 2020-12) and
   [`contracts/phoskintime/1.1/tables.json`](https://github.com/bibymaths/phoskintime/blob/global/contracts/phoskintime/1.1/tables.json);
-  the schema is also at `common/bundle/schema/manifest-1.1.schema.json`, where phoskintime-vis's
-  `npm run sync-contracts` reads it. The packaged copy (`common/bundle/contract/1.1/`) is the source;
+  the schema is also at `phoskintime/common/bundle/schema/manifest-1.1.schema.json`, where phoskintime-vis's
+  `npm run sync-contracts` reads it. The packaged copy (`phoskintime/common/bundle/contract/1.1/`) is the source;
   `pixi run build-contract` writes the published copies and the table section of this page.
 
 !!! warning "Inputs travel with the bundle"

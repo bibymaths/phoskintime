@@ -1,6 +1,6 @@
 """Pipeline of the network pruning: encode, score, prune, sparse tensor, motifs, identifiability, export.
 
-numpy throughout (``networkpruning.kernels``). Entry points: ``preprocess_network`` (one call for
+numpy throughout (``phoskintime.networkpruning.kernels``). Entry points: ``preprocess_network`` (one call for
 the whole pipeline) and ``preprocess_networkmodel_frames`` (the form the network model uses).
 """
 from __future__ import annotations

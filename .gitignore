@@ -13,10 +13,6 @@ out/
 # Ignore all bash scripts in the project root
 /*.sh
 
-# But keep the root __init__.py and __main__.py so the package remains valid
-!/__init__.py
-!/__main__.py
-
 # Ignore runtime logs
 logs/
 

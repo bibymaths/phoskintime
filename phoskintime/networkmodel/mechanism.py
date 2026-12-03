@@ -3,7 +3,7 @@
 PhosKinTime's models are files in ``models/`` (``distributive.toml``, ``sequential.toml``, ``combinatorial.toml``,
 ``saturation.toml``); a run may name its own file (``[networkmodel] mechanism``). A file declares, per protein of the
 network, the reactions of one post-translational modification (PTM) type and their rate laws; PhosKinTime builds the
-shared network part around them (``networkmodel.exchange.sbml.make_plan``): the kinase drives K = c_k·PCHIP, the site
+shared network part around them (``phoskintime.networkmodel.exchange.sbml.make_plan``): the kinase drives K = c_k·PCHIP, the site
 inflow S = W·K, the TF input and the synthesis rate ``synth``.
 
 Format ``phoskintime-mechanism/1``::
@@ -48,10 +48,10 @@ FORMAT = "phoskintime-mechanism/1"
 
 def _models_dir() -> Path:
     """The folder of PhosKinTime's mechanism files: ``models/`` next to the code in a clone,
-    ``<prefix>/share/phoskintime/models/`` in an installed wheel (as ``config_loader.shipped_file``)."""
+    ``<prefix>/share/phoskintime/models/`` in an installed wheel (as ``phoskintime.config_loader.shipped_file``)."""
     import sysconfig
 
-    here = Path(__file__).resolve().parents[1] / "models"
+    here = Path(__file__).resolve().parents[2] / "models"
     return here if here.is_dir() else Path(sysconfig.get_path("data")) / "share" / "phoskintime" / "models"
 
 

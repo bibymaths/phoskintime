@@ -28,7 +28,7 @@ phospho_protein = [0, 1]
 
 def test_hyperedge_preprocessing_defaults_are_disabled_for_missing_section(tmp_path):
     pytest.importorskip("numpy")
-    from config_loader import load_config_toml
+    from phoskintime.config_loader import load_config_toml
 
     conf = tmp_path / "network.toml"
     _base_network_config(conf)
@@ -50,8 +50,8 @@ def test_hyperedge_preprocessing_defaults_are_disabled_for_missing_section(tmp_p
 
 def test_hyperedge_preprocessing_explicit_enablement_flows_to_runner_defaults(tmp_path):
     pytest.importorskip("numpy")
-    from config_loader import load_config_toml
-    from networkmodel import runner
+    from phoskintime.config_loader import load_config_toml
+    from phoskintime.networkmodel import runner
 
     conf = tmp_path / "network.toml"
     _base_network_config(
@@ -109,7 +109,7 @@ csv_export = false
 )
 def test_hyperedge_preprocessing_invalid_values_raise_clear_errors(tmp_path, field, value, message):
     pytest.importorskip("numpy")
-    from config_loader import load_config_toml
+    from phoskintime.config_loader import load_config_toml
 
     conf = tmp_path / "network.toml"
     _base_network_config(

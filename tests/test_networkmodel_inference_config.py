@@ -7,9 +7,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from config_loader import load_config_toml
-import networkmodel.config as config
-import networkmodel.runner as runner
+from phoskintime.config_loader import load_config_toml
+import phoskintime.networkmodel.config as config
+import phoskintime.networkmodel.runner as runner
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INFERENCE_KEYS_TOML = REPO_ROOT / "tests" / "fixtures" / "networkmodel_inference_keys.toml"
@@ -26,13 +26,13 @@ def test_loader_reads_inference_keys_from_given_toml():
 
 
 def test_networkmodel_config_module_reads_inference_keys_from_given_toml(tmp_path):
-    """networkmodel.config exposes the inference keys of the TOML named by PHOSKINTIME_NETWORKMODEL_CONFIG.
+    """phoskintime.networkmodel.config exposes the inference keys of the TOML named by PHOSKINTIME_NETWORKMODEL_CONFIG.
 
     The module reads its TOML at import time, so it is imported in a fresh subprocess
     (cwd = tmp_path) to keep the module already imported by this test session untouched.
     """
     probe = (
-        "import json, networkmodel.config as c; print(json.dumps({k: getattr(c, k) for k in ("
+        "import json, phoskintime.networkmodel.config as c; print(json.dumps({k: getattr(c, k) for k in ("
         "'N_STARTS', 'PROFILE_LIKELIHOOD', 'POSTERIOR_METHOD', 'SENSITIVITY_ANALYSIS')}))"
     )
     env = dict(os.environ, PYTHONPATH=str(REPO_ROOT), PHOSKINTIME_NETWORKMODEL_CONFIG=str(INFERENCE_KEYS_TOML))
@@ -47,7 +47,7 @@ def test_networkmodel_config_module_reads_inference_keys_from_given_toml(tmp_pat
 
 
 def test_legacy_networkmodel_config_fields_are_not_exported():
-    cfg = load_config_toml("config.toml")
+    cfg = load_config_toml("configs/config.toml")
 
     for field in (
             "population_size",

@@ -7,7 +7,7 @@ import numpy as np
 def _plot_dir(output_dir, subdir="networkpruning"):
     """``<output_dir>/plots/<subdir>`` via the result-directory contract, else ``<output_dir>/<subdir>/plots``."""
     try:
-        from common.results import ensure_result_dir
+        from phoskintime.common.results import ensure_result_dir
         root = ensure_result_dir(output_dir)["plots"] / subdir
     except Exception:
         root = Path(output_dir) / subdir / "plots"

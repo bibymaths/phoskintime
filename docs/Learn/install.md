@@ -80,7 +80,7 @@ You see the list of commands: `prep`, `run`, `validate`, `example`, `bundle`, `a
 2. **Use `pixi run` in front of everything.** `pixi run python my_script.py` runs your script with PhosKinTime's own
    Python. A bare `python` will not find the libraries.
 
-`pixi shell` opens a shell inside the environment, if you prefer. Then call `python -m config.cli <command>`.
+`pixi shell` opens a shell inside the environment, if you prefer. Then call `python -m phoskintime.config.cli <command>`.
 
 ## Updating later
 

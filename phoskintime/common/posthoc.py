@@ -2,7 +2,7 @@
 
 A run folder is final once the runner has finished (the fit and the in-run steps its configuration asked for:
 profiles, LK-2, the time-resolved export, the bundle). Every later analysis of it (``phoskintime analyze <name>``,
-``phoskintime export sbml|petab``, ``python -m networkmodel.time_resolved``, ``networkmodel.bayes_run.run_posterior``
+``phoskintime export sbml|petab``, ``python -m phoskintime.networkmodel.time_resolved``, ``networkmodel.bayes_run.run_posterior``
 called after the run) writes only under ``<run>/analysis/<name>/`` or under a folder the user chose outside every run
 folder. Nothing of the run (``profiles/``, ``parameter_status.csv``, ``metadata.json``, ``model_spec/``, the bundle,
 ...) is changed; what such an analysis used to add to ``metadata.json`` goes to its own ``record.json``.
@@ -117,7 +117,7 @@ def output_dir(name: str, *, runs: Iterable[str | Path] = (), out: str | Path | 
 
 
 def _sha256(path: Path) -> str | None:
-    from common.results import file_sha256
+    from phoskintime.common.results import file_sha256
 
     return file_sha256(path) if path.is_file() else None
 
@@ -135,7 +135,7 @@ class PostHoc:
 
     ``record.json``: ``analysis``, ``status``, ``error``, ``started_utc``, ``finished_utc``, ``output_dir``,
     ``runs`` (path, sha256 of ``model_spec/fit.json`` and ``metadata.json``), ``inputs`` (further input files with
-    their sha256), ``settings``, ``code`` (``common.results.code_provenance``), ``package_version`` and, from
+    their sha256), ``settings``, ``code`` (``phoskintime.common.results.code_provenance``), ``package_version`` and, from
     ``ph.result``, anything the analysis adds (e.g. what it would earlier have written into ``metadata.json``). An
     analysis that handles its own failure (logs it and returns) sets ``ph.error``; the status is then ``failed``.
 
@@ -177,12 +177,12 @@ class PostHoc:
         return p
 
     def _write(self) -> None:
-        from common.results import to_json_safe
+        from phoskintime.common.results import to_json_safe
 
         (self.dir / RECORD).write_text(json.dumps(to_json_safe(self._record), indent=2) + "\n", encoding="utf-8")
 
     def __enter__(self) -> "PostHoc":
-        from common.results import code_provenance, package_version
+        from phoskintime.common.results import code_provenance, package_version
 
         self.dir.mkdir(parents=True, exist_ok=True)
         self._record = {

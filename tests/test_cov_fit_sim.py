@@ -1,4 +1,4 @@
-"""networkmodel.sim on the golden models: the experiment specification and its refusals, model sources, posterior draws,
+"""phoskintime.networkmodel.sim on the golden models: the experiment specification and its refusals, model sources, posterior draws,
 experiment bundles with their lineage, the conformance suite's failure reports and ``phoskintime simulate``."""
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from networkmodel import sim
-from networkmodel.sim import conformance
-from networkmodel.sim.__main__ import main as simulate_main
-from networkmodel.sim.bundle import ExperimentBundleError, read_bundle, write_bundle
-from networkmodel.sim.experiments import SPEC_FORMAT, SpecError, apply_structure, parameter_changes
-from networkmodel.sim.model import BUNDLE_MODEL, ModelError
+from phoskintime.networkmodel import sim
+from phoskintime.networkmodel.sim import conformance
+from phoskintime.networkmodel.sim.__main__ import main as simulate_main
+from phoskintime.networkmodel.sim.bundle import ExperimentBundleError, read_bundle, write_bundle
+from phoskintime.networkmodel.sim.experiments import SPEC_FORMAT, SpecError, apply_structure, parameter_changes
+from phoskintime.networkmodel.sim.model import BUNDLE_MODEL, ModelError
 
 GOLDEN = conformance.GOLDEN / "distributive.xml"
 TIMES = (0.0, 5.0, 30.0, 120.0)
@@ -244,7 +244,7 @@ def test_simulate_command_run_show_and_exit_codes(tmp_path, model, capsys, monke
 
 @pytest.mark.parametrize("go, code", [(True, 0), (False, 1)])
 def test_simulate_web_command_reports_go_or_no_go(tmp_path, monkeypatch, capsys, go, code):
-    from networkmodel.sim import web
+    from phoskintime.networkmodel.sim import web
 
     monkeypatch.setattr(web, "compile_web", lambda model, out: (out.mkdir(parents=True), out)[1])
     monkeypatch.setattr(web, "go_no_go", lambda model: {"go": go})

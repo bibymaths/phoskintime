@@ -23,7 +23,7 @@ from pathlib import Path
 BUNDLE_SCHEMA = "1.1"
 #: Versions this PhosKinTime can check.
 SUPPORTED_SCHEMAS = ("1.0", "1.1")
-#: Folder of the packaged contract (published copies: contracts/phoskintime/<version> and common/bundle/schema/).
+#: Folder of the packaged contract (published copies: contracts/phoskintime/<version> and phoskintime/common/bundle/schema/).
 CONTRACT_DIR = Path(__file__).resolve().parent / "contract" / BUNDLE_SCHEMA
 #: Parquet type names of the contract dtypes.
 PARQUET_TYPES = {"string": ("string", "large_string"), "int64": ("int64",), "int32": ("int32",),

@@ -35,7 +35,7 @@ from SALib.sample import morris
 from SALib.analyze.morris import analyze
 from tqdm import tqdm
 
-from networkmodel.config import (
+from phoskintime.networkmodel.config import (
     SENSITIVITY_TRAJECTORIES,
     SENSITIVITY_LEVELS,
     SENSITIVITY_PERTURBATION,
@@ -46,9 +46,9 @@ from networkmodel.config import (
     TIME_POINTS_RNA,
     TIME_POINTS_PHOSPHO,
 )
-from networkmodel.simulate import simulate_and_measure
+from phoskintime.networkmodel.simulate import simulate_and_measure
 
-from config.logconf import setup_logger
+from phoskintime.config.logconf import setup_logger
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 

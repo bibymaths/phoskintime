@@ -89,27 +89,23 @@ Changelog = "https://github.com/bibymaths/phoskintime/blob/global/CHANGELOG.md"
 Issues = "https://github.com/bibymaths/phoskintime/issues"
 
 [project.scripts]
-phoskintime = "config.cli:app"
-
-[tool.setuptools]
-py-modules = ["config_loader"]
+phoskintime = "phoskintime.config.cli:app"
 
 [tool.setuptools.packages.find]
-include = ["networkmodel", "networkmodel.*", "networkpruning", "networkpruning.*", "common", "common.*",
-           "config", "config.*", "processing", "processing.*"]
+include = ["phoskintime", "phoskintime.*"]
 
 [tool.setuptools.data-files]
-# Default config and priors: next to the code in a clone, in <prefix>/share/phoskintime/ when installed
-# (config_loader.shipped_file).
-"share/phoskintime" = ["config.toml", "priors_lognormal.toml", "priors_legacy.toml", "priors_likelihood.toml"]
+# Default config and priors: configs/ in a clone, <prefix>/share/phoskintime/ when installed
+# (phoskintime.config_loader.shipped_file).
+"share/phoskintime" = ["configs/config.toml", "configs/priors_lognormal.toml", "configs/priors_likelihood.toml"]
 "share/phoskintime/models" = ["models/distributive.toml", "models/sequential.toml", "models/combinatorial.toml",
                               "models/saturation.toml"]
 "share/phoskintime/models/examples" = ["models/examples/acetylation_mm.toml"]
 
 [tool.setuptools.package-data]
-"common.bundle" = ["contract/*/*.json", "schema/*.json"]
-"networkmodel.app" = ["static/*"]
-"networkmodel.sim" = ["golden/*"]
+"phoskintime.common.bundle" = ["contract/*/*.json", "schema/*.json"]
+"phoskintime.networkmodel.app" = ["static/*"]
+"phoskintime.networkmodel.sim" = ["golden/*"]
 
 [tool.ruff]
 target-version = "py312"
@@ -127,7 +123,7 @@ python_files = ["test_*.py"]
 python_functions = ["test_*", "verify_*"]
 markers = ["slow: verification runs outside the default suite (also gated by an environment variable)"]
 
-# Moved from .coveragerc (D9). The report covers the library packages (fail_under unchanged); tests, tools,
+# Moved from .coveragerc (D9). The report covers the library package (fail_under unchanged); tests, tools,
 # notebooks and docs are not part of it.
 [tool.coverage.run]
 omit = [
@@ -138,14 +134,6 @@ omit = [
 [tool.coverage.report]
 fail_under = 60
 include = [
-    "common/*.py",
-    "common/**/*.py",
-    "config/*.py",
-    "config_loader.py",
-    "networkmodel/*.py",
-    "networkmodel/**/*.py",
-    "networkpruning/*.py",
-    "networkpruning/**/*.py",
-    "processing/*.py",
-    "processing/**/*.py",
+    "phoskintime/*.py",
+    "phoskintime/**/*.py",
 ]

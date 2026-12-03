@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from common.bundle.contract import BUNDLE_SCHEMA, load_contract, order_sha256
+from phoskintime.common.bundle.contract import BUNDLE_SCHEMA, load_contract, order_sha256
 
 REPOSITORY = "https://github.com/bibymaths/phoskintime"
 DOI = "10.5281/zenodo.15334702"  # all versions
@@ -97,7 +97,7 @@ def split_parameter_name(name: str) -> dict:
     ``c_k[MAPK3]``, ``tf_scale``).
 
     ``c_k`` names give the kinase; ``Dp_i`` names are split at the first ``_`` of the entity into protein and psite;
-    the noise parameters ``sigma[<modality>]`` (log_fc_gaussian, networkmodel.noise) give all None; other bracketed
+    the noise parameters ``sigma[<modality>]`` (log_fc_gaussian, phoskintime.networkmodel.noise) give all None; other bracketed
     names give the protein. Names without brackets give all None.
 
     Args:
@@ -530,7 +530,7 @@ def known_issues(root: Path) -> tuple[list, dict | None]:
         desc = re.sub(r"\*\*|`", "", cells[4])
         items.append({"id": cells[0], "severity": cells[1], "status": state.split(".")[0][:200],
                       "title": desc.split(". ")[0][:160], "text": desc[:2000]})
-    from common.results import git_commit
+    from phoskintime.common.results import git_commit
     return items, {"path": "KNOWN_ISSUES.md", "commit": git_commit(), "sha256": _sha256(text.encode("utf-8"))}
 
 
@@ -550,7 +550,7 @@ def _layers(metadata: dict) -> list:
 
 
 def _writer_version() -> str:
-    from common.results import package_version
+    from phoskintime.common.results import package_version
     v = package_version()
     if v:
         return str(v)
@@ -591,7 +591,7 @@ def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0
         BundleError: not a finished network-model run, no git commit recorded, the output exists, or
             config_resolved.yaml is missing.
     """
-    from common.results import code_provenance
+    from phoskintime.common.results import code_provenance
 
     as_zip = zip  # the keyword matches KinOpt's make_bundle; the builtin is builtins.zip below
     run = Path(run_dir).resolve()
@@ -621,7 +621,7 @@ def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0
         p = run / rel
         if p.is_file():
             files[f"provenance/{rel}"] = (p.read_bytes(), {"kind": "provenance"})
-    # the MCMC posterior per job (networkmodel.posterior_zeus): summaries, the Laplace comparison, diagnostics and the
+    # the MCMC posterior per job (phoskintime.networkmodel.posterior_zeus): summaries, the Laplace comparison, diagnostics and the
     # corner plots (the draws stay in the run folder; the bundle's posterior_draws are the Laplace draws)
     for p in sorted((run / "mcmc").glob("*/*")) if (run / "mcmc").is_dir() else []:
         if p.is_file() and p.name in MCMC_FILES or (p.is_file() and p.name.startswith("corner") and p.suffix == ".png"):
@@ -665,7 +665,7 @@ def make_bundle(run_dir, out=None, zip: bool = False, max_input_mb: float = 50.0
     best = params[params["sample_id"] == "best"]
     groups = sorted({g for g in best["group"] if isinstance(g, str) and g})  # sigma[<m>] has no group (NaN)
     issues, issues_source = known_issues(Path(code_provenance().get("code_root") or Path(__file__).resolve()
-                                              .parents[2]))
+                                              .parents[3]))
     file_entries = [{"path": p, "sha256": _sha256(d), "bytes": len(d), **info} for p, (d, info) in
                     sorted(files.items())]
     es = metadata.get("effective_settings", {}) or {}

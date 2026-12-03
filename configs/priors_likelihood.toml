@@ -1,6 +1,6 @@
 # Log-normal networkmodel prior in mode "likelihood" (LK-1): the PRIOR-B centres and widths as normalized densities,
 # for observation_model = "log_fc_gaussian" (the data term is a −log likelihood in nats, so the prior must be too).
-# Schema and semantics: networkmodel/priors.py. The penalty-mode files (priors_lognormal.toml, priors_legacy.toml) are
+# Schema and semantics: phoskintime/networkmodel/priors.py. The penalty-mode file (priors_lognormal.toml) is
 # refused with log_fc_gaussian.
 #
 # −log p(θ) = Σ_j [ (ln θ_j − ln c_j)² / (2 w_j²) + ln w_j + ½ ln 2π ] with c_j, w_j as in priors_lognormal.toml: the

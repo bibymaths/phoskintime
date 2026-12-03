@@ -17,7 +17,7 @@ from tests.test_identifiability_report import CASES, NAMES, _inputs, _legacy_run
 
 
 def _run_folder(tmp_path, i, *, write_refinement=True, write_picked=True):
-    from networkmodel.problem import SPEC_FORMAT
+    from phoskintime.networkmodel.problem import SPEC_FORMAT
 
     run = tmp_path / "run"
     (run / "model_spec").mkdir(parents=True)
@@ -38,8 +38,8 @@ def _run_folder(tmp_path, i, *, write_refinement=True, write_picked=True):
 
 @pytest.mark.parametrize("case", ["unstable parameter", "unusable reference", "rebuild mismatch", "plain"])
 def test_milestone_and_runner_give_the_same_labels_and_verdict(tmp_path, case):
-    from networkmodel.analysis.milestone_profiles import labels
-    from networkmodel.utils import parameter_status
+    from phoskintime.networkmodel.analysis.milestone_profiles import labels
+    from phoskintime.networkmodel.utils import parameter_status
 
     i = _inputs(**CASES[case])
     run = _run_folder(tmp_path, i)
@@ -59,7 +59,7 @@ def test_milestone_and_runner_give_the_same_labels_and_verdict(tmp_path, case):
 
 
 def test_milestone_refinement_argument_overrides_the_file(tmp_path):
-    from networkmodel.analysis.milestone_profiles import labels
+    from phoskintime.networkmodel.analysis.milestone_profiles import labels
 
     i = _inputs()
     run = _run_folder(tmp_path, i, write_refinement=False)
@@ -68,7 +68,7 @@ def test_milestone_refinement_argument_overrides_the_file(tmp_path):
 
 
 def test_milestone_without_the_fit_record_fails_the_rebuild_check(tmp_path):
-    from networkmodel.analysis.milestone_profiles import labels
+    from phoskintime.networkmodel.analysis.milestone_profiles import labels
 
     i = _inputs()
     run = _run_folder(tmp_path, i, write_picked=False)
@@ -77,9 +77,9 @@ def test_milestone_without_the_fit_record_fails_the_rebuild_check(tmp_path):
 
 
 def test_milestone_main_writes_the_report_table_and_verdicts(tmp_path, monkeypatch):
-    import networkmodel.profiles_sbmlsim as ps
-    from networkmodel import parameterisation as P
-    from networkmodel.analysis import milestone_profiles as mp
+    import phoskintime.networkmodel.profiles_sbmlsim as ps
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.analysis import milestone_profiles as mp
 
     i = _inputs(**CASES["unstable parameter"])
     run = _run_folder(tmp_path, i)

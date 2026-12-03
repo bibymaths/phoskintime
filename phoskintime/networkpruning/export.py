@@ -9,7 +9,7 @@ import pandas as pd
 def _base(output_dir, subdir="networkpruning"):
     """``<output_dir>/tables/<subdir>`` via the result-directory contract, else ``<output_dir>/<subdir>`` (created)."""
     try:
-        from common.results import ensure_result_dir
+        from phoskintime.common.results import ensure_result_dir
         paths = ensure_result_dir(output_dir);
         root = paths["tables"] / subdir
     except Exception:

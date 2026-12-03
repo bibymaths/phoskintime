@@ -16,9 +16,9 @@ NAMES = ["A_i[X]", "B_i[X]", "C_i[X]", "D_i[X]", "E_i[X]", "c_k[K]", "tf_scale",
 
 
 def _prior(decades=(3, 2)):
-    from networkmodel.priors import load_spec, resolve
+    from phoskintime.networkmodel.priors import load_spec, resolve
 
-    spec = load_spec(ROOT / "priors_likelihood.toml")
+    spec = load_spec(ROOT / "configs" / "priors_likelihood.toml")
     lo = np.full(len(NAMES), 10.0 ** -decades[0])
     hi = np.full(len(NAMES), 10.0 ** decades[1])
     hi[-1], lo[-1] = 1.0, 1e-6

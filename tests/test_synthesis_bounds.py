@@ -19,7 +19,7 @@ S = 1.5
 
 @pytest.mark.parametrize("model", [0, 1, 2, 4])
 def test_synthesis_bounds_follow_rates_and_data(monkeypatch, model):
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     monkeypatch.setattr(u, "MODEL", model)
     idx, df_prot, df_rna, tf_mat, kin = _inputs()
@@ -37,7 +37,7 @@ def test_synthesis_bounds_follow_rates_and_data(monkeypatch, model):
 
 
 def test_steady_state_of_every_rate_is_inside_the_box():
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     idx, df_prot, df_rna, tf_mat, kin = _inputs()
     b = u.calculate_bio_bounds(idx, df_prot, df_rna, tf_mat, kin, time_points=GRIDS)

@@ -1,5 +1,5 @@
 """Post-run analyses on one synthetic fit (tests.cov_analysis_helpers), called in-process: mechanistic insights,
-temporal sensitivity, the experiment-design report with networkmodel.experiment_design and sensitivity_matrix."""
+temporal sensitivity, the experiment-design report with phoskintime.networkmodel.experiment_design and sensitivity_matrix."""
 from __future__ import annotations
 
 import json
@@ -35,7 +35,7 @@ def record(folder):
 # ------------------------------------------------------------------------------------------------ mechanistic
 
 def test_insights_command_reports_the_fitted_rates(tmp_path, run, problem, mode):
-    from networkmodel.analysis import mechanistic_insights as mi
+    from phoskintime.networkmodel.analysis import mechanistic_insights as mi
 
     out = tmp_path / "ins"
     mi.main(["--output-dir", str(run[0]), "--out", str(out)])
@@ -58,7 +58,7 @@ def test_insights_command_reports_the_fitted_rates(tmp_path, run, problem, mode)
 
 
 def test_a_feedback_loop_and_a_lag_are_found(tmp_path, problem, mode):
-    from networkmodel.analysis import mechanistic_insights as mi
+    from phoskintime.networkmodel.analysis import mechanistic_insights as mi
 
     H.at_theta_hat(problem)
     sys_, idx = problem.sys, problem.sys.idx
@@ -80,7 +80,7 @@ def test_a_feedback_loop_and_a_lag_are_found(tmp_path, problem, mode):
 
 
 def test_insights_command_refuses_missing_inputs_and_run_folders(tmp_path, run, capsys):
-    from networkmodel.analysis import mechanistic_insights as mi
+    from phoskintime.networkmodel.analysis import mechanistic_insights as mi
 
     with pytest.raises(SystemExit) as e:
         mi.main(["--output-dir", str(tmp_path)])
@@ -94,7 +94,7 @@ def test_insights_command_refuses_missing_inputs_and_run_folders(tmp_path, run, 
 # ------------------------------------------------------------------------------------------------ temporal
 
 def test_temporal_command(tmp_path, run, mode):
-    from networkmodel.analysis import temporal_sensitivity as ts
+    from phoskintime.networkmodel.analysis import temporal_sensitivity as ts
 
     out = tmp_path / "gsa"
     assert ts.main(["--results-dir", str(run[0]), "--out", str(out), "--samples", "4"]) == 0
@@ -113,7 +113,7 @@ def test_temporal_command(tmp_path, run, mode):
 
 
 def test_temporal_skips_failed_and_missing_proteins(tmp_path, run, mode, monkeypatch):
-    from networkmodel.analysis import temporal_sensitivity as ts
+    from phoskintime.networkmodel.analysis import temporal_sensitivity as ts
 
     table = pd.DataFrame({"time": [5.0], "parameter": ["ck_K1"], "ST": [0.5]})
     monkeypatch.setattr(ts, "run_gsa", lambda *a, **k: ({"A": table, "B": table}, {}, {"B": 3}))
@@ -124,7 +124,7 @@ def test_temporal_skips_failed_and_missing_proteins(tmp_path, run, mode, monkeyp
 
 
 def test_temporal_does_not_analyse_a_constant_or_absent_protein(tmp_path, run, mode, monkeypatch):
-    from networkmodel.analysis import temporal_sensitivity as ts
+    from phoskintime.networkmodel.analysis import temporal_sensitivity as ts
 
     constant = pd.DataFrame({"time": [0.0, 5.0], "parameter": ["ck_K1"] * 2, "ST": [np.nan, np.nan]})
     monkeypatch.setattr(ts, "run_gsa", lambda *a, **k: ({"A": constant}, {}, {"A": 0}))
@@ -134,7 +134,7 @@ def test_temporal_does_not_analyse_a_constant_or_absent_protein(tmp_path, run, m
 
 
 def test_temporal_command_errors(tmp_path, run, capsys):
-    from networkmodel.analysis import temporal_sensitivity as ts
+    from phoskintime.networkmodel.analysis import temporal_sensitivity as ts
 
     assert ts.main(["--results-dir", str(tmp_path / "none")]) == 1
     (tmp_path / "notrun").mkdir()
@@ -149,7 +149,7 @@ def test_temporal_command_errors(tmp_path, run, capsys):
 # ------------------------------------------------------------------------------------------------ Fisher information
 
 def test_sensitivity_matrix_and_observables(problem, mode):
-    from networkmodel import sensitivity_matrix as SM
+    from phoskintime.networkmodel import sensitivity_matrix as SM
 
     H.at_theta_hat(problem)
     sigma = {"protein": 0.5, "mrna": 0.5, "phospho": 0.5}
@@ -176,8 +176,8 @@ def test_sensitivity_matrix_and_observables(problem, mode):
 
 
 def test_solve_under_the_steady_state_policy(problem, mode, monkeypatch):
-    from networkmodel import sensitivity_matrix as SM
-    from networkmodel import simulate_sbml
+    from phoskintime.networkmodel import sensitivity_matrix as SM
+    from phoskintime.networkmodel import simulate_sbml
 
     H.at_theta_hat(problem)
     monkeypatch.setattr(problem.sys, "ic_policy", "steady_state_all", raising=False)
@@ -190,7 +190,7 @@ def test_solve_under_the_steady_state_policy(problem, mode, monkeypatch):
 
 
 def test_design_rows_equal_the_fit_observables(problem, mode):
-    from networkmodel import experiment_design as ED
+    from phoskintime.networkmodel import experiment_design as ED
 
     H.at_theta_hat(problem)
     grid = np.asarray(problem.solver_times, float)
@@ -206,7 +206,7 @@ def test_design_rows_equal_the_fit_observables(problem, mode):
     with pytest.raises(ValueError, match="D9"):
         ED.extra_rows(problem, "D9")
     # absolute levels are ln of the state values; fold changes at the baseline time are 0 on the log scale
-    from networkmodel.sensitivity_matrix import solve
+    from phoskintime.networkmodel.sensitivity_matrix import solve
 
     i = problem.sys.idx.p2i["A"]
     o = int(problem.sys.idx.offset_y[i])
@@ -221,7 +221,7 @@ def test_design_rows_equal_the_fit_observables(problem, mode):
 
 
 def test_design_scores_skip_and_failure(problem, mode, monkeypatch):
-    from networkmodel import experiment_design as ED
+    from phoskintime.networkmodel import experiment_design as ED
 
     H.at_theta_hat(problem)
     sigma = {"protein": 0.2, "mrna": 0.2, "phospho": 0.2}
@@ -237,7 +237,7 @@ def test_design_scores_skip_and_failure(problem, mode, monkeypatch):
 
 
 def test_design_command_writes_the_report(tmp_path, run, mode):
-    from networkmodel.analysis import design_report as dr
+    from phoskintime.networkmodel.analysis import design_report as dr
 
     H.at_theta_hat(H.synthetic_problem())
     refs = tmp_path / "profiles_out"
@@ -266,7 +266,7 @@ def test_design_command_writes_the_report(tmp_path, run, mode):
 
 
 def test_design_report_lines_and_reference_lookup(tmp_path):
-    from networkmodel.analysis import design_report as dr
+    from phoskintime.networkmodel.analysis import design_report as dr
 
     res = {"sigma_rule": "r", "sigma": {}, "points": {"theta_hat": {"failed": "stiff"}}}
     assert dr.report_lines("n", res)[-2] == "θ̂: stiff"
@@ -287,8 +287,8 @@ def test_design_report_lines_and_reference_lookup(tmp_path):
 
 
 def test_legacy_noise_rule(problem):
-    from networkmodel.analysis import design_report as dr
-    from networkmodel.utils import n_eff_per_modality
+    from phoskintime.networkmodel.analysis import design_report as dr
+    from phoskintime.networkmodel.utils import n_eff_per_modality
 
     lam = {"protein": 2.0, "rna": 1.0, "phospho": 1.0}
     fake = type("P", (), {"sys": object(), "lambdas": lam, "loss_data": problem.loss_data,
@@ -303,7 +303,7 @@ def test_legacy_noise_rule(problem):
 
 
 def test_design_command_needs_an_output_folder_for_two_runs(tmp_path, capsys):
-    from networkmodel.analysis import design_report as dr
+    from phoskintime.networkmodel.analysis import design_report as dr
 
     with pytest.raises(SystemExit):
         dr.main(["--runs", str(tmp_path), str(tmp_path / "b")])
@@ -313,7 +313,7 @@ def test_design_command_needs_an_output_folder_for_two_runs(tmp_path, capsys):
 # ------------------------------------------------------------------------------------------------ profiles helpers
 
 def test_profile_helpers(tmp_path, run, capsys):
-    from networkmodel.analysis import milestone_profiles as mp
+    from phoskintime.networkmodel.analysis import milestone_profiles as mp
 
     lo, hi = (np.load(run[0] / "model_spec" / f"{k}.npy") for k in ("lower", "upper"))
     assert mp.free_indices(run[0]) == list(np.flatnonzero(hi > lo))

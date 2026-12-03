@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
-import networkmodel.exchange.sbml as ex
+import phoskintime.networkmodel.exchange.sbml as ex
 
 
 
@@ -76,7 +76,7 @@ def test_phospho_occupancy_observable(model, site, expected):
     (max(numerator, FC_FLOOR) / max(base, FC_FLOOR); owner decision 2026-12-02)."""
     import re
 
-    from networkmodel.exchange.petab import num, series_formula
+    from phoskintime.networkmodel.exchange.petab import num, series_formula
 
     floor = num(1e-12)
 
@@ -100,7 +100,7 @@ def test_petab_export_end_to_end(tmp_path):
     predictions at θ̂ (the exporter's self-check raises otherwise)."""
     import pandas as pd
 
-    from networkmodel.exchange.petab import export
+    from phoskintime.networkmodel.exchange.petab import export
     from tests.synthetic_network import run_networkmodel
 
     out, _conf, rc = run_networkmodel(tmp_path / "run")
@@ -126,7 +126,7 @@ def test_petab_export_of_a_data_drive_run(tmp_path):
     from sbmlsim.fit.petab_v2.conversion import convert_v1
     from sbmlsim.fit.petab_v2.likelihood import log_likelihood
 
-    from networkmodel.exchange.petab import export
+    from phoskintime.networkmodel.exchange.petab import export
     from tests.synthetic_network import run_networkmodel
 
     out, _conf, rc = run_networkmodel(tmp_path / "run", flags=["--tf-orphan-policy", "data_drive"])

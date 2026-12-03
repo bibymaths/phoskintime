@@ -1,4 +1,4 @@
-"""networkmodel.models: the numba right-hand-side kernels against independent reference implementations.
+"""phoskintime.networkmodel.models: the numba right-hand-side kernels against independent reference implementations.
 
 Compiled functions are not traced by coverage, so every kernel is evaluated both compiled and as Python
 (``.py_func``); both must equal the reference written here from the docstrings.
@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from networkmodel import models as M
+from phoskintime.networkmodel import models as M
 
 
 def synth(A, scale, u_raw):
@@ -131,7 +131,7 @@ def test_combinatorial_kernel_matches_the_reference(sites):
         assert np.allclose(dy, want, rtol=1e-10, atol=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="combinatorial_rhs adds into dy for proteins with sites (networkmodel/models.py"
+@pytest.mark.xfail(strict=True, reason="combinatorial_rhs adds into dy for proteins with sites (phoskintime/networkmodel/models.py"
                                        " 'dy[idx_P0] += Ci * R' and the state loops) although its docstring says the "
                                        "entries are written and the other kernels overwrite them")
 def test_combinatorial_kernel_overwrites_a_used_buffer():

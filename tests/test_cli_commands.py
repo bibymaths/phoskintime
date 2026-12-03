@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import typer.main
 
-import config.cli as cli
+import phoskintime.config.cli as cli
 
 
 def test_cli_commands():
@@ -18,8 +18,8 @@ def test_cli_commands():
 def test_analyze_and_export_list_their_registries():
     from typer.testing import CliRunner
 
-    from networkmodel.analysis import ANALYSES
-    from networkmodel.exchange import EXPORTS
+    from phoskintime.networkmodel.analysis import ANALYSES
+    from phoskintime.networkmodel.exchange import EXPORTS
 
     out = CliRunner().invoke(cli.app, ["analyze", "--list"]).output
     assert all(name in out for name in ANALYSES)

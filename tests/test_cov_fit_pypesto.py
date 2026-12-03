@@ -1,4 +1,4 @@
-"""networkmodel.fit_pypesto without AMICI (the dev environment has neither AMICI nor pyPESTO): its availability and
+"""phoskintime.networkmodel.fit_pypesto without AMICI (the dev environment has neither AMICI nor pyPESTO): its availability and
 refusals, the starts, the solver settings it applies, and its bookkeeping of repeats (records, resume, scoring with
 PhosKinTime's objective), with pyPESTO replaced by a stand-in that "optimises" nothing. What AMICI and fides compute
 is not tested here (tests/test_fit_pypesto.py runs in the amici environment)."""
@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from networkmodel import api, fit_pypesto
+from phoskintime.networkmodel import api, fit_pypesto
 from tests.cov_fit_helpers import isolated_runtime
 
 
@@ -109,7 +109,7 @@ def test_the_solver_gets_the_runs_tolerances_and_sensitivity_method(monkeypatch,
 
 def _stand_in(monkeypatch, problem_def, fvals):
     """pyPESTO replaced: every repeat "ends" at its start, with the given objective values and exit flags."""
-    from networkmodel.exchange.petab import name_map
+    from phoskintime.networkmodel.exchange.petab import name_map
 
     nm = name_map(problem_def.idx)
     names = [f"ln_{nm[n]}" for k, n in enumerate(problem_def.parameter_names)

@@ -22,7 +22,7 @@ CollecTRI       source_genesymbol, target_genesymbol, is_stimulation, is_inhibit
 ``[protein, time, fc]``, kinase-level β {kinase: β}, TF-level β {tf: β}). Identifiers: genes, kinases and TFs
 upper-cased and stripped; sites stripped.
 
-Options (networkmodel.options; defaults = the behaviour before v0.7.0):
+Options (phoskintime.networkmodel.options; defaults = the behaviour before v0.7.0):
 - missing_alpha_policy: an edge absent from the KinOpt/TFOpt "Alpha Values" sheet gets α = 1.0 ("one"), the mean α of
   its row's covered edges ("row_mean"; a site's kinase edges, a target's TF edges; a row with no covered edge keeps
   1.0, counted), or is removed ("drop").
@@ -56,11 +56,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from common.external_results import KINOPT, TFOPT, absent_provenance, is_absent, read_external_results
-from common.results import file_sha256
-from config.logconf import setup_logger
-from networkmodel.config import RESULTS_DIR, SCALING_METHOD, TIME_POINTS_PROTEIN, TIME_POINTS_RNA
-from networkmodel.utils import _find_col, _normcols, process_and_scale_raw_data
+from phoskintime.common.external_results import KINOPT, TFOPT, absent_provenance, is_absent, read_external_results
+from phoskintime.common.results import file_sha256
+from phoskintime.config.logconf import setup_logger
+from phoskintime.networkmodel.config import RESULTS_DIR, SCALING_METHOD, TIME_POINTS_PROTEIN, TIME_POINTS_RNA
+from phoskintime.networkmodel.utils import _find_col, _normcols, process_and_scale_raw_data
 
 logger = setup_logger(log_dir=RESULTS_DIR)
 
@@ -585,7 +585,7 @@ def _check_time_columns(df, grid, path, what):
 
 def read_ms(path, *, time_points, scaling_method, report: dict | None = None):
     """(protein observations ``[protein, time, fc]``, phospho observations ``[protein, psite, time, fc]``) from the MS
-    file, scaled by ``scaling_method`` (networkmodel.utils.process_and_scale_raw_data; fc_start = each series divided
+    file, scaled by ``scaling_method`` (phoskintime.networkmodel.utils.process_and_scale_raw_data; fc_start = each series divided
     by its value at the first time). Rows with an empty Psite are protein rows.
 
     Values that are not finite after scaling are dropped and counted. The scaling report goes to

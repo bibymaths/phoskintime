@@ -1,4 +1,4 @@
-"""processing.cleanup and processing.map on synthetic raw files in a temporary tree.
+"""phoskintime.processing.cleanup and phoskintime.processing.map on synthetic raw files in a temporary tree.
 
 Both modules derive every path from ``__file__`` (and cleanup changes the working directory on import), so their
 source is executed with ``__file__`` pointing into the temporary tree; the code objects keep the real file name. No
@@ -21,8 +21,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 _cwd = os.getcwd()
 try:
-    import processing.cleanup  # noqa: F401  (changes the working directory)
-    import processing.map  # noqa: F401
+    import phoskintime.processing.cleanup  # noqa: F401  (changes the working directory)
+    import phoskintime.processing.map  # noqa: F401
 finally:
     os.chdir(_cwd)
 SYMBOLS = {"101": "A", "102": "B"}
@@ -42,9 +42,9 @@ class FakeMyGene:
 
 
 def load(module: str, tree: Path, name: str):
-    source = ROOT / "processing" / f"{module}.py"
+    source = ROOT / "phoskintime" / "processing" / f"{module}.py"
     mod = types.ModuleType(name)
-    mod.__file__ = str(tree / "processing" / f"{module}.py")
+    mod.__file__ = str(tree / "phoskintime" / "processing" / f"{module}.py")
     exec(compile(source.read_text(encoding="utf-8"), str(source), "exec"), mod.__dict__)
     return mod
 
@@ -90,7 +90,7 @@ def test_format_site(tree, value, expected):
 
 def test_the_whole_preprocessing_pipeline(tree):
     write_raw(tree)
-    mod = load("cleanup", tree, "__main__")  # runs the pipeline of ``python -m processing.cleanup``
+    mod = load("cleanup", tree, "__main__")  # runs the pipeline of ``python -m phoskintime.processing.cleanup``
     data = tree / "data"
     assert Path(os.getcwd()) == tree / "processing" and mod.DATA_DIR == data
     edges = pd.read_csv(data / "input4.csv")
@@ -178,7 +178,7 @@ def test_the_mapping_script_with_kinetic_strengths(tree):
     params.mkdir(parents=True)
     with pd.ExcelWriter(params / "Distributive_results.xlsx") as w:
         pd.DataFrame({"S1": [11.0], "S2": [22.0]}).to_excel(w, sheet_name="A_params", index=False)
-    load("map", tree, "__main__")  # runs ``python -m processing.map``
+    load("map", tree, "__main__")  # runs ``python -m phoskintime.processing.map``
     out = tree / "mapping"
     assert {p.name for p in out.iterdir()} == {"mapping.csv", "mapping_.csv", "nodes.csv",
                                                 "mapping_Distributive.csv", "mapping_Distributive_.csv"}

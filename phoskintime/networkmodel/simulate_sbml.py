@@ -1,8 +1,8 @@
 """Simulation of a System through its SBML model in libroadrunner (owner decisions PHASE_FINAL_ADD4/ADD6: the
 trajectories of every output come from the SBML model the fit uses, not from the JAX right-hand side).
 
-The System's reaction plan (``networkmodel.exchange.sbml.make_plan``) is written once per System with sbmlutils
-(``networkmodel.exchange.sbml_model``, Gate 1) and loaded into roadrunner; every call sets the System's current
+The System's reaction plan (``phoskintime.networkmodel.exchange.sbml.make_plan``) is written once per System with sbmlutils
+(``phoskintime.networkmodel.exchange.sbml_model``, Gate 1) and loaded into roadrunner; every call sets the System's current
 parameters (c_k, A_i, B_i, C_i, D_i, Dp_i, E_i, tf_scale; the derived quantities are assignment rules) and initial
 state, and integrates with CVODE.
 
@@ -59,8 +59,8 @@ class SbmlModel:
                  drive_baseline_tau: float | None = None):
         import roadrunner
 
-        from networkmodel.exchange import sbml as ex
-        from networkmodel.exchange import sbml_model as sm
+        from phoskintime.networkmodel.exchange import sbml as ex
+        from phoskintime.networkmodel.exchange import sbml_model as sm
 
         self.model_code = int(model_code)
         start = _DataStart(sys)
@@ -127,7 +127,7 @@ class SbmlModel:
         parameters, or None when it is not accepted.
 
         roadrunner's steady-state solver (Newton, NLEQ2; no pre-simulation, so model time stays at ``t0``) from
-        ``guess``; accepted with PhosKinTime's rule (common.initial_conditions.nonlinear_steady_state): max |dy/dt| <=
+        ``guess``; accepted with PhosKinTime's rule (phoskintime.common.initial_conditions.nonlinear_steady_state): max |dy/dt| <=
         ``tol``, every state >= −``tol`` and every eigenvalue of the Jacobian with a negative real part.
         """
         rr = self.rr
@@ -172,7 +172,7 @@ class SbmlModel:
 
 def model_of(sys) -> SbmlModel:
     """The System's SbmlModel (built once and kept on the System)."""
-    from networkmodel.config import MODEL
+    from phoskintime.networkmodel.config import MODEL
 
     m = getattr(sys, "_sbml_model", None)
     if m is None:

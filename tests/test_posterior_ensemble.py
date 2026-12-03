@@ -1,4 +1,4 @@
-"""networkmodel.analysis.posterior_ensemble (UPSTREAM_ZEUS_MCMC_PLAN sections 4 and 8).
+"""phoskintime.networkmodel.analysis.posterior_ensemble (UPSTREAM_ZEUS_MCMC_PLAN sections 4 and 8).
 
 Unit tests need no run: the grid (t = 0, log and linear spacing), the quantile bands, chunked tables equal to one
 pass, the draw selection and the raw θ of the draws, the vectorised observables against the fit's, the PCA, the
@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from networkmodel.analysis import posterior_ensemble as pe
+from phoskintime.networkmodel.analysis import posterior_ensemble as pe
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -107,7 +107,7 @@ def test_draws_replace_only_the_sampled_parameters():
 
 @pytest.mark.parametrize("layout", ["standard", "sequential", "combinatorial"])
 def test_dense_observables_equal_the_fits(layout):
-    from networkmodel.objective_np import _observable
+    from phoskintime.networkmodel.objective_np import _observable
 
     rng = np.random.default_rng(1)
     n_sites = 3
@@ -168,10 +168,10 @@ def test_run_config_resolution(tmp_path, monkeypatch):
 
 
 def test_the_analysis_is_registered_for_the_command_line_and_the_app(tmp_path):
-    from networkmodel.analysis import ANALYSES
-    from networkmodel.app import backend
+    from phoskintime.networkmodel.analysis import ANALYSES
+    from phoskintime.networkmodel.app import backend
 
-    assert ANALYSES["ensemble"][0] == "networkmodel.analysis.posterior_ensemble"
+    assert ANALYSES["ensemble"][0] == "phoskintime.networkmodel.analysis.posterior_ensemble"
     assert backend.RUN_ANALYSES["ensemble"][0] == "analysis"
     argv = backend.analysis_argv("ensemble", tmp_path, tmp_path / "analysis" / "ensemble", tmp_path / "c.toml")
     a = pe.build_parser().parse_args(argv)
@@ -196,7 +196,7 @@ def _ensemble_toml(path: Path, **kw) -> Path:
 
 def _ensemble(run: Path, conf: Path, run_conf: Path, out: Path) -> subprocess.CompletedProcess:
     env = {**os.environ, "PYTHONPATH": str(ROOT), "PHOSKINTIME_NETWORKMODEL_CONFIG": str(run_conf), "MPLBACKEND": "Agg"}
-    return subprocess.run([sys.executable, "-m", "networkmodel.analysis.posterior_ensemble", "--run", str(run),
+    return subprocess.run([sys.executable, "-m", "phoskintime.networkmodel.analysis.posterior_ensemble", "--run", str(run),
                            "--conf", str(conf), "--out", str(out)], cwd=ROOT, env=env, capture_output=True,
                           text=True, timeout=1800)
 
@@ -207,7 +207,7 @@ def laplace_run(tmp_path_factory):
 
     folder = tmp_path_factory.mktemp("ensemble_run")
     out, conf, rc = run_networkmodel(folder, flags=["--seed", "3", "--observation-model", "log_fc_gaussian",
-                                                    "--prior-file", str(ROOT / "priors_likelihood.toml"),
+                                                    "--prior-file", str(ROOT / "configs" / "priors_likelihood.toml"),
                                                     "--posterior-method", "laplace"],
                                      settings={"n_starts": 2, "laplace_draws": 50})
     assert rc == 0, (folder / "run.log").read_text()[-3000:]

@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OWN = {"common", "networkmodel", "config", "config_loader", "processing", "networkpruning"}
+OWN = {"phoskintime"}
 DIST = {"nbconvert": "nbconvert-core"}  # import name -> package (nbconvert-core: nbconvert without pandoc)
 
 

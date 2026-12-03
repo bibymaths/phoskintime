@@ -73,7 +73,7 @@ def test_missing_inputs_skip_the_figure_with_a_reason(tmp_path):
     run = _tiny_run(tmp_path / "run")
     cfg = {"proteins": ["P"], "sites": "all", "dense_points": 50, "output": "figs", "preview_png": False,
            "figures": ["fit_dense", "posterior", "multistart", "kinase_contributions"]}
-    man = m.draw(run, cfg, ROOT / "config.toml")
+    man = m.draw(run, cfg, ROOT / "configs" / "config.toml")
     out = run / "figs"
     assert (out / "P_fit_dense.pdf").is_file() and (out / "P_kinase_contributions.pdf").is_file()
     skipped = {s["figure"]: s["reason"] for s in man["figures_skipped"]}
@@ -83,9 +83,9 @@ def test_missing_inputs_skip_the_figure_with_a_reason(tmp_path):
     assert on_disk["figures_skipped"] == man["figures_skipped"]
     assert "tables/model_trajectories.csv" in on_disk["inputs_sha256"]
     with pytest.raises(ValueError, match="not in the run"):
-        m.draw(run, {**cfg, "proteins": ["Q"]}, ROOT / "config.toml")
+        m.draw(run, {**cfg, "proteins": ["Q"]}, ROOT / "configs" / "config.toml")
     with pytest.raises(ValueError, match="not sites of"):
-        m.draw(run, {**cfg, "sites": ["Z_9"]}, ROOT / "config.toml")
+        m.draw(run, {**cfg, "sites": ["Z_9"]}, ROOT / "configs" / "config.toml")
 
 
 e2e = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1", reason="end-to-end runner run: PHOSKINTIME_E2E=1")
@@ -97,7 +97,7 @@ def test_every_figure_for_a_non_egfr_protein_of_a_synthetic_run(tmp_path):
 
     out, conf, rc = run_networkmodel(
         tmp_path, flags=["--seed", "3", "--observation-model", "log_fc_gaussian", "--prior-file",
-                         str(ROOT / "priors_likelihood.toml"), "--posterior-method", "mcmc"],
+                         str(ROOT / "configs" / "priors_likelihood.toml"), "--posterior-method", "mcmc"],
         settings={"n_starts": 2, "laplace_draws": 50, "proteins": '["A"]', "min_steps": 100, "max_steps": 200,
                   "checkpoint_every": 50, "walkers_per_dim": 2})
     assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]

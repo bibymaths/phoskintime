@@ -5,7 +5,7 @@ Three roles are kept apart:
   time into one row per fitted parameter (priors_resolved.csv);
 - initialisation: the existing log-uniform multistart inside the bounds, recorded as the file's ``[initialization]``
   section (descriptive; it does not drive the starts);
-- bounds: unchanged (networkmodel.utils / config); the prior is validated against them.
+- bounds: unchanged (phoskintime.networkmodel.utils / config); the prior is validated against them.
 
 Priors file schema (TOML):
 
@@ -53,8 +53,8 @@ Objective term:
                  optimiser's estimate is the MAP in log coordinates. PEtab (parameterScaleNormal), NumPyro
                  (Normal on ln θ) and LK-2 (bayes.py) use the same density.
     none:        no term (the data-only objective).
-The legacy prior (priors_legacy.toml) is family "normal", scale "linear", width 1, aggregation "mean",
-strength = regularization_lambda: strength · mean((θ − default)²), exactly the objective before PRIOR-A.
+Family "normal" on scale "linear" with width 1, aggregation "mean" and strength = regularization_lambda is the term
+strength · mean((θ − centre)²), the form of the objective before PRIOR-A.
 
 Main entry points: ``load_spec`` (read and validate a priors file), ``resolve`` (the per-parameter ``Prior``),
 ``Prior.term`` (the objective's prior term), ``Prior.to_csv`` / ``Prior.from_csv`` (priors_resolved.csv) and
@@ -234,7 +234,7 @@ def resolve(spec: dict, parameter_names, lower, upper, *, fixed=None, kinopt_bet
     elif strength == "pseudo_observation":
         if pseudo_observation_weight is None:
             raise PriorSpecError("strength = 'pseudo_observation' needs the run's pseudo_observation_weight "
-                                 "(networkmodel.priors.pseudo_observation_weight)")
+                                 "(phoskintime.networkmodel.priors.pseudo_observation_weight)")
         strength = float(g.get("pseudo_observations", 1.0)) * float(pseudo_observation_weight)
     strength = float(strength)
     if mode != "none" and not strength >= 0.0:
@@ -402,7 +402,7 @@ NOISE_VAR_RULES = ("design_delta", "pilot")
 def resolve_noise_var(spec, delta=None) -> dict:
     """The residual-variance scale per modality behind one pseudo-observation (owner DECISIONS_S2 item 2).
     ``[global] noise_var`` = "design_delta" (default): delta² on the fitted fold-change scale for every modality,
-    delta = the design-bound relative noise (networkmodel.utils.DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived);
+    delta = the design-bound relative noise (phoskintime.networkmodel.utils.DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived);
     "pilot": sigma²-hat = RSS / n_eff per modality from one prior-off fit of the run (values filled in by the runner,
     see noise_var_from_pilot); a table {protein, mrna, phospho}: explicit values.
     Returns {"rule", "values" (None for pilot until the fit), "delta" (design_delta only)}.
@@ -417,7 +417,7 @@ def resolve_noise_var(spec, delta=None) -> dict:
     Raises:
         PriorSpecError: If noise_var is not a known rule or a valid table.
     """
-    from networkmodel.utils import DESIGN_DELTA_ASSUMED
+    from phoskintime.networkmodel.utils import DESIGN_DELTA_ASSUMED
 
     nv = (spec.get("global") or {}).get("noise_var", "design_delta")
     if isinstance(nv, dict):
@@ -995,7 +995,7 @@ def _petab_id(name: str) -> str:
 def default_prior_file() -> Path:
     """priors_lognormal.toml (the shipped default since PRIOR-B): next to the code in a clone, in share/phoskintime when
     installed."""
-    from config_loader import shipped_file
+    from phoskintime.config_loader import shipped_file
 
     return shipped_file("priors_lognormal.toml")
 

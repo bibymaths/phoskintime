@@ -4,9 +4,9 @@ Both are unit-consistent: libSBML reports no unit warning (10513) on the TFinput
 import numpy as np
 import pytest
 
-import networkmodel.exchange.sbml as ex
-from networkmodel.exchange import sbml_model as sm
-from networkmodel.options import BY_KEY
+import phoskintime.networkmodel.exchange.sbml as ex
+from phoskintime.networkmodel.exchange import sbml_model as sm
+from phoskintime.networkmodel.options import BY_KEY
 from tests.test_export_petab import Sys
 
 
@@ -42,7 +42,7 @@ def test_activity_with_time_scale_is_numerically_the_former_model():
 
 
 def test_drive_model_stays_defined_in_a_kinase_knockout(tmp_path):
-    """The SBML model writes the drive itself (not Kt / c_k), so c_k = 0 simulates (experiments, networkmodel.sim)."""
+    """The SBML model writes the drive itself (not Kt / c_k), so c_k = 0 simulates (experiments, phoskintime.networkmodel.sim)."""
     import roadrunner
 
     s, plan = _plan("drive")

@@ -1,8 +1,8 @@
-"""The guided app (``networkmodel.app``, as TFOpt's tests/test_app.py): the token check, the loopback binding, path
+"""The guided app (``phoskintime.networkmodel.app``, as TFOpt's tests/test_app.py): the token check, the loopback binding, path
 confinement to the workspace, uploads, project creation and config editing, validation, run start/stop (with the
 runner replaced by a trivial sleeper), the results summary of a synthetic run folder, analyses and the bundle download.
 
-Only the synthetic example (``networkmodel.example``) and the synthetic run folder (``common.bundle.synthetic``) are
+Only the synthetic example (``phoskintime.networkmodel.example``) and the synthetic run folder (``phoskintime.common.bundle.synthetic``) are
 used: no real data, no network-model fit.
 """
 import json
@@ -17,9 +17,9 @@ import zipfile
 
 import pytest
 
-from networkmodel.app import backend
-from networkmodel.app.backend import BusyError, PathError, Session, UploadError
-from networkmodel.app.server import make_server
+from phoskintime.networkmodel.app import backend
+from phoskintime.networkmodel.app.backend import BusyError, PathError, Session, UploadError
+from phoskintime.networkmodel.app.server import make_server
 
 SLEEPER = [sys.executable, "-c", "import time; print('sleeper started', flush=True); time.sleep(60)"]
 
@@ -73,7 +73,7 @@ def _wait(session, project, run, name="", timeout=30):
 
 
 def _synthetic_run(session, project="ex", run="syn"):
-    from common.bundle.synthetic import write_synthetic_run
+    from phoskintime.common.bundle.synthetic import write_synthetic_run
     return write_synthetic_run(session.workspace / project / "runs" / run, git_commit="a" * 40)
 
 
@@ -170,7 +170,7 @@ def test_example_project_and_settings_edit(example):
         assert nm[k] == new[k], k
     assert "default_model" not in nm  # written where the loader reads it, not duplicated
     # the loader reads the file
-    from networkmodel.options import parse_config
+    from phoskintime.networkmodel.options import parse_config
     assert parse_config(nm)["tf_data_drive_measurement"] == "protein"
 
 
@@ -187,7 +187,7 @@ def test_invalid_settings_leave_the_config_unchanged(example, bad):
 
 
 def test_own_project_inputs_paths_and_uploads(session):
-    from networkmodel.example import write_inputs
+    from phoskintime.networkmodel.example import write_inputs
     src = write_inputs(session.workspace / "mydata")
     s = session
     info = s.create_project("own", {"kinase_net": "mydata/kinase_net.csv"})
@@ -241,7 +241,7 @@ def test_upload_over_http(server):
 # ------------------------------------------------------------------------------------------- validation
 
 def test_validation_of_the_example_project(example):
-    """The real ``networkmodel.api.validate_inputs`` on the synthetic example, in its subprocess (~20 s)."""
+    """The real ``phoskintime.networkmodel.api.validate_inputs`` on the synthetic example, in its subprocess (~20 s)."""
     report = example.validate("ex")
     assert report["ok"], report["errors"]
     assert report["counts"]
@@ -374,7 +374,7 @@ def test_bundle_create_check_and_download(server):
     assert code == 404  # not created yet
     code, b = _api(base, session, "/api/bundle", {"project": "ex", "run": "syn"})
     assert code == 200 and b["ok"] and b["bundle"] == "syn.pkt.zip" and not b["errors"]
-    from networkmodel import api
+    from phoskintime.networkmodel import api
     assert api.bundle_path(run_dir) == run_dir / "syn.pkt.zip"
     code, data = _req(base + f"/api/bundle?project=ex&run=syn&token={session.token}")
     assert code == 200 and data == (run_dir / "syn.pkt.zip").read_bytes()
@@ -397,13 +397,13 @@ def test_analysis_runs_with_options_from_the_run(example, monkeypatch):
     st = _wait(example, "ex", "syn", "summary")
     out = run_dir / "analysis" / "summary"
     assert st["state"] == "finished" and st["exit_code"] == 0
-    assert seen["module"] == "networkmodel.analysis.summary_table"
+    assert seen["module"] == "phoskintime.networkmodel.analysis.summary_table"
     assert seen["argv"] == ["--runs", f"syn={run_dir}", "--out", str(out / "summary")]
     assert any(line.startswith("ARGS --runs syn=<workspace>/") for line in st["log"])
     assert (out / backend.JOB_RECORD).is_file()
     example.start_analysis("ex", "syn", "petab")
     _wait(example, "ex", "syn", "petab")
-    assert seen["module"] == "networkmodel.exchange.petab"
+    assert seen["module"] == "phoskintime.networkmodel.exchange.petab"
     assert seen["argv"] == ["--run", str(run_dir), "--out", str(run_dir / "analysis" / "petab"), "--overwrite"]
     with pytest.raises(ValueError, match="needs"):
         example.start_analysis("ex", "syn", "insights")  # fitted_params_picked.json missing
@@ -412,8 +412,8 @@ def test_analysis_runs_with_options_from_the_run(example, monkeypatch):
 
 
 def test_main_parses_its_options(monkeypatch, tmp_path):
-    from networkmodel.app import __main__ as m
-    import networkmodel.app.server as srv
+    from phoskintime.networkmodel.app import __main__ as m
+    import phoskintime.networkmodel.app.server as srv
     seen = {}
     monkeypatch.setattr(srv, "serve", lambda **kw: seen.update(kw) or 0)
     assert m.main(["--port", "0", "--no-browser", "--workspace", str(tmp_path), "--max-upload-mb", "1"]) == 0

@@ -6,10 +6,10 @@ parameter layout (names, raw bounds, the zero-influence mask, the start θ), the
 noise model and the objective built from them. It is created by the same code for the fit (``build_problem`` with the
 runner's live settings, then ``fit_prior``) and for every rebuild (``load_problem``: the run's recorded settings,
 inputs and resolved priors), so the PEtab problem the fit, the profiles, the Laplace posterior and the empirical-Bayes
-loop give to sbmlsim (``networkmodel.exchange.petab.export_problem``), the T1.6 design report and the exports all
+loop give to sbmlsim (``phoskintime.networkmodel.exchange.petab.export_problem``), the T1.6 design report and the exports all
 evaluate the objective the fit minimised.
 
-The objective is the run's SBML model's (:meth:`Problem.numpy_objective`, ``networkmodel.objective_np``): the one
+The objective is the run's SBML model's (:meth:`Problem.numpy_objective`, ``phoskintime.networkmodel.objective_np``): the one
 place PhosKinTime evaluates it (``value``, ``terms``).
 
 The model specification ``<run>/model_spec/`` (written ONCE; a write never replaces a file with other content):
@@ -24,7 +24,7 @@ The model specification ``<run>/model_spec/`` (written ONCE; a write never repla
 Paths in ``spec.json`` that point into the run folder are stored relative to it, so a copied or moved run folder is
 rebuilt from its own files (this supersedes the V27 fix). A rebuild verifies every recorded sha256 and fails with
 :class:`ModelSpecError` if an input changed, and (P2) checks that the rebuilt objective at θ̂ equals ``fit.json``
-(relative tolerance ``networkmodel.utils.REBUILD_TOLERANCE_REL`` = 1e-8 of max(1, |f|)); a mismatch raises.
+(relative tolerance ``phoskintime.networkmodel.utils.REBUILD_TOLERANCE_REL`` = 1e-8 of max(1, |f|)); a mismatch raises.
 
 A run folder with ``posterior_payload/`` but no ``model_spec/`` (made before this module) is refused with a clear
 message: re-run the fit.
@@ -126,8 +126,8 @@ def _jsonable(value):
 
 
 def sha256(path) -> str | None:
-    """SHA-256 of a file (``common.results.file_sha256``), None if it is not a file."""
-    from common.results import file_sha256
+    """SHA-256 of a file (``phoskintime.common.results.file_sha256``), None if it is not a file."""
+    from phoskintime.common.results import file_sha256
 
     return file_sha256(path)
 
@@ -224,7 +224,7 @@ def read_spec(run_dir) -> dict:
         if (Path(run_dir) / PAYLOAD_DIR_OLD).is_dir():
             raise ModelSpecError(
                 f"{run_dir} has posterior_payload/ but no {SPEC_DIR}/: the run was made before the model "
-                "specification (networkmodel.problem) and cannot be rebuilt by this version; re-run its fit.")
+                "specification (phoskintime.networkmodel.problem) and cannot be rebuilt by this version; re-run its fit.")
         raise FileNotFoundError(f"{path} not found: no model specification (every fit writes {SPEC_DIR}/).")
     spec = json.loads(path.read_text(encoding="utf-8"))
     if spec.get("format") != SPEC_FORMAT:
@@ -320,8 +320,8 @@ class Problem:
         seed (int): Base seed.
         parameterisation (str): Raw ↔ physical transform ("softplus" or "log"), explicit from the settings.
         observation_model (str): "linear_fc_mse" or "log_fc_gaussian".
-        prior: The ``networkmodel.priors.Prior`` (None before ``finalize`` / without a prior).
-        noise: The ``networkmodel.noise.NoiseModel`` (set by ``finalize``; the estimated σ_m on the tail of θ).
+        prior: The ``phoskintime.networkmodel.priors.Prior`` (None before ``finalize`` / without a prior).
+        noise: The ``phoskintime.networkmodel.noise.NoiseModel`` (set by ``finalize``; the estimated σ_m on the tail of θ).
         finalized (bool): ``finalize`` has run (the θ layout is fixed).
         theta_hat (np.ndarray | None): The fitted θ (a rebuild after the fit).
         fit (dict | None): ``fit.json`` (a rebuild after the fit).
@@ -391,7 +391,7 @@ class Problem:
         """Replace the prior after ``finalize`` without changing the θ layout (the empirical-Bayes outer loop).
 
         Args:
-            prior: The new ``networkmodel.priors.Prior`` (same hyperparameter count).
+            prior: The new ``phoskintime.networkmodel.priors.Prior`` (same hyperparameter count).
         """
         if int(getattr(prior, "n_hyper", 0) or 0) != self.n_hyper:
             raise ValueError("set_prior: the new prior changes the θ layout")
@@ -399,7 +399,7 @@ class Problem:
         self._objectives.pop(("numpy", False), None)
 
     def numpy_unsupported(self) -> list[str]:
-        """Settings the objective (``networkmodel.objective_np``) does not define; empty when it covers the problem.
+        """Settings the objective (``phoskintime.networkmodel.objective_np``) does not define; empty when it covers the problem.
         Only pooling fixed_tau outside mode 'penalty' (never defined) is left."""
         why = []
         if self.n_hyper and self.prior is not None and self.prior.mode != "penalty":
@@ -407,15 +407,15 @@ class Problem:
         return why
 
     def numpy_objective(self, *, prior_off: bool = False):
-        """The objective on the SBML model (``networkmodel.objective_np.Objective``), built once each.
+        """The objective on the SBML model (``phoskintime.networkmodel.objective_np.Objective``), built once each.
 
         Args:
             prior_off (bool): The data-only objective.
 
         Returns:
-            networkmodel.objective_np.Objective: The objective.
+            phoskintime.networkmodel.objective_np.Objective: The objective.
         """
-        from networkmodel.objective_np import Objective
+        from phoskintime.networkmodel.objective_np import Objective
 
         key = ("numpy", bool(prior_off))
         if key not in self._objectives:
@@ -423,7 +423,7 @@ class Problem:
         return self._objectives[key]
 
     def value(self, theta, *, prior_off: bool = False) -> float:
-        """The objective at raw ``theta`` on the run's SBML model (``networkmodel.objective_np``).
+        """The objective at raw ``theta`` on the run's SBML model (``phoskintime.networkmodel.objective_np``).
 
         Args:
             theta (array-like): Raw θ.
@@ -450,25 +450,25 @@ class Problem:
     # ---- likelihood pieces (LK-2, PEtab) ------------------------------------------------------------------------
     def likelihood_rows(self) -> dict:
         """The rows of the log_fc_gaussian likelihood per modality (``backend.likelihood_rows``)."""
-        from networkmodel.backend import likelihood_rows
+        from phoskintime.networkmodel.backend import likelihood_rows
 
         return likelihood_rows(self.loss_data, self.data_mode, {k: self.lambdas[k] for k in ("protein", "rna",
                                                                                               "phospho")})
 
     def finalize(self, prior) -> "Problem":
         """Fix the prior and with it the θ layout: fitted prior hyperparameters (pooling fixed_tau, exp(mu)) and then
-        the estimated σ_m of the observation model (``networkmodel.noise``: log_fc_gaussian with noise_sigma
+        the estimated σ_m of the observation model (``phoskintime.networkmodel.noise``: log_fc_gaussian with noise_sigma
         "estimated"; start δ_m, bounds δ_m e^(∓5 sd), names ``sigma[<modality>]``) are appended to θ in the
         parameterisation's raw coordinate, with their bounds and names.
 
         Args:
-            prior: The ``networkmodel.priors.Prior`` (None: no prior).
+            prior: The ``phoskintime.networkmodel.priors.Prior`` (None: no prior).
 
         Returns:
             Problem: ``self``.
         """
-        from networkmodel import parameterisation as P
-        from networkmodel.noise import NoiseModel
+        from phoskintime.networkmodel import parameterisation as P
+        from phoskintime.networkmodel.noise import NoiseModel
 
         if self.finalized:
             raise ModelSpecError("Problem.finalize ran twice")
@@ -515,11 +515,11 @@ def build_problem(net, settings: dict, *, lambdas: dict, optimizer: str, max_ite
     Returns:
         Problem: The problem without prior (call ``finalize``).
     """
-    from networkmodel.backend import detect_data_mode
-    from networkmodel.baselines import baseline_index
-    from networkmodel.cache import prepare_fast_loss_data
-    from networkmodel.params import init_raw_params
-    from networkmodel.utils import apply_zero_influence_mask, calculate_bio_bounds, zero_influence_parameters
+    from phoskintime.networkmodel.backend import detect_data_mode
+    from phoskintime.networkmodel.baselines import baseline_index
+    from phoskintime.networkmodel.cache import prepare_fast_loss_data
+    from phoskintime.networkmodel.params import init_raw_params
+    from phoskintime.networkmodel.utils import apply_zero_influence_mask, calculate_bio_bounds, zero_influence_parameters
 
     idx, sys_obj = net.idx, net.sys
     tp = settings["time_points"]
@@ -585,9 +585,9 @@ def fit_prior(problem: Problem, args, *, output_dir, log) -> Any:
     Raises:
         RuntimeError: If ``noise_var = "pilot"`` gives no positive variance estimate.
     """
-    from networkmodel import parameterisation as P
-    from networkmodel.priors import load_spec, noise_var_from_pilot, pseudo_observation_weight, resolve
-    from networkmodel.priors import resolve_noise_var, resolve_prior_path, with_ck_centre
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.priors import load_spec, noise_var_from_pilot, pseudo_observation_weight, resolve
+    from phoskintime.networkmodel.priors import resolve_noise_var, resolve_prior_path, with_ck_centre
 
     loss_data, mode, lambdas = problem.loss_data, problem.data_mode, problem.lambdas
     prior_path = resolve_prior_path(getattr(args, "prior_file", ""), getattr(args, "resolved_config_path", None))
@@ -604,10 +604,10 @@ def fit_prior(problem: Problem, args, *, output_dir, log) -> Any:
         nv = resolve_noise_var(spec)
         nv_values, pilot = nv["values"], None
         if nv["rule"] == "pilot":
-            # One prior-off fit in sbmlsim, started at θ_start (networkmodel.fit_sbmlsim.fit_once).
-            from networkmodel.fit_sbmlsim import fit_once
-            from networkmodel.run_settings import load_run_settings
-            from networkmodel.utils import n_eff_per_modality
+            # One prior-off fit in sbmlsim, started at θ_start (phoskintime.networkmodel.fit_sbmlsim.fit_once).
+            from phoskintime.networkmodel.fit_sbmlsim import fit_once
+            from phoskintime.networkmodel.run_settings import load_run_settings
+            from phoskintime.networkmodel.utils import n_eff_per_modality
 
             pres = fit_once(problem, problem.theta_start, Path(output_dir) / "prior_pilot",
                             eff=load_run_settings(output_dir), cores=int(getattr(args, "cores", 1)))
@@ -658,7 +658,7 @@ def write_resolved_prior(problem: Problem, output_dir, *, with_centre: bool = Tr
     Returns:
         str: The sha256 of priors_resolved.csv.
     """
-    from common.results import update_metadata
+    from phoskintime.common.results import update_metadata
 
     sha = problem.prior.to_csv(os.path.join(output_dir, "priors_resolved.csv"))
     rec = dict(getattr(problem, "prior_record", {}) or {})
@@ -725,7 +725,7 @@ def write_model_spec(problem: Problem, run_dir, *, inputs: dict, switches: dict,
         "data_mode": str(getattr(problem.data_mode, "data_mode", "")),
         "arrays": dict(ARRAY_FILES),
         "objective_at_theta_start": None if objective_at_start is None else float(objective_at_start),
-        "rebuild_tolerance": "relative 1e-8 of max(1, |f|) (networkmodel.utils.REBUILD_TOLERANCE_REL)",
+        "rebuild_tolerance": "relative 1e-8 of max(1, |f|) (phoskintime.networkmodel.utils.REBUILD_TOLERANCE_REL)",
     }
     write_once(d / ARRAY_FILES["lower"], _npy_bytes(np.asarray(problem.lower, dtype=np.float64)))
     write_once(d / ARRAY_FILES["upper"], _npy_bytes(np.asarray(problem.upper, dtype=np.float64)))
@@ -736,7 +736,7 @@ def write_model_spec(problem: Problem, run_dir, *, inputs: dict, switches: dict,
 
 
 def noise_record(problem: Problem) -> dict:
-    """The noise treatment of the problem's observation model (``networkmodel.noise``), as recorded in spec.json.
+    """The noise treatment of the problem's observation model (``phoskintime.networkmodel.noise``), as recorded in spec.json.
 
     Args:
         problem (Problem): The finalised problem.
@@ -787,7 +787,7 @@ def check_rebuild(value: float, recorded: float, *, what: str) -> None:
     Raises:
         ModelSpecError: On a mismatch or a non-finite value.
     """
-    from networkmodel.utils import REBUILD_TOLERANCE_REL, REBUILD_TOLERANCE_TEXT
+    from phoskintime.networkmodel.utils import REBUILD_TOLERANCE_REL, REBUILD_TOLERANCE_TEXT
 
     value, recorded = float(value), float(recorded)
     if not (np.isfinite(value) and np.isfinite(recorded)
@@ -819,8 +819,8 @@ def load_problem(run_dir, *, prior_off: bool = False, check: bool = True, cores:
         ModelSpecError: Old run (posterior_payload only), changed inputs, another layout, or a failed rebuild check.
         FileNotFoundError: No model specification.
     """
-    from networkmodel.PosteriorObjective import build_run_system
-    from networkmodel.priors import Prior
+    from phoskintime.networkmodel.PosteriorObjective import build_run_system
+    from phoskintime.networkmodel.priors import Prior
 
     run_dir = Path(run_dir).resolve()
     spec = read_spec(run_dir)

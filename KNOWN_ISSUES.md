@@ -4,6 +4,8 @@ This file lists the scientific and correctness issues found in the November 2026
 
 The reorganisation that followed the audit moved files but did not change any equation, objective, bound, tolerance, seed or parameter meaning.
 
+Paths cited in the entries are those of their time: since v0.7.0 the library is under `phoskintime/` (modules `phoskintime.<name>`), and `config.toml` and the prior files are under `configs/`.
+
 **Status markers**:
 
 - **✔** verified: the cited lines were read, or the command was run, during the audit.

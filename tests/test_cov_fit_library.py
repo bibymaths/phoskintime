@@ -1,4 +1,4 @@
-"""The library interface (networkmodel.api), the ``phoskintime`` command line and the shared helpers (common, config,
+"""The library interface (phoskintime.networkmodel.api), the ``phoskintime`` command line and the shared helpers (common, config,
 config_loader) on synthetic inputs."""
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-import common
-import config.cli as cli
-from common import results
-from common.frechet import frechet_distance
-from common.utils import tables
-from config import logconf
-from networkmodel import api, sim
-from networkmodel.sim import conformance
+from phoskintime import common
+import phoskintime.config.cli as cli
+from phoskintime.common import results
+from phoskintime.common.frechet import frechet_distance
+from phoskintime.common.utils import tables
+from phoskintime.config import logconf
+from phoskintime.networkmodel import api, sim
+from phoskintime.networkmodel.sim import conformance
 from tests.cov_fit_helpers import ROOT, isolated_runtime
 
 GOLDEN = conformance.GOLDEN / "distributive.xml"
@@ -37,7 +37,7 @@ def project(tmp_path_factory):
 def test_load_config_reads_the_networkmodel_table(project):
     cfg = api.load_config(project)
     assert cfg["n_starts"] == 1 and cfg["_config_path"] == str(project)
-    assert api.load_config()["_config_path"] == str(ROOT / "config.toml")
+    assert api.load_config()["_config_path"] == str(ROOT / "configs" / "config.toml")
 
 
 def test_validation_of_a_good_and_of_broken_inputs(project, tmp_path):
@@ -67,7 +67,7 @@ def test_validation_of_a_good_and_of_broken_inputs(project, tmp_path):
 
 
 def test_validation_names_a_missing_fit_engine(project):
-    from networkmodel import fit_pypesto
+    from phoskintime.networkmodel import fit_pypesto
 
     if fit_pypesto.available() is None:
         pytest.skip("AMICI and pyPESTO are installed")
@@ -82,7 +82,7 @@ def test_run_calls_the_runner_and_returns_the_run_folder(project, tmp_path, monk
     out = api.run(project, tmp_path / "o", ["--seed", 4], log=tmp_path / "log.txt")
     cmd, kw = calls[0]
     assert out == (tmp_path / "o").resolve() and (tmp_path / "log.txt").is_file() and kw["check"]
-    assert cmd[1:3] == ["-m", "networkmodel.runner"] and cmd[cmd.index("--seed") + 1] == "4"
+    assert cmd[1:3] == ["-m", "phoskintime.networkmodel.runner"] and cmd[cmd.index("--seed") + 1] == "4"
     assert kw["env"]["PYTHONPATH"].startswith(str(ROOT))
     configured = Path(api.load_config(project)["output_dir"])
     assert api.run(project) == configured.resolve()
@@ -108,10 +108,10 @@ def test_commands_run_their_module_in_a_subprocess(monkeypatch):
     calls = []
     monkeypatch.setattr(cli.sp, "call", lambda cmd, cwd, env: calls.append(cmd) or 5)
     r = CliRunner()
-    for argv, module in ((["prep"], ["processing.cleanup"]), (["run", "--x"], ["networkmodel.runner", "--x"]),
-                         (["networkmodel", "--y"], ["networkmodel.runner", "--y"]),
-                         (["simulate", "show", "b"], ["networkmodel.sim", "show", "b"]),
-                         (["simulate"], ["networkmodel.sim", "--help"])):
+    for argv, module in ((["prep"], ["phoskintime.processing.cleanup"]), (["run", "--x"], ["phoskintime.networkmodel.runner", "--x"]),
+                         (["networkmodel", "--y"], ["phoskintime.networkmodel.runner", "--y"]),
+                         (["simulate", "show", "b"], ["phoskintime.networkmodel.sim", "show", "b"]),
+                         (["simulate"], ["phoskintime.networkmodel.sim", "--help"])):
         res = r.invoke(cli.app, argv)
         assert res.exit_code == 5, (argv, res.output)
         assert calls[-1][1:] == ["-m", *module]
@@ -134,8 +134,8 @@ def test_validate_command(project, monkeypatch):
 
 
 def test_app_analyze_and_export_commands(tmp_path, monkeypatch):
-    from networkmodel import analysis, exchange
-    from networkmodel.app import server
+    from phoskintime.networkmodel import analysis, exchange
+    from phoskintime.networkmodel.app import server
 
     served = []
     monkeypatch.setattr(server, "serve", lambda **kw: served.append(kw))
@@ -151,18 +151,18 @@ def test_app_analyze_and_export_commands(tmp_path, monkeypatch):
 
 
 def test_exchange_run_export_refuses_an_unknown_name(monkeypatch):
-    from networkmodel import analysis, exchange
+    from phoskintime.networkmodel import analysis, exchange
 
     with pytest.raises(KeyError, match="known: sbml, petab, standards"):
         exchange.run_export("nope")
     seen = []
     monkeypatch.setattr(analysis, "run_module", lambda module, argv, **kw: seen.append((module, list(argv))) or 0)
     assert exchange.run_export("sbml", ["--help"]) == 0
-    assert seen == [("networkmodel.exchange.sbml", ["--help"])]
+    assert seen == [("phoskintime.networkmodel.exchange.sbml", ["--help"])]
 
 
 def test_bundle_commands(tmp_path):
-    from common.bundle.synthetic import write_synthetic_run
+    from phoskintime.common.bundle.synthetic import write_synthetic_run
 
     r = CliRunner()
     run = write_synthetic_run(tmp_path / "syn", git_commit="b" * 40)
@@ -184,10 +184,10 @@ def test_bundle_commands(tmp_path):
 
 
 def test_a_written_bundle_that_fails_the_check_exits_1(tmp_path, monkeypatch):
-    import common.bundle
+    import phoskintime.common.bundle
 
-    monkeypatch.setattr(common.bundle, "make_bundle", lambda *a, **k: tmp_path / "x")
-    monkeypatch.setattr(common.bundle, "check_bundle", lambda p: SimpleNamespace(ok=False, errors=["bad file"]))
+    monkeypatch.setattr(phoskintime.common.bundle, "make_bundle", lambda *a, **k: tmp_path / "x")
+    monkeypatch.setattr(phoskintime.common.bundle, "check_bundle", lambda p: SimpleNamespace(ok=False, errors=["bad file"]))
     res = CliRunner().invoke(cli.app, ["bundle", "create", str(tmp_path)])
     assert res.exit_code == 1 and "error: bad file" in res.output
 
@@ -347,7 +347,8 @@ def test_provenance_without_git_or_installed_package(monkeypatch, tmp_path):
     assert results.git_commit() is None
     prov = results.code_provenance()
     assert prov["git_dirty"] is None and prov["code_root"] == str(tmp_path)
-    (tmp_path / "config_loader.py").write_text("a = 1\n")
+    (tmp_path / "phoskintime").mkdir()
+    (tmp_path / "phoskintime" / "config_loader.py").write_text("a = 1\n")
     assert results.code_fingerprint() != prov["code_fingerprint"]
 
 
@@ -394,7 +395,7 @@ def test_tqdm_output_goes_to_the_logger(caplog):
 
 
 def _config_with(tmp_path, old, new):
-    text = (ROOT / "config.toml").read_text(encoding="utf-8")
+    text = (ROOT / "configs" / "config.toml").read_text(encoding="utf-8")
     import re
 
     text, n = re.subn(old, new, text, count=1, flags=re.M)
@@ -409,14 +410,14 @@ def _config_with(tmp_path, old, new):
     (r"^\[networkmodel\.posterior\]$", "[networkmodel.posterior]\nnonsense = 1", "nonsense"),
 ])
 def test_config_values_the_loader_refuses(tmp_path, old, new, message):
-    from config_loader import load_config_toml
+    from phoskintime.config_loader import load_config_toml
 
     with pytest.raises(ValueError, match=message):
         load_config_toml(_config_with(tmp_path, old, new))
 
 
 def test_hyperedge_switches_given_as_text(tmp_path):
-    from config_loader import load_config_toml
+    from phoskintime.config_loader import load_config_toml
 
     conf = load_config_toml(_config_with(tmp_path, r"^enable_hyperedge_preprocessing\s*=.*$",
                                          'enable_hyperedge_preprocessing = " Yes "'))

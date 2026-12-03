@@ -6,6 +6,11 @@ All notable changes to this project are documented here.
 
 ## [0.7.0] - 2026-12-03
 
+### Changed: repository layout (entries below name modules without the `phoskintime.` prefix)
+
+- The library moved into the package `phoskintime/` and is imported as `phoskintime.<module>`; `config.toml` and the
+  prior files moved to `configs/`; `priors_legacy.toml` was removed.
+
 ### Added
 
 - **In-silico experiments** on a fitted model (`networkmodel.sim`, issues #90-#92, #95, #96): kinase inhibition and

@@ -29,7 +29,7 @@ def _net(with_tf=True):
 
 @pytest.mark.parametrize("model", [0, 1, 2, 4])
 def test_a_and_c_bounds(monkeypatch, model):
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     monkeypatch.setattr(u, "MODEL", model)
     idx, df_prot, df_rna, tf, kin = _net()
@@ -46,7 +46,7 @@ def test_a_and_c_bounds(monkeypatch, model):
 
 
 def test_no_tf_edge_keeps_factor_one(monkeypatch):
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     monkeypatch.setattr(u, "MODEL", 0)
     idx, df_prot, df_rna, tf, kin = _net(with_tf=False)

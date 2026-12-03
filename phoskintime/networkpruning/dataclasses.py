@@ -168,7 +168,7 @@ class MotifTable:
 
 @dataclass(frozen=True)
 class IdentifiabilityDiagnostics:
-    """Diagnostics of the sparse tensor entries (see ``networkpruning.api.preprocess_identifiability``).
+    """Diagnostics of the sparse tensor entries (see ``phoskintime.networkpruning.api.preprocess_identifiability``).
 
     Attributes:
         retained_param_mask (np.ndarray): Entries with absolute value above machine epsilon.

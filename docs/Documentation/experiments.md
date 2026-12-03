@@ -1,7 +1,7 @@
 # In-silico experiments
 
 Once a model is fitted, you can ask what it predicts under an intervention: a kinase inhibitor, a knockdown, a lost
-interaction, a withdrawn stimulus. `networkmodel.sim` runs these on the run's **SBML model**, with sbmlsim, and no
+interaction, a withdrawn stimulus. `phoskintime.networkmodel.sim` runs these on the run's **SBML model**, with sbmlsim, and no
 fitting code. An experiment never defines a model of its own.
 
 ## The three ways to run an experiment
@@ -17,7 +17,7 @@ fitting code. An experiment never defines a model of its own.
 === "Library"
 
     ```python
-    from networkmodel import api, sim
+    from phoskintime.networkmodel import api, sim
 
     model = sim.load("results/my_run")            # run folder, run bundle, COMBINE archive or SBML file
     result = api.simulate(model, preset="dose_response", target="MAPK1", out="dose.pke.zip")

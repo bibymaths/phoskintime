@@ -8,13 +8,13 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_shipped_config_has_no_loss_key():
     import tomllib
 
-    assert "loss" not in tomllib.loads((ROOT / "config.toml").read_text())["networkmodel"]
+    assert "loss" not in tomllib.loads((ROOT / "configs" / "config.toml").read_text())["networkmodel"]
 
 
 def test_an_old_loss_key_is_ignored(tmp_path):
-    from config_loader import load_config_toml
+    from phoskintime.config_loader import load_config_toml
 
-    src = (ROOT / "config.toml").read_text()
+    src = (ROOT / "configs" / "config.toml").read_text()
     p = tmp_path / "c.toml"
     p.write_text(src.replace("[networkmodel]\n", "[networkmodel]\nloss = 2\n", 1))
     cfg = load_config_toml(p)
@@ -22,4 +22,4 @@ def test_an_old_loss_key_is_ignored(tmp_path):
 
 
 def test_loss_function_module_is_gone():
-    assert not (ROOT / "networkmodel" / "LossFunction.py").exists()
+    assert not (ROOT / "phoskintime" / "networkmodel" / "LossFunction.py").exists()

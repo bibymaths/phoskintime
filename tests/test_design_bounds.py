@@ -34,7 +34,7 @@ def _design(grid, delta=0.1):
 
 @pytest.mark.parametrize("model", [0, 1, 2, 4])
 def test_rate_groups_use_sampling_design(monkeypatch, model):
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     monkeypatch.setattr(u, "MODEL", model)
     b = u.calculate_bio_bounds(*_inputs(), time_points=GRIDS)
@@ -49,7 +49,7 @@ def test_rate_groups_use_sampling_design(monkeypatch, model):
 
 
 def test_design_values_for_the_configured_grids():
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.utils as u
 
     info = u.design_rate_bounds(GRIDS)
     # delta = 0.1: T = 960 / 956 min, dt_min = 0.25 / 4 min
@@ -65,8 +65,8 @@ def test_design_values_for_the_configured_grids():
 
 
 def test_default_grids_come_from_config():
-    import networkmodel.config as nmc
-    import networkmodel.utils as u
+    import phoskintime.networkmodel.config as nmc
+    import phoskintime.networkmodel.utils as u
 
     b = u.calculate_bio_bounds(*_inputs())
     np.testing.assert_allclose(b["B_i"], _design(nmc.TIME_POINTS_RNA), rtol=1e-12)

@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
-from networkmodel.app.backend import (DEFAULT_MAX_UPLOAD_BYTES, INPUT_LABELS, INPUT_ROLES, REQUIRED_INPUTS,
+from phoskintime.networkmodel.app.backend import (DEFAULT_MAX_UPLOAD_BYTES, INPUT_LABELS, INPUT_ROLES, REQUIRED_INPUTS,
                                       RUN_ANALYSES, BusyError, PathError, Session, UploadError, settings_schema)
 
 _STATIC = {"/static/app.js": "application/javascript; charset=utf-8",
@@ -41,12 +41,12 @@ VIS_URL = "https://biovisforge.github.io/phoskintime-vis/"
 
 
 def _static_bytes(name: str) -> bytes:
-    return resources.files("networkmodel.app").joinpath("static", name).read_bytes()
+    return resources.files("phoskintime.networkmodel.app").joinpath("static", name).read_bytes()
 
 
 def _version() -> str:
     try:
-        from common.results import package_version
+        from phoskintime.common.results import package_version
         return str(package_version() or "")
     except Exception:  # noqa: BLE001
         return ""
@@ -156,7 +156,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif path in _STATIC:
             self._send(200, _static_bytes(path.rsplit("/", 1)[1]), _STATIC[path])
         elif path == "/api/state":
-            from networkmodel.analysis import ANALYSES
+            from phoskintime.networkmodel.analysis import ANALYSES
             self._json(200, {"version": _version(), "workspace": str(s.workspace), "projects": s.projects(),
                              "schema": settings_schema(), "inputs": {r: {"suffix": INPUT_ROLES[r],
                                                                          "label": INPUT_LABELS[r],
@@ -258,7 +258,7 @@ def url(httpd: ThreadingHTTPServer, session: Session) -> str:
 
 def serve(port: int = 8765, open_browser: bool = True, workspace=None,
           max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES) -> int:
-    """Start the app for a workspace and serve until Ctrl+C (``phoskintime app``, ``python -m networkmodel.app``).
+    """Start the app for a workspace and serve until Ctrl+C (``phoskintime app``, ``python -m phoskintime.networkmodel.app``).
 
     Args:
         port (int): Port on 127.0.0.1; if it is taken, a free port is used. 0: a free port.

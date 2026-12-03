@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from networkmodel.sim.experiments import Experiment, SpecError, apply_structure, parameter_changes
-from networkmodel.sim.model import FittedModel, load, sbml_id
+from phoskintime.networkmodel.sim.experiments import Experiment, SpecError, apply_structure, parameter_changes
+from phoskintime.networkmodel.sim.model import FittedModel, load, sbml_id
 
 #: integrator settings of every experiment (as the standards archive and the parity checks)
 TOLERANCES = {"relative_tolerance": 1e-10, "absolute_tolerance": 1e-12}
@@ -121,7 +121,7 @@ def simulate(model, experiments, *, draws: pd.DataFrame | None = None, quantiles
     """Run experiments on a fitted model.
 
     Args:
-        model: A ``FittedModel`` or anything ``networkmodel.sim.load`` accepts.
+        model: A ``FittedModel`` or anything ``phoskintime.networkmodel.sim.load`` accepts.
         experiments: An ``Experiment`` or a list.
         draws (pd.DataFrame | None): Parameter draws (columns: SBML parameter ids; ``load_draws``): each experiment is
             also run for every draw and the quantiles of the fold changes are returned as bands.

@@ -16,9 +16,9 @@ N_OBS = {"protein": 28, "mrna": 18, "phospho": 56}
 
 
 def _spec():
-    from networkmodel.priors import load_spec
+    from phoskintime.networkmodel.priors import load_spec
 
-    return load_spec(ROOT / "priors_lognormal.toml")
+    return load_spec(ROOT / "configs" / "priors_lognormal.toml")
 
 
 def test_default_file_uses_the_design_delta_rule():
@@ -27,8 +27,8 @@ def test_default_file_uses_the_design_delta_rule():
 
 
 def test_design_delta_rule_and_lambda_weighted_kappa():
-    from networkmodel.priors import pseudo_observation_weight, resolve_noise_var
-    from networkmodel.utils import DESIGN_DELTA_ASSUMED
+    from phoskintime.networkmodel.priors import pseudo_observation_weight, resolve_noise_var
+    from phoskintime.networkmodel.utils import DESIGN_DELTA_ASSUMED
 
     nv = resolve_noise_var(_spec())
     assert nv["rule"] == "design_delta" and nv["delta"] == DESIGN_DELTA_ASSUMED
@@ -45,7 +45,7 @@ def test_design_delta_rule_and_lambda_weighted_kappa():
 
 
 def test_explicit_table_and_pilot_rule():
-    from networkmodel.priors import PriorSpecError, noise_var_from_pilot, resolve_noise_var
+    from phoskintime.networkmodel.priors import PriorSpecError, noise_var_from_pilot, resolve_noise_var
 
     spec = _spec()
     spec["global"]["noise_var"] = {"protein": 0.02, "mrna": 0.03, "phospho": 0.01}
@@ -65,7 +65,7 @@ def test_explicit_table_and_pilot_rule():
 
 
 def test_n_eff_per_modality_sums_to_n_eff():
-    from networkmodel.utils import n_eff_from_loss_data, n_eff_per_modality
+    from phoskintime.networkmodel.utils import n_eff_from_loss_data, n_eff_per_modality
 
     ld = {"t_prot": np.array([0, 1, 2, 0, 1]), "obs_prot": np.array([1.0, 1.2, 0.9, 1.0, 1.1]),
           "w_prot": np.ones(5), "prot_base_idx": 0,
@@ -79,7 +79,7 @@ def test_n_eff_per_modality_sums_to_n_eff():
 
 
 def test_calibration_is_recorded(tmp_path):
-    from networkmodel.priors import Prior, resolve
+    from phoskintime.networkmodel.priors import Prior, resolve
 
     names = ["c_k[K0]", "A_i[P0]", "tf_scale"]
     cal = {"noise_var_rule": "design_delta", "noise_var": {"protein": 0.01, "mrna": 0.01, "phospho": 0.01},

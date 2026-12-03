@@ -3,7 +3,7 @@
 The fitted model is the run's SBML model; this package never has a model definition of its own and imports nothing
 from the fitting stack (``tests/test_sim.py`` checks that). It is reached the three ways PhosKinTime is used:
 
-- library: ``networkmodel.sim`` (or ``networkmodel.api.simulate``);
+- library: ``phoskintime.networkmodel.sim`` (or ``phoskintime.networkmodel.api.simulate``);
 - command line: ``phoskintime simulate``;
 - app: the "Experiments" step of a finished run.
 
@@ -12,9 +12,9 @@ experiment specification and its presets), ``run`` (simulate, with bands over po
 experiment bundle with its lineage), ``web`` (the browser engine: SBML compiled to WebAssembly) and ``conformance``
 (every runtime must reproduce the golden trajectories).
 """
-from networkmodel.sim.experiments import Experiment, Perturbation, preset, read_spec, write_spec
-from networkmodel.sim.model import FittedModel, load
-from networkmodel.sim.run import Result, load_draws, simulate
+from phoskintime.networkmodel.sim.experiments import Experiment, Perturbation, preset, read_spec, write_spec
+from phoskintime.networkmodel.sim.model import FittedModel, load
+from phoskintime.networkmodel.sim.run import Result, load_draws, simulate
 
 __all__ = ["Experiment", "FittedModel", "Perturbation", "Result", "load", "load_draws", "preset", "read_spec",
            "simulate", "write_spec"]

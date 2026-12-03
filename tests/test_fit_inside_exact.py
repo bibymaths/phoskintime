@@ -14,7 +14,7 @@ NOTE = "fitted value set by the prior"
 
 
 def _status(fit_gap, prof=None, ident=None):
-    from networkmodel.utils import parameter_status
+    from phoskintime.networkmodel.utils import parameter_status
 
     d, names, slices, th, xl, xu = _case()
     return parameter_status(names, th, xl, xu, slices, d, fixed_names=["c_k[K3]"], identifiability=ident,

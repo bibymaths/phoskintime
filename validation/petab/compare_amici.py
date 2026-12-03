@@ -1,4 +1,4 @@
-"""VAL: AMICI / pyPESTO cross-check of a PhosKinTime run exported with `phoskintime export petab` (networkmodel/exchange/petab.py).
+"""VAL: AMICI / pyPESTO cross-check of a PhosKinTime run exported with `phoskintime export petab` (phoskintime/networkmodel/exchange/petab.py).
 
 Runs in this folder's environment (pixi run --manifest-path validation/petab/pixi.toml compare -- --problem <yaml>);
 it reads only the exported files and never imports PhosKinTime. In the order of the ROADMAP VAL entry check:

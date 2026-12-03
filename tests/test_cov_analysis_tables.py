@@ -12,14 +12,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import networkmodel.analysis as analysis
-from networkmodel.analysis import analyze_tf_kin_counts as counts
-from networkmodel.analysis import curve_similarity as cs
-from networkmodel.analysis import export_subnetworks as es
-from networkmodel.analysis import find_protein_accumulators as acc
-from networkmodel.analysis import kinopt_ensemble as ke
-from networkmodel.analysis import summary_table as st
-from networkmodel.example import write_inputs
+import phoskintime.networkmodel.analysis as analysis
+from phoskintime.networkmodel.analysis import analyze_tf_kin_counts as counts
+from phoskintime.networkmodel.analysis import curve_similarity as cs
+from phoskintime.networkmodel.analysis import export_subnetworks as es
+from phoskintime.networkmodel.analysis import find_protein_accumulators as acc
+from phoskintime.networkmodel.analysis import kinopt_ensemble as ke
+from phoskintime.networkmodel.analysis import summary_table as st
+from phoskintime.networkmodel.example import write_inputs
 
 
 # ------------------------------------------------------------------------------------------------ registry
@@ -40,7 +40,7 @@ def test_run_module_puts_the_repository_first_on_the_path(monkeypatch, tmp_path)
     monkeypatch.setattr(analysis.subprocess, "run", fake_run)
     monkeypatch.setenv("PYTHONPATH", "/somewhere")
     assert analysis.run_analysis("summary", ["--out", "o"], cwd=tmp_path, stdout=None) == 7
-    assert seen["cmd"][1:] == ["-m", "networkmodel.analysis.summary_table", "--out", "o"]
+    assert seen["cmd"][1:] == ["-m", "phoskintime.networkmodel.analysis.summary_table", "--out", "o"]
     assert seen["cwd"] == tmp_path and seen["kw"] == {"stdout": None}
     assert seen["env"]["PYTHONPATH"].split(":") == [str(analysis.ROOT), "/somewhere"]
 
@@ -278,7 +278,7 @@ def _run_folder(path: Path, meta: dict) -> Path:
 
 
 def test_summary_row_and_command(tmp_path, capsys):
-    from networkmodel.options import OPTIONS
+    from phoskintime.networkmodel.options import OPTIONS
 
     opt = OPTIONS[0]
     other = f"not-{opt.default}"

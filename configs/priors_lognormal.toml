@@ -1,5 +1,5 @@
 # Log-normal networkmodel prior (PRIOR-B; owner decisions DECISIONS_M2 item 1). Default since Phase MX.
-# Schema and semantics: networkmodel/priors.py. The previous prior stays available as priors_legacy.toml (v0.6.0).
+# Schema and semantics: phoskintime/networkmodel/priors.py.
 #
 # Rates and scales: ln θ ~ N(ln c, s²) with c = the geometric middle of the parameter's design box and
 # s = (ln max − ln min)/4 (the design bounds at ±2 sd). c_k: centred on the KinOpt β when β > 0; when β ≤ 0 or

@@ -112,13 +112,13 @@ def package_version() -> str | None:
         return None
 
 
-# The folder holding the library packages that are actually imported (common/ is one of them). Provenance refers to
+# The folder holding the phoskintime package that is actually imported. Provenance refers to
 # this folder, not to the working directory: a run started from another checkout or from a code snapshot records the
 # code it ran (N31 chain note, 2026-11-30: git_commit recorded the working directory's HEAD, not the snapshot's code).
-CODE_ROOT = Path(__file__).resolve().parents[1]
+CODE_ROOT = Path(__file__).resolve().parents[2]
 # Library code covered by the code fingerprint.
-CODE_PACKAGES = ("common", "config", "networkmodel", "networkpruning", "processing")
-CODE_FILES = ("config_loader.py",)
+CODE_PACKAGES = ("phoskintime",)
+CODE_FILES = ()
 
 
 def _git(*args) -> str | None:
@@ -314,7 +314,7 @@ def update_metadata(outdir: str | Path, fields: dict[str, Any]) -> Path:
     """Merge *fields* into an existing metadata.json (written by write_metadata).
 
     Used for provenance that is only known after inputs are read, e.g. the external
-    KinOpt/TFOpt result files (common.external_results).
+    KinOpt/TFOpt result files (phoskintime.common.external_results).
 
     Top-level keys are replaced (not merged recursively); a missing file is created.
 

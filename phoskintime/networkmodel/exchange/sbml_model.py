@@ -1,13 +1,13 @@
 """SBML model of a PhosKinTime network, built with sbmlutils (R1, owner decision PHASE_FINAL_ADD4).
 
-The reactions come from ``networkmodel.exchange.sbml.make_plan``, which mirrors the right-hand side of
-``networkmodel.backend`` term by term for the model families 0 (distributive), 1 (sequential), 2 (combinatorial,
+The reactions come from ``phoskintime.networkmodel.exchange.sbml.make_plan``, which mirrors the right-hand side of
+``phoskintime.networkmodel.backend`` term by term for the model families 0 (distributive), 1 (sequential), 2 (combinatorial,
 fully expanded) and 4 (saturation). This module writes that plan as a flat SBML Level 3 Version 2 model with
 sbmlutils' model factory (``sbmlutils.factory.create_model``):
 
 - units on every quantity: time in minutes, amounts and the substance unit dimensionless (fold changes), rate
   constants in 1/min; every numeric literal of a rate law or rule carries its unit;
-- the PCHIP kinase drive (Fritsch-Carlson, ``networkmodel.kinase_drive``; KNOWN_ISSUES N17) as piecewise cubic
+- the PCHIP kinase drive (Fritsch-Carlson, ``phoskintime.networkmodel.kinase_drive``; KNOWN_ISSUES N17) as piecewise cubic
   Hermite polynomials in the normalised time s = (t - t_i) / h_i of each knot interval, so the coefficients are
   dimensionless; held (or relaxed to the baseline) after the last knot as the fit configures it;
 - the kinase drive K (dimensionless, a boundary species so that reactions can name it as a modifier) and the kinase
@@ -75,7 +75,7 @@ def drive_formula(times, levels, slopes, extrapolation: str = "hold", tau: float
 
     Interval i (t_i <= t < t_{i+1}, the last one closed): y_i + a1 s + a2 s^2 + a3 s^3 with s = (t - t_i) / h_i,
     h_i = t_{i+1} - t_i, a1 = d_i h_i, a2 = c2_i h_i^2, a3 = c3_i h_i^3 (the cubic Hermite of knots y_i, y_{i+1} and
-    slopes d_i, d_{i+1}; identical to networkmodel.kinase_drive.KinaseDrive up to rounding). Before the first knot the
+    slopes d_i, d_{i+1}; identical to phoskintime.networkmodel.kinase_drive.KinaseDrive up to rounding). Before the first knot the
     first value; after the last knot "hold" (the last value) or "baseline" (1 + (y_last - 1) exp(-(t - t_last)/tau)).
 
     Args:
@@ -142,8 +142,8 @@ def _with_units(formula: str, unit: str = "dimensionless") -> str:
 
 def _kinase_drives(plan, sys_obj) -> dict[str, str]:
     """Kinase species id -> unit-correct PCHIP formula of its drive (the plan's knots, slopes and extrapolation)."""
-    from networkmodel.exchange.sbml import sid
-    from networkmodel.kinase_drive import KinaseDrive
+    from phoskintime.networkmodel.exchange.sbml import sid
+    from phoskintime.networkmodel.kinase_drive import KinaseDrive
 
     grid = np.asarray(plan.raw_kinase_grid, dtype=float)
     Kmat = np.asarray(plan.raw_kinase_matrix, dtype=float)
@@ -159,7 +159,7 @@ def _kinase_drives(plan, sys_obj) -> dict[str, str]:
 def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None = None,
                 drive_formulas: dict[str, str] | None = None, uniprot: dict[str, str] | None = None,
                 creators: list | None = None, license: str = "CC-BY-4.0", provenance: dict | None = None):
-    """The sbmlutils ``Model`` of an export plan (``networkmodel.exchange.sbml.make_plan``).
+    """The sbmlutils ``Model`` of an export plan (``phoskintime.networkmodel.exchange.sbml.make_plan``).
 
     Args:
         plan: The export plan (species, parameters, assignments, reactions, kinase knots).
@@ -179,7 +179,7 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
     from sbmlutils.factory import (AssignmentRule, Compartment, Event, Model, ModelUnits, Parameter, RateRule,
                                    Reaction, Species, UnitDefinition, Units)
 
-    from networkmodel.exchange.sbml import MODEL_NAMES, sid
+    from phoskintime.networkmodel.exchange.sbml import MODEL_NAMES, sid
 
     class U(Units):
         min = UnitDefinition("min", "min")
@@ -285,7 +285,7 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
         formula = r.formula
         for k in plan.kinases:
             formula = _replace_symbol(formula, sid("K", k), sid("Kt", k))
-        # the mechanism file's SBO term and GO process of the reaction (networkmodel.mechanism); the built-in tables
+        # the mechanism file's SBO term and GO process of the reaction (phoskintime.networkmodel.mechanism); the built-in tables
         # for plans without them
         go = [(_bqb().IS_VERSION_OF, f"go/{r.go}")] if getattr(r, "go", None) else _GO.get(kind)
         reactions.append(Reaction(r.id, equation=f"{lhs} {arrow} {rhs}{mods}".strip(),
@@ -352,7 +352,7 @@ def _annotations(plan, uniprot: dict[str, str]) -> dict[str, list]:
     the HGNC gene. Phospho forms (X_<gene>_<site>, M_<gene>_<pattern>): a version of the protein, with the property
     "phosphorylated residue" (PSI-MOD MOD:00696). Kinase drive K_<kinase>: a version of the kinase protein.
     """
-    from networkmodel.exchange.sbml import sid
+    from phoskintime.networkmodel.exchange.sbml import sid
 
     _resolve_qualifiers()
     BQB = _bqb()
@@ -393,7 +393,7 @@ def default_creators() -> list:
     is recorded there, so none is written). Empty when the file is not available (an installed package)."""
     from pymetadata.core.creator import Creator
 
-    from config_loader import _code_root
+    from phoskintime.config_loader import _code_root
 
     cff = _code_root() / "CITATION.cff"
     if not cff.is_file():
@@ -412,7 +412,7 @@ def _provenance_notes(license: str, provenance: dict | None) -> list[str]:
     """Licence, PhosKinTime version and commit, and the versions of the tools that built the model."""
     import importlib.metadata as md
 
-    from common.results import git_commit
+    from phoskintime.common.results import git_commit
 
     def version(name):
         try:
@@ -422,12 +422,12 @@ def _provenance_notes(license: str, provenance: dict | None) -> list[str]:
 
     import libsbml
 
-    from networkmodel.exchange.credits import cite
+    from phoskintime.networkmodel.exchange.credits import cite
 
     try:
         pkt = md.version("phoskintime")
     except md.PackageNotFoundError:
-        from config_loader import _code_root
+        from phoskintime.config_loader import _code_root
         import tomllib
 
         pkt = tomllib.loads((_code_root() / "pyproject.toml").read_text()).get("project", {}).get("version", "?")

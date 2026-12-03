@@ -2,8 +2,8 @@ from pathlib import Path
 import numpy as np
 import numpy as jnp  # the former JAX arrays are numpy arrays now (PHASE_FINAL_ADD7 item 1)
 import pandas as pd
-from networkpruning import NetworkPreprocessingConfig, preprocess_network, preprocess_networkmodel_frames
-from networkpruning.kernels import feed_forward_motifs, identifiability_kernel
+from phoskintime.networkpruning import NetworkPreprocessingConfig, preprocess_network, preprocess_networkmodel_frames
+from phoskintime.networkpruning.kernels import feed_forward_motifs, identifiability_kernel
 
 
 def frames():
@@ -217,7 +217,7 @@ def test_networkmodel_preprocessing_nonduplicate_input_preserves_rows():
 
 
 def test_runner_parser_disabled_by_default():
-    from networkmodel.runner import _config_defaults, build_parser
+    from phoskintime.networkmodel.runner import _config_defaults, build_parser
     class C:
         kinase_net = tf_net = ms_data = rna_data = phospho_data = kinopt_results = tfopt_results = "x.csv";
         results_dir = "out";

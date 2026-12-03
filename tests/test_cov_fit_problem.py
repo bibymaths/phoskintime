@@ -1,4 +1,4 @@
-"""networkmodel.problem on the synthetic example: the pilot noise variance, the refusals of a rebuild that is not the
+"""phoskintime.networkmodel.problem on the synthetic example: the pilot noise variance, the refusals of a rebuild that is not the
 fitted problem, and the post-hoc checks of the other fit-side modules (time_resolved, empirical Bayes, noise)."""
 from __future__ import annotations
 
@@ -10,13 +10,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from networkmodel import api
-from networkmodel import problem as pm
+from phoskintime.networkmodel import api
+from phoskintime.networkmodel import problem as pm
 from tests.cov_fit_helpers import ROOT, isolated_runtime
 
 
 def _priors(folder: Path, noise_var: str) -> Path:
-    text = (ROOT / "priors_lognormal.toml").read_text(encoding="utf-8")
+    text = (ROOT / "configs" / "priors_lognormal.toml").read_text(encoding="utf-8")
     assert 'noise_var = "design_delta"' in text
     path = folder / "priors_noise.toml"
     path.write_text(text.replace('noise_var = "design_delta"', f"noise_var = {noise_var}"), encoding="utf-8")
@@ -34,12 +34,12 @@ def project(tmp_path_factory):
 def test_the_pilot_noise_variance_is_the_pilot_fits_residual_variance(project, tmp_path, monkeypatch, success):
     """fit_prior with the pilot fit replaced (the real one fails, see the xfail below): sigma-hat squared is
     loss x sum of weights / n_eff per modality, and the record says whether the pilot converged."""
-    from networkmodel import fit_sbmlsim
+    from phoskintime.networkmodel import fit_sbmlsim
 
     loss = {"protein": 0.02, "mrna": 0.03, "phospho": 0.01}
     monkeypatch.setattr(fit_sbmlsim, "fit_once", lambda *a, **k: {"terms": loss, "success": success,
                                                                   "objective": 1.0, "theta": None})
-    monkeypatch.setattr("networkmodel.run_settings.load_run_settings", lambda *a: {})
+    monkeypatch.setattr("phoskintime.networkmodel.run_settings.load_run_settings", lambda *a: {})
     work = tmp_path / "work"
     with isolated_runtime():
         base = api.problem(project, work_dir=tmp_path / "base")
@@ -80,12 +80,12 @@ def test_a_run_with_a_pilot_noise_variance_fits(tmp_path):
 
 
 def test_a_pilot_without_a_positive_variance_stops(project, tmp_path, monkeypatch):
-    from networkmodel import fit_sbmlsim
+    from phoskintime.networkmodel import fit_sbmlsim
 
     pilot = _priors(tmp_path, '"pilot"')
     monkeypatch.setattr(fit_sbmlsim, "fit_once",
                         lambda *a, **k: {"terms": {}, "success": False, "objective": float("nan"), "theta": None})
-    monkeypatch.setattr("networkmodel.run_settings.load_run_settings", lambda *a: {})
+    monkeypatch.setattr("phoskintime.networkmodel.run_settings.load_run_settings", lambda *a: {})
     with isolated_runtime(), pytest.raises(RuntimeError, match="non-positive or empty"):
         api.problem(project, ["--prior-file", pilot], work_dir=tmp_path / "w")
 
@@ -125,7 +125,7 @@ def test_the_rebuild_check_is_relative(value, recorded, ok):
 
 # ----------------------------------------------------------------------------------------------------- time_resolved
 def test_the_continuous_grid_must_end_after_its_start():
-    from networkmodel import time_resolved as tr
+    from phoskintime.networkmodel import time_resolved as tr
 
     knots = np.array([0.0, 1.0, 10.0])
     obs = {"protein": [0.0, 1.0, 10.0], "rna": [4.0], "phospho": [0.0]}
@@ -139,7 +139,7 @@ def test_the_continuous_grid_must_end_after_its_start():
 def test_the_export_must_reproduce_the_fits_solve(caplog, monkeypatch):
     from types import SimpleNamespace
 
-    from networkmodel import time_resolved as tr
+    from phoskintime.networkmodel import time_resolved as tr
 
     y = np.array([[1.0, 2.0], [3.0, 4.0]])
     model = SimpleNamespace(run_dir="r", fit_reference=(np.array([0.0, 1.0]), y))
@@ -162,18 +162,18 @@ def test_the_export_must_reproduce_the_fits_solve(caplog, monkeypatch):
 def test_an_unknown_model_code_is_not_exported(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    from networkmodel import time_resolved as tr
-    from networkmodel.exchange import sbml
+    from phoskintime.networkmodel import time_resolved as tr
+    from phoskintime.networkmodel.exchange import sbml
 
     monkeypatch.setattr(sbml, "fitted_plan", lambda run: (None, None, {}, SimpleNamespace()))
-    monkeypatch.setattr("networkmodel.run_settings.load_run_settings", lambda run: {"model_code": 3})
+    monkeypatch.setattr("phoskintime.networkmodel.run_settings.load_run_settings", lambda run: {"model_code": 3})
     with pytest.raises(ValueError, match="Unknown model_code 3"):
         tr.load_run(tmp_path)
 
 
 # ------------------------------------------------------------------------------------------------- PEtab export forms
 def _export(project, tmp_path, *flags, **kw):
-    from networkmodel.exchange import petab
+    from phoskintime.networkmodel.exchange import petab
 
     prob = api.problem(project, list(flags), work_dir=tmp_path / "w")
     eff = {**prob.settings, "baseline_times": dict(prob.sys.baseline_times), "model_code": 0}
@@ -197,7 +197,7 @@ def test_steady_state_runs_export_as_pre_equilibration(project, tmp_path):
 
 
 def test_pooled_fixed_tau_exports_the_members_correlation(project, tmp_path):
-    text = (ROOT / "priors_lognormal.toml").read_text(encoding="utf-8")
+    text = (ROOT / "configs" / "priors_lognormal.toml").read_text(encoding="utf-8")
     priors = tmp_path / "fixed_tau.toml"
     priors.write_text(text.replace("[group.D_i]\n", '[group.D_i]\npooling = "fixed_tau"\n'), encoding="utf-8")
     with isolated_runtime():
@@ -229,7 +229,7 @@ def test_pooled_fixed_tau_exports_the_members_correlation(project, tmp_path):
 def test_observable_formulas_are_evaluated_without_eval(formula, value):
     import ast
 
-    from networkmodel.exchange.petab import _eval
+    from phoskintime.networkmodel.exchange.petab import _eval
 
     assert _eval(formula, {"a": 2.0, "b": 2.0}, ast) == value
     with pytest.raises(ValueError, match="unsupported observable formula"):

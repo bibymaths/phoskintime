@@ -6,10 +6,11 @@ import json
 import numpy as np
 import pandas as pd
 
-import common.results
-from networkpruning import NetworkPreprocessingConfig, preprocess_network
-from networkpruning.api import detect_motifs
-from networkpruning.kernels import identifiability_kernel, top_k_keep
+from phoskintime import common
+import phoskintime.common.results  # noqa: F401
+from phoskintime.networkpruning import NetworkPreprocessingConfig, preprocess_network
+from phoskintime.networkpruning.api import detect_motifs
+from phoskintime.networkpruning.kernels import identifiability_kernel, top_k_keep
 
 
 def _net():

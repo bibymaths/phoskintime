@@ -3,7 +3,7 @@ posterior/profile rebuild (KNOWN_ISSUES N7).
 
 Baseline times are defined once: t = 0 (the first protein / phospho time) for protein and phospho, and the first RNA
 time for RNA. Data are scaled to their own value at these times when scaling_method = "fc_start"
-(networkmodel.utils.process_and_scale_raw_data); model trajectories are divided by their own value at the same times.
+(phoskintime.networkmodel.utils.process_and_scale_raw_data); model trajectories are divided by their own value at the same times.
 Main entry points: `baseline_times_for`, `baseline_index` and `model_fold_change`; constants ``BASELINE_TIMES``,
 ``FC_FLOOR`` and ``DATA_BASELINE_NEAR_ZERO``.
 """
@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from networkmodel.config import TIME_POINTS_PHOSPHO, TIME_POINTS_PROTEIN, TIME_POINTS_RNA
-from networkmodel.utils import _base_idx
+from phoskintime.networkmodel.config import TIME_POINTS_PHOSPHO, TIME_POINTS_PROTEIN, TIME_POINTS_RNA
+from phoskintime.networkmodel.utils import _base_idx
 
 BASELINE_TIMES = {
     "protein": float(np.asarray(TIME_POINTS_PROTEIN, dtype=float)[0]),

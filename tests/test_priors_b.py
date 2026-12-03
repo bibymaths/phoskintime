@@ -1,9 +1,9 @@
 """PRIOR-B (owner DECISIONS_M2 item 1): KinOpt β centre with a design-middle fallback for β ≤ 0 / missing, the
 c_k pooling toggle (now pooling = "none" | "fixed_tau"; see tests/test_pooling_fixed_tau.py), and
-priors_lognormal.toml as the shipped default (priors_legacy.toml unchanged).
+priors_lognormal.toml as the shipped default.
 
 Without JAX (PHASE_FINAL_ADD6/ADD7): backend.prior_term_from_theta was removed; the split of θ into model coordinates
-and the hyper tail is checked on networkmodel.objective_np.Objective."""
+and the hyper tail is checked on phoskintime.networkmodel.objective_np.Objective."""
 import math
 from pathlib import Path
 
@@ -20,24 +20,23 @@ BETA = {"K0": 0.3, "K1": -1.73}  # K1: β ≤ 0; K2: missing
 
 
 def _lognormal(pooling="none", extra=""):
-    from networkmodel.priors import load_spec, resolve
+    from phoskintime.networkmodel.priors import load_spec, resolve
 
-    spec = load_spec(ROOT / "priors_lognormal.toml")
+    spec = load_spec(ROOT / "configs" / "priors_lognormal.toml")
     if pooling != "none":
         spec["group"]["c_k"]["pooling"] = pooling
     return resolve(spec, NAMES, LO, HI, kinopt_beta=BETA, pseudo_observation_weight=5.6e-4,
-                   spec_path=ROOT / "priors_lognormal.toml")
+                   spec_path=ROOT / "configs" / "priors_lognormal.toml")
 
 
-def test_lognormal_file_is_the_shipped_default_and_legacy_stays():
-    from networkmodel.priors import default_prior_file, resolve_prior_path
+def test_lognormal_file_is_the_shipped_default():
+    from phoskintime.networkmodel.priors import default_prior_file, resolve_prior_path
 
     assert default_prior_file().name == "priors_lognormal.toml"
     assert resolve_prior_path("").name == "priors_lognormal.toml"
-    assert (ROOT / "priors_legacy.toml").is_file()
     import tomllib
 
-    cfg = tomllib.loads((ROOT / "config.toml").read_text())
+    cfg = tomllib.loads((ROOT / "configs" / "config.toml").read_text())
     assert cfg["networkmodel"]["prior_file"] == "priors_lognormal.toml"
 
 
@@ -69,9 +68,9 @@ def test_ck_centre_beta_or_design_middle_fallback():
 def test_strength_is_one_pseudo_observation_sum():
     """strength = 1 pseudo-observation per parameter: the runner passes kappa_1 (objective weight of one observation);
     the file says strength = "pseudo_observation" with n = 1."""
-    from networkmodel.priors import load_spec, resolve
+    from phoskintime.networkmodel.priors import load_spec, resolve
 
-    spec = load_spec(ROOT / "priors_lognormal.toml")
+    spec = load_spec(ROOT / "configs" / "priors_lognormal.toml")
     assert spec["global"]["strength"] == "pseudo_observation" and spec["global"].get("pseudo_observations") == 1.0
     pr = resolve(spec, NAMES, LO, HI, kinopt_beta=BETA, pseudo_observation_weight=5.6e-4)
     assert pr.strength == 5.6e-4
@@ -83,7 +82,7 @@ def _prior_term(prior, raw, slices):
     """The prior term of objective_np.Objective at raw θ (the data term is not used: a fixed trajectory)."""
     from types import SimpleNamespace
 
-    from networkmodel.objective_np import Objective
+    from phoskintime.networkmodel.objective_np import Objective
 
     problem = SimpleNamespace(sys=SimpleNamespace(), prior=prior, lambdas={}, loss_data={}, data_mode=SimpleNamespace(),
                               slices=slices, solver_times=np.zeros(1), noise=None)
@@ -94,7 +93,7 @@ def _prior_term(prior, raw, slices):
 
 def test_prior_term_from_theta_splits_the_hyper_tail():
     """objective_np.Objective: model coordinates via the slices (softplus), hyper tail softplus as well."""
-    from networkmodel.parameterisation import to_physical_np
+    from phoskintime.networkmodel.parameterisation import to_physical_np
 
     pr = _lognormal("fixed_tau")
     slices = {"c_k": slice(0, 3), "A_i": slice(3, 4), "B_i": slice(4, 5), "C_i": slice(5, 6), "D_i": slice(6, 7),
@@ -110,9 +109,9 @@ def test_prior_term_from_theta_splits_the_hyper_tail():
 
 def test_positive_beta_outside_the_design_box_falls_back():
     """Review M4: a KinOpt β > 0 outside the c_k design box is not usable as a centre either (no abort)."""
-    from networkmodel.priors import load_spec, resolve
+    from phoskintime.networkmodel.priors import load_spec, resolve
 
-    spec = load_spec(ROOT / "priors_lognormal.toml")
+    spec = load_spec(ROOT / "configs" / "priors_lognormal.toml")
     pr = resolve(spec, NAMES, LO, HI, kinopt_beta={"K0": 1e-6, "K1": 20.0, "K2": 0.5}, pseudo_observation_weight=5e-4)
     rows = {r["parameter"]: r for r in pr.rows}
     for k in ("c_k[K0]", "c_k[K1]"):

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-import config.cli as cli
+import phoskintime.config.cli as cli
 
 # Paths that must survive `clean`: everything under .pixi/ and .git/, nested build/,
 # dist/ and *.egg-info directories, and ordinary files.
@@ -24,7 +24,7 @@ KEEP = [
     "networkmodel/sub/nested.egg-info/PKG-INFO",
     "networkmodel/build/keep.txt",
     "scripts/dist/keep.txt",
-    "networkmodel/backend.py",
+    "phoskintime/networkmodel/backend.py",
     "data/input1.csv",
 ]
 
@@ -33,7 +33,7 @@ REMOVE = [
     "build/lib/x.py",
     "dist/phoskintime-0.0.0.tar.gz",
     "phoskintime.egg-info/PKG-INFO",
-    "networkmodel/__pycache__/backend.cpython-312.pyc",
+    "phoskintime/networkmodel/__pycache__/backend.cpython-312.pyc",
     "networkmodel/sub/stale.pyc",
     "networkmodel/kernel.nbc",
     ".pytest_cache/v/cache/lastfailed",
@@ -45,7 +45,7 @@ EXPECTED_TARGETS = {
     "build",
     "dist",
     "phoskintime.egg-info",
-    "networkmodel/__pycache__",
+    "phoskintime/networkmodel/__pycache__",
     "networkmodel/sub/stale.pyc",
     "networkmodel/kernel.nbc",
     ".pytest_cache",

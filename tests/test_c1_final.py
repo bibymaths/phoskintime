@@ -28,7 +28,7 @@ def _prof(below, above, st_b=None, st_a=None, center=1.0):
 
 # ---------------------------------------------------------------- item 2
 def test_reference_selection_keeps_best_usable_start():
-    from networkmodel.profiles_sbmlsim import select_reference
+    from phoskintime.networkmodel.profiles_sbmlsim import select_reference
 
     recs = [{"start": "theta_hat", "f": 0.50, "status": "not_converged"},
             {"start": "ms1", "f": 0.40, "status": "near_converged"},
@@ -39,7 +39,7 @@ def test_reference_selection_keeps_best_usable_start():
 
 
 def test_near_converged_points_count_and_mark_the_label_approximate():
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     p = _prof([1.2, 2.0], [1.3, 3.0], st_b=["near_converged", "converged"])
     out = identifiability_from_profile(p, f_ref=1.0, threshold=0.1)
@@ -55,7 +55,7 @@ def test_near_converged_points_count_and_mark_the_label_approximate():
 
 
 def test_not_converged_points_are_not_usable():
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     p = _prof([1.2, 2.0], [1.3, 3.0], st_b=["not_converged", "converged"])
     assert identifiability_from_profile(p, f_ref=1.0, threshold=0.1)["label"] == \
@@ -64,7 +64,7 @@ def test_not_converged_points_are_not_usable():
 
 # ---------------------------------------------------------------- item 3
 def test_profile_interval_from_threshold_crossings():
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     # below: d = 0.05 at 10^-1/3, 0.15 at 10^-2/3 -> crossing of 0.1 halfway in log10: 10^-0.5
     # above: d = 0.3 at 10^1/3 -> crossing between the centre (d = 0) and the first point: 10^(1/9)
@@ -83,7 +83,7 @@ def test_profile_interval_from_threshold_crossings():
 
 def test_parameter_status_reports_fit_inside_interval():
     """Columns of item 3; the verdict itself is exact since DECISIONS_S3 item 1 (tests/test_fit_inside_exact.py)."""
-    from networkmodel.utils import parameter_status
+    from phoskintime.networkmodel.utils import parameter_status
 
     d, names, slices, th, xl, xu = _case()
     v_k1 = float(np.logaddexp(0.0, th[names.index("c_k[K1]")]))
@@ -106,7 +106,7 @@ def test_parameter_status_reports_fit_inside_interval():
 def test_a_side_reaching_its_bound_below_the_threshold_is_unbounded():
     """Owner decision 2026-12-02 (Part E): sbmlsim's adaptive profile steps to the box bound in one step when the
     profile is flat; that side counts as flat (unbounded), not "not assessed"."""
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     lo_b = 1e-3
     p = pd.DataFrame({"side": ["below", "above", "above"], "grid_value_physical": [lo_b, 10 ** (1 / 3), 10 ** (2 / 3)],
@@ -127,7 +127,7 @@ def test_a_side_reaching_its_bound_below_the_threshold_is_unbounded():
 def test_a_side_whose_reference_sits_on_the_bound_is_flat():
     """Owner decision 2026-12-02 (final verification): a side with no room (the reference is on the bound) is flat;
     all 6 "not assessed" labels of B5 came from such sides."""
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     p = pd.DataFrame({"side": ["above", "above"], "grid_value_physical": [1.0, 1e3], "objective_value": [1.01, 1.02],
                       "convergence_status": ["converged"] * 2})
@@ -147,7 +147,7 @@ def test_a_side_whose_reference_sits_on_the_bound_is_flat():
 def test_a_side_is_flat_only_if_it_reaches_its_bound():
     """Owner decision 2026-12-02: a walk that stops short of the box bound below the threshold (e.g. on a failed
     refit) shows nothing beyond its last point: that side is "not assessed", not unbounded."""
-    from networkmodel.utils import identifiability_from_profile
+    from phoskintime.networkmodel.utils import identifiability_from_profile
 
     p = pd.DataFrame({"side": ["below", "below", "above", "above", "above"],
                       "grid_value_physical": [0.1, 1e-3, 2.0, 5.0, 8.0],

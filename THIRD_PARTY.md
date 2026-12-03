@@ -7,7 +7,7 @@ repository. Python libraries that PhosKinTime imports are installed from their o
 
 ## phoskintime-vis design tokens (the app)
 
-`networkmodel/app/static/app.css` contains the design tokens and base styles of phoskintime-vis (`src/app.css`), via
+`phoskintime/networkmodel/app/static/app.css` contains the design tokens and base styles of phoskintime-vis (`src/app.css`), via
 the apps of TFOpt and KinOpt, and the app's layout follows phoskintime-vis's top bar and sidebar. phoskintime-vis is
 Copyright (c) 2026, BioVisForge, licensed under BSD-3-Clause (same terms as PhosKinTime's [`LICENSE`](LICENSE):
 redistribution with the copyright notice, the conditions and the disclaimer; no endorsement by the copyright holder's
@@ -17,7 +17,7 @@ name).
 
 PhosKinTime describes, simulates and fits its models with these libraries ([Standards and tools](docs/Documentation/standards.md)).
 They are installed from their own distributions. Each asks to be cited as follows; the table is
-`networkmodel/exchange/credits.py`; the release DOIs were checked on Zenodo for the pinned versions, the publications
+`phoskintime/networkmodel/exchange/credits.py`; the release DOIs were checked on Zenodo for the pinned versions, the publications
 on Crossref and Zenodo. All references and how to cite them: [Cite](docs/Documentation/cite.md).
 
 | tool | version | role in PhosKinTime | licence | citation |

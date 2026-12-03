@@ -226,7 +226,7 @@ For uncertainty as probability ranges, use the log fold-change likelihood (it al
 approximation:
 
 ```bash
-cp priors_likelihood.toml mymodel/
+cp configs/priors_likelihood.toml mymodel/
 cp mymodel/config.toml mymodel/config_unc.toml
 sed -i.bak -e 's/^observation_model = .*/observation_model = "log_fc_gaussian"/' \
   -e 's/^prior_file = .*/prior_file = "priors_likelihood.toml"/' \

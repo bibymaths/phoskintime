@@ -27,7 +27,7 @@ def _net(tf_col_for_k1=False):
 
 
 def test_detects_zero_weight_kinases_and_inflowless_sites():
-    from networkmodel.utils import zero_influence_parameters
+    from phoskintime.networkmodel.utils import zero_influence_parameters
 
     idx, W, tf = _net()
     z = zero_influence_parameters(idx, W, tf)
@@ -37,14 +37,14 @@ def test_detects_zero_weight_kinases_and_inflowless_sites():
 
 
 def test_driver_with_tf_output_is_not_zero_influence():
-    from networkmodel.utils import zero_influence_parameters
+    from phoskintime.networkmodel.utils import zero_influence_parameters
 
     idx, W, tf = _net(tf_col_for_k1=True)
     assert zero_influence_parameters(idx, W, tf)["c_k"] == ["K2"]
 
 
 def test_mask_fixes_the_coordinates():
-    from networkmodel.utils import apply_zero_influence_mask, zero_influence_parameters
+    from phoskintime.networkmodel.utils import apply_zero_influence_mask, zero_influence_parameters
 
     idx, W, tf = _net()
     slices = {"c_k": slice(2, 5)}
@@ -62,7 +62,7 @@ def test_mask_fixes_the_coordinates():
 
 def test_e_i_of_a_protein_without_sites_is_masked():
     """Review D-1: E_i acts only on site states, so a protein without sites has an E_i without data influence."""
-    from networkmodel.utils import apply_zero_influence_mask, zero_influence_parameters
+    from phoskintime.networkmodel.utils import apply_zero_influence_mask, zero_influence_parameters
 
     idx, W, tf = _net()
     idx.proteins = ["P0", "P1", "P2"]
@@ -82,7 +82,7 @@ def test_e_i_of_a_protein_without_sites_is_masked():
 def test_kinase_with_edges_of_near_zero_weight_is_marked_as_set_by_the_kinopt_weight():
     """DECISIONS_S6 3e: a c_k without data influence because its KinOpt weights are ~0 (vertex solutions, N32) is
     reported as such; one without any edge in the network is not."""
-    from networkmodel.utils import zero_influence_parameters
+    from phoskintime.networkmodel.utils import zero_influence_parameters
 
     idx, W, tf = _net()
     z = zero_influence_parameters(idx, W, tf, edge_kinases={"K0", "K2"})
@@ -91,7 +91,7 @@ def test_kinase_with_edges_of_near_zero_weight_is_marked_as_set_by_the_kinopt_we
 
 
 def test_parameter_status_label_names_the_kinopt_weight():
-    from networkmodel.utils import WEIGHT_SET_NOTE, ZERO_INFLUENCE_LABEL, parameter_status
+    from phoskintime.networkmodel.utils import WEIGHT_SET_NOTE, ZERO_INFLUENCE_LABEL, parameter_status
     from tests.test_parameter_status import _case
 
     d, names, slices, th, xl, xu = _case()

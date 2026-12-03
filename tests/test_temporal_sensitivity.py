@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import networkmodel.exchange.sbml as ex
-from networkmodel.analysis import temporal_sensitivity as ts
-from networkmodel.exchange import sbml_model as sm
+import phoskintime.networkmodel.exchange.sbml as ex
+from phoskintime.networkmodel.analysis import temporal_sensitivity as ts
+from phoskintime.networkmodel.exchange import sbml_model as sm
 from tests.test_export_petab import Sys
 
 #: |ST(sbmlsim) - ST(SALib)| allowed at every time > 0, parameter and protein (stated in the module docstring)
@@ -42,12 +42,12 @@ def test_samples_must_be_a_power_of_two():
 
 def _salib_reference(out, n):
     """The former implementation: SALib's Saltelli sample of ck_<kinase> and the TFs' E_i (0.5-1.5 x fitted) and
-    SALib's Sobol estimator on PhosKinTime's own simulation (networkmodel.simulate.simulate_and_measure)."""
+    SALib's Sobol estimator on PhosKinTime's own simulation (phoskintime.networkmodel.simulate.simulate_and_measure)."""
     from SALib.analyze import sobol
     from SALib.sample import saltelli
 
-    from networkmodel.PosteriorObjective import load_run_system
-    from networkmodel.simulate import simulate_and_measure
+    from phoskintime.networkmodel.PosteriorObjective import load_run_system
+    from phoskintime.networkmodel.simulate import simulate_and_measure
 
     net = load_run_system(out)
     sys_, idx, df_tf = net.sys, net.idx, net.df_tf_model
@@ -90,7 +90,7 @@ def _salib_reference(out, n):
 def _parity(out, n: int = 512) -> dict:
     """Both implementations on a finished run (in a process whose configuration is the run's): the largest
     |ΔST| over proteins, times > 0 and parameters, and whether the most influential parameter agrees everywhere."""
-    from networkmodel.exchange.sbml import fitted_plan
+    from phoskintime.networkmodel.exchange.sbml import fitted_plan
 
     names, ref = _salib_reference(out, n)
     plan, start, _f, _problem = fitted_plan(out)
@@ -118,7 +118,7 @@ def test_parity_with_the_former_salib_implementation(tmp_path, model):
 
     out, conf, rc = run_networkmodel(tmp_path / "run", model=model)
     assert rc == 0, (tmp_path / "run" / "run.log").read_text()[-4000:]
-    # networkmodel.config reads the configuration once per process: compare in a process of the run's configuration
+    # phoskintime.networkmodel.config reads the configuration once per process: compare in a process of the run's configuration
     code = ("import json; from tests.test_temporal_sensitivity import _parity; "
             f"print('R7=' + json.dumps(_parity({str(out)!r})))")
     env = {**os.environ, "PHOSKINTIME_NETWORKMODEL_CONFIG": str(conf)}

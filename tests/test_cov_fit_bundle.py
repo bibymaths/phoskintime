@@ -1,4 +1,4 @@
-"""common.bundle on the synthetic run folder: what the writer does with incomplete or changed runs, and what the checker
+"""phoskintime.common.bundle on the synthetic run folder: what the writer does with incomplete or changed runs, and what the checker
 reports for a bundle that breaks the contract."""
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ import pytest
 
 pa = pytest.importorskip("pyarrow")
 
-from common.bundle import BundleError, check_bundle, make_bundle  # noqa: E402
-from common.bundle.build import build_tables  # noqa: E402
-from common.bundle.contract import BundleSource, validate_manifest  # noqa: E402
-from common.bundle.synthetic import write_synthetic_run  # noqa: E402
+from phoskintime.common.bundle import BundleError, check_bundle, make_bundle  # noqa: E402
+from phoskintime.common.bundle.build import build_tables  # noqa: E402
+from phoskintime.common.bundle.contract import BundleSource, validate_manifest  # noqa: E402
+from phoskintime.common.bundle.synthetic import write_synthetic_run  # noqa: E402
 
 
 @pytest.fixture(scope="module")

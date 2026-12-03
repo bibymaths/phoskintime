@@ -31,20 +31,20 @@ def _fails(what):
 def run(tmp_path_factory):
     base = tmp_path_factory.mktemp("cov_fit_branches")
     priors = base / "priors_pooled.toml"
-    text = (ROOT / "priors_likelihood.toml").read_text(encoding="utf-8")
+    text = (ROOT / "configs" / "priors_likelihood.toml").read_text(encoding="utf-8")
     priors.write_text(text.replace("[group.D_i]\n", '[group.D_i]\npooling = "empirical_bayes"\n'), encoding="utf-8")
     calls = {}
     with isolated_runtime(), pytest.MonkeyPatch.context() as mp:
-        import common.bundle
-        from networkmodel import empirical_bayes_sbmlsim as eb
-        from networkmodel import posterior_sbmlsim, profiles_sbmlsim, sensitivity
-        from networkmodel.exchange import sbml
+        import phoskintime.common.bundle
+        from phoskintime.networkmodel import empirical_bayes_sbmlsim as eb
+        from phoskintime.networkmodel import posterior_sbmlsim, profiles_sbmlsim, sensitivity
+        from phoskintime.networkmodel.exchange import sbml
 
         mp.setattr(eb, "fit_pools_sbmlsim", functools.partial(eb.fit_pools_sbmlsim, max_iter=2))
         mp.setattr(profiles_sbmlsim, "run_profiles", _fails("profiles"))
         mp.setattr(posterior_sbmlsim, "run_posterior", _fails("laplace"))
         mp.setattr(sbml, "write_fitted_model", _fails("fitted model"))
-        mp.setattr(common.bundle, "make_bundle", _fails("bundle"))
+        mp.setattr(phoskintime.common.bundle, "make_bundle", _fails("bundle"))
         mp.setattr(sensitivity, "run_sensitivity_analysis", lambda **kw: calls.setdefault("sensitivity", kw))
         paths, conf = make_project(base, settings=SETTINGS, priors=priors, n_starts=1, profile=True,
                                    profile_indices="0")
@@ -106,7 +106,7 @@ def test_empirical_bayes_pooling_is_recorded_and_the_final_fit_uses_the_pooled_p
 
 
 def test_pre_equilibration_is_recorded_for_the_parameters_on_the_system(tmp_path, monkeypatch):
-    from networkmodel import api, runner
+    from phoskintime.networkmodel import api, runner
 
     with isolated_runtime():
         conf = api.write_example(tmp_path / "project", n_starts=1, cores=1)
@@ -130,7 +130,7 @@ def _args(out, **kw):
 
 
 def test_a_failed_fit_is_recorded_without_a_fallback(run, tmp_path, monkeypatch):
-    from networkmodel import fit_sbmlsim, runner
+    from phoskintime.networkmodel import fit_sbmlsim, runner
 
     monkeypatch.setattr(runner, "logger", logging.getLogger("cov_fit"))
     monkeypatch.setattr(fit_sbmlsim, "fit", _fails("fit"))
@@ -143,9 +143,9 @@ def test_a_failed_fit_is_recorded_without_a_fallback(run, tmp_path, monkeypatch)
 
 
 def test_a_failed_empirical_bayes_loop_keeps_its_record(run, tmp_path, monkeypatch):
-    from networkmodel import empirical_bayes_sbmlsim as eb
-    from networkmodel import runner
-    from networkmodel.empirical_bayes import EmpiricalBayesError
+    from phoskintime.networkmodel import empirical_bayes_sbmlsim as eb
+    from phoskintime.networkmodel import runner
+    from phoskintime.networkmodel.empirical_bayes import EmpiricalBayesError
 
     def _raise(*a, on_iteration=None, **k):
         on_iteration({"status": "running", "iterations": 1})
@@ -157,15 +157,15 @@ def test_a_failed_empirical_bayes_loop_keeps_its_record(run, tmp_path, monkeypat
     monkeypatch.setattr(runner, "logger", logging.getLogger("cov_fit"))
     monkeypatch.setattr(eb, "fit_pools_sbmlsim", _raise)
     (tmp_path / "metadata.json").write_text((run["out"] / "metadata.json").read_text())
-    monkeypatch.setattr("networkmodel.run_settings.load_run_settings", lambda *a: {})
+    monkeypatch.setattr("phoskintime.networkmodel.run_settings.load_run_settings", lambda *a: {})
     with pytest.raises(EmpiricalBayesError, match="floor"):
         runner._empirical_bayes_pooling_sbmlsim(_args(tmp_path), None, None)
     assert json.loads((tmp_path / "metadata.json").read_text())["pooling"]["status"] == "empirical_bayes_floor"
 
 
 def test_pooling_prior_settings_the_m_step_cannot_use_are_refused():
-    from networkmodel.empirical_bayes import EmpiricalBayesError
-    from networkmodel.empirical_bayes_sbmlsim import _kappa
+    from phoskintime.networkmodel.empirical_bayes import EmpiricalBayesError
+    from phoskintime.networkmodel.empirical_bayes_sbmlsim import _kappa
 
     def prior(**kw):
         return SimpleNamespace(**{"mode": "penalty", "aggregation": "sum", "strength": 0.25,
@@ -189,8 +189,8 @@ def test_pooling_prior_settings_the_m_step_cannot_use_are_refused():
 def test_the_pooling_loop_restores_or_keeps_the_prior_when_it_fails(tmp_path, monkeypatch, error, status):
     """fit_pools_sbmlsim with the sbmlsim step replaced: a failing inner fit leaves the problem with its own prior;
     a tau at the floor is not a result."""
-    from networkmodel import empirical_bayes_sbmlsim as eb
-    from networkmodel.empirical_bayes import EmpiricalBayesError
+    from phoskintime.networkmodel import empirical_bayes_sbmlsim as eb
+    from phoskintime.networkmodel.empirical_bayes import EmpiricalBayesError
 
     class Prior:
         mode, aggregation, strength, calibration = "likelihood", "sum", 1.0, {}
@@ -234,7 +234,7 @@ def test_the_pooling_loop_restores_or_keeps_the_prior_when_it_fails(tmp_path, mo
 
 def test_a_run_with_a_setting_without_a_petab_form_stops_before_the_fit(run, tmp_path):
     priors = tmp_path / "priors_fixed_tau.toml"
-    text = (ROOT / "priors_likelihood.toml").read_text(encoding="utf-8")
+    text = (ROOT / "configs" / "priors_likelihood.toml").read_text(encoding="utf-8")
     priors.write_text(text.replace("[group.D_i]\n", '[group.D_i]\npooling = "fixed_tau"\n'), encoding="utf-8")
     with isolated_runtime():
         paths, conf = make_project(tmp_path, settings={"observation_model": '"log_fc_gaussian"'}, priors=priors,
@@ -245,7 +245,7 @@ def test_a_run_with_a_setting_without_a_petab_form_stops_before_the_fit(run, tmp
 
 
 def test_the_pypesto_engine_is_refused_before_any_work_without_amici(tmp_path):
-    from networkmodel import fit_pypesto
+    from phoskintime.networkmodel import fit_pypesto
 
     if fit_pypesto.available() is None:
         pytest.skip("AMICI and pyPESTO are installed")
@@ -268,7 +268,7 @@ def test_runtime_arguments_helpers(tmp_path):
     from dataclasses import dataclass
     from pathlib import Path
 
-    from networkmodel import runner
+    from phoskintime.networkmodel import runner
 
     @dataclass
     class D:
@@ -282,6 +282,6 @@ def test_runtime_arguments_helpers(tmp_path):
         [7, 0, 1, 2, 4, 4]
     assert runner.parse_config_path(["--other", "1"]) is None
     assert runner.parse_config_path(["--conf", "x.toml", "--other"]) == Path("x.toml")
-    assert runner._resolve_config_path(None) == (ROOT / "config.toml").resolve()
+    assert runner._resolve_config_path(None) == (ROOT / "configs" / "config.toml").resolve()
     runner.check_posterior_disabled(SimpleNamespace(posterior_method="none", observation_model="linear_fc_mse"))
     runner.check_posterior_disabled(SimpleNamespace(posterior_method="laplace", observation_model="log_fc_gaussian"))

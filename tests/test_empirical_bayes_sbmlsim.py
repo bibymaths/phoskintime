@@ -1,4 +1,4 @@
-"""Empirical-Bayes pooling with fit_engine "sbmlsim" (networkmodel.empirical_bayes_sbmlsim; PHASE_FINAL_ADD7 item 6).
+"""Empirical-Bayes pooling with fit_engine "sbmlsim" (phoskintime.networkmodel.empirical_bayes_sbmlsim; PHASE_FINAL_ADD7 item 6).
 
 The synthetic network with the D_i group pooled (pooling = "empirical_bayes"): the runner runs the outer loop with
 sbmlsim fits and sbmlsim's Laplace variances, records it in metadata.json["pooling"] (engine sbmlsim, μ and τ per
@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1",
 
 
 def _pooled_priors(tmp_path, source: str):
-    text = (ROOT / source).read_text(encoding="utf-8")
+    text = (ROOT / "configs" / source).read_text(encoding="utf-8")
     head = "[group.D_i]\n"
     assert text.count(head) == 1
     text = text.replace(head, head + 'pooling = "empirical_bayes"\n')

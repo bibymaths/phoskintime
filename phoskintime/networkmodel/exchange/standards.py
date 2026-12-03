@@ -1,7 +1,7 @@
 """The model of a finished run in the community standards, as one COMBINE archive (R1-R6, owner decision
 PHASE_FINAL_ADD4): ``phoskintime export standards --run <run> --out <dir>``.
 
-The archive ``<out>/<name>.omex`` (``networkmodel.exchange.combine``, pymetadata) holds:
+The archive ``<out>/<name>.omex`` (``phoskintime.networkmodel.exchange.combine``, pymetadata) holds:
 
 | location | content | tool |
 |---|---|---|
@@ -64,7 +64,7 @@ def tool_versions() -> dict[str, str]:
 
 def kinetic_parameters(sbml_path) -> list[str]:
     """The model's rate parameters (``ck_*``, ``A_*`` ... ``Dp_*``, ``tf_scale``), which the fit estimates."""
-    from networkmodel.exchange.experiments import parameter_values
+    from phoskintime.networkmodel.exchange.experiments import parameter_values
 
     return [p for p in parameter_values(sbml_path) if p.startswith(KINETIC_PREFIXES) or p == "tf_scale"]
 
@@ -75,7 +75,7 @@ def write_bundle(plan, start, out: Path, *, times, name: str = "model", provenan
     """Write every file of the archive into ``out/<name>/``, the archive ``out/<name>.omex``, and check them.
 
     Args:
-        plan: The reaction plan (``networkmodel.exchange.sbml.make_plan``).
+        plan: The reaction plan (``phoskintime.networkmodel.exchange.sbml.make_plan``).
         start: The System the plan was made from.
         out (Path): Output folder.
         times: Observation times of the timecourse and the design.
@@ -91,11 +91,11 @@ def write_bundle(plan, start, out: Path, *, times, name: str = "model", provenan
         dict: The report (also written as ``<out>/<name>_standards_report.json``); ``report["ok"]`` is False if a
         check failed.
     """
-    from networkmodel.exchange import cellml as cm
-    from networkmodel.exchange import combine as cb
-    from networkmodel.exchange import experiments as ex
-    from networkmodel.exchange import sbgn as sg
-    from networkmodel.exchange import sbml_model as sm
+    from phoskintime.networkmodel.exchange import cellml as cm
+    from phoskintime.networkmodel.exchange import combine as cb
+    from phoskintime.networkmodel.exchange import experiments as ex
+    from phoskintime.networkmodel.exchange import sbgn as sg
+    from phoskintime.networkmodel.exchange import sbml_model as sm
 
     root = Path(out) / name
     if root.exists():
@@ -208,9 +208,9 @@ def _petab_check(yaml_file: Path) -> dict[str, Any]:
 
 
 def _readme(name: str, sims: dict, sensitivity: str, petab: bool, tools: dict) -> str:
-    from networkmodel.exchange.credits import TOOLS as TOOLS_CITED
-    from networkmodel.exchange.credits import cite
-    from networkmodel.exchange.experiments import RUN_SNIPPET
+    from phoskintime.networkmodel.exchange.credits import TOOLS as TOOLS_CITED
+    from phoskintime.networkmodel.exchange.credits import cite
+    from phoskintime.networkmodel.exchange.experiments import RUN_SNIPPET
 
     lines = [
         f"# {name}: a PhosKinTime model in the community standards",
@@ -256,8 +256,8 @@ def export(run: Path, out: Path, *, sensitivity: str = "morris", sensitivity_n: 
     Raises:
         SystemExit: If the archive exists without ``overwrite``.
     """
-    from networkmodel.exchange import petab as pt
-    from networkmodel.exchange.sbml import fitted_plan
+    from phoskintime.networkmodel.exchange import petab as pt
+    from phoskintime.networkmodel.exchange.sbml import fitted_plan
 
     run, out = Path(run).resolve(), Path(out).resolve()
     name = "phoskintime_model"

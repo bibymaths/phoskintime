@@ -1,4 +1,4 @@
-"""Pure helpers of the fit: networkmodel.utils (scaling of the raw tables, transforms, design bounds, which parameters
+"""Pure helpers of the fit: phoskintime.networkmodel.utils (scaling of the raw tables, transforms, design bounds, which parameters
 are free), the profile walk's refits and the Laplace summaries' building blocks."""
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from networkmodel import posterior_sbmlsim as ps
-from networkmodel import posterior_zeus as pz
-from networkmodel import profile_walk as W
-from networkmodel import utils as U
+from phoskintime.networkmodel import posterior_sbmlsim as ps
+from phoskintime.networkmodel import posterior_zeus as pz
+from phoskintime.networkmodel import profile_walk as W
+from phoskintime.networkmodel import utils as U
 
 
 def test_column_helpers_and_the_nearest_time():
@@ -211,7 +211,7 @@ def test_a_failed_simulation_has_zero_density(monkeypatch, tmp_path):
             raise RuntimeError("solver")
         return float("nan") if raw[1] > 0 else 2.0
 
-    from networkmodel import parameterisation as P
+    from phoskintime.networkmodel import parameterisation as P
 
     monkeypatch.setattr(pz, "_CACHE", {str(tmp_path): SimpleNamespace(value=value)})
     monkeypatch.setattr(pz, "layout", lambda problem: _layout())

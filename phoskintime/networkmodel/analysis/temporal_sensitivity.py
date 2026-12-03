@@ -2,7 +2,7 @@
 """Temporal global sensitivity analysis of a fitted run: Sobol indices over time, computed in sbmlsim (R7, owner
 decision PHASE_FINAL_ADD4).
 
-The run's SBML model at θ̂ (``networkmodel.exchange.sbml.fitted_plan``) is simulated in sbmlsim with a Sobol design
+The run's SBML model at θ̂ (``phoskintime.networkmodel.exchange.sbml.fitted_plan``) is simulated in sbmlsim with a Sobol design
 (the Saltelli matrix of ``SALib.sample.sobol`` on sbmlsim-core's scrambled Sobol sequence, ``sbmlsim.simulation.
 sampling.designs.sobol``) and the first-order and total indices with their bootstrap intervals are computed for every
 protein's total amount at 0, 5, 15, 30, 60, 90 and 120 min (``sbmlsim.sensitivity.indices.sobol``). The initial state
@@ -43,7 +43,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from config.logconf import setup_logger
+from phoskintime.config.logconf import setup_logger
 
 logger = setup_logger()
 
@@ -55,13 +55,13 @@ def varied_parameters(problem, sbml_path) -> list[str]:
     """The SBML ids of the varied parameters (see the module docstring), in a fixed order.
 
     Args:
-        problem: The run's rebuilt problem (``networkmodel.problem.load_problem``).
+        problem: The run's rebuilt problem (``phoskintime.networkmodel.problem.load_problem``).
         sbml_path: The run's SBML model.
 
     Returns:
         list[str]: ``ck_<kinase>`` ..., then ``A_/B_/C_/D_<tf>`` per TF, then ``tf_scale``.
     """
-    from networkmodel.exchange.experiments import parameter_values
+    from phoskintime.networkmodel.exchange.experiments import parameter_values
 
     vals = parameter_values(sbml_path)
     idx = problem.net.idx
@@ -77,7 +77,7 @@ def varied_parameters(problem, sbml_path) -> list[str]:
 
 def protein_forms(sbml_path, protein: str) -> list[str]:
     """The species of a protein's total amount (unmodified and modified forms: ``P_``, ``X_``, ``M_``)."""
-    from networkmodel.exchange.experiments import species_ids
+    from phoskintime.networkmodel.exchange.experiments import species_ids
 
     return [s for s in species_ids(sbml_path) if s.split("_", 2)[0] in ("P", "X", "M")
             and s.split("_", 2)[1] == protein]
@@ -111,7 +111,7 @@ def run_gsa(sbml_path, parameters, proteins, *, n_samples: int = 128, seed: int 
     from sbmlsim.simulation.sampling.distributions import Uniform
     from sbmlsim.simulator import Simulator
 
-    from networkmodel.exchange.experiments import TOLERANCES, timecourse
+    from phoskintime.networkmodel.exchange.experiments import TOLERANCES, timecourse
 
     sbml_path = Path(sbml_path)
     sim = timecourse(times)
@@ -187,7 +187,7 @@ def main(argv=None):
     if args.samples < 1 or args.samples & (args.samples - 1):
         parser.error("--samples must be a power of two")
 
-    from common.posthoc import PostHoc
+    from phoskintime.common.posthoc import PostHoc
 
     results_dir = Path(args.results_dir)
     if not results_dir.exists():
@@ -205,8 +205,8 @@ def main(argv=None):
 def _run_all(results_dir: Path, gsa_dir: Path, samples: int, seed: int, ph) -> int:
     """The analysis of every protein of the run in ``results_dir``, written to ``gsa_dir`` (see ``main``)."""
 
-    from networkmodel.exchange import sbml_model as sm
-    from networkmodel.exchange.sbml import fitted_plan
+    from phoskintime.networkmodel.exchange import sbml_model as sm
+    from phoskintime.networkmodel.exchange.sbml import fitted_plan
 
     try:
         plan, start, _fitted, problem = fitted_plan(results_dir)
