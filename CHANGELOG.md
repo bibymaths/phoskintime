@@ -63,6 +63,8 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- Run bundle contract 1.1: identifiability columns of `parameters` and `profile_likelihood`, the profile walk's record
+  and the fitted model in `provenance/`, the all-versions DOI; 1.0 bundles are still checked.
 - Parallel work scales to the machine by default (all available cores but one): `cores = 0` is the new value in
   `config.toml` (was 80), and post-run profiles, the app and the AMICI/pyPESTO comparison no longer default to one.
 - A finished run is not changed (D2 P6): `analyze profiles`, `design`, `insights` and `temporal` write under

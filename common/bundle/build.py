@@ -28,7 +28,7 @@ import pandas as pd
 from common.bundle.contract import BUNDLE_SCHEMA, load_contract, order_sha256
 
 REPOSITORY = "https://github.com/bibymaths/phoskintime"
-DOI = "10.5281/zenodo.15351017"
+DOI = "10.5281/zenodo.15334702"  # all versions
 WORKFLOW = "networkmodel"
 #: model_trajectories.csv "type" -> contract layer id
 LAYERS = {"RNA": "rna", "Protein": "protein", "Phosphorylation": "phospho"}
@@ -36,11 +36,13 @@ LAYER_LABELS = {"rna": "mRNA", "protein": "Protein", "phospho": "Phosphosite"}
 #: Files of the run folder copied to provenance/ when present.
 PROVENANCE_FILES = ("metadata.json", "command.txt", "console.log", "config_resolved.yaml", "priors_resolved.csv",
                     "mode_metadata.json", "fitted_params_picked.json", "parameter_status.csv",
-                    "profiles/profile_reference.json", "model/model.xml", "posterior/posterior_diagnostics.json",
+                    "profiles/profile_reference.json", "profiles/profile_walk.json", "model/model.xml", "posterior/posterior_diagnostics.json",
                     "posterior/posterior_summary.csv")
 #: Files of each MCMC job (mcmc/<job>/) copied to provenance/mcmc/<job>/ (plus its corner*.png).
 MCMC_FILES = ("posterior_summary.csv", "laplace_vs_mcmc.csv", "diagnostics.json", "state.json")
 NOT_PRODUCED = "not produced by the network model"
+#: reason for the tables of perturbations: they are experiments on the finished model, not outputs of the run
+EXPERIMENTS = "not part of a run: in-silico experiments are written as experiment bundles (phoskintime simulate)"
 #: Units of table columns (written to manifest.files[].columns[].unit; time is in minutes, values are fold changes).
 COLUMN_UNITS = {"trajectories": {"time": "min", "value_obs": "fold change", "value_pred": "fold change"},
                 "kinase_activity": {"time": "min"},
@@ -399,8 +401,8 @@ def build_tables(run_dir) -> BuiltTables:
         "embeddings": "the network model has no embeddings (PCA/t-SNE were protwise outputs, removed in v0.7.0)",
         "convergence": "the network model records no per-iteration objective history",
         "pareto": "the fit keeps one vector with one scalar objective (scalar_objective.csv); there is no front",
-        "knockouts": NOT_PRODUCED, "perturbations": NOT_PRODUCED, "parameter_profiles": NOT_PRODUCED,
-        "perturbation_samples": NOT_PRODUCED,
+        "knockouts": EXPERIMENTS, "perturbations": EXPERIMENTS, "parameter_profiles": NOT_PRODUCED,
+        "perturbation_samples": EXPERIMENTS,
         "matrix_labels": "the run has no network matrices",
     }
     for name in load_contract()["tables"]:

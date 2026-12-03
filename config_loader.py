@@ -49,7 +49,7 @@ def _code_root() -> Path:
 INITIAL_CONDITION_POLICIES = ("data", "steady_state_all", "model_defaults")
 
 #: the project's concept DOI (all versions, Zenodo); the same constant as the run bundle's (common.bundle.build)
-PROJECT_DOI = "10.5281/zenodo.15351017"
+PROJECT_DOI = "10.5281/zenodo.15334702"
 
 
 @lru_cache(maxsize=1)

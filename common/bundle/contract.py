@@ -1,4 +1,4 @@
-"""The run-bundle contract (``contracts/phoskintime/1.0``) and the bundle check.
+"""The run-bundle contract (``contracts/phoskintime/1.1``; 1.0 bundles are still checked) and the bundle check.
 
 The contract has the format phoskintime-vis reads from ``contracts/<producer>/<version>/`` (and KinOpt/TFOpt publish):
 ``manifest.schema.json`` (JSON Schema 2020-12 for ``manifest.json``) and ``tables.json`` (tables, columns, dtypes,
@@ -20,22 +20,28 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 #: Version of the bundle schema written and checked by this PhosKinTime version.
-BUNDLE_SCHEMA = "1.0"
-#: Folder of the packaged contract (published copies: contracts/phoskintime/1.0 and common/bundle/schema/).
+BUNDLE_SCHEMA = "1.1"
+#: Versions this PhosKinTime can check.
+SUPPORTED_SCHEMAS = ("1.0", "1.1")
+#: Folder of the packaged contract (published copies: contracts/phoskintime/<version> and common/bundle/schema/).
 CONTRACT_DIR = Path(__file__).resolve().parent / "contract" / BUNDLE_SCHEMA
 #: Parquet type names of the contract dtypes.
 PARQUET_TYPES = {"string": ("string", "large_string"), "int64": ("int64",), "int32": ("int32",),
                  "float64": ("double",), "float32": ("float",), "bool": ("bool",)}
 
 
-def load_contract() -> dict:
-    """Load the packaged contract.
+def load_contract(version: str = BUNDLE_SCHEMA) -> dict:
+    """Load a packaged contract.
+
+    Args:
+        version (str): Bundle schema version (one of ``SUPPORTED_SCHEMAS``).
 
     Returns:
         dict: the contents of tables.json (``tables``, ``arrays``, ``dtypes``, ``rules``) and ``manifest_schema``.
     """
-    tables = json.loads((CONTRACT_DIR / "tables.json").read_text(encoding="utf-8"))
-    schema = json.loads((CONTRACT_DIR / "manifest.schema.json").read_text(encoding="utf-8"))
+    folder = CONTRACT_DIR.parent / version
+    tables = json.loads((folder / "tables.json").read_text(encoding="utf-8"))
+    schema = json.loads((folder / "manifest.schema.json").read_text(encoding="utf-8"))
     return {**tables, "manifest_schema": schema}
 
 
@@ -234,7 +240,8 @@ def check_bundle(path) -> BundleCheck:
         manifest = json.loads(src.read("manifest.json"))
     except Exception as exc:  # noqa: BLE001
         return BundleCheck(False, [str(exc)])
-    contract = load_contract()
+    version = manifest.get("bundle_schema") if isinstance(manifest, dict) else None
+    contract = load_contract(version if version in SUPPORTED_SCHEMAS else BUNDLE_SCHEMA)
     errors += validate_manifest(manifest, contract["manifest_schema"])
     listed = {f["path"]: f for f in manifest.get("files", []) if isinstance(f, dict) and "path" in f}
     present = set(src.names) - {"manifest.json"}

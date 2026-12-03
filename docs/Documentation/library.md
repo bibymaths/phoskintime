@@ -18,7 +18,7 @@ if __name__ == "__main__":  # needed: a run starts worker processes that import 
     print(tables["missing"])                      # tables the run does not have, with the reason
 
     bundle = api.bundle_path(run_dir)             # <run>/<run name>.pkt.zip, written by the run
-    check = api.check_bundle(bundle)              # the bundle against contracts/phoskintime/1.0
+    check = api.check_bundle(bundle)              # the bundle against contracts/phoskintime/1.1
 ```
 
 | function | returns |

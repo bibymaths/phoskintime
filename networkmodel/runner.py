@@ -1441,7 +1441,7 @@ def main():
     # Finalize logging
     populate_standard_subdirs(args.output_dir)
     if getattr(args, "bundle", True):
-        # The run bundle (contracts/phoskintime/1.0) for phoskintime-vis; a failure here never fails the run.
+        # The run bundle (contracts/phoskintime/1.1) for phoskintime-vis; a failure here never fails the run.
         try:
             from common.bundle import check_bundle, default_output, make_bundle
 
