@@ -199,8 +199,6 @@ def test_setlike_parsing_and_formatting():
     assert es.setlike_to_str(["b", "a", "b"], sort_items=False) == "{b, a}"
 
 
-@pytest.mark.xfail(strict=True, reason="parse_setlike's docstring promises best-effort parsing of \"['A','B']\", but only "
-                                       "braces are stripped: the tokens keep '[' and ']'")
 def test_setlike_parsing_of_a_list_string():
     assert es.parse_setlike("['A','B']") == ["A", "B"]
 
@@ -321,9 +319,6 @@ def test_summary_row_and_command(tmp_path, capsys):
     assert "| 1.5 |" in md[2] and md[2] in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason="summary_table.run_row strips labels with the greedy regex r' \\(.*\\)$', which "
-                                       "also removes '(two-sided)' and '(flat)': both counts are always 0 "
-                                       "(milestone_profiles.base_label is the correct rule)")
 @pytest.mark.parametrize("label, column", [("estimate (two-sided)", "two_sided"),
                                            ("not identifiable (flat)", "flat")])
 def test_summary_counts_two_sided_and_flat_labels(tmp_path, label, column):

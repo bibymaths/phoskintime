@@ -271,28 +271,19 @@ def test_kinopt_tables_per_site(tmp_path, monkeypatch, capsys):
     assert t.loc["S\\_1", ("$\\alpha$", "K1")] == "0.75" and t.loc["S\\_1", ("$\\alpha$", "K2")] == "0.25"
     assert ("$\\beta$", "K1") in t.columns
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "latex").mkdir()
-    (tmp_path / "latex" / "b.tex").write_text("x")
-    (tmp_path / "latex" / "a.tex").write_text("y")
     out = tmp_path / "out"
     out.mkdir()
     assert tables.main([str(book), "--outdir", str(out)]) == 0
     assert {p.name for p in out.iterdir()} == {"A_S_1.tex", "A_S_1.csv", "A_S_2.tex", "A_S_2.csv"}
     assert "\\begin{tabular}" in (out / "A_S_1.tex").read_text()
     master = (tmp_path / "master.tex").read_text()
-    assert master.index("latex/a.tex") < master.index("latex/b.tex")
+    assert master.index(f"{out}/A_S_1.tex") < master.index(f"{out}/A_S_2.tex")  # the files of --outdir, sorted
 
 
-@pytest.mark.xfail(strict=True, raises=KeyError,
-                   reason="BUG common/utils/tables.py generate_tables: groups 'Alpha Values' by a column 'Protein'; the "
-                          "KinOpt file contract (common/external_results.py) names it 'Gene'")
 def test_kinopt_tables_accept_a_workbook_that_meets_the_contract(tmp_path):
     assert tables.generate_tables(str(_kinopt_book(tmp_path / "k.xlsx", protein_column=False)))
 
 
-@pytest.mark.xfail(strict=True, raises=FileNotFoundError,
-                   reason="BUG common/utils/tables.py main: includes the folder ./latex in the master file whatever "
-                          "--outdir is, and fails when it does not exist")
 def test_kinopt_tables_command_needs_only_its_output_folder(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "out").mkdir()

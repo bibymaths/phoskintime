@@ -380,7 +380,7 @@ n_starts = 20
 #   Profile selected parameters listed in profile_indices.
 profile_likelihood = false
 
-# Comma-separated parameter indices to profile.
+# Comma-separated parameter indices to profile, or "all" for every estimated parameter.
 #
 # Example:
 #   profile_indices = "0,1,5,10"

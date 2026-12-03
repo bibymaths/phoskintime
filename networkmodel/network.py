@@ -5,6 +5,8 @@ Entry points: `Index` (proteins, sites, kinases and state-vector offsets), `Kina
 `networkmodel.config`, `networkmodel.models` and `networkmodel.InitialConditions`.
 """
 
+import logging
+
 import numpy as np
 import pandas as pd
 
@@ -206,6 +208,10 @@ class KinaseInput:
                         if t in mp_fc:
                             # Clamp to small epsilon to prevent zeros
                             self.Kmat[i, j] = max(mp_fc[t], 1e-6)
+        flat = [str(k) for k in kinases if df_fc.empty or not (df_fc["protein"] == k).any()]
+        if flat:
+            logging.getLogger(__name__).warning("[Drive] no protein data for the kinases %s: their drive is 1 at "
+                                                "every time.", flat)
 
     def eval(self, t):
         """Evaluate the kinase inputs at a requested time.

@@ -94,7 +94,10 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
     """
     config = Path(config).expanduser().resolve() if config else ROOT / "config.toml"
     os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(config)  # read when networkmodel.config is first imported
-    import networkmodel.io as nm_io
+    try:  # the import reads the config: removed keys and TOML errors are reported, not raised
+        import networkmodel.io as nm_io
+    except Exception as exc:  # noqa: BLE001
+        return ValidationReport(False, [f"{config}: {exc}"])
     from common.external_results import KINOPT, TFOPT, ExternalResultsError, ExternalResultsMissing, \
         read_external_results
 
@@ -120,8 +123,9 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
             from networkmodel import mechanism as _mechanism
 
             try:
-                _mechanism.for_run(_mechanism.resolve_path(args.mechanism, getattr(args, "resolved_config_path", None)),
-                                   int(args.model_code))
+                # the path as a run uses it: relative to the config file's folder
+                args.mechanism = _mechanism.resolve_path(args.mechanism, getattr(args, "resolved_config_path", None))
+                _mechanism.for_run(args.mechanism, int(args.model_code))
             except _mechanism.MechanismError as exc:
                 errors.append(f"mechanism: {exc}")
         rna = getattr(args, "rna", None)
@@ -143,6 +147,12 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
 
             net = build_run_system(args, {}, live_settings(args))
             counts = {**dict(nm_io.INPUT_REPORT), **(net.report or {})}
+            for what, grid in (("ms", "time_points_protein"), ("rna", "time_points_rna")):
+                have = (nm_io.INPUT_REPORT.get(what) or {}).get("time_columns")
+                want = len(getattr(args, grid, ()))
+                if have is not None and have < want:
+                    warnings.append(f"{what}: {have} time columns for a time grid of {want} points; the later "
+                                    "points have no data")
         except Exception as exc:  # noqa: BLE001
             return ValidationReport(False, [f"the network cannot be built: {exc}"], warnings)
     return ValidationReport(True, [], warnings, counts)

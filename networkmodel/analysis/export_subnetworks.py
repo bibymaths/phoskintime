@@ -63,7 +63,7 @@ def parse_setlike(value) -> List[str]:
     if not s:
         return []
     # Common case: "{...}" indicating a set in string format
-    if s.startswith("{") and s.endswith("}"):
+    if (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
         s = s[1:-1].strip()
 
     # Split on commas; tolerate extra spaces

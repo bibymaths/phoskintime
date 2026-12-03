@@ -430,7 +430,8 @@ class Session:
         paths = {role: self._input_path(role, rel) for role, rel in (files or {}).items() if rel}
         settings = {role: paths.get(role, "") for role in INPUT_ROLES}
         settings.update({"output_dir": folder / "results", "cores": 0,
-                         "profile_likelihood": False, "prior_file": "priors_lognormal.toml"})
+                         "profile_likelihood": False, "profile_indices": "all",  # the app has no index field
+                         "prior_file": "priors_lognormal.toml"})
         text = config_text(shipped_file("config.toml").read_text(encoding="utf-8"), settings)
         tomllib.loads(text)
         (folder / "data").mkdir(parents=True)
@@ -720,7 +721,7 @@ class Session:
             fh.seek(max(0, size - _TAIL_BYTES))
             text = fh.read().decode("utf-8", errors="replace")
         out = []
-        for line in text.splitlines()[-lines:]:
+        for line in text.replace("\r\n", "\n").rstrip("\n").split("\n")[-lines:]:
             line = _ANSI.sub("", line).split("\r")[-1].rstrip()  # progress bars: the last state of the line
             out.append(self._hide(line))
         return out

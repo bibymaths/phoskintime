@@ -37,7 +37,7 @@ _CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 _TOKEN_HEADER = "X-PhosKinTime-Token"
 _MAX_JSON_BYTES = 1_000_000
-VIS_URL = "https://github.com/bibymaths/phoskintime-vis"
+VIS_URL = "https://biovisforge.github.io/phoskintime-vis/"
 
 
 def _static_bytes(name: str) -> bytes:

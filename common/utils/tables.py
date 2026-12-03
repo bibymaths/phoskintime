@@ -71,6 +71,10 @@ def generate_tables(xlsx_file_path):
 
         return merged_data
 
+    # the KinOpt file contract names the column "Gene" (common.external_results); older workbooks "Protein"
+    if "Protein" not in alpha_values.columns:
+        alpha_values = alpha_values.rename(columns={"Gene": "Protein"})
+
     for protein in alpha_values['Protein'].unique():
         protein_alpha = alpha_values[alpha_values['Protein'] == protein]
         protein_beta = beta_values[beta_values['Kinase'].isin(protein_alpha['Kinase'].unique())]
@@ -150,7 +154,7 @@ def main(argv=None) -> int:
     """`phoskintime analyze kinopt-tables`: per-site LaTeX/CSV alpha/beta tables from a KinOpt workbook.
 
     Writes ``<outdir>/<protein>_<psite>.tex`` and ``.csv`` per table, then ``master.tex`` (in the current directory)
-    including the ``.tex`` files found in the folder ``latex`` relative to the current directory, which must exist.
+    including the ``.tex`` files of ``<outdir>``.
 
     Args:
         argv (list[str] | None): Arguments (``xlsx``, ``--outdir``); ``None`` uses ``sys.argv``.
@@ -182,7 +186,7 @@ def main(argv=None) -> int:
     save_tables(tables, output_dir)
 
     # Save a master LaTeX file that includes all individual LaTeX files
-    save_master_table("latex", "master.tex")
+    save_master_table(str(output_dir), "master.tex")
 
     logger.info(f"LaTeX and CSV tables have been saved to {output_dir}")
     return 0

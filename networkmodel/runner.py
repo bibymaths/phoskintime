@@ -1043,7 +1043,12 @@ def main():
         try:
             logger.info("[Profile] Profile likelihood requested for indices: %s", args.profile_indices)
 
-            profile_indices = [int(x) for x in args.profile_indices.split(",") if x.strip()]
+            if args.profile_indices.strip().lower() == "all":  # every free parameter
+                from networkmodel.analysis.milestone_profiles import free_indices
+
+                profile_indices = free_indices(Path(args.output_dir))
+            else:
+                profile_indices = [int(x) for x in args.profile_indices.split(",") if x.strip()]
 
             # PHASE_FINAL_ADD4: the profiles in sbmlsim (adaptive walk, PhosKinTime's reference, threshold and
             # refinement rules; networkmodel.profiles_sbmlsim); sbmlsim's walk chooses its own steps.

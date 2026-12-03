@@ -76,7 +76,9 @@ def run_row(label: str, run: Path, labels_dir: Path | None) -> dict:
     elif ((meta.get("parameter_status") or {}).get("identifiability") or {}).get("labels"):
         lab = pd.DataFrame({"label": list(meta["parameter_status"]["identifiability"]["labels"].values())})
     if lab is not None and len(lab):
-        c = lab["label"].astype(str).str.replace(r" \(.*\)$", "", regex=True).value_counts()
+        from networkmodel.analysis.milestone_profiles import base_label
+
+        c = lab["label"].astype(str).map(base_label).value_counts()
         row.update({"two_sided": int(c.get("estimate (two-sided)", 0)), "upper_only": int(c.get("upper limit only", 0)),
                     "lower_only": int(c.get("lower limit only", 0)), "flat": int(c.get("not identifiable (flat)", 0)),
                     "not_assessed": int(c.get("not assessed", 0))})

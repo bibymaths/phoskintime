@@ -216,8 +216,6 @@ def test_the_log_tail_and_the_hidden_paths(session):
     assert session.runs("ex")[0]["objective"] is None
 
 
-@pytest.mark.xfail(strict=True, reason="BUG networkmodel/app/backend.py Session._tail: str.splitlines() already "
-                                       "splits at '\\r', so a progress bar's earlier states stay as lines of their own")
 def test_the_log_tail_shows_only_the_last_state_of_a_progress_bar(session):
     run = session.workspace / "ex" / "runs" / "bar"
     run.mkdir(parents=True)

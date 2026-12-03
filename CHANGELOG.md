@@ -102,6 +102,12 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- `analyze summary` counted no two-sided and no flat parameters.
+- `validate` accepts a mechanism path relative to the config folder, reports a config that does not load instead of a
+  traceback, and warns about short time series; kinases without protein data are logged.
+- The app's "profile likelihood" setting profiles every parameter (`profile_indices = "all"`), keeps the chosen
+  experiment target, and shows only the last state of progress bars.
+- `analyze kinopt-tables` reads workbooks that follow the file contract and needs only its output folder.
 - Profile likelihood intervals could be too narrow (KNOWN_ISSUES V44): the walk now re-optimises every step also from
   jittered restarts, in parallel over parameters and restarts, with results independent of the number of workers
   (`profile_walk`, `profile_restarts`, `profiles/profile_walk.json`; `profile_walk = "legacy"` reproduces earlier

@@ -386,7 +386,10 @@ function renderExperimentForm() {
   const p = $('#experiment-preset').value;
   const needs = { inhibit: 'kinases', knockout: 'kinases', dose_response: 'kinases', pulse: 'kinases', knockdown: 'genes' }[p];
   $('#experiment-target-box').hidden = !needs;
-  if (needs) $('#experiment-target').replaceChildren(...x[needs].map((n) => el('option', { value: n }, n)));
+  if (needs) {
+    const target = $('#experiment-target').value;
+    $('#experiment-target').replaceChildren(...x[needs].map((n) => el('option', { value: n, selected: n === target }, n)));
+  }
   $('#experiment-fraction-box').hidden = !['inhibit', 'knockdown'].includes(p);
   $('#experiment-toff-box').hidden = p !== 'pulse';
   $('#experiment-bands-box').hidden = !x.draws;
