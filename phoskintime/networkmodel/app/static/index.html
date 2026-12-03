@@ -7,7 +7,11 @@
   <title>PhosKinTime app</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?token=__TOKEN__">
   <link rel="stylesheet" href="/static/app.css?token=__TOKEN__">
+  <link rel="stylesheet" href="/static/uPlot.min.css?token=__TOKEN__">
+  <link rel="stylesheet" href="/static/explorer.css?token=__TOKEN__">
   <script src="/static/app.js?token=__TOKEN__" defer></script>
+  <script src="/static/uPlot.iife.min.js?token=__TOKEN__" defer></script>
+  <script src="/static/explorer.js?token=__TOKEN__" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -24,6 +28,7 @@
       <li><button type="button" data-step="validation"><span class="num">3</span>Validation</button></li>
       <li><button type="button" data-step="run"><span class="num">4</span>Run</button></li>
       <li><button type="button" data-step="results"><span class="num">5</span>Results and bundle</button></li>
+      <li><button type="button" data-step="explorer"><span class="num">6</span>Explorer</button></li>
     </ol>
     <div class="workdir">Workspace<br><code id="workspace"></code></div>
   </nav>
@@ -149,6 +154,14 @@
           <pre class="log" id="analysis-log" hidden></pre>
         </div>
       </div>
+    </section>
+
+    <section data-panel="explorer" hidden>
+      <h1>6. Explorer</h1>
+      <p class="lead">Experiments on the fitted SBML model of the selected run (<code>model/model.xml</code>): perturb
+        parameters, remove interactions, simulate on a dense grid, plot any state or drive, and save data and figures.
+        Nothing is written into the run.</p>
+      <div id="explorer-root"></div>
     </section>
 
   </main>

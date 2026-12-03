@@ -3,7 +3,7 @@
 'use strict';
 
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
-const STEPS = ['project', 'setup', 'validation', 'run', 'results'];
+const STEPS = ['project', 'setup', 'validation', 'run', 'results', 'explorer'];
 const LABELS = {
   default_model: 'Model family', fit_engine: 'Fit engine', n_starts: 'Multistart starts', cores: 'Cores',
   seed: 'Seed', profile_likelihood: 'Profile likelihood', tf_data_drive_measurement: 'Data driving TFs without sites',
@@ -78,6 +78,7 @@ function reachable(step) {
   switch (step) {
     case 'project': return true;
     case 'setup': case 'validation': case 'run': case 'results': return state.project !== null;
+    case 'explorer': return state.project !== null && state.run !== null;
     default: return false;
   }
 }
@@ -91,6 +92,7 @@ function go(step) {
   if (step === 'setup') loadProject();
   if (step === 'run') pollRun();
   if (step === 'results') loadRuns();
+  if (step === 'explorer') window.explorer?.show(state);
 }
 
 function renderSteps() {
@@ -332,6 +334,7 @@ async function loadRuns() {
       x.objective === null ? '' : `objective ${fmt(x.objective)}`, x.bundle ? ' · bundle' : '')))));
     if (state.run && r.runs.some((x) => x.run === state.run)) loadResults();
     else $('#results-body').hidden = true;
+    renderSteps();
   } catch (e) { msg('#results-msg', 'error', e.message); }
 }
 
