@@ -118,6 +118,9 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Runs with `initial_condition_policy = "steady_state_all"`: the exported model (`model/model.xml`, used by in-silico
+  experiments and the bundle, and the standards archive) starts from the fit's rest state, not from the data values
+  (KNOWN_ISSUES V45).
 - `analyze summary` counted no two-sided and no flat parameters.
 - `validate` accepts a mechanism path relative to the config folder, reports a config that does not load instead of a
   traceback, and warns about short time series; kinases without protein data are logged.

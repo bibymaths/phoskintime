@@ -800,16 +800,22 @@ def plan_at(problem, theta, eff: dict):
         eff (dict): The run's effective settings.
 
     Returns:
-        tuple: ``(plan, start, fitted)``: the plan, the System at its data start and the parameters by group.
+        tuple: ``(plan, start, fitted)``: the plan, the System at the run's start state (the data-built state, or
+        under initial_condition_policy "steady_state_all" the rest state at θ) and the parameters by group.
+
+    Raises:
+        RuntimeError: Under "steady_state_all", no accepted steady state at θ.
     """
     from phoskintime.networkmodel.params import unpack_params
-    from phoskintime.networkmodel.simulate_sbml import _DataStart
+    from phoskintime.networkmodel.simulate_sbml import _DataStart, _RestStart
 
     n_model = max(int(sl.stop) for sl in problem.slices.values())
     fitted = unpack_params(np.asarray(theta, float)[:n_model], problem.slices)
     sys_obj = problem.sys
     sys_obj.update(**fitted)
-    start = _DataStart(sys_obj)
+    # the initial amounts of the model are the state the fit starts from
+    rest = str(getattr(sys_obj, "ic_policy", "data")) == "steady_state_all"
+    start = _RestStart(sys_obj) if rest else _DataStart(sys_obj)
     plan = make_plan(start, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
                      drive_baseline_tau=eff.get("drive_baseline_tau"), model_code=int(eff.get("model_code", 0)))
     return plan, start, fitted
@@ -847,7 +853,7 @@ def fitted_plan(results):
         results (str | Path): The run folder.
 
     Returns:
-        tuple: ``(plan, start, fitted, problem)``: the plan, the System at its data start (``simulate_sbml._DataStart``)
+        tuple: ``(plan, start, fitted, problem)``: the plan, the System at the run's start state (see ``plan_at``)
         that the plan was made from, the fitted parameters by group and the rebuilt problem.
 
     Raises:

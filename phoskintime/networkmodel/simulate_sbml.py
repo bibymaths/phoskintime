@@ -52,6 +52,19 @@ class _DataStart:
         return self._s.data_y0()
 
 
+class _RestStart(_DataStart):
+    """The System with ``y0()`` = the rest state of its current parameters (initial_condition_policy
+    "steady_state_all"): the initial amounts of an exported fitted model (KNOWN_ISSUES V45)."""
+
+    def __init__(self, sys):
+        super().__init__(sys)
+        # PhosKinTime's rule accepts states down to -tol; an SBML amount cannot be negative
+        self._rest = np.maximum(np.asarray(sys.steady_state_y0(), dtype=float), 0.0)
+
+    def y0(self):
+        return self._rest.copy()
+
+
 class SbmlModel:
     """The SBML model of a System in roadrunner, with the System's parameter ids (see the module docstring)."""
 
