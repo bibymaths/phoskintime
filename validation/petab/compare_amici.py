@@ -168,6 +168,12 @@ def main(argv=None) -> int:
                                                                            (lambda v: v))
                 iv = [float(tr(v)) for v in ends]
                 entry = {"pypesto_interval": iv}
+                # the profile's points: parameters (linear scale, by parameterName) and likelihood ratio
+                full = np.asarray(pr.x_path)
+                entry["path"] = [{"ratio": float(ratio[m]), "parameters": {
+                    str(pname.get(q, q)): float((10 ** full[a, m]) if scale.get(q) == "log10" else
+                                                (math.exp(full[a, m]) if scale.get(q) == "log" else full[a, m]))
+                    for a, q in enumerate(pp.x_names) if q in nominal}} for m in range(full.shape[1])]
                 if labels is not None and pname.get(pid) in labels.index:
                     lab = labels.loc[pname[pid]]
                     entry.update(phoskintime_interval=[float(lab["lower"]), float(lab["upper"])],
