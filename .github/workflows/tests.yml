@@ -43,7 +43,6 @@ jobs:
         run: pixi install -e dev
 
       - name: Run tests with coverage
-        # not coverage-all: coverage-badge needs pkg_resources, which Python 3.14 environments do not provide
         run: pixi run -e dev test-cov
 
       - name: Upload coverage reports

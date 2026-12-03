@@ -1,11 +1,12 @@
 # Build the documentation site (zensical.toml, pinned Zensical from the Pixi docs environment) and deploy it to
-# GitHub Pages on pushes to the default branch (global). Build and deploy are separate jobs, as in GitHub's Pages template
+# GitHub Pages on pushes to main (the github-pages environment lets only main deploy; release global into main to
+# publish). Build and deploy are separate jobs, as in GitHub's Pages template
 # (the same workflow as KinOpt and TFOpt).
 name: Deploy Zensical to GitHub Pages
 
 on:
   push:
-    branches: [global]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

@@ -11,6 +11,18 @@ All notable changes to this project are documented here.
   SBML ecosystem on the result (libSBML, sbmlutils, sbmlode, libroadrunner, sbmlsim scans, in-silico experiments,
   sensitivity, COMBINE/PEtab/SBGN export).
 
+## [Unreleased]
+
+### Changed
+
+- The documentation deploys from `main` (GitHub lets only `main` publish the site); the test and documentation badges
+  show `main`.
+
+### Removed
+
+- The `coverage-badge` dependency and the `coverage-badge` and `coverage-all` tasks (the badge generator does not run
+  on Python 3.14); `test-cov` reports coverage.
+
 ## [0.7.0] - 2026-12-03
 
 ### Changed: repository layout (entries below name modules without the `phoskintime.` prefix)

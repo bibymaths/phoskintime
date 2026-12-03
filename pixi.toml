@@ -87,9 +87,6 @@ nbformat = "==5.11.1"
 nbclient = "==0.6.8"
 setuptools = "==84.2.1"
 
-[feature.dev.pypi-dependencies]
-coverage-badge = "==1.1.2"
-
 [feature.docs.dependencies]
 pymdown-extensions = "==13.1.2"
 mkdocstrings = "==1.0.8"
@@ -132,12 +129,6 @@ test-notebooks = "pytest --nbmake --nbmake-timeout=900 notebooks/*.ipynb"  # per
 
 # Run tests with coverage reporting.
 test-cov = "pytest --cov=. --cov-report=term-missing --cov-report=xml"
-
-# Generate a coverage badge.
-coverage-badge = "mkdir -p docs/assets && coverage-badge -o docs/assets/coverage.svg -f"
-
-# Run coverage and regenerate the badge.
-coverage-all = "pytest --cov=. --cov-report=term-missing --cov-report=xml && mkdir -p docs/assets && coverage-badge -o docs/assets/coverage.svg -f"
 
 # Smoke-test core package imports.
 check-import = "python -c \"import phoskintime.networkmodel, phoskintime.networkpruning, phoskintime.common, phoskintime.config, phoskintime.processing; print('project imports ok')\""
