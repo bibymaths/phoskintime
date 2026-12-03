@@ -46,7 +46,8 @@ def run(tmp_path_factory):
         mp.setattr(sbml, "write_fitted_model", _fails("fitted model"))
         mp.setattr(phoskintime.common.bundle, "make_bundle", _fails("bundle"))
         mp.setattr(sensitivity, "run_sensitivity_analysis", lambda **kw: calls.setdefault("sensitivity", kw))
-        paths, conf = make_project(base, settings=SETTINGS, priors=priors, n_starts=1, profile=True,
+        # several repeats: one can end in sbmlsim's SolverFailed on some hardware (KNOWN_ISSUES V43; it did on CI)
+        paths, conf = make_project(base, settings=SETTINGS, priors=priors, n_starts=4, profile=True,
                                    profile_indices="0")
         out = run_main(paths, conf, base / "out", "--enable-network-preprocessing",
                        "--network-preprocessing-keep-self-loops", "--export-fluxes")
