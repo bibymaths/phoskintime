@@ -1,0 +1,41 @@
+{
+  "title": "phoskintime: ODE-based modeling of phosphorylation kinetics and transcriptional time-series",
+  "description": "phoskintime is a research software package for ODE-based modeling of phosphorylation kinetics and transcriptional time-series. It provides tools for parameter estimation, multi-objective optimization, sensitivity analysis, and network-level modeling in a systems biology context.",
+  "upload_type": "software",
+  "version": "0.7.0",
+  "access_right": "open",
+  "license": "BSD-3-Clause",
+  "language": "eng",
+  "creators": [
+    {
+      "name": "Mishra, Abhinav",
+      "orcid": "0009-0005-3179-7408"
+    }
+  ],
+  "keywords": [
+    "phosphorylation",
+    "kinetics",
+    "ODE modeling",
+    "parameter estimation",
+    "optimization",
+    "sensitivity analysis",
+    "systems biology",
+    "transcriptional dynamics",
+    "time-series",
+    "Python"
+  ],
+  "related_identifiers": [
+    {
+      "relation": "isSupplementTo",
+      "identifier": "https://github.com/bibymaths/phoskintime",
+      "resource_type": "software",
+      "scheme": "url"
+    },
+    {
+      "relation": "isDocumentedBy",
+      "identifier": "https://bibymaths.github.io/phoskintime",
+      "resource_type": "publication-softwaredocumentation",
+      "scheme": "url"
+    }
+  ]
+}

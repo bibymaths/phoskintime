@@ -1,0 +1,97 @@
+"""The second fit engine, fit_engine = "pypesto" (phoskintime.networkmodel.fit_pypesto; owner decision AMICI_PYPESTO_WIRING).
+
+Without AMICI (the default environment): the engine reports what is missing and how to run it. In the amici
+environment, on the synthetic network (PHOSKINTIME_E2E=1, runs the runner):
+
+- a 2-start fit writes the same optimization files as sbmlsim; pyPESTO's cost differs from PhosKinTime's objective by
+  one constant on every repeat; metadata.json records the engine;
+- AMICI's gradient equals central differences of its own objective;
+- a rerun runs only the repeat whose record is missing (resumable);
+- the best objective agrees with the sbmlsim fit of the same problem.
+"""
+from __future__ import annotations
+
+import json
+import os
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from phoskintime.networkmodel import fit_pypesto
+
+
+def test_without_amici_the_engine_names_what_is_missing(monkeypatch):
+    import builtins
+
+    real = builtins.__import__
+
+    def no_amici(name, *a, **k):
+        if name == "amici" or name.startswith("amici."):
+            raise ImportError("No module named 'amici'")
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", no_amici)
+    reason = fit_pypesto.available()
+    assert reason and "amici environment" in reason and "pixi run -e amici" in reason
+
+
+def test_starts_are_seeded_and_independent_of_which_run():
+    from types import SimpleNamespace
+
+    prob = SimpleNamespace(lb=np.array([-5.0, -2.0, 0.0]), ub=np.array([1.0, 3.0, 4.0]))
+    a, b = fit_pypesto.starts(prob, 6, 3), fit_pypesto.starts(prob, 6, 3)
+    np.testing.assert_array_equal(a, b)
+    assert np.all(a >= prob.lb) and np.all(a <= prob.ub)
+    for d in range(3):  # Latin hypercube: one start per stratum of every coordinate
+        strata = np.floor((a[:, d] - prob.lb[d]) / (prob.ub[d] - prob.lb[d]) * 6).astype(int)
+        assert sorted(strata) == list(range(6))
+
+
+e2e = pytest.mark.skipif(os.environ.get("PHOSKINTIME_E2E") != "1" or fit_pypesto.available() is not None,
+                         reason="end-to-end AMICI runs: PHOSKINTIME_E2E=1 in the amici environment")
+
+
+def _run(folder, *, rerun=False, engine="pypesto", n=2):
+    from tests.synthetic_network import run_networkmodel
+
+    return run_networkmodel(folder, flags=["--fit-engine", engine], settings={"n_starts": n}, rerun=rerun)
+
+
+@e2e
+def test_pypesto_fit_records_resumes_and_matches_sbmlsim(tmp_path):
+    out, _conf, rc = _run(tmp_path / "p")
+    assert rc == 0, (tmp_path / "p" / "run.log").read_text()[-3000:]
+    s = pd.read_csv(out / "optimization" / "multistart_summary.csv")
+    assert {"start_id", "final_objective", "pypesto_cost", "engine_cost", "selected_best", "success"} <= set(s.columns)
+    ok = s[s["success"]]
+    assert len(ok) == 2
+    offset = (ok["pypesto_cost"] - ok["final_objective"]).to_numpy()
+    assert np.ptp(offset) <= 1e-6 * max(1.0, float(np.abs(offset).max())), offset
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["multistart"]["engine"] == "pypesto" and meta["effective_settings"]["fit_engine"] == "pypesto"
+    assert (out / "problem" / "petab_v2" / "problem.yaml").is_file()  # the profiles/posterior read it in sbmlsim
+
+    # gradient: AMICI's sensitivities vs central differences of its own objective, at a start
+    problem, _ = fit_pypesto.build_problem(out / "problem" / "petab_v1" / "problem.yaml",
+                                           out / fit_pypesto.MODEL_DIR, rtol=1e-12, atol=1e-14, max_steps=10 ** 6,
+                                           steady=False)
+    x = fit_pypesto.starts(problem, 1, 5)[0]
+    f, g = problem.objective(x, sensi_orders=(0, 1))
+    h = 1e-5
+    fd = np.array([(problem.objective(x + h * e) - problem.objective(x - h * e)) / (2 * h) for e in np.eye(x.size)])
+    assert np.max(np.abs(g - fd)) <= 1e-4 * max(1.0, float(np.max(np.abs(fd)))), (g, fd)
+
+    # resumable: only the missing repeat runs again
+    (out / fit_pypesto.RUNS_DIR / "start_1.json").unlink()
+    out2, _, rc2 = _run(tmp_path / "p", rerun=True)
+    assert rc2 == 0, (tmp_path / "p" / "run_rerun.log").read_text()[-3000:]
+    ms = json.loads((out2 / "metadata.json").read_text())["multistart"]
+    assert ms["resumed"] == 1 and ms["resumed_start_ids"] == [0]
+
+    # cross-engine: the sbmlsim fit of the same problem reaches the same optimum
+    out_s, _, rc_s = _run(tmp_path / "s", engine="sbmlsim")
+    assert rc_s == 0, (tmp_path / "s" / "run.log").read_text()[-3000:]
+    best_p = float(s["final_objective"].min())
+    best_s = float(pd.read_csv(out_s / "optimization" / "multistart_summary.csv")["final_objective"].min())
+    assert abs(best_p - best_s) <= 1e-3 * max(1.0, best_s), (best_p, best_s)

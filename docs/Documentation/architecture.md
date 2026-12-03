@@ -5,24 +5,22 @@ pipeline from raw experimental inputs to final outputs.
 
 ---
 
-## Two Modeling Stacks
+## Modeling stack
 
-PhosKinTime provides two complementary but distinct modeling workflows:
-
-### Local (per-protein) workflow
-
-Fits individual protein ODE models to per-site phosphoproteomics time series. Each protein/site
-is handled independently. Optimization uses SciPy (local) or Pymoo evolutionary algorithms (evol).
-
-Packages involved: `processing`, `kinopt`, `tfopt`, `models`, `paramest`, `sensitivity`, `steady`,
-`plotting`.
+PhosKinTime has one model, the global network model. (The per-protein `protwise` workflow was removed in v0.7.0.)
+KinOpt and TFOpt are separate tools; their result workbooks are inputs to the network model; see
+[External tools](external_tools.md).
 
 ### Global (network-scale) workflow
 
 Solves a coupled ODE system spanning all genes, proteins, and kinases simultaneously. Calibrated
-against multi-omics time series (protein, mRNA, phospho). Uses JAX/JAXopt for deterministic scalar optimization and Diffrax Kvaerno solvers for ODE integration. The objective is mode-aware and includes only available mRNA, protein, and phospho observations.
+against multi-omics time series (protein, mRNA, phospho). The reactions come from a mechanism file
+([Mechanism files](mechanisms.md)); from it and the network PhosKinTime builds an SBML model, which libroadrunner
+solves for every evaluation. The fit is a PEtab problem of that model, fitted by sbmlsim (default) or by AMICI and
+pyPESTO; profiles, the Laplace posterior and empirical Bayes run in sbmlsim, and MCMC in zeus. The objective is
+mode-aware and includes only the available mRNA, protein and phospho observations.
 
-Packages involved: `processing`, `networkmodel`, `frechet`, `knockout`.
+Packages involved (all in `phoskintime/`): `processing`, `networkmodel`, `networkpruning`, `common` (including `common/frechet`).
 
 ---
 
@@ -32,53 +30,45 @@ Packages involved: `processing`, `networkmodel`, `frechet`, `knockout`.
 flowchart TD
     A["Raw Input Data\n(MS_Gaussian, CollecTRI,\nRout_LimmaTable, input2)"]
 
-    subgraph prep ["Preprocessing (processing/)"]
+    subgraph prep ["Preprocessing (phoskintime/processing/)"]
         B["cleanup.py\n• data cleaning\n• proteomics transform\n• error propagation"]
         C["map.py\n• TF-mRNA mapping\n• kinase-phospho mapping\n• Cytoscape export"]
     end
 
-    subgraph local ["Local Per-Protein Workflow"]
-        D["tfopt/\n• TF→mRNA constrained opt\n• local (SciPy) or evol (Pymoo)"]
-        E["kinopt/\n• kinase-phospho opt\n• local (SciPy) or evol (Pymoo)\n• optimality/ post-processing"]
-        F["models/\n• ODE models\n• paramest/normest.py\n• sensitivity/analysis.py (Morris)"]
-        G["plotting/\n• fits, PCA, t-SNE,\n• sensitivity indices, reports"]
-    end
+    D["KinOpt / TFOpt result workbooks\n(external tools, read via\nphoskintime/common/external_results.py)"]
 
     subgraph global_wf ["Global Network Workflow"]
-        H["networkmodel/runner.py\n• data loading\n• topology assembly\n• orchestration"]
-        I["networkmodel/optproblem.py\n• scalar objective wrapper"]
-        J["networkmodel/jax_backend.py\n• Diffrax Kvaerno ODE integration\n• jaxopt.ProjectedGradient\n• JAX float64 numeric path"]
-        K["networkmodel/inference.py\n• ThreadPoolExecutor multistart\n• profiles and posterior helpers"]
-        L["networkmodel/sensitivity.py\n• trajectory-based perturbation"]
-        N["networkmodel/export.py / analysis.py / dashboard_app.py\n• tables\n• plots\n• Streamlit visualization"]
+        H["phoskintime/networkmodel/runner.py\n• data loading\n• topology assembly\n• orchestration"]
+        R["models/*.toml, phoskintime/networkmodel/mechanism.py\n• reactions and rate laws"]
+        S["phoskintime/networkmodel/exchange/sbml.py, simulate_sbml.py\n• the run's SBML model\n• libroadrunner (CVODE)"]
+        P["phoskintime/networkmodel/problem.py, objective_np.py\n• one problem definition (objective, bounds, prior, noise)\n• model_spec/ written once; every rebuild"]
+        I["phoskintime/networkmodel/exchange/petab.py\n• the PEtab problem"]
+        J["phoskintime/networkmodel/fit_sbmlsim.py, fit_pypesto.py\n• multistart fit (sbmlsim or AMICI + pyPESTO)"]
+        K["phoskintime/networkmodel/profiles_sbmlsim.py\n• profile likelihoods"]
+        Q["phoskintime/networkmodel/posterior_sbmlsim.py, posterior_zeus.py\n• Laplace posterior, MCMC (zeus)"]
+        L["phoskintime/networkmodel/sensitivity.py\n• trajectory-based perturbation"]
+        N["phoskintime/networkmodel/export.py, phoskintime/common/bundle\n• tables and plots\n• run bundle (.pkt.zip) for phoskintime-vis"]
     end
 
-    subgraph scripts_box ["Post-Processing Scripts (scripts/)"]
-        M["analyze_tf_kin_counts\ncurve_similarity\nexport_subnetworks\nmechanistic_insights\ntemporal_sensitivity"]
+    subgraph scripts_box ["Post-run analyses (phoskintime/networkmodel/analysis, phoskintime analyze)"]
+        M["summary, profiles, design\ninsights, temporal\ncounts, similarity, subnetworks"]
     end
 
     A --> prep
     prep --> D
-    prep --> E
-    E --> F
-    D --> F
-    F --> G
     prep --> H
-    E --> H
     D --> H
-    H --> I
+    R --> S
+    H --> S
+    S --> P
+    P --> I
     I --> J
-    H --> K
-    K --> J
+    P --> K
+    P --> Q
     H --> L
     H --> N
     N --> M
-    G --> M
 ```
-
-> **Note:** The `all` CLI command runs `prep → tfopt → kinopt → model` only. It does **not** invoke
-> `networkmodel`. Run `python -m networkmodel.runner` separately after
-> the local pipeline completes.
 
 ---
 
@@ -86,72 +76,58 @@ flowchart TD
 
 | Package | Role |
 |---|---|
-| `processing/` | Raw data cleaning and network mapping |
-| `tfopt/` | TF→mRNA optimization (local or evolutionary) |
-| `kinopt/` | Kinase→phospho optimization (local or evolutionary) |
-| `models/` | Per-protein ODE definitions and solvers |
-| `paramest/` | Parameter estimation (`normest.py`); bootstrap confidence intervals |
-| `sensitivity/` | Morris sensitivity analysis (local ODE models) |
-| `steady/` | Steady-state initial condition computation |
-| `plotting/` | Static publication-ready plots and HTML reports |
-| `networkmodel/` | Network-scale coupled ODE simulation and calibration |
-| `frechet/` | Discrete Fréchet distance metric (Numba JIT) |
-| `knockout/` | Network knockout / perturbation analysis |
-| `config/` | CLI, constants, logging, shared configuration helpers |
-| `config_loader.py` | Root-level `config.toml` loader (LRU-cached) |
-| `scripts/` | Stand-alone post-processing and analysis utilities |
+| `phoskintime/processing/` | Raw data cleaning and network mapping |
+| `models/` | Mechanism files: the reactions and rate laws of each model family |
+| `phoskintime/networkmodel/` | Network-scale coupled ODE model: SBML model, PEtab problem, fit, profiles, posterior |
+| `phoskintime/networkpruning/` | Network preprocessing and pruning helpers |
+| `phoskintime/common/frechet/` | Discrete Fréchet distance metric (Numba JIT) |
+| `phoskintime/common/` | Shared helpers: result-directory provenance (`results.py`), the KinOpt/TFOpt result-file contract (`external_results.py`), utilities (`utils/`) |
+| `phoskintime/config/` | CLI, constants, logging, shared configuration helpers |
+| `phoskintime/config_loader.py` | Loader of `configs/config.toml` (or a project's `config.toml`; LRU-cached) |
+| `phoskintime/networkmodel/analysis/`, `phoskintime/networkmodel/exchange/` | Post-run analyses (`phoskintime analyze`) and SBML/PEtab exports (`phoskintime export`) |
+| `phoskintime/networkmodel/app/` | The guided app (`phoskintime app`) |
+
 
 ---
 
-## Local vs Global: When to Use Which
+## Which tool for which goal
 
 | Goal | Use |
 |---|---|
-| Fit individual protein phosphorylation dynamics | Local workflow (`kinopt` + `models`) |
-| Fit TF → mRNA regulation | `tfopt` |
-| System-level network simulation | `networkmodel` (requires kinopt/tfopt outputs) |
-| Sensitivity of individual ODE parameters | `sensitivity/analysis.py` |
-| Sensitivity of global coupled model parameters | `networkmodel/sensitivity.py` |
-| Interactive exploration of results | `run_dashboard.py` (Streamlit) |
+| Fit kinase → phosphosite contributions | External KinOpt tool ([External tools](external_tools.md)) |
+| Fit TF → mRNA regulation | External TFOpt tool ([External tools](external_tools.md)) |
+| System-level network simulation | `networkmodel` (requires KinOpt/TFOpt result workbooks) |
+| Sensitivity of global coupled model parameters | `phoskintime/networkmodel/sensitivity.py` |
+| Plots and interactive exploration of a run | [PhosKinTime-Vis](https://biovisforge.github.io/phoskintime-vis/) (reads the run bundle) |
 
 ---
 
 ## Directory Structure Summary
 
 ```
-phoskintime/
-├── config/             CLI, constants, logging setup
-├── config_loader.py    Shared config.toml loader
-├── config.toml         Project configuration
-├── processing/         Data preprocessing and mapping
-├── tfopt/              TF optimization (local + evol)
-├── kinopt/             Kinase optimization (local + evol)
-├── models/             Per-protein ODE models
-├── paramest/           Parameter estimation routines
-├── sensitivity/        Morris sensitivity analysis
-├── steady/             Steady-state solvers
-├── plotting/           Visualization and reports
-├── networkmodel/       Global coupled ODE pipeline
-├── frechet/            Fréchet distance metric
-├── knockout/           Knockout analysis
-├── utils/              Shared helpers
-├── bin/                CLI entry points
-├── scripts/            Stand-alone analysis utilities
-├── background/         Background tasks and helpers
-├── app/                Web application assets
-├── run_dashboard.py    Dashboard launcher
-└── Dockerfile          Container definition
+<repository>/
+├── phoskintime/            The library package
+│   ├── config/             CLI, constants, logging setup
+│   ├── config_loader.py    Shared config.toml loader
+│   ├── processing/         Data preprocessing and mapping
+│   ├── networkmodel/       Global coupled ODE pipeline
+│   ├── networkpruning/     Network preprocessing and pruning
+│   └── common/             Shared helpers (Fréchet distance, result provenance, external result-file contract)
+├── configs/                config.toml and the prior files
+├── models/                 Mechanism files (reactions and rate laws)
+├── contracts/              Published run-bundle contract
+├── tools/                  Developer tools (contract, brand, tutorials, release checks)
+├── notebooks/              Tutorial notebooks
+├── tests/                  Test suite
+└── docs/                   Documentation sources
 ```
+
+See also [Repository layout](../repository/layout.md).
 
 ---
 
 ## Technical Debt Notes
 
-- **Logging**: Five near-identical `logconf.py` files exist across `config/`, `kinopt/local/config/`,
-  `kinopt/evol/config/`, `tfopt/local/config/`, and `tfopt/evol/config/`. They cannot be trivially
-  consolidated because each imports `LOG_DIR` and `format_duration` from its own subpackage, and the
-  top-level version adds a `mp_file_logging` parameter. The duplicated loader behavior is documented in each file.
-- **Configuration overlap**: `config_loader.py` and `networkmodel/config.py` both load sections of
-  `config.toml`. The latter should eventually import from the former to avoid duplication.
-- **`kinopt/` and `tfopt/` mirroring**: Both subpackages expose identical `local/` and `evol/`
-  sub-interfaces. A shared strategy abstraction would reduce duplication but is deferred.
+- **Configuration overlap**: `phoskintime/config_loader.py` and `phoskintime/networkmodel/config.py` both expose sections of
+  `config.toml`. `phoskintime/networkmodel/config.py` reads the file through `phoskintime.config_loader.load_config_toml()`
+  but keeps its own module-level constants.

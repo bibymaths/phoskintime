@@ -1,10 +1,9 @@
 # Default owner for all files
 * @bibymaths
-tfopt/local/objfn/minfn.py @Minna
 
 # Documentation
 docs/ @bibymaths
-mkdocs.yml @bibymaths
+zensical.toml @bibymaths
 
 # GitHub Actions workflows and configuration
 .github/ @bibymaths
@@ -12,4 +11,4 @@ mkdocs.yml @bibymaths
 # Pixi and project configuration
 pixi.toml @bibymaths
 pixi.lock @bibymaths
-config.toml @bibymaths
+configs/ @bibymaths

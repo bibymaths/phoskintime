@@ -4,6 +4,440 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Tutorial **12. Build your own model** (`notebooks/12_build_your_own_model.ipynb`): the model files, a `config.toml`,
+  a mechanism file with new kinetics, synthetic data from known parameters, fit and identifiability labels, and the
+  SBML ecosystem on the result (libSBML, sbmlutils, sbmlode, libroadrunner, sbmlsim scans, in-silico experiments,
+  sensitivity, COMBINE/PEtab/SBGN export).
+
+## [Unreleased]
+
+### Changed
+
+- The documentation deploys from `main` (GitHub lets only `main` publish the site); the test and documentation badges
+  show `main`.
+
+### Removed
+
+- The `coverage-badge` dependency and the `coverage-badge` and `coverage-all` tasks (the badge generator does not run
+  on Python 3.14); `test-cov` reports coverage.
+
+## [0.7.0] - 2026-12-03
+
+### Changed: repository layout (entries below name modules without the `phoskintime.` prefix)
+
+- The library moved into the package `phoskintime/` and is imported as `phoskintime.<module>`; `config.toml` and the
+  prior files moved to `configs/`; `priors_legacy.toml` was removed.
+
+### Added
+
+- **In-silico experiments** on a fitted model (`networkmodel.sim`, issues #90-#92, #95, #96): kinase inhibition and
+  knockout, gene knockdown, edge removal, timed drug and washout, stimulus withdrawal, dose-response and design D5;
+  bands over posterior draws; the experiment bundle with lineage; the browser engine (SBML compiled to WebAssembly
+  with sbmlsim-core) with a go/no-go check; a conformance suite (roadrunner, sbmlsim, browser engine) on golden
+  synthetic models. Command line `phoskintime simulate`, library `api.simulate`, and an Experiments card in the app.
+- Every fit writes its fitted model to `model/model.xml`; the run bundle carries it (`provenance/model/model.xml`).
+- **Standards archive** `phoskintime export standards --run <run> --out <dir>` (R1–R6, `networkmodel/exchange/standards.py`):
+  one COMBINE archive (pymetadata) with the SBML model at θ̂ (sbmlutils), its equations (sbmlode), SBGN PD and AF maps
+  (libsbgnpy, `exchange/sbgn.py`), CellML (sbml2cellml, `exchange/cellml.py`), sbmlsim experiments (the timecourse and
+  design D5, `exchange/experiments.py`), a global sensitivity (Morris or Sobol) and the PEtab v2 problem; every part is
+  validated and the experiments rerun from the extracted archive. sbmlsim 0.63 has no SED-ML: the experiments are
+  sbmlsim simulations as JSON (KNOWN_ISSUES V37). Annotations are checked against the identifiers.org registry
+  (`exchange/combine.py`).
+- **Generated model equations** in the docs (`tools/build_equations.py`, sbmlode; run by `docs-build`), and the page
+  "Standards and tools" with each tool's role and citation (`networkmodel/exchange/credits.py`; THIRD_PARTY.md).
+- **Mechanism files** (`models/*.toml`, format `phoskintime-mechanism/1`, `networkmodel/mechanism.py`): the reactions
+  and rate laws of PhosKinTime's four models are files; a run can name its own (`[networkmodel] mechanism`,
+  `--mechanism`), for another PTM type or other rate laws (example: `models/examples/acetylation_mm.toml`). The four
+  built-in files reproduce the v0.7.0 plans exactly.
+- **Second fit engine** `fit_engine = "pypesto"` (`networkmodel/fit_pypesto.py`): AMICI forward/adjoint sensitivities
+  with fides, in the new `amici` pixi environment; both engines score with PhosKinTime's objective.
+- **MCMC posterior** with zeus (`networkmodel/posterior_zeus.py`; `[networkmodel.posterior] method = "mcmc"`): from
+  the Laplace start, per protein or the whole network, HDF5 checkpoints and resume, MPI (`pixi run posterior-mcmc`) or
+  a multiprocessing pool, corner plots with the Laplace ellipses.
+- Config sections `[networkmodel.posterior]`, `[networkmodel.posterior.mcmc]`, `[analysis.ensemble]`,
+  `[analysis.cbc_dec_26]` (`networkmodel/sections.py`; unknown keys refused).
+- **Three ways to use PhosKinTime**, as KinOpt and TFOpt: the command line `phoskintime` (`example`, `validate`,
+  `run`, `bundle create|verify|inspect`, `analyze <name>`, `export sbml|petab`, `app`, `prep`, `clean`), the guided
+  app in the browser (`phoskintime app`, `networkmodel/app/`, standard library only) and the library
+  (`networkmodel.api`: `validate_inputs`, `run`, `read_results`, `make_bundle`, `check_bundle`, `write_example`).
+- **Run bundles** for PhosKinTime-Vis (`common/bundle`, contract 1.0 in `contracts/phoskintime/1.0`); every run
+  writes `<run>/<run name>.pkt.zip` (`--no-bundle`).
+- Run bundle tables `sensitivity` (the Morris indices, when the run computed them) and `steady_state` (per protein R,
+  P_unphos, P_phos, P_total at the end of the steady-state simulation); `steady_state_protein_summary.csv` gains a
+  `time` column (the final time; no value changes). phoskintime-vis's Sensitivity and Steady-state panels get data.
+- `phoskintime example`: a synthetic example project (`networkmodel/example.py`, also the end-to-end test inputs).
+- `optimization/frechet_selection.csv`: the Fréchet distances of the kept fit by layer (formerly only inside the
+  dashboard pickle), also in the bundle's `metrics`; the fit is kept by its objective, not by these distances.
+- Brand marks in the KinOpt/TFOpt family style (`tools/build_brand.py`, `docs/assets/brand/`); documentation on
+  `zensical.toml` with the logo, a command-line page, an app page, a library page and the run-bundle page; README in
+  the sibling layout. The release workflow gains a `pypi` job (trusted publishing from the GitHub environment `pypi`,
+  gated by a smoke test of the installed wheel).
+
+- **Tutorials** 00–11 (`notebooks/NN_*.ipynb`, synthetic example, each step cross-referenced to the matching
+  KinOpt/TFOpt tutorial), executed and rendered into the documentation by `tools/build_tutorials.py` (`docs-build`,
+  `docs-tutorials`). The series starts with the model (01: mechanism files, the SBML model, a mechanism of your own)
+  and covers the fit in sbmlsim or AMICI/pyPESTO (07), profiles, the Laplace posterior, zeus MCMC and prediction bands
+  (09) and the exports (10); the JAX building-blocks notebook was removed. Notebooks 00–06 run in the unit suite.
+- `api.problem(config)`: the estimation problem of a config (network, System with its mechanism and SBML model, θ
+  layout, resolved prior, objective) built in-process without fitting.
+- A captioned video of the app on its documentation page (`tools/record_app_video.cjs`).
+- Docstrings (Google style) for every public module, class, function and method of the library, for the API
+  reference; about 20 docstrings that misdescribed the code were corrected (docstring-only changes, checked by
+  `tools/check_docstring_only.py`).
+
+### Changed
+
+- Run bundle contract 1.1: identifiability columns of `parameters` and `profile_likelihood`, the profile walk's record
+  and the fitted model in `provenance/`, the all-versions DOI; 1.0 bundles are still checked.
+- Parallel work scales to the machine by default (all available cores but one): `cores = 0` is the new value in
+  `config.toml` (was 80), and post-run profiles, the app and the AMICI/pyPESTO comparison no longer default to one.
+- A finished run is not changed (D2 P6): `analyze profiles`, `design`, `insights` and `temporal` write under
+  `<run>/analysis/<name>/` (or an `--out` outside every run), each with a `record.json`.
+- Fixed parameters (no data influence, e.g. a data-driven TF's own rates) are left out of the prior term; runs
+  fitted before rebuild with their own convention (`priors_resolved.csv`, column `fixed_in_term`).
+- The time-resolved export evaluates the run's own SBML model (every family, mechanism file, data-driven TFs); its
+  agreement with the fit is accepted within 5e-8 of the largest state (formerly 2e-7 absolute).
+- A kinase acting as a TF under `tf_kinase_input = "drive"` is written with its drive in the SBML (not Kt/c_k), so a
+  kinase knockout is defined.
+- **Defaults (owner decisions 2026-12-02, Part E evidence in .final/reports/E_FREEZE_PROPOSAL.md):** `tf_orphan_policy = "data_drive"` (was `proxy`: on B4–B7 the data term is 6.0–9.5 % lower, almost all mRNA, and the ABL2 self-feedback of N31 is gone); `tf_kinase_input = "drive"` (was `activity`); `n_starts = 20` (was 5: B5 found its best minimum with 5 starts with probability 0.66, with 20 with 0.99). Finished runs that did not record an option rebuild with its former value.
+- Profile labels: a side is flat (unbounded) only if its converged refits stay below the threshold and reach the
+  box bound (one point suffices: sbmlsim's adaptive walk steps to the bound in one step when the profile is flat), or
+  if the data-only reference sits on that bound; a walk that stops short of the bound is "not assessed".
+- SBML: a TF that is a kinase enters the TF input as `K * tf_activity_time` (1 min): the units are consistent (no libSBML 10513 warning on `TFinput_*`), the numbers unchanged (KNOWN_ISSUES V33). New option `tf_kinase_input = "activity" | "drive"` (default "activity"); "drive" uses the dimensionless drive K.
+- Output cleanup: the pymoo/JAX-era files are no longer written (`pareto_X.npy`, `pareto_F.npy`, `pareto_F.csv`, `pareto_front.xlsx`, `fit_result.pkl`, `correlation_*`, `dist_*`, `distribution_gene_params.png`, `optimized_entities.json`, `pred_*_picked.csv`); the fit's Fréchet distances stay in `optimization/frechet_selection.csv`; `phoskintime analyze accumulators` reads `model_trajectories.csv`.
+- New option `fit_tolerance` (default 1e-12): ftol/xtol/gtol of sbmlsim's least squares in every fit; sbmlsim's default 1e-8 stopped up to 2.2e-5 (relative objective) above the minimum on the real models (KNOWN_ISSUES V40; owner decision).
+- PEtab observables (the problem sbmlsim and AMICI fit) floor the fold change like PhosKinTime: `max(x, 1e-12) / max(base, 1e-12)` (KNOWN_ISSUES V39; owner decision).
+- **`phoskintime analyze temporal` runs in sbmlsim** (R7): Sobol indices of every protein's total amount over time on
+  the run's SBML model, in one scan; it varies c_k and each TF's A, B, C, D and tf_scale (the A5 set, which was never
+  committed: the former script varied the TFs' E_i, KNOWN_ISSUES V36). Tables `gsa_<protein>.csv` next to the
+  heatmaps; `--samples` must be a power of two; `--seed`. The engine agrees with the former SALib implementation
+  within 0.011 in the total-order indices (models 0/1/2/4, synthetic).
+- Exported SBML models cite sbmlutils, pymetadata and libSBML with the release DOI of the installed version.
+- Docs math: `pymdownx.arithmatex` in generic mode with `\( \)` and `\[ \]` delimiters for KaTeX (the former
+  settings were not arithmatex options, so no math was protected from Markdown).
+- `scripts/` is gone: the user-facing analyses are `networkmodel/analysis/` (`phoskintime analyze`), the SBML and
+  PEtab exports `networkmodel/exchange/` (`phoskintime export`), `common/utils/tables.py` is
+  `phoskintime analyze kinopt-tables`; the LK-1/LK-2 entry checks moved to `tools/`, the CBC 2026 poster figures to
+  `tools/cbc_dec_26.py` (any protein of a run); the other EGFR provenance scripts are removed.
+- The docs deployment builds with the pinned Zensical of the pixi docs environment and deploys from `global`
+  (it was set to `main`).
+- networkmodel: a failed multistart is an error (P4). The silent fallback to one start from the default parameters
+  is gone; the run exits non-zero and `metadata.json["multistart"]` records `requested`, `status: "failed"` and the
+  error. A finished multistart records `requested`, `completed` (successful starts), `failed`, `resumed` and
+  `resumed_start_ids` (starts taken from checkpoints) next to the existing per-start record.
+
+### Fixed
+
+- Runs with `initial_condition_policy = "steady_state_all"`: the exported model (`model/model.xml`, used by in-silico
+  experiments and the bundle, and the standards archive) starts from the fit's rest state, not from the data values
+  (KNOWN_ISSUES V45).
+- `analyze summary` counted no two-sided and no flat parameters.
+- `validate` accepts a mechanism path relative to the config folder, reports a config that does not load instead of a
+  traceback, and warns about short time series; kinases without protein data are logged.
+- The app's "profile likelihood" setting profiles every parameter (`profile_indices = "all"`), keeps the chosen
+  experiment target, and shows only the last state of progress bars.
+- `analyze kinopt-tables` reads workbooks that follow the file contract and needs only its output folder.
+- Profile likelihood intervals could be too narrow (KNOWN_ISSUES V44): the walk now re-optimises every step also from
+  jittered restarts, in parallel over parameters and restarts, with results independent of the number of workers
+  (`profile_walk`, `profile_restarts`, `profiles/profile_walk.json`; `profile_walk = "legacy"` reproduces earlier
+  results).
+- The wheel ships the mechanism files (`share/phoskintime/models`): an installed package could not build a network.
+
+### Removed
+
+- The prior option `noise_var = "pilot"` (it could not run): a priors file that sets it is refused.
+- **Orphan-TF policies `proxy`, `state` and `drop`** (owner decision 2026-12-02): `tf_orphan_policy = "data_drive"` is the only policy (KNOWN_ISSUES N31). A TF without the chosen data still falls back to its own state or loses its edges (`data_drive_fallback`). A finished run made with `proxy` cannot be rebuilt. The data-driven TFs' own rate parameters stay fixed and are left out of the prior term.
+- **Config keys** (owner decision 2026-12-02; an old config that sets them loads and ignores them): `loss`, `weighting_method_protein/_rna/_phospho`, `[networkmodel.models] available_models`, `app_name`, `version`, `parent_package`, `citation`, `doi`, `github_url`, `docs_url` (from the package and CITATION.cff, `config_loader.project_info`), `fc_baseline_near_zero` (1e-12, a constant), `sensitivity_top_curves` (20), the `[networkmodel.hyperedge_preprocessing]` keys `output_subdir`, `batch_size`, `plot_generation`, `csv_export`, `[paths] results_dir` and `logs_dir`, and the `[analysis.cbc_dec_26]` section (now the options of `tools/cbc_dec_26.py`). `use_initial_condition_from_data` merged into `initial_condition_policy`: its `false` is the new value `"model_defaults"`.
+- `tests/test_golden_problem.py` and `tests/fixtures/golden_problem/`: bit identity with commit 5ae4d13 under the legacy defaults (proxy, L-BFGS-B, `--multistart-parallel`), none of which exists any more.
+- `posterior_sampling`, `posterior_num_samples`, `bayes_chains` (use `[networkmodel.posterior]`);
+  `bayes_sigma_prior_sd` renamed `sigma_prior_sd` (same value). Old configs are refused with the replacement named.
+- The JAX backend (owner decisions PHASE_FINAL_ADD5/ADD6 D): the JAX right-hand side, the JAX optimizers
+  (L-BFGS-B, projected gradient, SLSQP) and their multistart, the NUTS posterior (numpyro), the hyperparameter scan and
+  the JAX profile walk. The fit, the profiles and the posterior run in sbmlsim on the run's SBML model / PEtab problem;
+  every simulation runs in libroadrunner. jax, jaxopt, diffrax, optimistix, numpyro, optax and jaxtyping are no longer
+  dependencies.
+- Observable scaling (T1.3, `observable_scaling` = `analytic_scale` | `analytic_scale_offset`; owner decision
+  2026-12-02): the observable is the fold change; runs made with it are not rebuilt.
+- Config keys of the removed parts (`config_loader.RETIRED_KEYS`): `optimizer`, `lbfgsb_*`, `slsqp_*`,
+  `kkt_stationarity_tol`, `max_iter` / `n_gen`, `multistart_parallel`, `hyperparam_scan`, `posterior_num_warmup`,
+  `bayes_pooling`, `bayes_tau_scale`, `bayes_target_accept`, `bayes_max_tree_depth`, `profile_method`,
+  `profile_stop_after`, `profile_grid_size`, `observable_scaling`, and their command-line flags. A config that sets
+  one is refused with the reason. (`fit_engine` returned with "sbmlsim" | "pypesto"; "jax" stays refused.)
+- Both Streamlit dashboards (`dashboard/`, `networkmodel/dashboard_app.py`, the `dashboard`, `dashboard-dev` and
+  `network-dashboard` tasks), the dashboard pickle `artifacts/dashboard_bundle.pkl` (`networkmodel/dashboard_bundle.py`;
+  PhosKinTime-Vis reads the run bundle instead), the compatibility package `global_model/`,
+  `common.external_results.inspect_external_results` (dashboard only), the legacy Streamlit app
+  `scripts/legacy/compare_mechanisms.py` and `scripts/export/export_model_documentation.py` (failed at import since
+  before v0.7.0, KNOWN_ISSUES V26). Their last commit is 6d73041.
+- Dependencies used only by removed code (owner approval): streamlit, ansi2html, gravis (default environment),
+  adjusttext, scikit-learn, graphviz, python-graphviz; pixi.lock drops 22 packages, no version changes.
+- `mkdocs.yml` (replaced by `zensical.toml`), and outdated documentation (dashboard guides, the old CLI reference,
+  the scripts page, unreferenced images and the LC-MS background page).
+
+- **protwise** (the per-protein ODE workflow) and everything only it used (owner decision, 2026-11-30): the
+  `protwise/` package, the `model` and `all` CLI commands and the `model` / `phoskintime-all` pixi tasks, the
+  dashboard's ProtWise launcher, panel and "PhosKinTime all" entry, the `[ode]` section of `config.toml`,
+  `config/config.py`, `config/helpers/`, `common/utils/latexit.py`, the protwise report helpers in
+  `common/utils/display.py`, the linear initial-condition helpers in `common/initial_conditions.py`,
+  `networkmodel.backend.optimize_scalar_objective_tracked`, the protwise branch of
+  `scripts/export/export_model_documentation.py`, `scripts/analysis/protwise_drive_check.py`,
+  `examples/protwise_optimization_sanity.py`, notebook 03, the protwise documentation pages (models, steady state,
+  parameter estimation, confidence intervals, knockout, plotting) and their tests. Baselines B1 and B3 (protwise) leave
+  the parity set. The network model is unchanged: networkmodel modules now import `setup_logger` from
+  `config.logconf`, and `config/constants.py` keeps only the `[paths]` constants (the shared log folder is now
+  `<logs_dir>/phoskintime_logs`). KNOWN_ISSUES entries on protwise are kept and marked closed.
+
+## [0.7.0a1] - 2026-11-30
+
+Pre-release. A software release of the work since v0.6.0: the optimiser and identifiability work (branch opt/2026-12)
+and phase MX (branch mx/2026-12). **No scientific claims are made from this pre-release.** The shipped KinOpt workbook
+was produced with a KinOpt defect that builds kinase activities from other proteins' series (KNOWN_ISSUES N38), so
+every KinOpt-based weight and c_k prior centre is provisional, and protwise results on that workbook are invalid. The
+identifiability labels are provisional (N30). v0.7.0 is reserved for the contract freeze, whose scientific report
+uses corrected inputs.
+
+### Phase MX M3 (branch mx/2026-12) — changed results
+
+- Review fixes for the new options: `tf_data_drive_measurement = "phospho"` now sees the orphan TF's own sites; SBML export refuses runs with another orphan policy, weight smoothing or pre-equilibration; empirical-Bayes members in an indefinite Hessian direction are left out of μ as well as τ; `scripts/analysis/temporal_sensitivity.py` keeps its orphan-TF redirection.
+- **Default prior: log-normal (PRIOR-B, owner DECISIONS_M2 1).** `priors_lognormal.toml` is the new default
+  (`[networkmodel] prior_file`): ln θ ~ N(ln design middle, ((ln max − ln min)/4)²) for rates and scales; c_k on the
+  KinOpt β when 0 < β inside the design box, else the design middle (recorded); tf_scale flat; strength one
+  pseudo-observation per parameter (κ₁ = mean_m λ_m · noise_var_m / N_m over modalities with N_m > 0 and λ_m > 0;
+  `noise_var = "design_delta"`: δ² = 0.01 per modality; options `"pilot"`, σ̂² = RSS/n_eff of one prior-off fit, and a
+  per-modality table; rule and values recorded in metadata.json and priors_resolved.csv), summed. Every networkmodel fit with the default
+  config changes (B4–B7); B1–B3 (protwise, notebook 04) are unchanged. `priors_legacy.toml` reproduces the v0.6.0 prior.
+- **Pooling** (`[group.<name>] pooling`, any group but `tf_scale`, optional `group_by` subgroups): `"none"` (default),
+  `"fixed_tau"` (μ fitted, τ fixed, default 1.0) or `"empirical_bayes"` (μ, τ from a Laplace-approximate marginal
+  likelihood in an outer loop around the fit; stops when μ and τ settle in two consecutive iterations, at most 50,
+  and flags non-convergence). Intended for large networks. Options only; the default is unchanged.
+  Estimating τ jointly with the kinases under MAP was removed (it collapses τ; KNOWN_ISSUES N27/N29).
+- **Restart from stall (N26 2b).** An L-BFGS-B run that stops `near_converged` is restarted once with a fresh
+  L-BFGS-B from its end point (fits, multistart starts, data-only reference, profile refits); `restarts` and
+  `status_before_restart` are recorded. Results change where a stop was near_converged.
+- New option, default unchanged: `[networkmodel] parameterisation = "softplus" | "log"` (`--parameterisation`):
+  optimizer coordinate of the positive parameters (T1.1). The softplus default is bit-identical to before; the
+  coordinate is recorded per run and readers of a finished run use the run's own value.
+- KNOWN_ISSUES N26 corrected: the objective's noise at tol 1e-8 is ≈ 3e-9 (not 1e-5); comparison thresholds adopted.
+- New, separate validation environment `validation/petab` (PEtab / pyPESTO / AMICI, own lock; main lock unchanged).
+
+### Phase MX (branch mx/2026-12), no result changes
+- Changed output (S6): `scripts/analysis/mechanistic_insights.py` takes transcriptional strength from the model's TF
+  terms, not from E_i (a dephosphorylation rate; N8). The `3_Saturation` sheet now has `Transcription_Gain`
+  (max_t synth_i(t)/A_i) instead of `TF_Efficacy_Alpha`, and `4_Feedback_Gain` has `TF_Weight` (the row-normalised TF
+  matrix weight) instead of `Efficacy_Alpha`. `scripts/analysis/temporal_sensitivity.py` uses the fitted network and
+  parameters of the run via `networkmodel.PosteriorObjective.load_run_system`, the code the rebuild uses (N31, 3c).
+  Its output changes for every run.
+- S6 (options only; defaults unchanged): `observable_scaling` scales are bounded below by 1e-6, with signed offsets
+  (`analytic_scale_offset` gave negative scales without the bound; DECISIONS_S6 3a). New `data_drive_fallback` =
+  `"state"` (default) | `"drop"` for TFs without the chosen data under `tf_orphan_policy = "data_drive"`. Runs that
+  predate the key are rebuilt with `"drop"`, their behaviour then. Under weight smoothing (λ > 0), all-zero
+  kinase-site rows also get uniform weights (3d). A c_k without data influence because its KinOpt weights are ~0 is
+  labelled "not identifiable: no data influence; set by the KinOpt weight (N32)" (3e): this changes the label text
+  of c_k[CDK1] in B4–B7 `parameter_status.csv` and adds `zero_influence.set_by_kinopt_weight` to `metadata.json`.
+
+- networkmodel options `tf_orphan_policy` = `"proxy"` (default) | `"state"` | `"data_drive"` | `"drop"` (N31) and
+  `weight_smoothing_kin` / `weight_smoothing_tf` (λ in [0, 1], default 0; N32). One shared implementation for the
+  runner and the rebuild; the unused proxy code in the model index, driver map and TF matrix is removed. Defaults
+  unchanged; every replaced orphan and dropped edge is now logged as a warning.
+- networkmodel option `[networkmodel] observable_scaling = "analytic_scale" | "analytic_scale_offset"` (closed-form
+  scale, and offset, per series at every evaluation). Default `"fold_change"`, unchanged.
+- networkmodel option `[networkmodel] initial_condition_policy = "steady_state_all"` (pre-equilibration of all states
+  under the pre-stimulus drive, implicit gradients; `steady_state_tol`). Default `"data"`, unchanged. `optimistix` is
+  now a direct dependency (same version as before, `pixi.lock` unchanged).
+- networkmodel: a restarted profile run resumes. The reference and every finished parameter are checkpointed in
+  `<output_dir>/profile_checkpoints/` (written atomically); rerunning the same command into the same output folder
+  repeats the fit and takes finished profiles from there. A checkpoint is used only if the fit, inputs, settings,
+  configuration, library source, package versions and grid size are unchanged; parameters with failed grid points
+  are computed again. Profile results are unchanged; worker summaries are now ordered by parameter index.
+- networkmodel: a restarted multistart fit resumes (P4). Every start that finishes is checkpointed at once in
+  `<output_dir>/multistart_checkpoints/` (start id, seed label, start vector, summary row and θ; written atomically),
+  for `multistart_parallel` "threads", "processes" and sequential runs; rerunning the same command into the same
+  output folder computes only the missing starts. A checkpoint is used only if the inputs, priors, recorded
+  settings, configuration, library source, package versions, start vector, bounds, optimizer settings, number of
+  starts, seed and parallel mode are unchanged; failed starts are computed again. Outputs and the selected start
+  equal those of an uninterrupted run.
+- networkmodel: the right-hand side's intermediates (K_raw, Kt, S, driver activity, TF input, effective synthesis)
+  come from one function, `rhs_aux`, which `rhs` calls. Fitted outputs bit-identical (B2, B4–B7).
+- New, off by default: time-resolved export (`--export-time-resolved`, `pixi run time-resolved --run-dir <run>`):
+  every model quantity at the knot times and on a continuous grid, computed by the right-hand side's own functions
+  from one solve (nothing re-interpolated), written to `time_resolved/`. Existing outputs unchanged;
+  `S_rates_picked.csv` is knot times only.
+- Declarative objective prior (PRIOR-A): `[networkmodel] prior_file` (new key; default `priors_legacy.toml`, which
+  reproduces the previous prior exactly) and `--prior-file`; `networkmodel/priors.py` validates the file, resolves it
+  per parameter and is the objective's only prior interface. Every run writes `priors_resolved.csv` (+ sha256 in
+  `metadata.json`). Fitted outputs bit-identical (B1–B7). Posterior rebuilds read the run's own resolved priors.
+
+### C1 final decisions (owner, branch opt/2026-12)
+
+- protwise multistart demo: start rule changed; fitted protwise results unchanged (notebook 03 uses the shared
+  multistart start generator, now log-uniform in physical space; its optimization/ tables change, its fitted
+  parameters and trajectories do not).
+- The data-only profile reference is the best usable refit from the fitted values and the best kept multistart
+  solutions (up to 5). Usable reference and profile points: converged (KKT ≤ 1e-6) or near-converged (≤ 1e-5, the
+  N26 noise level), with the status recorded per point; labels resting on near-converged evidence end in
+  "(approximate: near-converged)". "not assessed" only without a usable reference start or with fewer than two
+  usable points on a side. Profile labels change (more sides assessed); fitted values unchanged.
+- parameter_status.csv and metadata.json gain value_fit, value_data_only, profile_lower, profile_upper (threshold
+  crossings of the data-only profile) and fit_inside_interval; a fitted value outside its interval is marked
+  "fitted value set by the prior" and is not a point estimate. Without profiles the new columns are empty.
+- `PHOSKINTIME_PROFILE_WORKERS` (environment, default 1): number of parallel profile workers.
+- Profile reference refinement: a profile point that beats the data-only reference by more than 1e-5 triggers a
+  reference refit from that point and a full profile recompute (at most 3 rounds); parameters still beaten are
+  "not assessed (reference unstable)". Labels can change (B5: 16 of 21); fitted values unchanged.
+
+### C1 decisions (owner, branch opt/2026-12) — changed results
+
+- Profile likelihoods are data-only: the prior is off for the reference optimum (a data-only refit from the fitted
+  values, `profiles/profile_reference.json`) and for every profile refit. The grid is log-spaced in physical units,
+  centred on that reference, out to both bounds (≥ 3 points within one decade); each side is walked outward. Only
+  converged refits count; a side with fewer than two is "not assessed" (new labels "upper/lower limit only (other
+  side not assessed)"); points below the reference are flagged in metadata, not refitted. Threshold
+  χ²(1, 0.95)·f_ref/n_eff (n_eff = residuals without baseline rows): approximate; no proper likelihood yet (N6).
+  Changes every profile and identifiability label; fitted values unchanged.
+- Multistart starts 1..n−1 are log-uniform in physical space within the bounds (were uniform in the raw softplus box).
+  **Changed results**: different starts and kept fits on B2 and B4–B7 (kept objective +1e-5 to +8.5e-5 on B4–B6; flat
+  Dp_i move by up to ×1000).
+- The saturating model's tf_scale ceiling override (6 / 10) is removed; tf_scale and the A_i box follow one rule for
+  every model. **Changed results** for model 4 (B7: objective change < 1e-6).
+- metadata.json `solver_stats`: ODE solver steps, accepted/rejected steps and the max_steps fraction of one solve at
+  the fitted optimum. model_parameters_kinases.csv gains `Is_estimate`. Model 2 bounds raise without `idx.n_sites`.
+  The profile rebuild is cross-checked against the fit's data terms (`rebuild_check`).
+
+### Renamed: `n_gen` → `max_iter` (no result change)
+
+- The iteration limit of the ProjectedGradient optimizer is now `[networkmodel] max_iter` and `--max-iter`.
+  `n_gen` / `--n-gen` are still accepted (deprecation warning; giving both keys is an error); saved posterior/profile
+  run configs with `n_gen` still load.
+
+### Pre-merge round (owner decisions, branch opt/2026-12)
+
+- A_i bounds include the TF modulation factor ([B_min R_lo/(1 + tf_max/2), B_max R_hi (1 + tf_max)] when the
+  network has TF edges); the C_i upper bound includes the phospho outflux ((D_max + κ Dp_max) P_hi/R_lo, κ = 1, or the
+  maximum sites per protein for the combinatorial model). Fitted objective changes ≤ 6e-5 on B4–B7.
+- One c_k upper rule for all models, clip(0.1/var(Kmat), 5, 15); the sequential, combinatorial (2.5) and saturating
+  overrides are removed (no model needed its own limit; `CK_MODEL_LIMITS` is the place for a documented one).
+- Identifiability labels: interior parameters are "not assessed" unless profile likelihoods were run; then
+  "estimate (two-sided)", "upper limit only", "lower limit only" or "not identifiable (flat)". Only two-sided
+  parameters count as point estimates in parameter_status.csv, metadata and the export tables.
+- Prior centres checked: all inside their bounds (the prior is 24–28 % of the fitted objective on B4–B7).
+
+### Parameter bounds and identifiability (N22, owner decisions, branch opt/2026-12) — changed results
+
+- Rate constants B_i, D_i, E_i, Dp_i (1/min) and the c_k lower bound now come from the sampling design:
+  k_min = -ln(1-δ)/T, k_max = -ln(δ)/Δt_min of the modality's configured observation grid, δ = 0.1 (assumption: no
+  replicate data). For the default grids: 1.1e-4 to 9.21 /min (protein, phospho), 1.1e-4 to 0.576 /min (RNA). Replaces
+  the hard-coded constants (B_i 0.005–0.15, D_i 0.01–0.1, Dp_i 0.01–5, c_k ≥ 0.01, E_i 0–20/5/8). All networkmodel
+  fits change (B4–B6 objective −50 %, mainly phospho).
+- A_i and C_i bounds are coupled to the rate bounds and the fold-change range of the data (×/÷ 1.5):
+  A_i = [B_min R_lo, B_max R_hi], C_i = [D_min P_lo/R_hi, D_max P_hi/R_lo] (saturating: ×(1+R)), so every steady state
+  inside the data range is reachable; fitted A_i/C_i no longer stop on their bounds (B4–B6).
+- The c_k upper bound is the continuous rule clip(0.1/var(Kmat), 5, 15) instead of the step at var = 0.02 (N23, N25).
+  No fit reaches it (B4–B6 fitted values unchanged); random multistart start boxes change.
+- Parameters without data influence are detected when the network is built: a c_k whose kinase has only edges with
+  |α| <= 1e-12 (and no TF output) is fixed at its start value and reported as "not identifiable: no data influence"
+  (metadata.json `zero_influence`); sites without kinase inflow are reported (N24). B4–B6: c_k[CDK1] fixed, MAPK3_T_202
+  reported; fitted values unchanged.
+- Parameters within 1 % of a sampling-design bound are labelled "below resolvable rate (half-life > X)" or "above
+  resolvable rate (half-life < X)" (other bounds: "at optimizer bound"), in the new parameter_status.csv, metadata.json
+  `parameter_status`, and new status columns of model_parameters_{genes,genes_psites,kinases}.csv. Values unchanged.
+- Default optimizer: L-BFGS-B (`optimizer = "lbfgsb"`) with `n_starts = 5` seeded starts, the best kept; every start
+  is reported as converged (KKT <= 1e-6), near_converged (<= 1e-5) or not_converged (multistart_summary.csv,
+  metadata.json `multistart`). ProjectedGradient stays selectable. All networkmodel fits change (B4–B6 −3 to −5 % vs
+  ProjectedGradient at 200 iterations under the new bounds).
+- Review fixes (no fitted value changes): E_i of a protein without phosphosites is fixed and labelled "not
+  identifiable: no data influence"; a finite run with KKT residual <= pgtol is classed converged; c_k at its floor is
+  labelled by its time constant 1/c_k; the Dp flags in model_parameters_genes.csv match sites exactly; masked
+  parameters are no longer counted in the active set; multistart metadata states the start rule (one random stream).
+
+### Bounded optimizer (O01)
+
+No fitted result changes with the default settings (B2 and B4–B6 outputs are bit-identical).
+
+- New `[networkmodel] optimizer = "projected_gradient" | "lbfgsb"` (default `"projected_gradient"`) and `--optimizer`:
+  scipy L-BFGS-B on the raw box bounds with the jax gradient, for the fit, multistart and profiles.
+- The optimizer used, its stopping criteria, stop reason, KKT residual and active set are recorded in `metadata.json`.
+- Multistart and profile tables report the optimizer actually used and its own convergence status (multistart rows
+  said "converged" unconditionally before), and gain `stop_reason` (multistart also `kkt_residual`, `active_set_size`).
+- The log no longer says `n_gen` is "accepted but ignored": it is the optimizer iteration limit.
+
+## [0.6.0] - 2026-11-27
+
+### Round 2 (2026-11-26, owner decisions)
+
+- Posterior/profile rebuilds read the run's own recorded settings (scaling, time grids, baseline times, solver) from
+  its metadata.json, never the current config.toml; a different model is refused.
+- New config keys: `fc_baseline_near_zero` (fc_start), `drive_extrapolation` ("hold" default — the stimulation is
+  sustained in this dataset — or "baseline" with `drive_baseline_tau`); protwise `[ode.fit] ic_policy`
+  ("steady_state" default, "estimate" opt-in) and `ic_estimate_bounds`. Simulations past the last kinase knot warn.
+- SBML export re-enabled: the kinase drive is encoded exactly as the fit's PCHIP drive (piecewise cubic); the
+  exporter's own check passes (max RHS difference 5.6e-17 on the reference fit).
+- protwise initial conditions (results change): per species the measured t0 value, otherwise the model's own steady
+  state from the current parameters (e.g. R(0) = A/B), or an estimated value (opt-in); randmod starts from
+  independent site occupancies.
+- Documentation: k = 1.0 in protwise is a fixed, non-identifiable constant; the sequential model uses residue order as
+  reaction order.
+
+### Changed results (2026-11-26, owner decisions)
+
+Network model (results of earlier runs are not reproducible with this version):
+- **N20** sequential model: a measured site is compared with its occupancy (sum of the states in which it is
+  phosphorylated), in the loss, the export and the initial conditions.
+- **N9** combinatorial model: protein degradation D_i applies once per molecule (decay of state m = D_i + sum of the
+  phospho-site losses Dp_i of its sites).
+- **N5** one ODE solver setting (rtol = atol = 1e-8, max_steps 200000) for the fit, the exports, the steady-state run,
+  sensitivity and the posterior/profile rebuild (the fit used 1e-6, the export 1e-5/1e-7).
+- **N7** `scaling_method = "fc_start"`: each data series and each model trajectory is divided by its own value at the
+  baseline time (t = 0; first RNA time for RNA); bad baselines are skipped and counted; scaled observations are saved.
+- **N17** the kinase drive is a monotone cubic (PCHIP) through the measured points, identical in fit and exports; it is
+  held constant outside the measured range. The SBML export is blocked until it can encode this drive.
+
+Protein-wise model:
+- **P1** RNA is read at the RNA observation times for any time grid, also in the sensitivity analysis.
+- **P4** each gene starts from its own t = 0 data.
+- **P8** missing (NaN) targets are masked and counted; a failing gene no longer stops the run.
+
+### Clean-up without result changes (2026-11-26, owner decisions)
+
+- metadata.json records the effective settings of each run (loss, solver settings for fit/export/steady state, bounds,
+  weighting, scaling, kinase drive, seeds).
+- **N3** weighted MSE is the only loss (`loss = 0`; other values are rejected); the unused robust-loss module is deleted.
+- **N4** uniform weighting only; **N2** bounds only from the data-derived calculation (`[networkmodel.bounds]` removed);
+  **X8** inference keys moved to `[networkmodel]` (`profile_grid_size = 10`, the value in effect), misplaced keys warn.
+- **X12** the unused `[ode.bootstrap]` setting is removed; **P3** the `normalize_model_output` flag is removed.
+- **N10** the legacy numba `System.rhs` is retired; the steady-state |dy/dt| file now uses the fit RHS (its values change).
+- **N12** the PINN/NeuralODE code moved to `experimental/` and is refused by the runner.
+- **N6** posterior sampling is disabled (not a normalized likelihood); **N13** profile outputs say they are training-objective
+  differences, not likelihood profiles, and report convergence.
+- **N8/P9** parameter labels and docs match the equations.
+
+### Scientific and correctness fixes (2026-11-26, branch sci/2026-12)
+
+Each fix has a test and a before/after comparison against reference runs (B1–B5); see KNOWN_ISSUES.md.
+
+- **N1** networkmodel: the JAX right-hand side had no sequential (MODEL 1) branch, so sequential fits used the
+  distributive equations. Added; matches the numba `sequential_rhs` to 1e-12. Sequential results change.
+- **P1** protwise: RNA predictions are read at the RNA observation times (15 min, not 16) in the objective, the final fit
+  and the export, for the configured time grids. protwise fits change slightly.
+- **P2** protwise: the flat fit vector is split from the grids instead of hard-coded offsets 9/14/23.
+- **P7 (S7)** one seed (`--seed`) for the Morris sensitivity sampling and confidence intervals in both workflows
+  (protwise gains `--seed`; networkmodel now honours it).
+- **X11** logs, diagrams and sensitivity plots go to the run's output folder; concurrent runs no longer share or create
+  `results/` or `results_ABL2_network_hybrid/`.
+- **N11** the post-fit steady-state log checks each protein over time (it read the wrong array axis). Logs only.
+- **N16** the c_k correlation/boxplot and tf_scale plots show physical parameter values. Plots only.
+- **X13 (performance)** RHS objects are reused and JAX's persistent compilation cache is enabled (bit-identical results).
+  Jitting the post-fit objective evaluations (PERF-2) was tried and reverted: warm gain below 5 %.
+
+### Repository audit (2026-11), summary
+
+- KinOpt and TFOpt split out: the `kinopt/` and `tfopt/` packages were removed (last commit containing them: `6eb04fa`). KinOpt is a separate public repository (https://github.com/bibymaths/KinOpt); TFOpt is a separate tool whose repository is not yet public. PhosKinTime no longer runs either tool.
+- File contract for their result workbooks: `common/external_results.py` checks `kinopt_results.xlsx` / `tfopt_results.xlsx` (required sheets and columns, optional `Metadata` sheet, SHA-256). `phoskintime all` now runs preprocessing, checks these files, then runs the model. The dashboard keeps result viewers for both workbooks but no longer launches KinOpt or TFOpt.
+- Scripts reorganised into `scripts/analysis/`, `scripts/apps/`, `scripts/export/`, `scripts/figures/egfr_cbc2026/` and `scripts/legacy/`, each with a README. The KinOpt/TFOpt result apps, figure scripts and tutorial notebooks were removed with the packages.
+- Direct dependencies dropped from `pixi.toml`: `pymoo`, `statsmodels`, `cobyqa`, `optuna`, `py2cytoscape`.
+- Documentation updated: removed KinOpt/TFOpt commands and pages, added the External tools page and a repository layout page, corrected stale paths and commands, and the docs changelog page now includes this file.
+
 
 
 ### Documentation

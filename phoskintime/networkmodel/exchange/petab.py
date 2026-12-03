@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+"""Export a finished networkmodel run as a PEtab v1 problem (VAL / T1.5 Stage 1; no new dependency).
+
+The run is rebuilt from its own model specification (model_spec/, phoskintime.networkmodel.problem.load_problem: the fit's
+network, settings, priors and θ̂; the rebuilt objective at θ̂ is checked against the fit's), so the exported problem is
+the fit's objective, not a re-implementation of the config:
+
+- SBML (phoskintime.networkmodel.exchange.sbml.make_plan, every model family 0/1/2/4, the written SBML checked against
+  the plan with verify_rhs) plus one event at the first RNA time that stores R_<gene> in R4_<gene> (the RNA reference: a PEtab
+  observable cannot read a state at another time);
+- observables: protein total / its initial value, phospho site occupancy / its initial value (sequential: states
+  j..n; combinatorial: patterns with bit j), mRNA R / R4. The fold-change floor 1e-12 is not encoded (checked inactive
+  at θ̂). Under observation_model "log_fc_gaussian": observableTransformation "log" with σ_m = sigma_<m> estimated
+  with the problem's prior ln σ_m ~ N(ln δ_m, sd) (parameterScaleNormal, the bounds and θ̂'s σ_m of phoskintime.networkmodel.noise),
+  or the fixed σ_m = δ_m under noise_sigma "fixed";
+  under "linear_fc_mse": a normal noise with σ_m = sqrt(N_m / (2 λ_m)) (N_m the rows of the modality's MSE,
+  baseline rows included), so the PEtab −log likelihood is the PhosKinTime data term plus a constant;
+- measurements: the loss rows that enter the data term, without the baseline rows (observed fold change exactly 1);
+- conditions: one ("c0"); parameters: the run's priors (Prior.to_petab: objective and initialization priors), the
+  physical box (zero-influence parameters estimate 0), nominal value θ̂, ids mapped to the SBML ids.
+
+Self-check (no AMICI): every observable formula evaluated on the fit's own trajectory at θ̂ must equal PhosKinTime's
+prediction of that row (relative 1e-10). Outputs in --out: model.xml, observables.tsv, measurements.tsv,
+conditions.tsv, parameters.tsv, problem.yaml, phoskintime_reference.tsv (PhosKinTime's prediction per measurement row),
+phoskintime_reference.json (objective at θ̂ term by term, the run's settings, the predicted constant offset).
+
+Refused (no PEtab v1 form here): fixed_tau pooling outside mode 'penalty'.
+initial_condition_policy steady_state_all exports as pre-equilibration with the drive held at t0
+(_pre_equilibration). weight_smoothing_estimate exports: the fitted λ_kin, λ_tf are SBML parameters in the site-drive
+and TF-input rules (exchange.sbml.smoothing_expressions).
+tf_orphan_policy data_drive exports: a driven TF's activity is the TFD_<TF> PCHIP input of the model (N31), and its
+observations are not measurements (the fit's loss does not have them either).
+
+Usage: pixi run phoskintime export petab --run <run folder> --out <folder>
+Then:  pixi run --manifest-path validation/petab/pixi.toml compare -- --problem <folder>/problem.yaml
+
+See Also:
+    - [PEtab](https://github.com/PEtab-dev/PEtab) ([Schmiester et al. 2021](https://doi.org/10.1371/journal.pcbi.1008646)):
+      [docs](https://petab.readthedocs.io/en/latest/), [tutorial](https://petab.readthedocs.io/en/latest/v1/tutorial/tutorial.html)
+    - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.24731998)):
+      [docs](https://matthiaskoenig.github.io/sbmlsim/), [tutorial](https://matthiaskoenig.github.io/sbmlsim/petab/)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from phoskintime.networkmodel.exchange.sbml import make_plan, num, sid, verify_rhs
+
+
+def name_map(idx) -> dict[str, str]:
+    """PhosKinTime parameter name -> SBML parameter id (make_plan's ids).
+
+    Names have the form ``tf_scale``, ``c_k[<kinase>]``, ``A_i[<gene>]`` ... ``E_i[<gene>]`` and
+    ``Dp_i[<gene>_<site>]``.
+
+    Args:
+        idx: Model index (needs ``kinases``, ``proteins`` and ``sites``).
+
+    Returns:
+        dict[str, str]: Parameter name to SBML id.
+    """
+    out = {"tf_scale": "tf_scale", "lambda_kin": "lambda_kin", "lambda_tf": "lambda_tf"}
+    for k in idx.kinases:
+        out[f"c_k[{k}]"] = sid("ck", k)
+    for i, g in enumerate(idx.proteins):
+        for grp, short in (("A_i", "A"), ("B_i", "B"), ("C_i", "C"), ("D_i", "D"), ("E_i", "E")):
+            out[f"{grp}[{g}]"] = sid(short, g)
+        for s in idx.sites[i]:
+            out[f"Dp_i[{g}_{s}]"] = sid("Dp", g, s)
+    return out
+
+
+def refused_settings(eff: dict, opts: dict, prior) -> list[str]:
+    """The run settings that have no PEtab v1 form here (see the module docstring); empty if the run exports."""
+    why = []
+    if prior is not None and prior.n_hyper and prior.mode != "penalty":
+        why.append("prior hyperparameters (pooling fixed_tau) outside mode 'penalty'")
+    return why
+
+
+def _refuse(eff: dict, opts: dict, prior) -> None:
+    """Stop the export for run settings that have no PEtab v1 form here (``refused_settings``).
+
+    Raises:
+        SystemExit: Listing every refused setting.
+    """
+    why = refused_settings(eff, opts, prior)
+    if why:
+        raise SystemExit("PEtab export refused: " + "; ".join(why))
+
+
+def series_formula(plan, idx, y0, modality: str, p: int, s: int) -> tuple[str, str]:
+    """(observable id, formula) of one measured series.
+
+    mRNA: ``R_<gene> / R4_<gene>``. Protein: sum of the gene's protein states divided by its initial value. Phospho:
+    sum of the states carrying site ``s`` (distributive/saturation: the site state; sequential: states ``s`` to the
+    last; combinatorial: patterns with bit ``s``) divided by its initial value. Numerator and denominator are floored
+    at ``phoskintime.networkmodel.baselines.FC_FLOOR`` as PhosKinTime's fold change (``max(x, 1e-12) / max(base, 1e-12)``; owner
+    decision 2026-12-02), so the PEtab observables equal PhosKinTime's predictions also where a state reaches 0.
+
+    Args:
+        plan: Export plan from ``make_plan`` (uses ``state_map`` and ``model_code``).
+        idx: Model index.
+        y0 (np.ndarray): Initial state vector (for the reference values).
+        modality (str): ``"mrna"``, ``"protein"`` or ``"phospho"``.
+        p (int): Protein index.
+        s (int): Site index within the protein (phospho only).
+
+    Returns:
+        tuple[str, str]: Observable id and observable formula.
+    """
+    from phoskintime.networkmodel.baselines import FC_FLOOR
+
+    floor = num(FC_FLOOR)
+
+    def fc(numerator: str, base: float) -> str:
+        return f"max({numerator}, {floor}) / {num(max(float(base), FC_FLOOR))}"
+
+    gene = idx.proteins[p]
+    off = int(idx.offset_y[p])
+    if modality == "mrna":
+        return sid("obs_mrna", gene), f"max({sid('R', gene)}, {floor}) / max({sid('R4', gene)}, {floor})"
+    states = plan.state_map
+    if modality == "protein":
+        n = (1 << len(idx.sites[p])) if plan.model_code == 2 else 1 + len(idx.sites[p])
+        names = states[off + 1: off + 1 + n]
+        base = float(np.sum(y0[off + 1: off + 1 + n]))
+        return sid("obs_protein", gene), fc(f"({' + '.join(names)})", base)
+    site = idx.sites[p][s]
+    if plan.model_code == 2:
+        ks = [off + 1 + m for m in range(1 << len(idx.sites[p])) if m & (1 << s)]
+    elif plan.model_code == 1:
+        ks = [off + 2 + k for k in range(s, len(idx.sites[p]))]
+    else:
+        ks = [off + 2 + s]
+    base = float(np.sum(y0[ks]))
+    return sid("obs_phospho", gene, site), fc(f"({' + '.join(states[k] for k in ks)})", base)
+
+
+def export(run: Path, out: Path, *, overwrite: bool = False) -> dict:
+    """Export a finished run as a PEtab v1 problem (see the module docstring for the content).
+
+    Rebuilds the run's problem from ``<run>/model_spec/`` (``phoskintime.networkmodel.problem.load_problem``), writes the PEtab
+    files and the two ``phoskintime_reference`` files to ``out``.
+
+    Args:
+        run (Path): Finished networkmodel run folder.
+        out (Path): Output folder (created).
+        overwrite (bool): Replace an existing ``problem.yaml``.
+
+    Returns:
+        dict: The content of ``phoskintime_reference.json`` (objective at θ̂ term by term, settings, self-check).
+
+    Raises:
+        SystemExit: If ``problem.yaml`` exists without ``overwrite``, the run uses a refused setting, the
+            protein/phospho reference time is not the first time, or the observable self-check fails.
+    """
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.problem import ModelSpecError, load_problem
+    from phoskintime.networkmodel.run_settings import load_run_settings
+
+    run, out = Path(run), Path(out)
+    if (out / "problem.yaml").exists() and not overwrite:
+        raise SystemExit(f"{out / 'problem.yaml'} exists; use --overwrite")
+    P.set_mode_from_run(run)
+    eff = load_run_settings(run)
+    problem_def = load_problem(run)  # P2: the rebuilt objective at θ̂ equals the fit's
+    if problem_def.theta_hat is None:
+        raise ModelSpecError(f"{run}: the fit has not finished (no model_spec/theta_hat.npy)")
+    return export_problem(problem_def, np.asarray(problem_def.theta_hat, dtype=float), out, eff=eff,
+                          label=str(run))
+
+
+def export_problem(problem_def, theta, out: Path, *, eff: dict, label: str = "", log_parameters: bool = False,
+                   noise_variance: float = 0.5) -> dict:
+    """Write the PEtab v1 problem of a ``phoskintime.networkmodel.problem.Problem`` with nominal values ``theta`` (raw).
+
+    The same content as ``export`` (see the module docstring); the SBML model is written with sbmlutils
+    (``phoskintime.networkmodel.exchange.sbml_model``, R1/R2). Used by ``export`` for a finished run (θ̂) and by the fit
+    (``phoskintime.networkmodel.fit_sbmlsim``, θ_start) before the run has a θ̂.
+
+    Args:
+        problem_def: The finalised problem.
+        theta (np.ndarray): Raw parameter vector (nominal values of the parameter table, the self-check's point).
+        out (Path): Output folder (created).
+        eff (dict): The run's effective settings (``phoskintime.networkmodel.run_settings``).
+        label (str): The run, recorded in ``phoskintime_reference.json``.
+        log_parameters (bool): Estimate ℓ = ln θ instead of θ for every estimated parameter on the log scale (the
+            model gets ``ln_<id>`` with θ = exp(ℓ) by an assignment rule; the table has bounds, nominal values and the
+            prior on ℓ: ``normal`` for ``parameterScaleNormal``, ``uniform`` over the ln bounds otherwise). PEtab v2
+            and sbmlsim define every prior as a density on the parameter's own value (their ``log-normal`` includes
+            the 1/θ Jacobian), so this is how the fit in sbmlsim keeps PhosKinTime's prior, the normal density on
+            ln θ (V28, owner decision), and its MAP in log coordinates (phoskintime.networkmodel.fit_sbmlsim).
+        noise_variance (float): observation_model "linear_fc_mse": the residual variance s of the noise,
+            σ_m = sqrt(s N_m / λ_m), so that the PEtab −llh is data term / (2 s) + constant. The default ½ gives
+            −llh = data term + constant. The profiles (phoskintime.networkmodel.profiles_sbmlsim) set s = σ̂² = f_ref / n_eff,
+            so that the likelihood-ratio threshold χ²(1, 0.95)/2 of sbmlsim is PhosKinTime's profile threshold
+            χ²(1, 0.95) f_ref / n_eff (DECISIONS_C1 item 1) on the data term.
+
+    Returns:
+        dict: The content of ``phoskintime_reference.json``.
+
+    See Also:
+        - [PEtab](https://github.com/PEtab-dev/PEtab) ([Schmiester et al. 2021](https://doi.org/10.1371/journal.pcbi.1008646)):
+          [docs](https://petab.readthedocs.io/en/latest/), [tutorial](https://petab.readthedocs.io/en/latest/v1/tutorial/tutorial.html)
+    """
+    from phoskintime.networkmodel import parameterisation as P
+    from phoskintime.networkmodel.exchange import sbml_model as sm
+    from phoskintime.networkmodel.options import from_run
+    from phoskintime.networkmodel.params import unpack_params
+
+    from phoskintime.networkmodel.baselines import FC_FLOOR
+
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    run = label
+    opts = from_run(eff)
+    # the reference the problem is checked against: the objective on the SBML model (phoskintime.networkmodel.objective_np)
+    problem = problem_def.numpy_objective()
+    prior = problem_def.prior
+    _refuse(eff, opts, prior)
+    sys_obj, idx, slices = problem.sys, problem.sys.idx, problem.slices
+    theta = np.asarray(theta, dtype=float)
+    n_model = max(sl.stop for sl in slices.values())
+    fitted = unpack_params(theta[:n_model], slices)
+    sys_obj.update(**fitted)
+    model_code = int(eff.get("model_code", 0))
+    # initial_condition_policy steady_state_all (PHASE_FINAL_ADD7 item 10): the model starts at the data-built state
+    # and every measurement is pre-equilibrated with the drive held at t0 (preeq_flag, t_drive; see _pre_equilibration)
+    steady = str(getattr(sys_obj, "ic_policy", "data")) == "steady_state_all"
+    if steady:
+        from phoskintime.networkmodel.simulate_sbml import _DataStart
+
+        plan_sys = _DataStart(sys_obj)
+    else:
+        plan_sys = sys_obj
+    plan = make_plan(plan_sys, fitted, drive_extrapolation=eff.get("drive_extrapolation"),
+                     drive_baseline_tau=eff.get("drive_baseline_tau"), model_code=model_code)
+    verified = verify_rhs(plan, plan_sys)  # the written SBML in roadrunner against the plan
+    y0 = np.asarray(plan_sys.y0(), dtype=float)
+    bt = dict(getattr(sys_obj, "baseline_times", None) or eff["baseline_times"])
+    if abs(float(bt["protein"]) - float(problem.time_grid[0])) > 0 or abs(float(bt["phospho"]) -
+                                                                         float(problem.time_grid[0])) > 0:
+        raise SystemExit("PEtab export: the protein/phospho reference must be the first time (the initial state)")
+    t_rna = float(bt["rna"])
+    for g in idx.proteins:  # R4_<gene>: R at the RNA reference time, stored by one event
+        plan.parameters[sid("R4", g)] = float(y0[int(idx.offset_y[idx.p2i[g]])])
+    trigger = f"geq(time, {num(t_rna)})"
+    if steady:
+        _pre_equilibration(plan, float(problem.time_grid[0]))
+        trigger = f"and({trigger}, lt(preeq_flag, 0.5))"  # not during the pre-equilibration
+    plan.events.append(("ev_rna_reference", trigger, [(sid("R4", g), sid("R", g)) for g in idx.proteins]))
+    ref_exprs = {}
+
+    log_model = str(getattr(sys_obj, "observation_model", "linear_fc_mse")) == "log_fc_gaussian"
+    tab = problem.residual_table(theta)
+    ld = problem.loss_data
+    lam = {"protein": problem.lambdas.get("protein", 1.0), "mrna": problem.lambdas.get("rna", 1.0),
+           "phospho": problem.lambdas.get("phospho", 1.0)}
+    times = np.asarray(problem.time_grid, dtype=float)
+    obs_rows, meas_rows, ref_rows, formulas = {}, [], [], {}
+    from phoskintime.networkmodel.backend import OBS_KEYS
+
+    for m, df in tab.items():
+        key = OBS_KEYS[m]
+        n_m = float(np.sum(np.asarray(ld[f"w_{key}"], dtype=float)))  # rows of the modality's MSE (legacy σ)
+        for r in df[df["in_likelihood"]].itertuples():
+            p = int(ld[f"p_{key}"][r.Index])
+            s = int(ld["s_pho"][r.Index]) if m == "phospho" else -1
+            oid, formula = series_formula(plan, idx, y0, m, p, s)
+            if steady and m != "mrna":  # the fold-change denominator: the sum at the rest point (a reference value)
+                numerator = formula.rsplit(" / ", 1)[0]  # max((sum), FC_FLOOR): the floored observable numerator
+                raw_sum = numerator[len("max("):numerator.rindex(", ")]  # (sum): SBML L3V1 (PEtab v1) has no max
+                ref = f"ref_{oid}"
+                if ref not in plan.parameters:
+                    plan.parameters[ref] = 1.0
+                    plan.parameter_units[ref] = "dimensionless"
+                    plan.rate_rules[ref] = f"preeq_flag * k_ref * (({raw_sum}) - {ref})"
+                    ref_exprs[ref] = raw_sum
+                formula = f"({numerator}) / max({ref}, {num(FC_FLOOR)})"
+            if oid not in obs_rows:
+                if not log_model:
+                    noise = num(math.sqrt(float(noise_variance) * n_m / float(lam[m])))
+                elif m in problem_def.noise.modalities:
+                    noise = f"sigma_{m}"
+                else:  # noise_sigma "fixed"
+                    noise = num(float(problem_def.noise.delta[m]))
+                obs_rows[oid] = {"observableId": oid, "observableFormula": formula,
+                                 "observableTransformation": "log" if log_model else "lin",
+                                 "noiseFormula": noise, "noiseDistribution": "normal"}
+                formulas[oid] = formula
+            t = float(times[int(r.time_index)])
+            meas_rows.append({"observableId": oid, "simulationConditionId": "c0", "time": t,
+                              "measurement": float(r.obs),
+                              **({"preequilibrationConditionId": "c_pre"} if steady else {})})
+            ref_rows.append({"observableId": oid, "time": t, "measurement": float(r.obs),
+                             "prediction": float(r.pred), "modality": m})
+
+    # Self-check: the observable formulas on the fit's trajectory equal PhosKinTime's predictions.
+    _, Y = problem.trajectory(theta)
+    rna_idx = int(np.argmin(np.abs(times - t_rna)))
+    worst = 0.0
+    import ast as _ast
+
+    for row in ref_rows:
+        k = int(np.argmin(np.abs(times - row["time"])))
+        env = {name: float(Y[k, j]) for j, name in enumerate(plan.state_map)}
+        env.update({sid("R4", g): float(Y[rna_idx, int(idx.offset_y[i])]) for i, g in enumerate(idx.proteins)})
+        if ref_exprs:  # the reference values: the sums at the rest point (the trajectory's first row)
+            env0 = {name: float(Y[0, j]) for j, name in enumerate(plan.state_map)}
+            env.update({ref: _eval(expr, env0, _ast) for ref, expr in ref_exprs.items()})
+        val = _eval(formulas[row["observableId"]], env, _ast)
+        rel = abs(val - row["prediction"]) / max(abs(row["prediction"]), 1e-300)
+        worst = max(worst, rel)
+    if worst > 1e-10:
+        raise SystemExit(f"PEtab self-check failed: observable formulas differ from PhosKinTime by {worst:.3g}")
+
+    names = list(problem_def.parameter_names)
+    nmap = name_map(idx)
+    if prior is not None:
+        par = prior.to_petab()
+        par["parameterId"] = [nmap[n] for n in par["parameterName"]]
+    else:
+        par = pd.DataFrame({"parameterId": [nmap[n] for n in names[:n_model]], "parameterName": names[:n_model],
+                            "parameterScale": "log"})
+    lo = np.asarray(P.to_physical_np(problem_def.lower[:n_model]), dtype=float)
+    hi = np.asarray(P.to_physical_np(problem_def.upper[:n_model]), dtype=float)
+    phys = np.asarray(P.to_physical_np(theta[:n_model]), dtype=float)
+    par["lowerBound"], par["upperBound"], par["nominalValue"] = lo, hi, phys
+    par["estimate"] = (hi > lo).astype(int)
+    # A fixed parameter (equal bounds, e.g. the synthesis of a data-driven TF, N31) has no prior in the table: its prior
+    # is a constant of the objective, and a prior truncated to one point has no density (PEtab v2 / sbmlsim refuse it).
+    fixed = par["estimate"] == 0
+    for col in ("objectivePriorType", "objectivePriorParameters", "initializationPriorType",
+                "initializationPriorParameters"):
+        if col in par.columns:
+            par[col] = par[col].astype(object)
+            par.loc[fixed, col] = None
+    nz = problem_def.noise
+    if nz.n:  # the estimated σ_m: the problem's bounds, θ̂'s value and its prior (phoskintime.networkmodel.noise)
+        lo_s, hi_s = nz.bounds_physical()
+        sig_hat = np.asarray(P.to_physical_np(theta[np.asarray(nz.index)]), dtype=float)
+        extra = [{"parameterId": f"sigma_{m}", "parameterName": f"sigma[{m}]", "parameterScale": "log",
+                  "lowerBound": lo_s[k], "upperBound": hi_s[k], "nominalValue": float(sig_hat[k]), "estimate": 1,
+                  "initializationPriorType": "parameterScaleUniform",
+                  "initializationPriorParameters": f"{math.log(lo_s[k])!r};{math.log(hi_s[k])!r}",
+                  "objectivePriorType": "parameterScaleNormal",
+                  "objectivePriorParameters": f"{math.log(nz.delta[m])!r};{float(nz.prior_sd)!r}"}
+                 for k, m in enumerate(nz.modalities)]
+        par = pd.concat([par, pd.DataFrame(extra)], ignore_index=True)
+    renamed = {}
+    if log_parameters:
+        before = list(par["parameterId"])
+        par, obs_rows = _to_log_parameters(plan, par, obs_rows)
+        renamed = dict(zip(before, par["parameterId"]))
+    # pooling fixed_tau (PHASE_FINAL_ADD7 item 5): the members' correlation, applied by load_sbmlsim
+    corr = prior.petab_correlation() if prior is not None and prior.n_hyper else {}
+    if corr:
+        pairs = [[renamed.get(nmap[a], nmap[a]), renamed.get(nmap[b], nmap[b]), float(rho)]
+                 for (a, b), rho in corr.items()]
+        (out / CORRELATION_FILE).write_text(json.dumps({"prior_correlation": pairs}, indent=1), encoding="utf-8")
+    else:
+        (out / CORRELATION_FILE).unlink(missing_ok=True)
+    sbml_check = sm.write_sbml(plan, sys_obj, out / "model.xml")
+    if sbml_check["errors"]:
+        raise SystemExit(f"PEtab export: the SBML model has {sbml_check['errors']} errors: {sbml_check['messages']}")
+    pd.DataFrame(list(obs_rows.values())).to_csv(out / "observables.tsv", sep="\t", index=False)
+    pd.DataFrame(meas_rows).to_csv(out / "measurements.tsv", sep="\t", index=False)
+    if steady:
+        pd.DataFrame({"conditionId": ["c_pre", "c0"], "preeq_flag": [1.0, 0.0]}).to_csv(
+            out / "conditions.tsv", sep="\t", index=False)
+    else:
+        pd.DataFrame({"conditionId": ["c0"]}).to_csv(out / "conditions.tsv", sep="\t", index=False)
+    par.to_csv(out / "parameters.tsv", sep="\t", index=False)
+    (out / "problem.yaml").write_text(
+        "format_version: 1\nparameter_file: parameters.tsv\nproblems:\n- condition_files: [conditions.tsv]\n"
+        "  measurement_files: [measurements.tsv]\n  observable_files: [observables.tsv]\n  sbml_files: [model.xml]\n",
+        encoding="utf-8")
+    pd.DataFrame(ref_rows).to_csv(out / "phoskintime_reference.tsv", sep="\t", index=False)
+    total, br = problem._objective_raw(theta)
+    br = {k: float(v) for k, v in br.items()}
+    ref = {"run": str(run), "model_code": model_code, "observation_model": "log_fc_gaussian" if log_model
+           else "linear_fc_mse", "objective_at_theta_hat": float(total), "breakdown": br,
+           "data_term": float(total) - br.get("prior", 0.0), "prior_term": br.get("prior", 0.0),
+           "n_measurements": len(meas_rows), "rhs_check": verified, "observable_self_check_max_rel": worst,
+           "rna_reference_time": t_rna, "parameterisation": P.get_mode(),
+           "constant_offset_note": ("PEtab −llh = data_term_factor × data term + Σ_rows [ln σ_m + ½ ln 2π] (linear model; "
+                                    "data_term_factor = 1/(2 noise_variance), 1 at the default ½)" if not
+                                    log_model else "PEtab −llh (log transformation) = PhosKinTime NLL at the same σ "
+                                    "+ Σ_rows ln(measurement) (the log-normal Jacobian)"),
+           "noise_variance": float(noise_variance) if not log_model else None,
+           "data_term_factor": 1.0 / (2.0 * float(noise_variance)) if not log_model else 1.0,
+           "constant_offset": (sum(math.log(math.sqrt(float(noise_variance) *
+                                                      sum(np.asarray(ld[f'w_{OBS_KEYS[m]}'], float)) /
+                                                      float(lam[m]))) + 0.5 * math.log(2 * math.pi)
+                                   for m in (r["modality"] for r in ref_rows))
+                               if not log_model else float(sum(math.log(r["measurement"]) for r in ref_rows)))}
+    (out / "phoskintime_reference.json").write_text(json.dumps(ref, indent=2, default=float) + "\n", encoding="utf-8")
+    return ref
+
+
+CORRELATION_FILE = "prior_correlation.json"
+
+
+def convert(v1_dir, v2_dir) -> Path:
+    """PEtab v1 -> v2 (``sbmlsim.fit.petab_v2.conversion.convert_v1``), carrying the prior correlation file; returns
+    the v2 YAML file."""
+    import shutil
+
+    from sbmlsim.fit.petab_v2.conversion import convert_v1
+
+    v1_dir, v2_dir = Path(v1_dir), Path(v2_dir)
+    convert_v1(v1_dir / "problem.yaml", v2_dir)
+    if (v1_dir / CORRELATION_FILE).is_file():
+        shutil.copyfile(v1_dir / CORRELATION_FILE, v2_dir / CORRELATION_FILE)
+    return v2_dir / "problem.yaml"
+
+
+def load_sbmlsim(yaml_file):
+    """``sbmlsim.fit.petab_v2.reader.from_petab`` with the prior correlation of the problem folder applied (pooling
+    fixed_tau: ``problem.prior_correlation``, a Gaussian copula of the members' marginal priors). Every sbmlsim step of
+    PhosKinTime (fit, profiles, Laplace, empirical Bayes) loads its problem with this.
+
+    Returns:
+        tuple: (OptimizationProblem, FitSettings).
+    """
+    from sbmlsim.fit.petab_v2.reader import from_petab
+
+    yaml_file = Path(yaml_file)
+    problem, settings = from_petab(yaml_file)
+    path = yaml_file.parent / CORRELATION_FILE
+    if path.is_file():
+        from sbmlsim.uncertainty.covariance import Covariance
+
+        pairs = json.loads(path.read_text(encoding="utf-8"))["prior_correlation"]
+        problem.prior_correlation = Covariance.correlation({(a, b): float(rho) for a, b, rho in pairs})
+    return problem, settings
+
+
+def _pre_equilibration(plan, t0: float) -> None:
+    """initial_condition_policy steady_state_all in PEtab (PHASE_FINAL_ADD7 item 10): ``preeq_flag`` (1 in the
+    pre-equilibration condition, 0 after), the drives read t_drive = t0 + (time − t0)(1 − preeq_flag), i.e. they are
+    held at t0 while the model is pre-equilibrated (PhosKinTime's rest point under the pre-stimulus drive; sbmlsim
+    integrates forward, which would otherwise use the late drive), and ``k_ref`` the rate of the reference values that
+    follow the fold-change denominators during the pre-equilibration (``export_problem``)."""
+    plan.parameters.update({"preeq_flag": 0.0, "t_zero": float(t0), "k_ref": 1.0, "t_drive": None})
+    plan.parameter_units.update({"preeq_flag": "dimensionless", "t_zero": "min", "k_ref": "per_min",
+                                 "t_drive": "min"})
+    plan.assignments["t_drive"] = "t_zero + (time - t_zero) * (1 - preeq_flag)"
+    plan.drive_time = "t_drive"
+
+
+def _to_log_parameters(plan, par, obs_rows):
+    """The ℓ = ln θ form of the estimated log-scale parameters (see ``export_problem``'s ``log_parameters``).
+
+    Returns:
+        tuple: (the new parameter table, the observable rows with σ_m written as exp(ℓ_σ)).
+    """
+    par = par.copy()
+    obs_rows = {k: dict(v) for k, v in obs_rows.items()}
+    rows = []
+    for r in par.to_dict(orient="records"):
+        pid = r["parameterId"]
+        if int(r.get("estimate", 1)) != 1 or str(r.get("parameterScale", "lin")) != "log":
+            rows.append(r)
+            continue
+        lid = f"ln_{pid}"
+        lo, hi, nom = math.log(float(r["lowerBound"])), math.log(float(r["upperBound"])), math.log(float(r["nominalValue"]))
+        new = {**r, "parameterId": lid, "parameterName": f"ln {r.get('parameterName', pid)}", "parameterScale": "lin",
+               "lowerBound": lo, "upperBound": hi, "nominalValue": nom,
+               "initializationPriorType": "uniform", "initializationPriorParameters": f"{lo!r};{hi!r}"}
+        if str(r.get("objectivePriorType", "")) == "parameterScaleNormal":
+            new["objectivePriorType"] = "normal"            # the density on ln θ, no Jacobian (V28)
+        else:                                                # flat: no prior term in PhosKinTime, uniform over ℓ here
+            new["objectivePriorType"] = "uniform"
+            new["objectivePriorParameters"] = f"{lo!r};{hi!r}"
+        rows.append(new)
+        if pid in plan.parameters:                           # model parameter: θ = exp(ℓ) by an assignment rule
+            plan.parameters[pid] = None
+            plan.parameters[lid] = nom
+            unit = "" if pid in ("tf_scale", "lambda_kin", "lambda_tf") else " * 1 per_min"
+            plan.assignments[pid] = f"exp({lid}){unit}"
+        else:                                                # a noise parameter σ_m of the observables
+            for o in obs_rows.values():
+                if str(o.get("noiseFormula", "")) == pid:
+                    o["noiseFormula"] = f"exp({lid})"
+    return pd.DataFrame(rows), obs_rows
+
+
+def _eval(formula, env, _ast):
+    """Evaluate an observable formula (numbers, names, + - * /, unary minus, ``max``) in ``env``; division by 0 gives
+    inf."""
+    def visit(node):
+        if isinstance(node, _ast.Call) and isinstance(node.func, _ast.Name) and node.func.id == "max" and not node.keywords:
+            return max(visit(a) for a in node.args)
+        if isinstance(node, _ast.Constant):
+            return float(node.value)
+        if isinstance(node, _ast.Name):
+            return env[node.id]
+        if isinstance(node, _ast.BinOp):
+            a, b = visit(node.left), visit(node.right)
+            return {_ast.Add: a + b, _ast.Sub: a - b, _ast.Mult: a * b, _ast.Div: a / b if b else float("inf")}[
+                type(node.op)]
+        if isinstance(node, _ast.UnaryOp) and isinstance(node.op, _ast.USub):
+            return -visit(node.operand)
+        raise ValueError(f"unsupported observable formula node {_ast.dump(node)}")
+    return visit(_ast.parse(formula, mode="eval").body)
+
+
+def main(argv=None) -> int:
+    """Command-line entry point (``--run``, ``--out``, ``--overwrite``); prints a summary of the export.
+
+    Args:
+        argv (list[str] | None): Command-line arguments; ``None`` uses ``sys.argv``.
+
+    Returns:
+        int: Exit code 0.
+    """
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--run", required=True, type=Path)
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--overwrite", action="store_true")
+    args = ap.parse_args(argv)
+    ref = export(args.run, args.out, overwrite=args.overwrite)
+    print(json.dumps({k: ref[k] for k in ("model_code", "observation_model", "objective_at_theta_hat",
+                                          "n_measurements", "observable_self_check_max_rel")}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

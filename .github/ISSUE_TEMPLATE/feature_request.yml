@@ -50,10 +50,11 @@ body:
       description: Which module(s) would this feature affect?
       multiple: true
       options:
-        - kinopt
-        - tfopt
-        - protwise
+        - external results (KinOpt/TFOpt workbooks)
         - networkmodel
+        - networkpruning
+        - app (phoskintime app)
+        - run bundle
         - common
         - config / config_loader
         - processing

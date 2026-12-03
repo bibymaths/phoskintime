@@ -1,149 +1,26 @@
-# Result directory contract
+# Run folder layout
 
-PhosKinTime workflows should write outputs into a predictable result directory so the dashboard, tests, and downstream tools can parse runs without workflow-specific guesses.
+A network-model run (`phoskintime run`, `phoskintime.networkmodel.api.run`, the app) writes one folder (`[networkmodel] output_dir`
+or `--output-dir`). Use a new folder for every run. The main files:
 
-## Standard layout
+| Path | Contents |
+|---|---|
+| `metadata.json` | Provenance: the code (git commit, dirty flag, code fingerprint), package version, environment, every input with its sha256, the effective settings and options, the KinOpt/TFOpt workbooks' provenance, input counts (`inputs_report`), multistart acceptance, parameter status. |
+| `config_resolved.yaml`, `command.txt`, `console.log`, `logs/` | The configuration the run used, how it was started, its console output and module logs. |
+| `parameter_status.csv` | Every fitted parameter with its value, bounds, identifiability label, data-only value and profile interval (see the README's Known limitations). |
+| `model_parameters_*.csv` | Fitted parameters per gene, per site and per kinase. |
+| `model_trajectories.csv`, `residuals_table.csv` | Observed and predicted fold changes at the observation times, residuals. |
+| `observations_scaled/` | The scaled observations the fit used (the raw inputs are not changed). |
+| `optimization/` | `multistart_summary.csv` (every start: objective, convergence, acceptance), `multistart_parameters.csv`, `best_fit.csv`, `sbmlsim_runs/` (sbmlsim's record of every start), `frechet_selection.csv` (the Fréchet distances of the kept fit by layer and in total). |
+| `profiles/` | Profile likelihoods (when `profile_likelihood = true`): `profile_reference.json` (data-only optimum, threshold, rule), `profile_likelihood_*.csv`. |
+| `posterior/`, `mcmc/<protein>/` | The Laplace posterior and the MCMC chains with their summaries and diagnostics (`[networkmodel.posterior] method = "laplace"` or `"mcmc"`). |
+| `diagnostics/` | Dense trajectories and the dense kinase drive. |
+| `network_W_global.csv`, `network_tf_mat.csv` | The kinase–site and TF–target weights the model used. |
+| `priors_resolved.csv` | The prior of every parameter as resolved for this run. |
+| `model_spec/` | The run's model specification ([`phoskintime.networkmodel.problem`](reference.md)), written once: `spec.json` (input files with their sha256, the recorded settings and options, parameterisation, observation and noise model, optimizer and its criteria, lambdas, tol, max_iter, seed, the priors file and `priors_resolved.csv` with their sha256, parameter names), `lower.npy`, `upper.npy`, `fixed_mask.npy`, `theta_start.npy` (before the fit); `theta_hat.npy`, `fit.json` (objective, data term and prior term at θ̂) and `multistart_solutions.npy` (after the fit). Profiles, process-parallel multistart workers, LK-2, the PEtab export and the design report rebuild the run from it; a rebuild checks the inputs' sha256 and that its objective at θ̂ equals `fit.json` (relative 1e-8). Paths into the run folder are relative, so a copied or moved run folder is rebuilt in place. Replaces `posterior_payload/` (runs that have only `posterior_payload/` are refused: re-run the fit). |
+| `plots/`, `tables/` | Figures, and copies of the main tables. |
+| `<run name>.pkt.zip` | The [run bundle](Documentation/bundle.md): the run's tables, provenance and checksums in the published format that [PhosKinTime-Vis](https://biovisforge.github.io/phoskintime-vis/) reads (`--no-bundle` skips it). |
+| `analysis/<name>/` | Outputs of post-run analyses (`phoskintime analyze`, the app). A finished run is not changed: `profiles`, `design`, `insights` and `temporal` write only here (default) or to an `--out` outside every run folder, each with a `record.json` (inputs, settings, code version, status; `phoskintime/common/posthoc.py`). |
 
-```text
-results/<run_id>/
-├── metadata.json
-├── command.txt
-├── console.log
-├── config_resolved.yaml
-├── tables/
-├── plots/
-├── logs/
-├── reports/
-└── artifacts/
-```
-
-`config_resolved.toml` is also acceptable when a workflow naturally writes TOML. Current shared helpers write `config_resolved.yaml`.
-
-## Files and folders
-
-| Path | Required? | Purpose | Expected formats | Produced by | Dashboard use |
-| --- | --- | --- | --- | --- | --- |
-| `metadata.json` | Required for new runs | Machine-readable provenance: workflow, environment, config, inputs, status, settings. | JSON | CLI wrappers, dashboard runner, backend runners | Rendered in Metadata tab; used to infer workflow. |
-| `command.txt` | Required for new runs | Exact or reconstructed invocation. | Plain text | CLI wrappers and dashboard runner | Rendered as command provenance. |
-| `console.log` | Required when run through CLI/dashboard logging | Combined stdout/stderr or logger output. | Text/log | CLI wrappers and dashboard runner | Rendered in Logs tab and failure tail. |
-| `config_resolved.yaml` / `config_resolved.toml` | Required when config/defaults are used | Effective config after default resolution and CLI overrides. | YAML/TOML/JSON-compatible YAML | Config-aware workflows | Rendered in Metadata tab for reproducibility. |
-| `tables/` | Required folder, contents optional | Tabular outputs and mirrored legacy tables. | `.csv`, `.tsv`, `.xlsx`, `.xls`, `.json`, `.npy`, `.npz`, `.parquet` | All workflows as applicable | Listed lazily; shown with `st.dataframe` where supported. |
-| `plots/` | Required folder, contents optional | Static and interactive figures. | `.png`, `.jpg`, `.jpeg`, `.svg`, `.html`, sometimes `.pdf` | Optimization, fitting, analysis workflows | Displayed with image/HTML viewers. |
-| `logs/` | Required folder, contents optional | Auxiliary logs beyond root `console.log`. | Text/log files | Workflows and analysis scripts | Listed in Logs tab. |
-| `reports/` | Required folder, contents optional | Human-readable reports. | `.html`, `.md`, `.pdf` | ProtWise, Networkmodel, analysis scripts | Rendered when possible; downloadable. |
-| `artifacts/` | Required folder, contents optional | Serialized states and non-table artifacts. | `.pkl`, `.pickle`, `.joblib`, arbitrary files | Networkmodel, analyses, dashboard bundles | Downloadable; some workflow panels may parse known artifacts. |
-
-## Metadata schema
-
-New producers should include at least the following conceptual fields. Names may differ slightly for legacy runs, but dashboard-facing writers should prefer these stable keys when possible.
-
-```json
-{
-  "workflow": "networkmodel",
-  "run_id": "example",
-  "timestamp_start": "...",
-  "timestamp_end": "...",
-  "status": "success",
-  "return_code": 0,
-  "command": ["pixi", "run", "..."],
-  "config_path": "config.toml",
-  "custom_config_used": false,
-  "output_dir": "results/example",
-  "python_version": "...",
-  "package_version": "...",
-  "git_commit": "...",
-  "inputs": {},
-  "parameters": {}
-}
-```
-
-Current shared metadata helpers also record fields such as `command_arguments`, `output_directory`, `python_executable`, `pixi_environment`, input hashes, and workflow-specific effective settings.
-
-Recommended metadata details:
-
-- Use paths relative to the repository root where possible.
-- Include resolved absolute paths only when useful for debugging local runs.
-- Include file hashes for user inputs where practical.
-- Record config priority outcomes: supplied `--conf`, resolved config path, default/custom config source, and effective settings.
-- Record status and return code for dashboard-launched subprocesses.
-
-## Config precedence
-
-Workflow runners should resolve settings in this order:
-
-```text
-explicit CLI/dashboard field
-> custom --conf
-> repository config.toml
-> hard-coded fallback only where unavoidable
-```
-
-`config_resolved.*` should represent the effective configuration after this precedence is applied.
-
-## Legacy layout support
-
-The dashboard result parser recognizes selected legacy outputs so older runs can still be browsed. Known examples include:
-
-- Networkmodel top-level `scalar_objective.csv`, `convergence_history.csv`, `pred_prot_picked.csv`, `pred_rna_picked.csv`, `pred_phospho_picked.csv`.
-- Networkmodel `optimization/`, `profiles/`, `posterior/`, and `plots/` folders.
-- Legacy `kinopt_results.xlsx` and `tfopt_results.xlsx` workbooks.
-- Top-level `report.html` where present.
-
-Legacy support is compatibility behavior. New workflow code should still write the standard folders and provenance files.
-
-Integrated `phoskintime-all` runs may contain child workflow result folders such as `tfopt/`, `kinopt/`, and `protwise/` beneath the parent run directory. The parent directory records launcher-level provenance, while each child directory remains independently browseable with its own tables, plots, reports, logs, artifacts, and provenance where produced.
-
-## Workflow-specific expected outputs
-
-### KinOpt
-
-Expected outputs include:
-
-- `kinopt_results.xlsx` or a mirrored copy under `tables/`;
-- alpha/beta or equivalent parameter tables;
-- observed-vs-estimated sheets/tables when available;
-- fit and diagnostic plots under `plots/`;
-- logs and provenance files.
-
-### TFOpt
-
-Expected outputs include:
-
-- `tfopt_results.xlsx` or a mirrored copy under `tables/`;
-- TF alpha/beta or equivalent tables;
-- latent activity, dominance, knockout, or fit outputs when generated;
-- plots and reports under standard folders;
-- logs and provenance files.
-
-### ProtWise
-
-Expected outputs include:
-
-- protein-wise ODE fit workbook/tables;
-- residuals, fitted predictions, sensitivity outputs when generated;
-- goodness-of-fit and diagnostic plots;
-- `report.html` under `reports/` or mirrored from top level;
-- provenance and resolved config.
-
-### Networkmodel
-
-Expected outputs include:
-
-- scalar objective/convergence CSVs;
-- picked protein/RNA/phospho prediction CSVs;
-- `dashboard_bundle.pkl` and optimization artifacts;
-- optimization/profile/posterior subfolders;
-- fit plots and steady-state/network plots;
-- provenance and resolved config.
-
-### Scripts and advanced analyses
-
-Advanced analysis scripts should write into the selected run directory:
-
-- tables to `tables/`;
-- figures to `plots/`;
-- narrative outputs to `reports/`;
-- serialized or miscellaneous outputs to `artifacts/`;
-- logs to `logs/` or root `console.log` when run through the dashboard runner.
-
-Scripts should not write into input data folders unless an explicit, documented export action requests it.
+`phoskintime/common/results.py` writes `metadata.json`, `command.txt` and `console.log` and creates the standard folders
+(`tables/`, `plots/`, `logs/`, `reports/`, `artifacts/`).

@@ -1,0 +1,12 @@
+# Minimal networkmodel config used by tests/test_networkmodel_inference_config.py.
+# It checks that the inference keys are read from the [networkmodel] table of a
+# given TOML file. Values are test inputs, not recommended settings.
+
+[networkmodel]
+n_starts = 1
+profile_likelihood = false
+sensitivity_analysis = false
+
+[networkmodel.posterior]
+method = "laplace"
+laplace_draws = 30

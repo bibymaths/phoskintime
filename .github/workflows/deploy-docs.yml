@@ -1,3 +1,7 @@
+# Build the documentation site (zensical.toml, pinned Zensical from the Pixi docs environment) and deploy it to
+# GitHub Pages on pushes to main (the github-pages environment lets only main deploy; release global into main to
+# publish). Build and deploy are separate jobs, as in GitHub's Pages template
+# (the same workflow as KinOpt and TFOpt).
 name: Deploy Zensical to GitHub Pages
 
 on:
@@ -15,39 +19,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
+  build:
     runs-on: ubuntu-latest
-
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up Pixi (docs environment, pinned Zensical)
+        uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          python-version: "3.11"
+          pixi-version: latest
+          cache: true
+          environments: docs
 
-      - name: Install Zensical and dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install zensical pymdown-extensions mkdocstrings[python] mkdocs-autorefs
-
-      - name: Build site
-        run: |
-          zensical build
+      - name: Build site (zensical.toml)
+        run: pixi run -e docs docs-build
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
           path: site
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

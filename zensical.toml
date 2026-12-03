@@ -1,0 +1,160 @@
+# Documentation site (Zensical). Sources: docs/ ; build: pixi run -e docs docs-build ; output: site/
+# The tutorials (docs/tutorials/) are generated from notebooks/NN_*.ipynb by tools/build_tutorials.py.
+# The API reference (docs/reference.md) is generated from the docstrings by mkdocstrings.
+
+[project]
+site_name = "PhosKinTime"
+site_url = "https://bibymaths.github.io/phoskintime/"
+site_description = "PhosKinTime: a coupled signalling and gene-regulation network model of phosphoproteomics, proteomics and transcriptomics time series, fitted with JAX/Diffrax."
+site_author = "Abhinav Mishra"
+repo_url = "https://github.com/bibymaths/phoskintime"
+repo_name = "bibymaths/phoskintime"
+docs_dir = "docs"
+site_dir = "site"
+use_directory_urls = false
+copyright = """
+Copyright &copy; 2025-2026 <a href="https://bibymaths.github.io">Abhinav Mishra</a>.
+<a href="license.html">BSD-3-Clause</a>.
+"""
+nav = [
+  { "Home" = "index.md" },
+  { "Learn (beginners)" = [
+    { "Start here" = "Learn/index.md" },
+    { "1. What is a model?" = "Learn/what_is_a_model.md" },
+    { "2. Install from zero" = "Learn/install.md" },
+    { "3. Your first model" = "Learn/first_model.md" },
+    { "4. Prepare your own inputs" = "Learn/your_data.md" },
+    { "5. Build the model" = "Learn/build_model.md" },
+    { "6. Validate and fit" = "Learn/validate_and_fit.md" },
+    { "7. Read the results" = "Learn/results.md" },
+    { "8. Simulate experiments" = "Learn/experiments.md" },
+    { "9. Save and share" = "Learn/save_and_share.md" },
+    { "10. App, command line or Python" = "Learn/three_ways.md" },
+    { "Troubleshooting" = "Learn/troubleshooting.md" },
+    { "Glossary" = "Learn/glossary.md" },
+    { "Learn the underlying tools" = "Learn/further_reading.md" },
+  ] },
+  { "Command line" = "Documentation/cli.md" },
+  { "The PhosKinTime app" = "Documentation/app.md" },
+  { "Library" = "Documentation/library.md" },
+  { "Run bundle" = "Documentation/bundle.md" },
+  { "Tutorials" = [
+    { "Overview" = "tutorials/index.md" },
+    { "00. PhosKinTime tutorial overview" = "tutorials/00_overview.md" },
+    { "01. Model creation: mechanism files and the SBML model" = "tutorials/01_model_creation.md" },
+    { "02. Toy dataset format" = "tutorials/02_toy_dataset_format.md" },
+    { "03. Load and validate data" = "tutorials/03_load_and_validate_data.md" },
+    { "04. From KinOpt and TFOpt weights to the network" = "tutorials/04_network_weights.md" },
+    { "05. Parameter layout of the network model" = "tutorials/05_parameter_layout.md" },
+    { "06. Simulation, observables and the objective" = "tutorials/06_simulation_and_objective.md" },
+    { "07. The fit" = "tutorials/07_fit.md" },
+    { "08. Fit metrics and diagnostics" = "tutorials/08_fit_metrics_and_diagnostics.md" },
+    { "09. Identifiability and the posterior" = "tutorials/09_identifiability_and_posterior.md" },
+    { "10. End-to-end reproducible pipeline" = "tutorials/10_end_to_end_reproducible_pipeline.md" },
+    { "11. Library API and run bundle" = "tutorials/11_library_api_and_run_bundle.md" },
+    { "12. Build your own model" = "tutorials/12_build_your_own_model.md" },
+  ] },
+  { "API Reference" = "reference.md" },
+  { "Changelog" = "repository/changelog.md" },
+  { "Roadmap" = "repository/roadmap.md" },
+  { "License" = "license.md" },
+  { "Documentation" = [
+    { "Architecture & Data Flow" = "Documentation/architecture.md" },
+    { "Configuration Reference" = "Documentation/configuration.md" },
+    { "Mechanism files" = "Documentation/mechanisms.md" },
+    { "Model equations" = [
+      { "Overview" = "Documentation/equations/index.md" },
+      { "Distributive (model 0)" = "Documentation/equations/distributive.md" },
+      { "Sequential (model 1)" = "Documentation/equations/sequential.md" },
+      { "Combinatorial (model 2)" = "Documentation/equations/combinatorial.md" },
+      { "Saturation (model 4)" = "Documentation/equations/saturation.md" },
+    ] },
+    { "In-silico experiments" = "Documentation/experiments.md" },
+    { "Standards and tools" = "Documentation/standards.md" },
+    { "Cite" = "Documentation/cite.md" },
+    { "External tools (KinOpt, TFOpt)" = "Documentation/external_tools.md" },
+    { "Global Network Model" = "Documentation/global/README.md" },
+    { "Network model options (v0.7.0)" = "Documentation/global/options_v0_7.md" },
+    { "Decision report N31 (orphan TFs)" = "Documentation/decisions/N31_orphan_tf.md" },
+    { "Processing & Mapping" = "Documentation/processing/README.md" },
+    { "Network Pruning" = "Documentation/pruning/README.md" },
+    { "Sensitivity Analysis" = "Documentation/sensitivity/README.md" },
+    { "Run folder layout" = "result_directory_contract.md" },
+    { "Metrics & Distance Measures" = "Documentation/metrics.md" },
+  ] },
+  { "Project" = [
+    { "Contributing" = "repository/contributing.md" },
+    { "Terms of use" = "repository/terms_of_use.md" },
+    { "Repository layout" = "repository/layout.md" },
+  ] },
+]
+extra_css = [
+  "styles/overrides.css",
+  "https://cdn.jsdelivr.net/npm/katex@0.16.0/dist/katex.min.css",
+]
+extra_javascript = [
+  "https://cdn.jsdelivr.net/npm/katex@0.16.0/dist/katex.min.js",
+  "https://cdn.jsdelivr.net/npm/katex@0.16.0/dist/contrib/auto-render.min.js",
+  "js/katex-setup.js",
+  "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js",
+  "js/mermaid-setup.js",
+]
+watch = ["docs", "phoskintime", "configs", "models"]
+
+[project.theme]
+variant = "modern"
+language = "en"
+logo = "assets/brand/logo.svg"
+favicon = "assets/brand/favicon.svg"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+attr_list = {}
+def_list = {}
+tables = {}
+admonition = {}
+pymdownx.extra = {}
+pymdownx.highlight = {}
+# generic: math is kept as \(...\) and \[...\] for KaTeX (docs/js/katex-setup.js), protected from Markdown
+pymdownx.arithmatex.generic = true
+pymdownx.snippets.base_path = ["."]
+pymdownx.snippets.check_paths = true
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+
+[project.plugins.search]
+
+[project.plugins.autorefs]
+
+[project.plugins.mkdocstrings]
+default_handler = "python"
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["."]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+show_source = false
+show_root_heading = true
+show_signature_annotations = true
+members_order = "source"

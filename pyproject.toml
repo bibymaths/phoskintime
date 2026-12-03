@@ -1,0 +1,139 @@
+# Project metadata, packaging and tool configuration. pixi.toml stays the source of truth for the environments and
+# dependencies of development and of reproduced runs (pixi.lock); this file is not a pixi manifest. The [build-system]
+# builds the sdist and wheel that the release workflow publishes to PyPI (trusted publishing, environment `pypi`).
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phoskintime"
+version = "0.7.0"
+description = "PhosKinTime: ODE-based modeling of phosphorylation kinetics and transcriptional time-series."
+readme = "README.md"
+authors = [{ name = "Abhinav Mishra", email = "mishraabhinav36@gmail.com" }]
+license = "BSD-3-Clause"
+requires-python = "==3.14.*"
+# Runtime dependencies of the installed package (pip install phoskintime). Ranges around the versions pinned in
+# pixi.toml/pixi.lock, which is what the tests and the reproduced runs use; the lock stays the reference.
+dependencies = [
+    "numpy>=2.5.5,<3",
+    "pandas>=3.1.2,<4",
+    "pyarrow>=26,<27",
+    "scipy>=1.18.1,<2",
+    "numba>=0.68,<0.69",
+    "matplotlib>=3.11,<4",
+    "seaborn>=0.13,<0.14",
+    "plotly>=7.2,<8",
+    "openpyxl>=3.1,<4",
+    "xlsxwriter>=3.2,<4",
+    "tabulate>=0.10,<0.11",
+    "jinja2>=3.1,<4",
+    "pyyaml>=6,<7",
+    "salib>=1.6,<2",
+    "networkx>=3.7,<4",
+    "mygene>=3.2,<4",
+    "tqdm>=4.70,<5",
+    "typer>=0.29,<1",
+    "tomli>=2.5,<3",
+    # SBML ecosystem (model creation, validation, metadata, simulation, fitting, identifiability, archives)
+    "python-libsbml>=5.21.2,<6",
+    "sbmlutils==0.19.1",
+    "pymetadata==0.9.2",
+    "libsbgnpy==0.7.3",
+    "sbmlode==0.3.3",
+    "sbml2cellml==0.6.0",
+    "sbmlsim==0.63.0",
+    "sbmlsim-core==0.58.0",  # KNOWN_ISSUES V34: 0.59.0 and later refuse what sbmlsim 0.63.0 writes
+    "libcellml==0.7.2",
+    # libroadrunner: the develop builds of https://matthiaskoenig.github.io/roadrunner-wheels/simple/ (pip install
+    # --extra-index-url ...); PyPI's 2.11.0 also satisfies this range.
+    "libroadrunner>=2.11.0",
+    # MCMC posterior (zeus ensemble slice sampler, HDF5 checkpoints)
+    "zeus-mcmc==2.5.4",
+    "h5py>=3.16,<4",
+]
+keywords = [
+    "phosphorylation",
+    "ODE",
+    "time-series",
+    "kinetics",
+    "parameter-estimation",
+    "sensitivity-analysis",
+    "systems-biology",
+    "LC-MS",
+    "modeling",
+    "python",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: OS Independent",
+]
+
+[project.optional-dependencies]
+# MCMC over MPI (zeus.ChainManager); needs an MPI library (e.g. openmpi)
+mpi = ["mpi4py>=4.1,<5"]
+# second fit engine: AMICI sensitivities with pyPESTO/fides (fit_engine = "pypesto"); AMICI builds with cmake/swig
+amici = ["amici==1.2.0", "pypesto==0.8.0", "fides==0.8.2", "petab==0.10.0"]
+
+[project.urls]
+Homepage = "https://bibymaths.github.io/phoskintime/"
+Documentation = "https://bibymaths.github.io/phoskintime/"
+Repository = "https://github.com/bibymaths/phoskintime"
+Changelog = "https://github.com/bibymaths/phoskintime/blob/global/CHANGELOG.md"
+Issues = "https://github.com/bibymaths/phoskintime/issues"
+
+[project.scripts]
+phoskintime = "phoskintime.config.cli:app"
+
+[tool.setuptools.packages.find]
+include = ["phoskintime", "phoskintime.*"]
+
+[tool.setuptools.data-files]
+# Default config and priors: configs/ in a clone, <prefix>/share/phoskintime/ when installed
+# (phoskintime.config_loader.shipped_file).
+"share/phoskintime" = ["configs/config.toml", "configs/priors_lognormal.toml", "configs/priors_likelihood.toml"]
+"share/phoskintime/models" = ["models/distributive.toml", "models/sequential.toml", "models/combinatorial.toml",
+                              "models/saturation.toml"]
+"share/phoskintime/models/examples" = ["models/examples/acetylation_mm.toml"]
+
+[tool.setuptools.package-data]
+"phoskintime.common.bundle" = ["contract/*/*.json", "schema/*.json"]
+"phoskintime.networkmodel.app" = ["static/*"]
+"phoskintime.networkmodel.sim" = ["golden/*"]
+
+[tool.ruff]
+target-version = "py312"
+extend-exclude = [".pixi", ".audit"]
+
+[tool.ruff.lint]
+# Small, bug-focused rule set (no mass reformat).
+select = ["F", "E9", "B006", "B008", "BLE001", "S110", "S112"]
+
+# Moved verbatim from pytest.ini.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+python_files = ["test_*.py"]
+python_functions = ["test_*", "verify_*"]
+markers = ["slow: verification runs outside the default suite (also gated by an environment variable)"]
+
+# Moved from .coveragerc (D9). The report covers the library package (fail_under unchanged); tests, tools,
+# notebooks and docs are not part of it.
+[tool.coverage.run]
+omit = [
+    ".pixi/*",
+    "*/site-packages/*",
+]
+
+[tool.coverage.report]
+fail_under = 60
+include = [
+    "phoskintime/*.py",
+    "phoskintime/**/*.py",
+]

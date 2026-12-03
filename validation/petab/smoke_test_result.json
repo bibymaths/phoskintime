@@ -1,0 +1,18 @@
+{
+ "versions": {
+  "amici": "1.2.0",
+  "pypesto": "0.8.0",
+  "petab": "0.10.0",
+  "python-libsbml": "5.21.2",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1"
+ },
+ "python": "3.12.16",
+ "petab_lint_errors": false,
+ "amici_status": 0,
+ "amici_max_abs_err_vs_analytic": 1.2071007970959613e-08,
+ "amici_llh_at_truth": 12.460762442095843,
+ "pypesto_fval": -12.460762442095907,
+ "pypesto_k1": 0.30000000154641676,
+ "ok": true
+}

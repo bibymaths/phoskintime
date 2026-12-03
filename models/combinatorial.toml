@@ -1,0 +1,74 @@
+# PhosKinTime mechanism file (format phoskintime-mechanism/1): model 2, combinatorial.
+#
+# Per protein: mRNA R and one form M_m per modification pattern m (a bit mask over the protein's sites, m = 0
+# unmodified). Scopes: "state" runs over the patterns, "state_site" over (pattern, site) pairs with `when` = "bit_clear"
+# (the site is unmodified in m; {M_to} = the pattern with the bit set) or "bit_set" ({M_to} = the bit cleared).
+# {D_state} is D + the Dp of every site modified in m (N9). The network part is shared
+# (networkmodel.exchange.sbml.make_plan). Full reference: docs/Documentation/mechanisms.md.
+format = "phoskintime-mechanism/1"
+
+[mechanism]
+name = "combinatorial"
+family = "combinatorial"
+doc = "mRNA -> protein -> one form per modification pattern (combinatorial)"
+
+[ptm]
+name = "phosphorylation"
+modification = "phosphorylation"
+demodification = "dephosphorylation"
+
+[[reactions]]
+kind = "transcription"
+per = "protein"
+products = ["R"]
+modifiers = "regulators"
+rate = "{synth}"
+sbo = "SBO:0000183"
+go = "GO:0006351"
+
+[[reactions]]
+kind = "mrna_decay"
+per = "protein"
+reactants = ["R"]
+rate = "{B} * {R}"
+sbo = "SBO:0000179"
+go = "GO:0006402"
+
+[[reactions]]
+kind = "translation"
+per = "protein"
+products = ["M0"]
+modifiers = ["R"]
+rate = "{C} * {R}"
+sbo = "SBO:0000184"
+go = "GO:0006412"
+
+[[reactions]]
+kind = "decay"
+per = "state"
+reactants = ["M"]
+rate = "({D_state}) * {M}"
+sbo = "SBO:0000179"
+go = "GO:0030163"
+
+[[reactions]]
+kind = "dephosphorylation"
+per = "state_site"
+when = "bit_set"
+reactants = ["M"]
+products = ["M_to"]
+rate = "{E} * {M}"
+sbo = "SBO:0000330"
+go = "GO:0006470"
+
+[[reactions]]
+kind = "phosphorylation"
+per = "state_site"
+when = "bit_clear"
+reactants = ["M"]
+products = ["M_to"]
+modifiers = "site_kinases"
+rate = "{S} * {M}"
+reversible_if_signed_drive = true
+sbo = "SBO:0000216"
+go = "GO:0006468"
