@@ -125,6 +125,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 python_files = ["test_*.py"]
 python_functions = ["test_*", "verify_*"]
+markers = ["slow: verification runs outside the default suite (also gated by an environment variable)"]
 
 # Moved verbatim from .coveragerc (D9: include list and fail_under unchanged).
 [tool.coverage.run]

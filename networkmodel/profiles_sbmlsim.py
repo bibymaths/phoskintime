@@ -8,8 +8,10 @@ The rules are PhosKinTime's (DECISIONS_C1, DECISIONS_C1_FINAL, DECISIONS_C1_REFI
 2. Threshold: ``utils.profile_threshold`` of the run's observation model, unchanged (linear_fc_mse:
    χ²(1, 0.95) f_ref / n_eff, with n_eff_rule "autocorrelation" the adjusted count, N36; log_fc_gaussian:
    χ²(1, 0.95)/2 nats times the inflation).
-3. Profiles: ``sbmlsim.fit.identifiability.profile_likelihood`` from the reference, re-optimising the other
-   parameters at every point (adaptive steps in log parameter space). sbmlsim's threshold is the likelihood ratio
+3. Profiles from the reference, the other parameters re-optimised at every point. ``profile_walk = "restarts"``
+   (default; ``networkmodel.profile_walk``, KNOWN_ISSUES V44): adaptive steps, every step from the previous point and
+   from jittered copies of it, in parallel over parameters and restarts. ``"legacy"``:
+   ``sbmlsim.fit.identifiability.profile_likelihood`` (previous point only). sbmlsim's threshold is the likelihood ratio
    χ²(1, α)/2 on its cost; the problem is written so that it is PhosKinTime's threshold on the data term: under
    linear_fc_mse the noise has the variance σ̂² = threshold / χ²(1, 0.95) (= f_ref / n_eff), so cost =
    data term / (2 σ̂²) + constant; under log_fc_gaussian (cost = data term + constant) α is chosen with
@@ -24,8 +26,9 @@ Outputs (the files the identifiability report, the bundle and the analyses read)
 ``profiles/profile_likelihood_summary.csv`` (one row per point: parameter_name, parameter_index, side,
 grid_value_physical, objective_value (data term), delta_objective, convergence_status, success, sbmlsim_cost,
 optimized_free_parameters (raw θ, JSON)), ``profiles/profile_likelihood_summary_round<k>.csv``,
-``profiles/profile_reference_refinement.json``, ``profiles/sbmlsim_identifiability.json`` (sbmlsim's own result:
-intervals and Raue classification on its threshold) and the PEtab problems under ``profiles/petab/``.
+``profiles/profile_reference_refinement.json``, ``profiles/profile_walk.json`` (walk, settings, workers, seeds,
+refits and why each side stopped), with walk "legacy" ``profiles/sbmlsim_identifiability.json`` (sbmlsim's own result:
+intervals and Raue classification on its threshold), and the PEtab problems under ``profiles/petab/``.
 
 Entry point: ``run_profiles``.
 """
@@ -238,6 +241,86 @@ def _profiles(problem_def, reference: dict, indices, *, out: Path, eff: dict, rt
     return pd.DataFrame(rows), res
 
 
+def _walk_profiles(problem_def, reference: dict, indices, *, out: Path, eff: dict, rtol, atol, cores, restarts: int,
+                   seed: int, abort_below: float | None):
+    """The walk with restarts (``networkmodel.profile_walk``) of ``indices`` from the reference; returns (summary
+    DataFrame, record of the round)."""
+    from networkmodel import parameterisation as P
+    from networkmodel import profile_walk as W
+    from networkmodel.exchange.petab import name_map
+    from networkmodel.fit_sbmlsim import _raw_vector
+
+    threshold, f_ref = float(reference["threshold"]), float(reference["f_ref"])
+    th_ref = np.asarray(reference["theta_ref"], float)
+    linear = reference["observation_model"] != "log_fc_gaussian"
+    noise = threshold / CHI2_1_95 if linear else 0.5  # the legacy walk's problem: cost = factor x data term + c
+    yaml_file, ref = _petab(problem_def, th_ref, out / "petab" / "profiles", eff=eff, noise_variance=noise)
+    factor = float(ref["data_term_factor"])
+    settings = W.WalkSettings(restarts=int(restarts))
+    nm = name_map(problem_def.idx)
+    names = list(problem_def.parameter_names)
+    t0 = time.perf_counter()
+    with W.Refitter(yaml_file, rtol=rtol, atol=atol, settings=settings, workers=cores) as refits:
+        wanted = {}
+        for i in indices:
+            name = names[int(i)]
+            pid = nm.get(name) or (f"sigma_{name[6:-1]}" if name.startswith("sigma[") else None)
+            if pid in refits.pids:
+                wanted[refits.pids.index(pid)] = (int(i), name, pid)
+            else:
+                logger.info("[Profile] %s (index %d) is fixed in this run: no profile.", name, int(i))
+        if not wanted:
+            raise RuntimeError("None of the requested parameters is estimated: no profile to compute.")
+        values = _values(problem_def, th_ref, set(refits.pids))
+        u_ref = refits.scaled([values[p] for p in refits.pids])
+        cost_ref = refits.cost(u_ref)
+        result = W.walk(refits, u_ref=u_ref, lower=refits.lower, upper=refits.upper, indices=sorted(wanted),
+                        cost_ref=cost_ref, threshold=threshold, factor=factor, seed=seed, settings=settings,
+                        abort_below=abort_below)
+        reference_point = W.Point(-1, "reference", u_ref, cost_ref, 0.0, True, 0, 0, 0)
+        rows = []
+        for k in sorted(wanted):
+            idx, name, pid = wanted[k]
+            for pt in [reference_point] + [q for q in result.points if q.index == k]:
+                physical = refits.physical(pt.u)
+                raw = _raw_vector(problem_def, dict(zip(refits.pids, physical)))
+                v = float(physical[k])
+                f = f_ref + pt.delta if pt.ok else float("nan")
+                rows.append({"parameter_name": name, "parameter_index": idx, "sbmlsim_id": pid, "side": pt.side,
+                             "grid_value_physical": v, "grid_value": float(P.to_raw_np(np.asarray([v]))[0]),
+                             "objective_value": f, "delta_objective": f - f_ref,
+                             "convergence_status": "converged" if pt.ok else "failed", "success": pt.ok,
+                             "sbmlsim_cost": pt.cost, "optimized_free_parameters": json.dumps(raw.tolist()),
+                             "step_number": pt.step_number, "best_restart": pt.best_restart,
+                             "n_failed_restarts": pt.n_failed})
+        stopped = {f"{wanted[i][1]} {side}": why for (i, side), why in sorted(result.stopped.items())}
+    record = {"n_refits": result.n_refits, "seconds": round(time.perf_counter() - t0, 1), "stopped": stopped,
+              "settings": settings.to_dict()}
+    logger.info("[Profile] walk with restarts: %d profiles, %d refits on %d workers in %.1f s.", len(wanted),
+                result.n_refits, cores, record["seconds"])
+    return pd.DataFrame(rows), record
+
+
+def plot_profiles(summary, reference: dict, folder: Path) -> None:
+    """One PNG per parameter in ``folder``: the data term above the reference over the parameter, and the threshold."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, g in summary[summary["success"]].groupby("parameter_name"):
+        g = g.sort_values("grid_value_physical")
+        fig, ax = plt.subplots(figsize=(4.5, 3.2))
+        ax.plot(g["grid_value_physical"], g["delta_objective"], marker="o", ms=3)
+        ax.axhline(float(reference["threshold"]), color="tab:red", lw=1, ls="--", label="threshold")
+        ax.set(xscale="log", xlabel=name, ylabel="data term - reference")
+        ax.legend(frameon=False)
+        fig.tight_layout()
+        fig.savefig(folder / f"profile_{''.join(c if c.isalnum() else '_' for c in name)}.png", dpi=130)
+        plt.close(fig)
+
+
 def resolve_cores(cores: int | None) -> int:
     """The number of threads or workers for ``cores``: ``cores``, or all available cores but one for None or 0
     (sbmlsim's ``resolve_n_cores``, which also caps at the available cores). The profiles do not depend on it."""
@@ -247,20 +330,26 @@ def resolve_cores(cores: int | None) -> int:
 
 
 def run_profiles(run_dir, parameter_indices, *, cores: int | None = None, rtol: float | None = None,
-                 atol: float | None = None, out_dir=None) -> dict:
+                 atol: float | None = None, out_dir=None, walk: str | None = None,
+                 restarts: int | None = None) -> dict:
     """Profile likelihoods of a finished fit in sbmlsim (see the module docstring).
 
     Args:
         run_dir (str | Path): The run folder (model_spec/ with θ̂).
         parameter_indices (list[int]): Parameters to profile (indices into θ).
-        cores (int | None): Threads of sbmlsim-core (None: all available cores but one, ``resolve_cores``).
+        cores (int | None): Workers of the walk with restarts, threads of sbmlsim-core otherwise (None: all available
+            cores but one, ``resolve_cores``).
         rtol (float | None): Integration tolerances (default: the run's ``[networkmodel.solver]``).
         atol (float | None): Absolute tolerance.
         out_dir (str | Path | None): Where ``profiles/`` and ``plots/profile_likelihood/`` are written: the run folder
             (None: the runner's in-run profiles) or, for a post-hoc analysis, a folder of its own.
 
+        walk (str | None): "restarts" or "legacy" (None: the run's profile_walk).
+        restarts (int | None): Restarts per step of walk "restarts" (None: the run's profile_restarts).
+
     Returns:
-        dict: summary (all points), output_dir, reference, refinement and sbmlsim (sbmlsim's result).
+        dict: summary (all points), output_dir, reference, refinement, walk (its record: kind, settings, workers,
+        seed, rounds) and sbmlsim (sbmlsim's result; None for walk "restarts").
     """
     from networkmodel.problem import load_problem
     from networkmodel.run_settings import load_run_settings
@@ -278,6 +367,18 @@ def run_profiles(run_dir, parameter_indices, *, cores: int | None = None, rtol: 
         atol = float(ODE_ABS_TOL) if atol is None else atol
     eff = load_run_settings(run)
     problem_def = load_problem(run, prior_off=True)
+    from networkmodel.options import from_run
+
+    opts = from_run(problem_def.settings)
+    walk = str(walk or opts["profile_walk"])
+    if walk not in ("restarts", "legacy"):
+        raise ValueError(f"profile walk must be 'restarts' or 'legacy', got {walk!r}")
+    restarts = int(opts["profile_restarts"] if restarts is None else restarts)
+    seed = int(eff.get("seed", 42))
+    walk_record = {"walk": walk, "workers": cores}
+    if walk == "restarts":
+        walk_record.update(seed=seed, restarts=restarts, rounds=[],
+                           seed_rule="numpy SeedSequence([seed, parameter, side (0 below, 1 above), step, restart])")
     theta_hat = np.asarray(problem_def.theta_hat, float)
     starts = [("theta_hat", theta_hat)]
     extra = problem_def.multistart_solutions
@@ -293,7 +394,15 @@ def run_profiles(run_dir, parameter_indices, *, cores: int | None = None, rtol: 
         raise RuntimeError("No data-only reference refit converged; see profiles/profile_reference.json.")
     history, rounds = [], 0
     while True:
-        summary, res = _profiles(problem_def, reference, parameter_indices, **kw)
+        if walk == "legacy":
+            summary, res = _profiles(problem_def, reference, parameter_indices, **kw)
+        else:  # a point below the reference ends the round early, except in the last one (V30)
+            summary, record = _walk_profiles(problem_def, reference, parameter_indices, restarts=restarts, seed=seed,
+                                             abort_below=REFERENCE_BEAT_TOL if rounds < REFINE_MAX_ROUNDS else None,
+                                             **kw)
+            walk_record["rounds"].append(record)
+            walk_record["settings"] = record["settings"]
+            res = None
         beat = points_beating_reference(summary, float(reference["f_ref"]))
         history.append({"round": rounds, "f_ref": reference["f_ref"], "reference_status": reference["status"],
                         "reference_start": reference["reference_start"], "n_beating": int(len(beat)),
@@ -315,14 +424,18 @@ def run_profiles(run_dir, parameter_indices, *, cores: int | None = None, rtol: 
                   "unstable_parameters": history[-1]["beating_parameters"], "history": history}
     (out / "profile_reference_refinement.json").write_text(json.dumps(refinement, indent=2), encoding="utf-8")
     summary.to_csv(out / "profile_likelihood_summary.csv", index=False)
-    res.to_json(out / "sbmlsim_identifiability.json")
+    (out / "profile_walk.json").write_text(json.dumps(walk_record, indent=2), encoding="utf-8")
     try:
-        from sbmlsim.fit.identifiability import plot_all
+        if res is None:
+            plot_profiles(summary, reference, root / "plots" / "profile_likelihood")
+        else:
+            from sbmlsim.fit.identifiability import plot_all
 
-        plot_all(res, root / "plots" / "profile_likelihood")
+            res.to_json(out / "sbmlsim_identifiability.json")
+            plot_all(res, root / "plots" / "profile_likelihood")
     except Exception as exc:  # plots are optional
-        logger.warning("[Profile] sbmlsim profile plots failed: %s", exc)
-    logger.info("[Profile] sbmlsim profiles complete: %d points, %d parameters, %d refinement rounds.", len(summary),
-                summary["parameter_name"].nunique(), rounds)
+        logger.warning("[Profile] profile plots failed: %s", exc)
+    logger.info("[Profile] profiles complete (walk %s): %d points, %d parameters, %d refinement rounds.", walk,
+                len(summary), summary["parameter_name"].nunique(), rounds)
     return {"summary": summary, "output_dir": out, "reference": reference, "refinement": refinement,
-            "sbmlsim": res}
+            "walk": walk_record, "sbmlsim": res}

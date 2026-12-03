@@ -107,7 +107,8 @@ def test_the_runner_profiles_with_sbmlsim(tmp_path):
     assert refinement["rounds"] <= refinement["max_rounds"]
     s = pd.read_csv(prof / "profile_likelihood_summary.csv")
     assert set(s["parameter_index"]) <= {0, 1, 5} and len(s) > 3
-    assert (prof / "sbmlsim_identifiability.json").is_file()
+    walk = json.loads((prof / "profile_walk.json").read_text())
+    assert walk["walk"] == "restarts" and walk["restarts"] == 8 and walk["rounds"]
 
     pb = load_problem(out, prior_off=True, check=False)
     for _, r in s[s["success"]].iterrows():

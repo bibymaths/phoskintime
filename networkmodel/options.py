@@ -147,6 +147,12 @@ OPTIONS: tuple[Option, ...] = (
          low=0.0),
     _opt("noise_delta_mrna", "float", 0.1, "Per-modality δ (sd of ln FC) for mRNA.", low=0.0),
     _opt("noise_delta_phospho", "float", 0.1, "Per-modality δ (sd of ln FC) for phosphosites.", low=0.0),
+    _opt("profile_walk", "choice", "restarts",
+         "Walk of the profile likelihoods: restarts (every step re-optimised from the previous point and from "
+         "profile_restarts jittered copies of it; networkmodel.profile_walk, KNOWN_ISSUES V44) | legacy (sbmlsim's "
+         "walk, previous point only: its intervals can be too narrow; for reproducing earlier results).",
+         choices=("restarts", "legacy")),
+    _opt("profile_restarts", "int", 8, "Jittered restarts at every step of profile_walk = restarts.", low=0),
     _opt("n_eff_rule", "choice", "rows",
          "Effective sample size behind the profile threshold: rows (legacy) | autocorrelation (per series, from the "
          "lag-1 autocorrelation of the residuals: n·(1−ρ)/(1+ρ); N36, GP-smoothed data).",

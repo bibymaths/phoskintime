@@ -102,6 +102,10 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Profile likelihood intervals could be too narrow (KNOWN_ISSUES V44): the walk now re-optimises every step also from
+  jittered restarts, in parallel over parameters and restarts, with results independent of the number of workers
+  (`profile_walk`, `profile_restarts`, `profiles/profile_walk.json`; `profile_walk = "legacy"` reproduces earlier
+  results).
 - The wheel ships the mechanism files (`share/phoskintime/models`): an installed package could not build a network.
 
 ### Removed

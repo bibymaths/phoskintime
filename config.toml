@@ -388,8 +388,14 @@ profile_likelihood = false
 # Leave empty to disable profiling even if profile_likelihood is true.
 profile_indices = ""
 
-# The profiles are sbmlsim's profile likelihood (networkmodel.profiles_sbmlsim): an adaptive walk that chooses its own
-# steps, with PhosKinTime's reference, threshold and refinement rules.
+# Data-only profile likelihoods (networkmodel.profiles_sbmlsim) with PhosKinTime's reference, threshold and refinement
+# rules; the refits run on sbmlsim-core's residuals.
+# profile_walk: "restarts" (default): adaptive steps from the reference; every step is re-optimised from the previous
+#   point and from profile_restarts copies of it jittered with standard deviations 0.5, 2 and 6 in ln theta, in turn,
+#   and the best refit is kept (KNOWN_ISSUES V44). The results do not depend on the number of workers (cores).
+#   "legacy": sbmlsim's walk from the previous point only; its intervals can be too narrow. For earlier results.
+profile_walk = "restarts"
+profile_restarts = 8
 # Effective sample size behind the profile threshold: "rows" (default) | "autocorrelation" (n_eff from the lag-1
 # autocorrelation of the residuals at the reference; GP-smoothed MS means, KNOWN_ISSUES N36).
 n_eff_rule = "rows"

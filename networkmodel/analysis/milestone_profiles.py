@@ -20,7 +20,7 @@ Entry points: ``main`` (command line), ``report`` / ``labels`` (report / label t
 Usage:
 
     pixi run phoskintime analyze profiles --runs <run1> [<run2> ...] [--out <folder>]
-             [--cores N] [--indices 0,3,5]
+             [--cores N] [--indices 0,3,5] [--walk restarts|legacy] [--restarts 8]
 """
 from __future__ import annotations
 
@@ -161,10 +161,13 @@ def main(argv=None) -> int:
                     help="output folder (default with one run: <run>/analysis/profiles; never inside a run otherwise)")
     ap.add_argument("--cores", type=int, default=None, help="sbmlsim-core threads (default: all available cores but one)")
     ap.add_argument("--indices", default="")
+    ap.add_argument("--walk", choices=("restarts", "legacy"), default=None, help="default: the run's profile_walk")
+    ap.add_argument("--restarts", type=int, default=None, help="restarts per step (default: the run's, 8)")
     args = ap.parse_args(argv)
     try:
         ph = PostHoc("profiles", runs=args.runs, out=args.out,
-                     settings={"cores": args.cores, "indices": args.indices})
+                     settings={"cores": args.cores, "indices": args.indices, "walk": args.walk,
+                               "restarts": args.restarts})
     except ValueError as exc:
         ap.error(str(exc))
     with ph:
@@ -187,13 +190,14 @@ def _profile_runs(args, ph) -> None:
         P.set_mode_from_run(run)
         idx = [int(i) for i in args.indices.split(",") if i.strip()] or free_indices(run)
         run_out = ph.path(run.name)
-        res = run_profiles(run, idx, cores=args.cores, out_dir=run_out)
+        res = run_profiles(run, idx, cores=args.cores, out_dir=run_out, walk=args.walk, restarts=args.restarts)
         ref = res.get("reference") or json.loads((run_out / "profiles" / "profile_reference.json").read_text())
         rep = report(run, res["summary"], ref, res.get("refinement"))
         tab = rep["table"]
         tab.to_csv(ph.path(f"{run.name}_labels.csv"), index=False)
         ph.result.setdefault("runs", {})[run.name] = {
             "profiles": str(run_out / "profiles"), "labels": str(out / f"{run.name}_labels.csv"),
+            "walk": res.get("walk"),
             "rebuild_check": rep["rebuild_check"], "fit_inside_interval": rep["fit_inside_interval"],
             "label_counts": {k: int(v) for k, v in tab["label"].map(base_label).value_counts().items()}}
         c = tab["label"].map(base_label).value_counts()

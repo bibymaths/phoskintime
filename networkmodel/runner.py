@@ -1051,10 +1051,8 @@ def main():
 
             profile_result = _run_profiles_sbmlsim(args.output_dir, profile_indices, cores=int(args.cores))
             _update_metadata(args.output_dir, {"profiles": {
-                "engine": "sbmlsim", "settings": "sbmlsim ProfileSettings defaults (alpha set so that its "
-                "likelihood-ratio threshold is PhosKinTime's threshold on the data term)",
-                "refinement_rounds": profile_result["refinement"]["rounds"],
-                "sbmlsim_result": "profiles/sbmlsim_identifiability.json"}})
+                "engine": "sbmlsim", **profile_result["walk"],
+                "refinement_rounds": profile_result["refinement"]["rounds"]}})
 
             logger.info(
                 "[Profile] Profile likelihood complete | rows=%d | output_dir=%s",
