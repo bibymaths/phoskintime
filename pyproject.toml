@@ -127,7 +127,8 @@ python_files = ["test_*.py"]
 python_functions = ["test_*", "verify_*"]
 markers = ["slow: verification runs outside the default suite (also gated by an environment variable)"]
 
-# Moved verbatim from .coveragerc (D9: include list and fail_under unchanged).
+# Moved from .coveragerc (D9). The report covers the library packages (fail_under unchanged); tests, tools,
+# notebooks and docs are not part of it.
 [tool.coverage.run]
 omit = [
     ".pixi/*",
@@ -137,10 +138,14 @@ omit = [
 [tool.coverage.report]
 fail_under = 60
 include = [
-    "networkmodel/BayesianInference.py",
-    "networkmodel/OptimizationProblem.py",
-    "networkmodel/backend.py",
-    "networkmodel/cache.py",
-    "networkmodel/config.py",
-    "networkmodel/mode_outputs.py",
+    "common/*.py",
+    "common/**/*.py",
+    "config/*.py",
+    "config_loader.py",
+    "networkmodel/*.py",
+    "networkmodel/**/*.py",
+    "networkpruning/*.py",
+    "networkpruning/**/*.py",
+    "processing/*.py",
+    "processing/**/*.py",
 ]
