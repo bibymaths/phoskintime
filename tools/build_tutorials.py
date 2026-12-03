@@ -96,7 +96,7 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     os.environ["JAX_PLATFORMS"] = "cpu"  # the kernels inherit it: no GPU probing message in the pages
-    os.environ.setdefault("MPLBACKEND", "Agg")
+    os.environ["MPLBACKEND"] = "module://matplotlib_inline.backend_inline"  # plt.show() stores the figure in the page
     os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))
     # Library modules log to the default config's output_dir at import (KNOWN_ISSUES X11): give the kernels a
     # temporary example config, so those logs land in a temporary folder and never in the repository.

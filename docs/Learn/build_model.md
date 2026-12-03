@@ -146,9 +146,8 @@ sed -i.bak -e 's#^mechanism = .*#mechanism = "my-project/mm_dephos.toml"#' \
   -e 's#/results"#/results_mm"#' my-project/config_mm.toml
 ```
 
-!!! note "Write the mechanism path from the `phoskintime` folder"
-    A run also accepts a path relative to the config file's folder, but `validate` does not resolve it that way.
-    `my-project/mm_dephos.toml` (or a full path) works for both.
+!!! note "Mechanism paths"
+    A relative path is looked up from the config file's folder, by `validate` and by a run.
 
 **5. Validate, run, compare:**
 

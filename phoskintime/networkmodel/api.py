@@ -22,7 +22,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = ROOT / "configs" / "config.toml"  # the repository's configuration
+
+def default_config() -> Path:
+    """PhosKinTime's own config.toml: ``configs/`` of a clone, ``share/phoskintime`` of an installed package."""
+    from phoskintime.config_loader import shipped_file
+
+    return shipped_file("config.toml")
 
 
 def load_config(path=None) -> dict:
@@ -34,7 +39,7 @@ def load_config(path=None) -> dict:
     Returns:
         dict: the table, plus ``_config_path`` (the resolved file).
     """
-    p = Path(path).expanduser().resolve() if path else DEFAULT_CONFIG
+    p = Path(path).expanduser().resolve() if path else default_config()
     with p.open("rb") as fh:
         raw = tomllib.load(fh)
     return {**(raw.get("networkmodel") or {}), "_config_path": str(p)}
@@ -93,7 +98,7 @@ def validate_inputs(config=None, extra_args=()) -> ValidationReport:
         ValidationReport: ``ok`` is False if the options do not parse, a required input file is missing, a workbook
             breaks the contract, or the network cannot be built.
     """
-    config = Path(config).expanduser().resolve() if config else DEFAULT_CONFIG
+    config = Path(config).expanduser().resolve() if config else default_config()
     os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(config)  # read when phoskintime.networkmodel.config is first imported
     try:  # the import reads the config: removed keys and TOML errors are reported, not raised
         import phoskintime.networkmodel.io as nm_io
@@ -190,7 +195,7 @@ def problem(config=None, extra_args=(), *, work_dir=None):
     """
     import logging
 
-    config = Path(config).expanduser().resolve() if config else DEFAULT_CONFIG
+    config = Path(config).expanduser().resolve() if config else default_config()
     os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(config)  # read when phoskintime.networkmodel.config is first imported
     from phoskintime.networkmodel import problem as pm
     from phoskintime.networkmodel.PosteriorObjective import build_run_system, live_settings
@@ -236,7 +241,7 @@ def run(config=None, output_dir=None, extra_args=(), *, log=None) -> Path:
     Raises:
         subprocess.CalledProcessError: the run failed.
     """
-    config = Path(config).expanduser().resolve() if config else DEFAULT_CONFIG
+    config = Path(config).expanduser().resolve() if config else default_config()
     cmd = [sys.executable, "-m", "phoskintime.networkmodel.runner", "--conf", str(config), *[str(a) for a in extra_args]]
     if output_dir is not None:
         cmd += ["--output-dir", str(output_dir)]

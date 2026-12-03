@@ -33,7 +33,15 @@ from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from typing import Any
 
-DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "config.toml"
+
+def _shipped_config() -> Path:
+    """configs/config.toml of a clone, share/phoskintime/config.toml of an installed package."""
+    from phoskintime.config_loader import shipped_file
+
+    return shipped_file("config.toml")
+
+
+DEFAULT_CONFIG_PATH = _shipped_config()
 NETWORKMODEL_CONFIG_ENV = "PHOSKINTIME_NETWORKMODEL_CONFIG"
 
 logger = logging.getLogger(__name__)
