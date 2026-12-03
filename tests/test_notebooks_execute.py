@@ -1,5 +1,5 @@
 """The tutorial notebooks that build no fit execute from top to bottom (00-06: overview, model creation, inputs,
-validation, network, parameters, objective; each builds the example problem in a few seconds). The tutorials 07-11 run
+validation, network, parameters, objective; each builds the example problem in a few seconds). The tutorials 07-12 run
 fits and are executed by the docs build (tools/build_tutorials.py) and `pixi run -e dev test-notebooks`."""
 from __future__ import annotations
 

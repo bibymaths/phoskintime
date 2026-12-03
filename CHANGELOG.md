@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Tutorial **12. Build your own model** (`notebooks/12_build_your_own_model.ipynb`): the model files, a `config.toml`,
+  a mechanism file with new kinetics, synthetic data from known parameters, fit and identifiability labels, and the
+  SBML ecosystem on the result (libSBML, sbmlutils, sbmlode, libroadrunner, sbmlsim scans, in-silico experiments,
+  sensitivity, COMBINE/PEtab/SBGN export).
+
 ## [0.7.0] - 2026-12-03
 
 ### Changed: repository layout (entries below name modules without the `phoskintime.` prefix)

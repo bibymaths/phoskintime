@@ -30,6 +30,9 @@ You cannot break anything. A run only writes into its own output folder. Your in
 | 9 | [Save and share](save_and_share.md) | bundle, archive, open the model in other tools | 15 min |
 | 10 | [App, command line or Python](three_ways.md) | pick the way that suits you | 15 min |
 
+One notebook goes through the whole path for a new model of your own, without any data:
+[12. Build your own model](../tutorials/12_build_your_own_model.md).
+
 Keep open: [Troubleshooting](troubleshooting.md) and the [Glossary](glossary.md). To go further:
 [Learn the underlying tools](further_reading.md).
 

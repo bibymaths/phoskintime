@@ -186,6 +186,7 @@ phoskintime.networkmodel.mechanism.MechanismError: my-project/bad.toml: [[reacti
 ```
 
 Full reference: [Mechanism files](../Documentation/mechanisms.md). Tutorial:
-[01. Model creation](../tutorials/01_model_creation.md).
+[01. Model creation](../tutorials/01_model_creation.md). From a new mechanism to a fitted and simulated model, without
+data: [12. Build your own model](../tutorials/12_build_your_own_model.md).
 
 Next: [Validate and fit](validate_and_fit.md).
