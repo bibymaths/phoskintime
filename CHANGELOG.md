@@ -125,6 +125,7 @@ All notable changes to this project are documented here.
 
 ### Removed
 
+- The prior option `noise_var = "pilot"` (it could not run): a priors file that sets it is refused.
 - **Orphan-TF policies `proxy`, `state` and `drop`** (owner decision 2026-12-02): `tf_orphan_policy = "data_drive"` is the only policy (KNOWN_ISSUES N31). A TF without the chosen data still falls back to its own state or loses its edges (`data_drive_fallback`). A finished run made with `proxy` cannot be rebuilt. The data-driven TFs' own rate parameters stay fixed and are left out of the prior term.
 - **Config keys** (owner decision 2026-12-02; an old config that sets them loads and ignores them): `loss`, `weighting_method_protein/_rna/_phospho`, `[networkmodel.models] available_models`, `app_name`, `version`, `parent_package`, `citation`, `doi`, `github_url`, `docs_url` (from the package and CITATION.cff, `config_loader.project_info`), `fc_baseline_near_zero` (1e-12, a constant), `sensitivity_top_curves` (20), the `[networkmodel.hyperedge_preprocessing]` keys `output_subdir`, `batch_size`, `plot_generation`, `csv_export`, `[paths] results_dir` and `logs_dir`, and the `[analysis.cbc_dec_26]` section (now the options of `tools/cbc_dec_26.py`). `use_initial_condition_from_data` merged into `initial_condition_policy`: its `false` is the new value `"model_defaults"`.
 - `tests/test_golden_problem.py` and `tests/fixtures/golden_problem/`: bit identity with commit 5ae4d13 under the legacy defaults (proxy, L-BFGS-B, `--multistart-parallel`), none of which exists any more.

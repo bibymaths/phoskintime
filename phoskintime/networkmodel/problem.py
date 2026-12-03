@@ -571,7 +571,7 @@ def fit_prior(problem: Problem, args, *, output_dir, log) -> Any:
     the metadata "priors" record, and finalise the problem with it.
 
     The pseudo-observation strength (PRIOR-B, ``strength = "pseudo_observation"``) uses the noise-variance rule of the
-    priors file (design_delta, a table, or "pilot": one prior-off fit from the start θ).
+    priors file (design_delta or a table).
 
     Args:
         problem (Problem): The problem from ``build_problem`` (not finalised).
@@ -581,12 +581,9 @@ def fit_prior(problem: Problem, args, *, output_dir, log) -> Any:
 
     Returns:
         Prior: The resolved prior (also ``problem.prior``).
-
-    Raises:
-        RuntimeError: If ``noise_var = "pilot"`` gives no positive variance estimate.
     """
     from phoskintime.networkmodel import parameterisation as P
-    from phoskintime.networkmodel.priors import load_spec, noise_var_from_pilot, pseudo_observation_weight, resolve
+    from phoskintime.networkmodel.priors import load_spec, pseudo_observation_weight, resolve
     from phoskintime.networkmodel.priors import resolve_noise_var, resolve_prior_path, with_ck_centre
 
     loss_data, mode, lambdas = problem.loss_data, problem.data_mode, problem.lambdas
@@ -600,38 +597,12 @@ def fit_prior(problem: Problem, args, *, output_dir, log) -> Any:
     lam = {"protein": float(lambdas["protein"]), "mrna": float(lambdas["rna"]), "phospho": float(lambdas["phospho"])}
     pow_, calib = None, {}
     if (spec.get("global") or {}).get("strength") == "pseudo_observation":
-        # DECISIONS_S2 item 2: noise_var rule (design_delta default | pilot | table); kappa_1 includes lambda_m.
+        # DECISIONS_S2 item 2: noise_var rule (design_delta default | table); kappa_1 includes lambda_m.
         nv = resolve_noise_var(spec)
-        nv_values, pilot = nv["values"], None
-        if nv["rule"] == "pilot":
-            # One prior-off fit in sbmlsim, started at θ_start (phoskintime.networkmodel.fit_sbmlsim.fit_once).
-            from phoskintime.networkmodel.fit_sbmlsim import fit_once
-            from phoskintime.networkmodel.run_settings import load_run_settings
-            from phoskintime.networkmodel.utils import n_eff_per_modality
-
-            pres = fit_once(problem, problem.theta_start, Path(output_dir) / "prior_pilot",
-                            eff=load_run_settings(output_dir), cores=int(getattr(args, "cores", 1)))
-            pbrk = pres["terms"]
-            loss = {m: float(pbrk[m]) for m in ("protein", "mrna", "phospho") if m in pbrk}
-            wsum = {"protein": float(np.sum(loss_data.get("w_prot", []))),
-                    "mrna": float(np.sum(loss_data.get("w_rna", []))),
-                    "phospho": float(np.sum(loss_data.get("w_pho", [])))}
-            neff = n_eff_per_modality(loss_data, mode, {"protein": lam["protein"], "rna": lam["mrna"],
-                                                         "phospho": lam["phospho"]})
-            nv_values = noise_var_from_pilot(loss, wsum, neff)
-            if not nv_values or not all(v > 0.0 for v in nv_values.values()):  # review N2
-                raise RuntimeError(f"noise_var = 'pilot': non-positive or empty sigma²-hat {nv_values}; use "
-                                   "'design_delta' or a table")
-            status = "converged" if pres["success"] else "failed"
-            if not pres["success"]:
-                log.warning("[Prior] pilot prior-off fit (sbmlsim) did not succeed: sigma²-hat from a stalled fit")
-            pilot = {"status": status, "engine": "sbmlsim", "objective": float(pres["objective"]),
-                     "loss_terms": loss, "n_eff": neff}
-            log.info("[Prior] pilot prior-off fit: %s, objective %.8g; noise_var %s", status, pres["objective"],
-                     nv_values)
+        nv_values = nv["values"]
         pow_ = pseudo_observation_weight(nv_values, n_obs, lam)
         calib = {"noise_var_rule": nv["rule"], "noise_var": nv_values, "delta": nv["delta"],
-                 "n_obs": n_obs, "lambdas": lam, "kappa_1": pow_, "pilot": pilot}
+                 "n_obs": n_obs, "lambdas": lam, "kappa_1": pow_}
     prior = resolve(spec, problem.parameter_names, sp_np(problem.design_lower), sp_np(problem.design_upper),
                     fixed=problem.fixed_mask, kinopt_beta=problem.net.kin_beta_map,
                     regularization_lambda=float(lambdas["prior"]), pseudo_observation_weight=pow_,

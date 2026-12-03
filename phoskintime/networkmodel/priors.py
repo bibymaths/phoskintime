@@ -16,7 +16,7 @@ Priors file schema (TOML):
     aggregation = "mean" | "sum"                       # penalty mode: mean or sum (default) over the fitted parameters
     source = "..."                                     # required
     pseudo_observations = <number>                     # strength "pseudo_observation" only (default 1)
-    noise_var = "design_delta" | "pilot" | {protein, mrna, phospho}   # see resolve_noise_var
+    noise_var = "design_delta" | {protein, mrna, phospho}             # see resolve_noise_var
 
     [initialization]                                   # recorded only
     family = "log_uniform"; within = "bounds"; source = "..."
@@ -396,16 +396,15 @@ def _pooling_hyper_row(pool_id, pooled, entry):
 
 
 MODALITIES = ("protein", "mrna", "phospho")
-NOISE_VAR_RULES = ("design_delta", "pilot")
+NOISE_VAR_RULES = ("design_delta",)
 
 
 def resolve_noise_var(spec, delta=None) -> dict:
     """The residual-variance scale per modality behind one pseudo-observation (owner DECISIONS_S2 item 2).
     ``[global] noise_var`` = "design_delta" (default): delta² on the fitted fold-change scale for every modality,
     delta = the design-bound relative noise (phoskintime.networkmodel.utils.DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived);
-    "pilot": sigma²-hat = RSS / n_eff per modality from one prior-off fit of the run (values filled in by the runner,
-    see noise_var_from_pilot); a table {protein, mrna, phospho}: explicit values.
-    Returns {"rule", "values" (None for pilot until the fit), "delta" (design_delta only)}.
+    a table {protein, mrna, phospho}: explicit values. (The "pilot" rule, which never ran, was removed in v0.7.0.)
+    Returns {"rule", "values", "delta" (design_delta only)}.
 
     Args:
         spec (dict): The priors spec.
@@ -429,27 +428,9 @@ def resolve_noise_var(spec, delta=None) -> dict:
         d = float(DESIGN_DELTA_ASSUMED if delta is None else delta)
         return {"rule": "design_delta", "values": {m: d * d for m in MODALITIES}, "delta": d}
     if nv == "pilot":
-        return {"rule": "pilot", "values": None, "delta": None}
+        raise PriorSpecError("[global] noise_var = \"pilot\" was removed in v0.7.0: use \"design_delta\" or a table "
+                             "{protein, mrna, phospho}")
     raise PriorSpecError(f"[global] noise_var must be one of {NOISE_VAR_RULES} or a table, got {nv!r}")
-
-
-def noise_var_from_pilot(loss_terms, weight_sums, n_eff) -> dict:
-    """sigma²-hat per modality from a prior-off pilot fit: RSS_m / n_eff_m with RSS_m = loss_m · Σw_m (loss_m = the
-    weighted mean squared residual of the data term); modalities with n_eff_m = 0 are left out.
-
-    Args:
-        loss_terms (dict): {modality: loss_m} of the pilot fit.
-        weight_sums (dict): {modality: Σw_m}.
-        n_eff (dict): {modality: n_eff_m}.
-
-    Returns:
-        dict: {modality: sigma²-hat}.
-    """
-    out = {}
-    for m in MODALITIES:
-        if m in loss_terms and int(n_eff.get(m, 0)) > 0:
-            out[m] = float(loss_terms[m]) * float(weight_sums[m]) / float(n_eff[m])
-    return out
 
 
 def pseudo_observation_weight(noise_var, n_obs, lambdas=None) -> float:

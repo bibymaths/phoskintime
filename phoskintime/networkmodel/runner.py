@@ -728,7 +728,6 @@ def main():
     Raises:
         ValueError: When inputs are inconsistent or unsupported (e.g. an unknown model code, posterior sampling
             without the log_fc_gaussian observation model, mismatched bound shapes).
-        RuntimeError: If ``noise_var = "pilot"`` gives no positive variance estimate.
     """
     args, config_defaults = parse_runtime_args()
     from phoskintime.networkmodel import parameterisation as _param_mode

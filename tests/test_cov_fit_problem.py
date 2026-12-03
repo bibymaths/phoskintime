@@ -1,4 +1,4 @@
-"""phoskintime.networkmodel.problem on the synthetic example: the pilot noise variance, the refusals of a rebuild that is not the
+"""phoskintime.networkmodel.problem on the synthetic example: the refusals of a rebuild that is not the
 fitted problem, and the post-hoc checks of the other fit-side modules (time_resolved, empirical Bayes, noise)."""
 from __future__ import annotations
 
@@ -15,79 +15,11 @@ from phoskintime.networkmodel import problem as pm
 from tests.cov_fit_helpers import ROOT, isolated_runtime
 
 
-def _priors(folder: Path, noise_var: str) -> Path:
-    text = (ROOT / "configs" / "priors_lognormal.toml").read_text(encoding="utf-8")
-    assert 'noise_var = "design_delta"' in text
-    path = folder / "priors_noise.toml"
-    path.write_text(text.replace('noise_var = "design_delta"', f"noise_var = {noise_var}"), encoding="utf-8")
-    return path
-
-
 @pytest.fixture(scope="module")
 def project(tmp_path_factory):
     base = tmp_path_factory.mktemp("cov_fit_problem")
     with isolated_runtime():
         yield api.write_example(base / "project", n_starts=1, cores=1)
-
-
-@pytest.mark.parametrize("success", [True, False])
-def test_the_pilot_noise_variance_is_the_pilot_fits_residual_variance(project, tmp_path, monkeypatch, success):
-    """fit_prior with the pilot fit replaced (the real one fails, see the xfail below): sigma-hat squared is
-    loss x sum of weights / n_eff per modality, and the record says whether the pilot converged."""
-    from phoskintime.networkmodel import fit_sbmlsim
-
-    loss = {"protein": 0.02, "mrna": 0.03, "phospho": 0.01}
-    monkeypatch.setattr(fit_sbmlsim, "fit_once", lambda *a, **k: {"terms": loss, "success": success,
-                                                                  "objective": 1.0, "theta": None})
-    monkeypatch.setattr("phoskintime.networkmodel.run_settings.load_run_settings", lambda *a: {})
-    work = tmp_path / "work"
-    with isolated_runtime():
-        base = api.problem(project, work_dir=tmp_path / "base")
-        prob = api.problem(project, ["--prior-file", _priors(tmp_path, '"pilot"')], work_dir=work)
-        assert prob.value(prob.theta_start) != pytest.approx(base.value(base.theta_start), rel=1e-12)
-        assert prob.value(prob.theta_start, prior_off=True) == pytest.approx(
-            base.value(base.theta_start, prior_off=True), rel=1e-12)  # only the prior's weight differs
-    record = json.loads((work / "metadata.json").read_text())["priors"]
-
-    def find(obj, key):
-        if isinstance(obj, dict):
-            if key in obj:
-                return obj[key]
-            return next((v for v in (find(o, key) for o in obj.values()) if v is not None), None)
-        return None
-
-    pilot = find(record, "pilot")
-    assert find(record, "noise_var_rule") == "pilot" and pilot["status"] == ("converged" if success else "failed")
-    values, n_eff = find(record, "noise_var"), pilot["n_eff"]
-    weights = {m: float(np.sum(base.loss_data[f"w_{k}"])) for m, k in
-               (("protein", "prot"), ("mrna", "rna"), ("phospho", "pho"))}
-    for m, v in values.items():
-        n = n_eff[m] if m in n_eff else n_eff["rna" if m == "mrna" else m]
-        assert v == pytest.approx(loss[m] * weights[m] / n, rel=1e-9)
-
-
-@pytest.mark.xfail(strict=True, raises=AttributeError,
-                   reason="BUG noise_var = 'pilot' cannot run: problem.fit_prior calls fit_sbmlsim.fit_once before "
-                          "Problem.finalize, and exchange.petab.export_problem reads problem_def.noise (None until "
-                          "finalize): AttributeError \'NoneType\' object has no attribute \'n\'")
-def test_a_run_with_a_pilot_noise_variance_fits(tmp_path):
-    from tests.cov_fit_helpers import make_project, run_main
-
-    with isolated_runtime():
-        paths, conf = make_project(tmp_path, settings={"fit_tolerance": "1e-6"},
-                                   priors=_priors(tmp_path, '"pilot"'), n_starts=1)
-        run_main(paths, conf, tmp_path / "out")
-
-
-def test_a_pilot_without_a_positive_variance_stops(project, tmp_path, monkeypatch):
-    from phoskintime.networkmodel import fit_sbmlsim
-
-    pilot = _priors(tmp_path, '"pilot"')
-    monkeypatch.setattr(fit_sbmlsim, "fit_once",
-                        lambda *a, **k: {"terms": {}, "success": False, "objective": float("nan"), "theta": None})
-    monkeypatch.setattr("phoskintime.networkmodel.run_settings.load_run_settings", lambda *a: {})
-    with isolated_runtime(), pytest.raises(RuntimeError, match="non-positive or empty"):
-        api.problem(project, ["--prior-file", pilot], work_dir=tmp_path / "w")
 
 
 def test_a_finalised_problem_keeps_its_layout(project, tmp_path):

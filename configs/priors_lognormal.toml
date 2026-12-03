@@ -8,8 +8,7 @@
 # point weighs in the objective: kappa_1 = mean over modalities of lambda_m · noise_var_m / N_m, with N_m the run's
 # number of observations per modality, lambda_m its objective weight and noise_var_m a residual-variance scale
 # (owner DECISIONS_S2 item 2): "design_delta" = delta² on the fold-change scale, delta the design-bound relative noise
-# (0.1 unless replicate-derived); alternatives: "pilot" (one prior-off fit per run, sigma²-hat = RSS / n_eff per
-# modality) or a table {protein, mrna, phospho}.
+# (0.1 unless replicate-derived); alternative: a table {protein, mrna, phospho}.
 
 [global]
 mode = "penalty"

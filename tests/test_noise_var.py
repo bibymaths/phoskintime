@@ -1,7 +1,6 @@
 """Owner DECISIONS_S2 item 2: the pseudo-observation weight kappa_1 without the B4-calibrated default.
 noise_var per modality: "design_delta" (default; delta² on the fold-change scale, delta = the design-bound relative noise,
-DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived), "pilot" (one prior-off fit per run: sigma²-hat = RSS / n_eff per
-modality), or an explicit table. kappa_1 = mean over modalities with data and lambda_m > 0 of lambda_m·noise_var_m/N_m.
+DESIGN_DELTA_ASSUMED = 0.1 unless replicate-derived) or an explicit table; "pilot", which never ran, is refused. kappa_1 = mean over modalities with data and lambda_m > 0 of lambda_m·noise_var_m/N_m.
 Rule and values are recorded (metadata, priors_resolved.csv)."""
 import math
 from pathlib import Path
@@ -44,21 +43,16 @@ def test_design_delta_rule_and_lambda_weighted_kappa():
     assert resolve_noise_var(_spec(), delta=0.2)["values"]["protein"] == pytest.approx(0.04)
 
 
-def test_explicit_table_and_pilot_rule():
-    from phoskintime.networkmodel.priors import PriorSpecError, noise_var_from_pilot, resolve_noise_var
+def test_explicit_table_and_the_removed_pilot_rule():
+    from phoskintime.networkmodel.priors import PriorSpecError, resolve_noise_var
 
     spec = _spec()
     spec["global"]["noise_var"] = {"protein": 0.02, "mrna": 0.03, "phospho": 0.01}
     nv = resolve_noise_var(spec)
     assert nv["rule"] == "table" and nv["values"]["mrna"] == 0.03
     spec["global"]["noise_var"] = "pilot"
-    assert resolve_noise_var(spec)["rule"] == "pilot" and resolve_noise_var(spec)["values"] is None
-    # pilot: loss_m is the weighted mean squared residual; RSS_m = loss_m * sum(w); sigma²-hat = RSS_m / n_eff_m
-    vals = noise_var_from_pilot({"protein": 0.01, "mrna": 0.02, "phospho": 0.005},
-                                {"protein": 28.0, "mrna": 18.0, "phospho": 56.0},
-                                {"protein": 26, "mrna": 16, "phospho": 52})
-    assert vals == {"protein": pytest.approx(0.01 * 28 / 26), "mrna": pytest.approx(0.02 * 18 / 16),
-                    "phospho": pytest.approx(0.005 * 56 / 52)}
+    with pytest.raises(PriorSpecError, match="removed in v0.7.0"):
+        resolve_noise_var(spec)
     spec["global"]["noise_var"] = "sometimes"
     with pytest.raises(PriorSpecError, match="noise_var"):
         resolve_noise_var(spec)

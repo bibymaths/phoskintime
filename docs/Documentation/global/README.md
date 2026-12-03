@@ -289,8 +289,7 @@ relative paths are resolved against the config file's folder). The objective add
   tf_scale: flat. Strength: one pseudo-observation per parameter, summed: κ₁ = mean over modalities with
   N_m > 0 and λ_m > 0 of λ_m · noise_var_m / N_m, with N_m the run's number of observations per modality, λ_m the
   modality weight and noise_var_m the per-modality residual-variance scale. `noise_var` in the file selects it:
-  `"design_delta"` (default) δ² with δ = 0.1, the design-bound relative noise, for every modality; `"pilot"`
-  σ̂²_m = RSS_m / n_eff,m of one prior-off fit run before the multistart (warm-started from the first start); or a
+  `"design_delta"` (default) δ² with δ = 0.1, the design-bound relative noise, for every modality; or a
   table `{protein = …, mrna = …, phospho = …}`. The rule, the values and κ₁ are recorded in `metadata.json`
   (`priors.calibration`, `priors.pseudo_observation_weight`) and in `priors_resolved.csv`.
 - **Raw coordinate** (`[networkmodel] parameterisation`, `--parameterisation`): `"softplus"` (default,

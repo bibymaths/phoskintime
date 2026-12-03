@@ -262,8 +262,7 @@ def _versions() -> dict:
 def fit_once(problem_def, theta_start, folder: Path, *, eff: dict, cores: int = 1, posterior: bool = False,
              rtol: float | None = None, atol: float | None = None) -> dict:
     """One sbmlsim fit of the run's problem started at raw ``theta_start`` (no sampling): the likelihood (data-only;
-    ``posterior`` False) or the posterior objective. Used by the pilot noise-variance fit of the prior (``noise_var =
-    "pilot"``), which runs before the prior exists.
+    ``posterior`` False) or the posterior objective. 
 
     Returns:
         dict: ``theta`` (raw), ``success``, ``sbmlsim_cost``, ``objective`` (PhosKinTime's objective at ``theta``:
