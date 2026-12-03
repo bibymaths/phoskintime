@@ -116,8 +116,11 @@ magnitude is skipped and counted. These are not configurable.
 | `profile_likelihood` | `false` | profile the parameters in `profile_indices` after the fit |
 | `profile_indices` | `""` | comma-separated parameter indices, e.g. `"0,1,5"` |
 | `n_eff_rule` | `rows` | effective sample size behind the profile threshold: `rows` \| `autocorrelation` |
+| `profile_walk` | `restarts` | `restarts`: every profile step is re-optimised from the previous point and from jittered copies of it (V44) \| `legacy`: sbmlsim's walk, previous point only (intervals can be too narrow) |
+| `profile_restarts` | `8` | jittered restarts per step (sd 0.5, 2, 6 in ln θ) |
 
-The profiles are sbmlsim's profile likelihood (`networkmodel.profiles_sbmlsim`), which chooses its own steps.
+The profiles (`networkmodel.profiles_sbmlsim`) choose their own steps; the refits run in parallel over parameters and
+restarts, and the results do not depend on the number of workers.
 
 ### Sensitivity analysis
 
