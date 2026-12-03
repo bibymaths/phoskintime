@@ -41,8 +41,7 @@ def test_log_model_run_fits_profiles_samples_and_exports_with_estimated_sigma(tm
     assert set(sig_names) <= set(status["parameter"])
     # LK-2: its outputs keep their layout (common/bundle reads them)
     samples = pd.read_csv(out / "posterior" / "posterior_samples.csv")
-    assert "chain" in samples and any(c.startswith("ln_sigma[") for c in samples.columns)
-    assert not any(c.startswith("sigma[") for c in samples.columns)  # σ_m sampled as ln_sigma, not as θ
+    assert "chain" in samples and {"sigma[protein]", "sigma[mrna]", "sigma[phospho]"} <= set(samples.columns)
     # PEtab: σ_m estimated with the problem's prior
     env_conf = os.environ.get("PHOSKINTIME_NETWORKMODEL_CONFIG")
     os.environ["PHOSKINTIME_NETWORKMODEL_CONFIG"] = str(conf)

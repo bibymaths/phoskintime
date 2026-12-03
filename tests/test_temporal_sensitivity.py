@@ -15,6 +15,8 @@ from tests.test_export_petab import Sys
 
 #: |ST(sbmlsim) - ST(SALib)| allowed at every time > 0, parameter and protein (stated in the module docstring)
 TOLERANCE = 0.02
+#: relative spread of an output over the samples below which it does not respond to the varied parameters
+VARIES = 1e-5
 
 
 def test_sobol_indices_of_every_protein(tmp_path):
@@ -78,12 +80,14 @@ def _salib_reference(out, n):
     st = {}
     for p, rows in out_rows.items():
         Y = np.asarray(rows)
+        # an output the varied parameters do not move (relative spread at integration noise, e.g. a protein without
+        # sites under data_drive) has no sensitivity: SALib's indices of it are noise, sbmlsim reports none
         st[p] = {t: dict(zip(names, sobol.analyze(problem, Y[:, k], calc_second_order=False)["ST"]))
-                 for k, t in enumerate(ts.TIME_GRID) if t > 0}
+                 for k, t in enumerate(ts.TIME_GRID) if t > 0 and np.ptp(Y[:, k]) > VARIES * abs(Y[:, k].mean())}
     return names, st
 
 
-def _parity(out, n: int = 128) -> dict:
+def _parity(out, n: int = 512) -> dict:
     """Both implementations on a finished run (in a process whose configuration is the run's): the largest
     |ΔST| over proteins, times > 0 and parameters, and whether the most influential parameter agrees everywhere."""
     from networkmodel.exchange.sbml import fitted_plan
