@@ -42,8 +42,8 @@ All notable changes to this project are documented here.
   P_unphos, P_phos, P_total at the end of the steady-state simulation); `steady_state_protein_summary.csv` gains a
   `time` column (the final time; no value changes). phoskintime-vis's Sensitivity and Steady-state panels get data.
 - `phoskintime example`: a synthetic example project (`networkmodel/example.py`, also the end-to-end test inputs).
-- `optimization/frechet_selection.csv`: the Fréchet distance of every candidate solution and the selected one
-  (formerly only inside the dashboard pickle); the selected distances are in the bundle's `metrics`.
+- `optimization/frechet_selection.csv`: the Fréchet distances of the kept fit by layer (formerly only inside the
+  dashboard pickle), also in the bundle's `metrics`; the fit is kept by its objective, not by these distances.
 - Brand marks in the KinOpt/TFOpt family style (`tools/build_brand.py`, `docs/assets/brand/`); documentation on
   `zensical.toml` with the logo, a command-line page, an app page, a library page and the run-bundle page; README in
   the sibling layout. The release workflow gains a `pypi` job (trusted publishing from the GitHub environment `pypi`,
@@ -91,8 +91,8 @@ All notable changes to this project are documented here.
   settings were not arithmatex options, so no math was protected from Markdown).
 - `scripts/` is gone: the user-facing analyses are `networkmodel/analysis/` (`phoskintime analyze`), the SBML and
   PEtab exports `networkmodel/exchange/` (`phoskintime export`), `common/utils/tables.py` is
-  `phoskintime analyze kinopt-tables`; the LK-1/LK-2 entry checks moved to `tools/`; the EGFR/CBC 2026 poster scripts
-  to `docs/provenance/egfr_cbc2026/` (provenance, not entry points).
+  `phoskintime analyze kinopt-tables`; the LK-1/LK-2 entry checks moved to `tools/`, the CBC 2026 poster figures to
+  `tools/cbc_dec_26.py` (any protein of a run); the other EGFR provenance scripts are removed.
 - The docs deployment builds with the pinned Zensical of the pixi docs environment and deploys from `global`
   (it was set to `main`).
 - networkmodel: a failed multistart is an error (P4). The silent fallback to one start from the default parameters
@@ -115,7 +115,7 @@ All notable changes to this project are documented here.
   (L-BFGS-B, projected gradient, SLSQP) and their multistart, the NUTS posterior (numpyro), the hyperparameter scan and
   the JAX profile walk. The fit, the profiles and the posterior run in sbmlsim on the run's SBML model / PEtab problem;
   every simulation runs in libroadrunner. jax, jaxopt, diffrax, optimistix, numpyro, optax and jaxtyping are no longer
-  dependencies (the separate `dynestyx` environment of the EGFR provenance scripts keeps its own).
+  dependencies.
 - Observable scaling (T1.3, `observable_scaling` = `analytic_scale` | `analytic_scale_offset`; owner decision
   2026-12-02): the observable is the fold change; runs made with it are not rebuilt.
 - Config keys of the removed parts (`config_loader.RETIRED_KEYS`): `optimizer`, `lbfgsb_*`, `slsqp_*`,

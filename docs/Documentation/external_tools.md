@@ -6,8 +6,8 @@ contract on this page, and records where they came from.
 
 | Tool | Repository | Status |
 |---|---|---|
-| KinOpt | <https://github.com/bibymaths/KinOpt> | Public. No release is tagged yet, so refer to a KinOpt commit hash. |
-| TFOpt | — | Repository not yet public. |
+| KinOpt | <https://github.com/bibymaths/KinOpt> | Use 0.11.0 or later. |
+| TFOpt | <https://github.com/bibymaths/TFOpt> | Use 0.2.0 or later. |
 
 The `kinopt/` and `tfopt/` code was last included in PhosKinTime at commit `6eb04fa`.
 Use the tools' own repositories for current code; `git show 6eb04fa:kinopt/...` shows the
