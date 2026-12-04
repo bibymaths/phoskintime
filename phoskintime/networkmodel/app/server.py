@@ -291,6 +291,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, self.explorer.start(body))
         elif path == "/api/explorer/stop":
             self._json(200, self.explorer.stop())
+        elif path == "/api/explorer/prepare":
+            self._json(200, self.explorer.prepare(body))
         elif path == "/api/explorer/figure":
             self._download(*self.explorer.export_figure(body))
         else:

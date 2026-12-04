@@ -40,6 +40,7 @@ from datetime import datetime
 from pathlib import Path
 
 from phoskintime.config_loader import shipped_file
+from phoskintime.networkmodel.app import help as APP_HELP
 
 ROOT = Path(__file__).resolve().parents[3]  # the repository root (on PYTHONPATH for every subprocess)
 
@@ -163,7 +164,7 @@ def analysis_argv(name: str, run_dir: Path, out_dir: Path, config: Path) -> list
         "temporal": ["--results-dir", run, "--out", out],
         "ensemble": ["--run", run, "--out", out, "--conf", str(config)],
         "accumulators": ["--trajectories", str(run_dir / "model_trajectories.csv")],
-        "sbml": ["--results", run, "--out", out, "--conf", str(config), "--overwrite"],
+        "sbml": ["--results", run, "--out", out, "--overwrite"],  # rebuilt from the run's own model_spec/
         "petab": ["--run", run, "--out", out, "--overwrite"],
     }[name]
 
@@ -197,6 +198,8 @@ def settings_schema() -> list[dict]:
                         "low": o.low, "high": o.high, "help": o.help})
     for s in out:
         s["main"] = s["key"] in MAIN_SETTINGS
+        short, info = APP_HELP.SETTINGS.get(s["key"], (s.get("help") or "", ""))
+        s["help"], s["info"] = short, info
     order = {k: i for i, k in enumerate(MAIN_SETTINGS)}
     return sorted(out, key=lambda s: (not s["main"], order.get(s["key"], 0)))
 
@@ -340,6 +343,7 @@ class Session:
         self._jobs: dict[str, _Job] = {}
         self._lock = threading.Lock()
         self._start_lock = threading.Lock()
+        self._queue: list = []  # analyses waiting: [(job, cwd, env)]; one analysis runs at a time
 
     # ------------------------------------------------------------------------------------------ paths
 
@@ -491,8 +495,11 @@ class Session:
         for role in INPUT_ROLES:
             raw = str(nm.get(role) or "")
             p = Path(raw) if Path(raw).is_absolute() else folder / raw
-            inputs[role] = {"path": self.rel(p) if raw else "", "exists": bool(raw) and p.is_file(),
-                            "required": role in REQUIRED_INPUTS, "label": INPUT_LABELS[role]}
+            title, short, info = APP_HELP.INPUTS[role]
+            inputs[role] = {"path": self.rel(p) if raw else "", "file": p.name if raw else "",
+                            "exists": bool(raw) and p.is_file(), "required": role in REQUIRED_INPUTS,
+                            "label": INPUT_LABELS[role], "title": title, "short": short, "info": info,
+                            "suffix": INPUT_ROLES[role]}
         values = {}
         for spec in settings_schema():
             v = _toml_value(data, spec["key"])
@@ -554,6 +561,8 @@ class Session:
             job.finished = time.time()
             job.state = "stopped" if job.stop_requested else ("finished" if code == 0 else "failed")
         _write_json(job.record, job.as_record())
+        if job.kind in ("analysis", "export"):
+            self._next_analysis()
 
     def _running(self, kind=None, key=None) -> list[_Job]:
         with self._lock:
@@ -597,8 +606,8 @@ class Session:
         if self._running(key=f"{project}/{run}"):
             raise BusyError(f"run {run} is still running")
         key = f"{project}/{run}/{name}"
-        if self._running(key=key):
-            raise BusyError(f"{name} is already running for {run}")
+        if self._running(key=key) or any(j.key == key for j, *_ in self._queue):
+            raise BusyError(f"{name} is already running or waiting for {run}")
         missing = [f for f in RUN_ANALYSES[name][1] if not (run_dir / f).exists()]
         if missing:
             raise ValueError(f"{name} needs {', '.join(missing)} in the run folder")
@@ -607,8 +616,33 @@ class Session:
         module = _registry(name)[0]
         job = _Job(key, RUN_ANALYSES[name][0], name, project, run, out,
                    module_command(module, analysis_argv(name, run_dir, out, conf)))
-        self._start(job, out, subprocess_env(conf))
+        with self._start_lock:
+            if self._running("analysis") or self._running("export") or self._queue:
+                job.state = "queued"  # analyses run one after another: several at once can exhaust the machine
+                out.mkdir(parents=True, exist_ok=True)
+                with self._lock:
+                    self._jobs[key] = job
+                    self._queue.append((job, out, subprocess_env(conf)))
+                _write_json(job.record, job.as_record())
+            else:
+                self._start(job, out, subprocess_env(conf))
         return self.job_status(project, run, name)
+
+    def _next_analysis(self) -> None:
+        """Start the next queued analysis when none is running."""
+        with self._start_lock:
+            if self._running("analysis") or self._running("export"):
+                return
+            with self._lock:
+                item = self._queue.pop(0) if self._queue else None
+            if item is not None:
+                job, cwd, env = item
+                job.state, job.started = "running", time.time()
+                try:
+                    self._start(job, cwd, env)
+                except OSError:
+                    job.state = "failed"
+                    _write_json(job.record, job.as_record())
 
     def experiments(self, project, run) -> dict:
         """What in-silico experiments the app can run on a finished run (``phoskintime.networkmodel.sim``): the model's kinases and
@@ -668,6 +702,14 @@ class Session:
     def stop(self, project, run, name="") -> dict:
         """Stop a running run (or analysis) and its worker processes (its process group)."""
         key = "/".join(filter(None, [str(project), str(run), str(name or "")]))
+        with self._lock:
+            queued = [item for item in self._queue if item[0].key == key]
+            for item in queued:  # a waiting analysis: taken off the queue
+                self._queue.remove(item)
+                item[0].state, item[0].finished, item[0].stop_requested = "stopped", time.time(), True
+                _write_json(item[0].record, item[0].as_record())
+        if queued:
+            return self.job_status(project, run, name)
         jobs = self._running(key=key)
         if not jobs:
             raise KeyError(f"nothing running for {key}")
@@ -682,7 +724,9 @@ class Session:
         return self.job_status(project, run, name)
 
     def stop_all(self) -> None:
-        """Stop every running job (when the app stops)."""
+        """Stop every running job (when the app stops); queued analyses are dropped."""
+        with self._lock:
+            self._queue.clear()
         for job in self._running():
             with self._lock:
                 job.stop_requested = True
@@ -811,9 +855,10 @@ class Session:
         for name, (kind, needs, writes) in RUN_ANALYSES.items():
             missing = [f for f in needs if not (run_dir / f).exists()]
             st = self.job_status(project, run, name, log_lines=0)
-            out.append({"name": name, "kind": kind, "description": _registry(name)[1], "writes": writes,
-                        "available": not missing, "needs": missing, "state": st["state"],
-                        "exit_code": st["exit_code"]})
+            title, what, why, duration = APP_HELP.ANALYSES.get(name, (name, _registry(name)[1], "", ""))
+            out.append({"name": name, "kind": kind, "title": title, "description": what, "why": why,
+                        "duration": duration, "writes": writes, "available": not missing, "needs": missing,
+                        "state": st["state"], "exit_code": st["exit_code"]})
         return out
 
     def make_bundle(self, project, run) -> dict:

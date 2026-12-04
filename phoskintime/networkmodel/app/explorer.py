@@ -49,12 +49,12 @@ RULE_PREFIXES = ("K", "Kt", "S", "TFinput", "synth")
 GROUPS = {"R": "mrna", "P": "protein", "X": "site", "M": "state", "Ptotal": "total", "S": "site_drive",
           "K": "kinase_drive", "Kt": "kinase_activity", "TFinput": "tf_input", "synth": "synthesis"}
 QUANTITIES = ("value", "fold_change", "delta", "log2_ratio")
-QUANTITY_LABELS = {"value": "Amount (a.u.)", "fold_change": "Fold change (vs baseline time)", "delta": "Δ vs baseline",
-                   "log2_ratio": "log₂(perturbed / baseline)"}
+QUANTITY_LABELS = {"value": "Amount", "fold_change": "Fold change", "delta": "Δ vs predicted", "log2_ratio": "log₂ ratio"}
 MAX_POINTS = 1_000_000  # time points of the fine grid (the plotted variables)
 COARSE_POINTS = 2000  # time points of the coarse grid (every variable: impact panels, tables, other plots)
 BLOCK_ELEMENTS = 250_000_000  # values one parallel block of scenarios may return (float64: 2 GB)
 MAX_DRAW_BYTES = 1_000_000_000  # the float32 stack of one scenario's posterior draws
+QUICK_DRAWS = 20  # draws of the first, quick band of the uncertain continuation (the full band follows)
 MAX_ROWS_EXPORT = 20_000_000  # rows of a long-table export (CSV, Parquet)
 MAX_ELEMENTS = 400_000_000  # values per result (float32: 1.6 GB)
 CACHE_ELEMENTS = 600_000_000  # values kept over all cached results (float32: 2.4 GB)
@@ -62,7 +62,9 @@ CACHE_ELEMENTS = 600_000_000  # values kept over all cached results (float32: 2.
 # The CBC 2026 poster style (tools/cbc_dec_26.py)
 BLUE, RUST, PURPLE = "#14667d", "#a34c23", "#795897"
 SERIES_COLORS = [RUST, PURPLE, "#287962", "#9a7104", BLUE, "#b76a3b", "#3c3558", "#a62e63", "#007777", "#d0a600"]
-BASELINE_COLOR = "#8a8f98"
+BASELINE_COLOR = "#8a8f98"  # the grey of the other proteins in the change-over-time panel
+PREDICTED_COLOR = "#c0392b"  # the unperturbed prediction (red)
+PERTURBED_COLORS = [c for c in SERIES_COLORS if c != RUST]  # never the red-brown of the prediction
 STYLE = {"font.family": "DejaVu Sans", "font.size": 11, "axes.spines.top": False, "axes.spines.right": False,
          "pdf.fonttype": 42, "path.simplify": False}
 
@@ -264,12 +266,54 @@ def abbreviation(spec: dict) -> tuple[str, str]:
 
 
 def scenario_label(name: str) -> str:
-    """A scenario in a legend: a dose of a dose response as "25 % inhibited" ("0 % (fitted)"), others as named."""
+    """A scenario in a legend, without the experiment (the plot title carries it): "predicted" for the unperturbed
+    model, a dose as "25 %", a D5 scenario as "ABL2 inhibited" / "MYC knocked down", any other as "perturbed"."""
+    if name == "baseline":
+        return "predicted"
+    m = re.search(r"\[([0-9.eE+-]+)\]$", name)
+    if m:
+        return f"{round(float(m.group(1)) * 100):g} %"
+    if name.startswith("d5_inhibit_"):
+        return f"{name[len('d5_inhibit_'):]} inhibited"
+    if name.startswith("d5_knockdown_"):
+        return f"{name[len('d5_knockdown_'):]} knocked down"
+    return "perturbed"
+
+
+_DASHES = [(), (8, 3), (3, 3), (10, 3, 2, 3), (1, 3), (14, 4)]
+
+
+def scenario_style(name: str, k: int) -> dict:
+    """Matplotlib style of a scenario, as on the page: a dose in blues (darker = stronger inhibition) with a dash
+    pattern per run and 0 % in grey; any other scenario in the next perturbed colour."""
+    import colorsys
+
     m = re.search(r"\[([0-9.eE+-]+)\]$", name)
     if not m:
-        return name
+        return {"color": PERTURBED_COLORS[k % len(PERTURBED_COLORS)], "lw": 1.7}
     f = float(m.group(1))
-    return "0 % (fitted)" if f == 0 else f"{round(f * 100):g} % inhibited"
+    if f == 0:
+        return {"color": "#555b66", "lw": 1.7}
+    r_, g_, b_ = colorsys.hls_to_rgb(196 / 360, (70 - 45 * f) / 100, .72)
+    dash = _DASHES[k % len(_DASHES)]
+    return {"color": (r_, g_, b_), "lw": 1.7, **({"dashes": dash} if dash else {})}
+
+
+def regulators_of(edges: dict, var: str) -> str:
+    """Kinases on a site (its state or phosphorylation drive), TFs of a gene (mRNA, TF input, synthesis): the
+    subtitle of a plot."""
+    head, _, rest = var.partition("_")
+    if head in ("S", "X"):
+        xs = [k for k, s in edges.get("kinase_site", []) if s == rest]
+        what = "kinases"
+    elif head in ("TFinput", "R", "synth"):
+        xs = [tf for tf, g in edges.get("tf_gene", []) if g == rest]
+        what = "TFs"
+    else:
+        return ""
+    if not xs:
+        return ""
+    return f"{what}: {', '.join(xs[:10])}" + (f" +{len(xs) - 10}" if len(xs) > 10 else "")
 
 
 def short_name(spec: dict) -> str:
@@ -392,19 +436,180 @@ def new_result(scenarios, perturbations, variables, coarse, focus, fine) -> dict
     return res
 
 
-def _groups(model, scenarios, perturbations, tmp: Path, simulator) -> list:
-    """Scenarios grouped by model structure: [(loaded model, [scenario indices])], the baseline's group first."""
+def after_data(sbml: str, after: dict | None) -> str:
+    """The model's input curves after their last data point, for the Explorer's simulations only (the fit and the
+    run's model are not changed).
+
+    Every kinase drive ``K_<kinase>`` and every data-driven TF drive ``TFD_<tf>`` is a piecewise curve through the
+    measured fold changes that ends with a constant: the value at the last data time t_last is held ("hold", the
+    run's default: a sustained stimulus). With ``after = {"mode": "baseline", "tau": τ}`` that constant becomes a
+    return to fold change 1, ``1 + (K(t_last) − 1)·exp(−(t − t_last)/τ)`` (a stimulus that fades), the curve the
+    run's ``drive_extrapolation = "baseline"`` would write. Rules without such a final constant are left as they are.
+    """
+    if not after or after.get("mode", "hold") == "hold":
+        return sbml
+    mode = after.get("mode")
+    if mode == "gp":  # uncertain continuation: the model follows the GP mean (draws: _groups and run_gp_bands)
+        from phoskintime.networkmodel.app.extrapolation import continuation
+
+        return continuation(sbml, float(after["t_end"]), scheme=after.get("scheme", "per_drive"))[0]
+    tau = float(after.get("tau", 60.0))
+    if mode == "baseline" and not tau > 0:
+        raise ValueError("the time constant of the return to baseline must be > 0 min")
+    import libsbml
+
+    doc = libsbml.readSBMLFromString(sbml)
+    m = doc.getModel()
+    for r in m.getListOfRules():
+        var = r.getVariable() if r.isAssignment() else ""
+        if not (var.startswith("K_") or var.startswith("TFD_")):
+            continue
+        node = r.getMath()
+        n = node.getNumChildren()
+        if node.getType() != libsbml.AST_FUNCTION_PIECEWISE or n < 3 or n % 2 == 0:
+            continue  # no "otherwise" value: nothing is held
+        other = node.getChild(n - 1)
+        if not other.isNumber():  # a held value is a plain number (a pulse's decay, for one, is left alone)
+            continue
+        last = re.search(r"time\s*<=?\s*([0-9.eE+-]+)", libsbml.formulaToL3String(node.getChild(n - 2)))
+        if not last:
+            continue
+        t_last, v = float(last.group(1)), float(other.getValue())
+        if mode == "fit":  # τ fitted to the last measured values; hold when they do not head for baseline
+            tau = _fit_tau(_knots(node, libsbml), t_last, v)
+            if tau is None:
+                continue
+        if mode == "slope":  # τ from the curve's own slope at t_last; hold when it does not head for baseline
+            slope = _end_slope(libsbml.formulaToL3String(node.getChild(n - 3)), t_last)
+            if slope is None or abs(slope) < 1e-12 or (v - 1.0) * slope >= 0 or abs(v - 1.0) < 1e-9:
+                continue
+            tau = min(max(-(v - 1.0) / slope, 0.1), 10.0 * max(t_last, 1.0))
+        tail = libsbml.parseL3FormulaWithModel(
+            f"1 dimensionless + ({v!r} dimensionless - 1 dimensionless) * exp(-(time - {t_last!r} min) / {tau!r} min)", m)
+        if tail is None:
+            raise ValueError(f"cannot rewrite {var}: {libsbml.getLastParseL3Error()}")
+        new = node.deepCopy()
+        new.replaceChild(n - 1, tail)
+        r.setMath(new)
+    return libsbml.writeSBMLToString(doc)
+
+
+_SEGMENT = re.compile(r"^[0-9eE.+\-*/()^ time]+$")
+
+
+def _poly(segment: str):
+    """A drive's cubic piece as a function of time (units stripped); None when it is not a plain polynomial."""
+    expr = re.sub(r"\s*\b(dimensionless|min)\b", "", segment).replace("^", "**")
+    if not _SEGMENT.match(expr.replace("**", "^")):
+        return None
+    return lambda x: float(eval(expr, {"__builtins__": {}}, {"time": x}))  # noqa: S307 - digits, operators, time
+
+
+def _knots(node, libsbml) -> list:
+    """(time, value) of the measured points of a drive rule: each cubic piece evaluated at its start time (the knot it
+    begins at) and the last piece at the last data time."""
+    n = node.getNumChildren()
+    out = []
+    starts = [0.0]
+    for i in range(1, n - 1, 2):
+        m = re.search(r"time\s*<=?\s*([0-9.eE+-]+)", libsbml.formulaToL3String(node.getChild(i)))
+        if m:
+            starts.append(float(m.group(1)))
+    for i in range(0, n - 1, 2):  # piece i holds from starts[i // 2] to starts[i // 2 + 1]
+        k = i // 2
+        if k + 1 >= len(starts):
+            break
+        f = _poly(libsbml.formulaToL3String(node.getChild(i)))
+        if f is None:
+            continue
+        try:
+            out.append((starts[k], f(starts[k])))
+            if k + 1 == len(starts) - 1:
+                out.append((starts[k + 1], f(starts[k + 1])))
+        except (ArithmeticError, SyntaxError, ValueError):
+            continue
+    return sorted(set((float(a), float(b)) for a, b in out if a >= 0))
+
+
+def _fit_tau(knots, t_last: float, v: float, last: int = 4) -> float | None:
+    """τ of ``1 + (v − 1)·exp(−(t − t_last)/τ)`` that best fits the last ``last`` measured values (least squares in
+    log τ, bounded like the slope-matched τ); None (hold) when the values are not converging on baseline."""
+    pts = [(a, b) for a, b in knots if a <= t_last][-last:]
+    if len(pts) < 3 or abs(v - 1.0) < 1e-9:
+        return None
+    earlier = [b for a, b in pts[:-1]]
+    if not all((b - 1.0) * (v - 1.0) > 0 for b in earlier) or np.mean([abs(b - 1.0) for b in earlier]) <= abs(v - 1.0):
+        return None  # crossing baseline, or not getting closer to it: no decay rate in the data
+    t = np.array([a for a, _ in pts]); y = np.array([b for _, b in pts])
+    lo, hi = np.log(0.1), np.log(10.0 * max(t_last, 1.0))
+    def sse(x):  # a very short τ overflows for the earlier points: an infinitely bad fit
+        with np.errstate(over="ignore", invalid="ignore"):
+            e = float(np.sum((y - 1.0 - (v - 1.0) * np.exp(-(t - t_last) / np.exp(x))) ** 2))
+        return e if np.isfinite(e) else np.inf
+
+    grid = np.linspace(lo, hi, 400)
+    g = grid[int(np.argmin([sse(x) for x in grid]))]
+    from scipy.optimize import minimize_scalar
+    r = minimize_scalar(sse, bounds=(max(lo, g - .1), min(hi, g + .1)), method="bounded")
+    return float(np.exp(r.x))
+
+
+def _end_slope(segment: str, t_last: float) -> float | None:
+    """dK/dt at ``t_last`` of the last cubic piece of a drive rule (a formula in ``time``, units stripped), by a backward
+    difference on the polynomial; None when the formula is not a plain polynomial in time."""
+    expr = re.sub(r"\s*\b(dimensionless|min)\b", "", segment).replace("^", "**")
+    if not _SEGMENT.match(expr.replace("**", "^")):
+        return None
+    f = lambda x: float(eval(expr, {"__builtins__": {}}, {"time": x}))  # noqa: E731, S307 - digits, operators, time
+    h = max(abs(t_last), 1.0) * 1e-6
+    try:
+        return (f(t_last) - f(t_last - h)) / h
+    except (ArithmeticError, SyntaxError, ValueError):
+        return None
+
+
+_LOADED: OrderedDict = OrderedDict()  # the simulation process's loaded models, by the SHA-256 of their SBML
+LOADED_MODELS = 4
+
+
+def _load(simulator, sbml: str, tmp: Path):
+    """The model of ``sbml`` loaded by ``simulator``, kept for the next jobs (loading a large model takes seconds)."""
+    h = hashlib.sha256(sbml.encode()).hexdigest()
+    if h in _LOADED:
+        _LOADED.move_to_end(h)
+        return _LOADED[h]
+    f = tmp / f"{h[:16]}.xml"
+    f.write_text(sbml, encoding="utf-8")
+    _LOADED[h] = simulator.load(f)
+    while len(_LOADED) > LOADED_MODELS:
+        _LOADED.popitem(last=False)
+    return _LOADED[h]
+
+
+def _groups(model, scenarios, perturbations, tmp: Path, simulator, after=None) -> list:
+    """Scenarios grouped by model structure: [(loaded model, [scenario indices], GP draws)], the baseline's group
+    first. GP draws (``{"values": {parameter id: values}, "graph": dependencies}``, after-data mode "gp" with draws)
+    belong to a structure: a knockout may remove a drive."""
     from phoskintime.networkmodel.sim.experiments import apply_structure
 
+    gp = after if after and after.get("mode") == "gp" else None
     groups: dict = {}
     for i, name in enumerate(scenarios):
-        sbml = apply_structure(model, perturbations[name])
-        h = hashlib.sha256(sbml.encode()).hexdigest()
-        if h not in groups:
-            f = tmp / f"m{len(groups)}.xml"
-            f.write_text(sbml, encoding="utf-8")
-            groups[h] = (simulator.load(f), [])
-        groups[h][1].append(i)
+        structure = apply_structure(model, perturbations[name])
+        if gp:
+            from phoskintime.networkmodel.app.extrapolation import continuation
+
+            key = hashlib.sha256(structure.encode()).hexdigest()
+            if key not in groups:
+                sbml, values, report = continuation(structure, float(gp["t_end"]), int(gp.get("draws", 0)),
+                                                    int(gp.get("seed", 0)), gp.get("scheme", "per_drive"))
+                draws = {"values": values, "graph": report["graph"]} if values else {}
+        else:
+            sbml, draws = after_data(structure, after), {}
+            key = hashlib.sha256(sbml.encode()).hexdigest()
+        if key not in groups:
+            groups[key] = (_load(simulator, sbml, tmp), [], draws)
+        groups[key][1].append(i)
     return sorted(groups.values(), key=lambda g: g[1][0])
 
 
@@ -420,11 +625,13 @@ def run_scenarios(model, res: dict, keep: list, grid, target, *, t_end: float, s
     grid = np.asarray(grid, float)
     per_point = max(1, len(grid) * len(keep))
     block = max(1, min(256, BLOCK_ELEMENTS // per_point))
-    for loaded, idx in groups:
+    for loaded, idx, _draws in groups:
         sims = {}
         for i in idx:
             before, timed = parameter_changes(model, res["perturbations"][res["scenarios"][i]])
-            sims[str(i)] = _simulation((0.0, float(t_end)), before, timed)
+            # the output grid itself: sbmlsim reports the solution at these times (with time= alone it would only
+            # interpolate between the simulation's own output times)
+            sims[str(i)] = _simulation(tuple(grid), before, timed)
         scan = Scan(simulation=next(iter(sims.values())), dimensions=(Dimension("scenario", simulations=sims),))
         for a in range(0, len(idx), block):
             if stop():
@@ -435,13 +642,164 @@ def run_scenarios(model, res: dict, keep: list, grid, target, *, t_end: float, s
             progress(b - a)
 
 
+def engine_threads() -> int:
+    """Threads of the simulation engine: every CPU but two, which stay free for the app's server."""
+    import os
+
+    return max(1, (os.cpu_count() or 3) - 2)
+
+
+def _worker_main(conn, stop_event) -> None:
+    """The simulation process (one per app session, started on first use): it keeps one sbmlsim Simulator and its
+    compiled models between jobs, runs the jobs the app sends and streams their results back block by block. The app's
+    server never runs the engine itself, so it keeps answering while a scan runs."""
+    from sbmlsim.simulator import Simulator
+
+    from phoskintime.networkmodel.app import fast_units
+    from phoskintime.networkmodel.sim.model import FittedModel
+    from phoskintime.networkmodel.sim.run import TOLERANCES
+
+    fast_units.install()  # rate units from the model's extent/time units: loads in seconds instead of minutes
+    import sbmlsim.parallel
+
+    # sbmlsim takes any child process of multiprocessing for a worker of one of its pools and gives its scans one
+    # core; this process is the app's only simulation process and starts no pool: its scans use engine_threads()
+    sbmlsim.parallel.in_worker = lambda: False
+    sim = Simulator(n_workers=engine_threads())
+    sim.set_integrator_settings(**TOLERANCES)
+    folder = tempfile.TemporaryDirectory(prefix="phoskintime_explorer_")  # the files of the loaded models
+    keep_dir = Path(folder.name)
+    models: OrderedDict = OrderedDict()
+    pending: list = []
+    while True:
+        try:
+            msg = pending.pop(0) if pending else conn.recv()
+        except (EOFError, OSError):
+            return
+        if msg[0] == "quit":
+            return
+        if msg[0] == "warm":  # a run was opened: load its model, and fit its drives' GPs on the side
+            try:
+                text = Path(msg[1]).read_text(encoding="utf-8")
+                _load(sim, text, keep_dir)
+                from phoskintime.networkmodel.app.extrapolation import prepare_fits
+
+                threading.Thread(target=prepare_fits, args=(text,), daemon=True).start()
+            except Exception:  # noqa: BLE001, S110 - only a head start
+                pass
+            continue
+        if msg[0] == "prepare_gp":  # the uncertain continuation was chosen: build and load its model for this end time
+            try:
+                from phoskintime.networkmodel.app.extrapolation import extend
+
+                _load(sim, extend(Path(msg[1]).read_text(encoding="utf-8"), float(msg[2]),
+                                  msg[3] if len(msg) > 3 else "per_drive")["sbml"], keep_dir)
+            except Exception:  # noqa: BLE001, S110 - only a head start
+                pass
+            continue
+        if msg[0] != "run":
+            continue
+        job = msg[1]
+
+        def stop():  # set by the app (a shared flag: it does not wait for this process to read anything)
+            return stop_event.is_set()
+
+        try:
+            if job["sha"] not in models:
+                models[job["sha"]] = FittedModel.from_sbml(job["sbml"], job.get("source", "model.xml"))
+                while len(models) > 2:
+                    models.popitem(last=False)
+            model = models[job["sha"]]
+            res = {"scenarios": job["scenarios"], "perturbations": job["perturbations"],
+                   "variables": job["variables"], "time": np.asarray(job["coarse"], float)}
+            progress = lambda n: conn.send(("progress", int(n)))  # noqa: E731
+            groups = _groups(model, res["scenarios"], res["perturbations"], keep_dir, sim, job.get("after"))
+            if not job["refine_only"]:
+                run_scenarios(model, res, res["variables"], res["time"],
+                              lambda idx, block: conn.send(("coarse", idx, np.stack(
+                                  [block[v] for v in res["variables"]], axis=-1))),
+                              t_end=job["t_end"], stop=stop, progress=progress, simulator=sim, groups=groups)
+            gp = any(g[2] for g in groups) and not job["refine_only"] and job["draws"] is None
+            n = int((job.get("after") or {}).get("draws", 0))
+            if gp and n > QUICK_DRAWS:  # a quick band right after the curves; the full one comes last
+                conn.send(("bands", run_gp_bands(model, res, groups, job.get("band_vars") or [], sim, stop,
+                                                 progress, first=QUICK_DRAWS), QUICK_DRAWS))
+            if job["focus"]:
+                run_scenarios(model, res, job["focus"], job["fine"],
+                              lambda idx, block: conn.send(("fine", idx, block)),
+                              t_end=job["t_end"], stop=stop, progress=progress, simulator=sim, groups=groups)
+            if job["draws"] is not None:
+                conn.send(("bands", run_bands(model, res, job["draws"], groups, sim, stop)))
+                progress(len(res["scenarios"]))
+            elif gp:
+                conn.send(("bands", run_gp_bands(model, res, groups, job.get("band_vars") or [], sim, stop,
+                                                 progress), n))
+            conn.send(("done",))
+        except _Stopped:
+            conn.send(("stopped",))
+        except Exception as exc:  # noqa: BLE001 - reported to the app
+            conn.send(("error", f"{type(exc).__name__}: {exc}"))
+
+
+def run_gp_bands(model, res: dict, groups, keep: list, simulator, stop, progress, first: int | None = None) -> dict:
+    """Bands of the GP continuations (after-data mode "gp"): for each scenario every draw of its structure's input
+    continuations, as one parallel scan on the coarse grid (the draws are the scan's parameter values, on top of the
+    scenario's own changes), of the variables ``keep`` (the plotted ones); returns
+    ``{scenario: {quantile: [T, V] array}}`` like ``run_bands`` (NaN for the variables not kept). Only the quantiles
+    leave the simulation process. ``first``: only the first draws (a quick band before the full one); its scenarios
+    are not counted as progress."""
+    from sbmlsim.simulation import Dimension, Scan
+
+    from phoskintime.networkmodel.app.extrapolation import vary
+    from phoskintime.networkmodel.sim.experiments import parameter_changes
+    from phoskintime.networkmodel.sim.run import _simulation
+
+    grid = np.asarray(res["time"], float)
+    keep = [v for v in keep if v in res["variables"]]
+    cols = [res["variables"].index(v) for v in keep]
+    qs = (0.025, 0.1, 0.5, 0.9, 0.975)
+    bands = {}
+    for loaded, idx, gp in groups:
+        if not gp or not keep:
+            continue
+        draws = {pid: a[:first] for pid, a in vary(gp["values"], gp["graph"], keep).items()}  # upstream drives only
+        D = len(next(iter(gp["values"].values()))[:first])
+        if not draws:  # nothing upstream varies: one simulation (a drive that is not upstream), every quantile the same
+            pid = next(iter(gp["values"]))
+            draws, D = {pid: gp["values"][pid][:1]}, 1
+        block = max(1, min(D, BLOCK_ELEMENTS // max(1, len(grid) * len(keep))))
+        for i in idx:
+            name = res["scenarios"][i]
+            stack = np.empty((D, len(grid), len(keep)), np.float32)
+            before, timed = parameter_changes(model, res["perturbations"][name])
+            scan = Scan(simulation=_simulation(tuple(grid), before, timed),
+                        dimensions=(Dimension("draw", values=dict(draws)),))
+            for a in range(0, D, block):
+                if stop():
+                    raise _Stopped()
+                b = min(D, a + block)
+                r = simulator.run(loaded, scan, keep=list(keep), time=grid, points=range(a, b))
+                for k, v in enumerate(keep):
+                    stack[a:b, :, k] = np.asarray(r.ds[v].values, dtype=np.float32).reshape(b - a, len(grid))
+            q = np.nanquantile(stack, qs, axis=0)
+            out = {}
+            for k, x in enumerate(qs):
+                full = np.full((len(grid), len(res["variables"])), np.nan, np.float32)
+                full[:, cols] = q[k]
+                out[f"{x:g}"] = full
+            bands[name] = out
+            if first is None:
+                progress(1)
+    return bands
+
+
 def run_bands(model, res: dict, draws, groups, simulator, stop):
     """Posterior bands (2.5, 50, 97.5 % of the value) on the coarse grid, draw by draw (presets only)."""
     from phoskintime.networkmodel.sim.run import QUANTILES, _simulate_one
 
     times = tuple(res["time"])
     bands = {}
-    for loaded, idx in groups:
+    for loaded, idx, _draws in groups:
         for i in idx:
             name = res["scenarios"][i]
             stack = np.empty((len(draws), len(times), len(res["variables"])), dtype=np.float32)
@@ -546,6 +904,9 @@ class Explorer:
         threading.Thread(target=_warm_matplotlib, daemon=True).start()  # PDF export without the first-import wait
         self._results: OrderedDict = OrderedDict()
         self._curves: OrderedDict = OrderedDict()  # derived curves of recent plots (LRU)
+        self._engine = None  # (process, connection, stop flag) of the simulation process (_worker_main)
+        self._last_model = None  # the model last opened: a new simulation process compiles it straight away
+        self._send_lock = threading.Lock()
         self._job = {"key": None, "state": "idle", "done": 0, "total": 0, "message": "", "thread": None,
                      "stop": False}
 
@@ -586,7 +947,8 @@ class Explorer:
                     "draws": (run_dir / "posterior" / "posterior_samples.csv").is_file(),
                     "family": _family(run_dir, model)}
             self._models[key] = (run_dir, model, info)
-            threading.Thread(target=_warm, args=(path,), daemon=True).start()
+            self._last_model = str(path)
+            threading.Thread(target=self._send, args=(("warm", str(path)),), daemon=True).start()
             while len(self._models) > self.MODELS:
                 self._models.popitem(last=False)
             return self._models[key]
@@ -611,12 +973,28 @@ class Explorer:
         coarse = dense_grid(t_end, min(n, COARSE_POINTS), spacing)
         experiments = build_experiments(model, spec, coarse)
         coarse = experiments[0].times  # with a pulse's withdrawal time
-        canon = {k: spec.get(k) for k in ("project", "run", "preset", "target", "fraction", "t_off", "controls",
+        after = spec.get("after_data") or {"mode": "hold"}
+        if after.get("mode") not in ("hold", "baseline", "slope", "fit", "gp", "gp_mixed"):
+            raise ValueError("after the data: 'hold', 'baseline', 'slope', 'fit', 'gp' or 'gp_mixed'")
+        if after.get("mode") == "baseline" and not float(after.get("tau", 0)) > 0:
+            raise ValueError("the time constant of the return to baseline must be > 0 min")
+        if after["mode"] in ("gp", "gp_mixed"):
+            n_draws = int(after.get("draws", 100))
+            if not 0 <= n_draws <= 1000:
+                raise ValueError("draws of the uncertain continuation: 0 to 1000")
+            mixed = after["mode"] == "gp_mixed"  # experimental: TF drives share length scale and noise
+            after = {"mode": "gp", "draws": n_draws, "seed": int(after.get("seed", 0)), "t_end": t_end,
+                     **({"scheme": "mixed"} if mixed else {})}
+        elif after["mode"] != "baseline":
+            after = {"mode": after["mode"]}
+        spec = {**spec, "after_data": after}
+        canon = {k: spec.get(k) for k in ("project", "run", "preset", "target", "fraction", "t_off", "controls", "after_data",
                                           "edges", "grid", "bands")}
         key = hashlib.sha256(json.dumps({**canon, "model": model.sha256}, sort_keys=True, default=str).encode()
                              ).hexdigest()[:16]
         names = {v["id"] for v in info["variables"]}
-        focus = [v for v in (spec.get("focus") or []) if v in names][:48] if fine is not None else []
+        plotted = [v for v in (spec.get("focus") or []) if v in names][:48]
+        focus = plotted if fine is not None else []
         with self._lock:
             if self._job["state"] == "running":
                 raise BusyError("a simulation is already running: stop it first")
@@ -642,16 +1020,38 @@ class Explorer:
                                  f"{size:,} values (limit {MAX_ELEMENTS:,}): plot fewer variables, or use fewer time points")
             if draws is not None and len(draws) * len(coarse) * len(variables) * 4 > MAX_DRAW_BYTES:
                 raise ValueError("posterior bands need too much memory: use fewer time points")
+            gp_draws = spec["after_data"].get("draws", 0) if spec["after_data"]["mode"] == "gp" else 0
+            if gp_draws and draws is None:
+                size += 5 * S * len(coarse) * len(variables)
+            if gp_draws and gp_draws * len(coarse) * max(1, len(plotted)) * 4 > MAX_DRAW_BYTES:
+                raise ValueError("bands of the uncertain continuation need too much memory: use fewer draws, plotted "
+                                 "variables or time points")
             res = new_result([s[0] for s in scen], dict(scen), variables, coarse, focus, fine)
             abbr, abbr_long = abbreviation(spec)
+            if spec["after_data"]["mode"] == "baseline":
+                abbr_long += (f"; after the last data point every kinase and TF drive returns to baseline "
+                              f"(time constant {float(spec['after_data']['tau']):g} min)")
+            elif spec["after_data"]["mode"] == "fit":
+                abbr_long += ("; after the last data point each kinase and TF drive converging on baseline continues "
+                              "there at the rate fitted to its last four measured values; the others are held")
+            elif spec["after_data"]["mode"] == "gp":
+                abbr_long += ("; after the last data point each kinase and TF drive continues along a Gaussian process "
+                              "fitted to its measured values (log fold change, returning to baseline far from the data"
+                              + ("; experimental: the TF drives share one length scale and noise level, the kinase drives "
+                                 "have their own" if spec["after_data"].get("scheme") == "mixed" else "")
+                              + "): the line follows its mean"
+                              + (f", the bands span {gp_draws} drawn continuations (2.5–97.5 %)" if gp_draws else ""))
+            elif spec["after_data"]["mode"] == "slope":
+                abbr_long += ("; after the last data point each kinase and TF drive heading for baseline continues "
+                              "there at its own final rate (slope-matched); the others are held")
             meta = {"spec": canon, "description": describe(spec), "run": run, "family": info["family"],
                     "abbr": abbr, "abbr_long": abbr_long,
                     "baseline_times": _baseline_times(run_dir), "t_end": t_end,
                     "model_sha256": model.sha256, "created": datetime.now().isoformat(timespec="seconds")}
-            res.update(meta=meta, model=model, experiments=experiments,
+            res.update(meta=meta, model=model, experiments=experiments, plotted=plotted,
                        fc_index=baseline_index(res["time"], variables, meta["baseline_times"]))
             self._insert(key, res)
-            total = S * (2 if focus else 1) + (S if draws is not None else 0)
+            total = S * (2 if focus else 1) + (S if draws is not None or (gp_draws and plotted) else 0)
             t = threading.Thread(target=self._work, args=(key, res, focus, draws), daemon=True)
             self._job.update(key=key, state="running", done=0, total=total, message="", stop=False, thread=t)
             t.start()
@@ -682,63 +1082,137 @@ class Explorer:
         if evicted:
             self.impact.cache_clear()  # its entries may belong to an evicted result
 
+    def _conn(self):
+        """The connection to the simulation process, started (spawned) when there is none or it has ended."""
+        with self._send_lock:
+            if self._engine is None or not self._engine[0].is_alive():
+                import multiprocessing as mp
+
+                ctx = mp.get_context("spawn")
+                mine, theirs = ctx.Pipe()
+                event = ctx.Event()
+                proc = ctx.Process(target=_worker_main, args=(theirs, event), daemon=True,
+                                   name="phoskintime-explorer-engine")
+                proc.start()
+                theirs.close()
+                self._engine = (proc, mine, event)
+            return self._engine[1]
+
+    def _send(self, msg) -> None:
+        conn = self._conn()
+        with self._send_lock:
+            conn.send(msg)
+
     def _work(self, key, res, focus, draws, refine_only=False):
-        from sbmlsim.simulator import Simulator
-
-        from phoskintime.networkmodel.sim.run import TOLERANCES
-
+        """Send the job to the simulation process and store the blocks it streams back (this thread only waits)."""
         t0 = _time.perf_counter()
-        stop = lambda: self._job["stop"]  # noqa: E731
-        model, t_end = res["model"], res["meta"]["t_end"]
+        model = res["model"]
+        job = {"sha": model.sha256, "sbml": model.sbml, "source": model.source, "scenarios": res["scenarios"],
+               "perturbations": res["perturbations"], "variables": res["variables"], "coarse": res["time"],
+               "fine": res["fine"]["time"] if res["fine"] else None, "focus": list(focus), "t_end": res["meta"]["t_end"],
+               "refine_only": refine_only, "draws": draws, "after": res["meta"]["spec"].get("after_data"),
+               "band_vars": list(res.get("plotted") or ())}
+        outcome, message = "failed", ""
         try:
-            sim = Simulator()
-            sim.set_integrator_settings(**TOLERANCES)
-            with tempfile.TemporaryDirectory(prefix="phoskintime_explorer_") as tmp:
-                groups = _groups(model, res["scenarios"], res["perturbations"], Path(tmp), sim)
-                if not refine_only:
-                    def coarse(idx, block):
-                        arr = np.stack([block[v] for v in res["variables"]], axis=-1)
-                        res["values"][idx] = arr
-                        res["ready"][idx] = True
-                    run_scenarios(model, res, res["variables"], res["time"], coarse, t_end=t_end, stop=stop,
-                                  progress=self._progress, simulator=sim, groups=groups)
-                if focus:
-                    def fine(idx, block):
-                        for v in focus:
-                            res["fine"]["values"][v][idx] = block[v]
-                            res["fine"]["ready"][v][idx] = True
-                    run_scenarios(model, res, focus, res["fine"]["time"], fine, t_end=t_end, stop=stop,
-                                  progress=self._progress, simulator=sim, groups=groups)
-                if draws is not None:
-                    res["bands"] = run_bands(model, res, draws, groups, sim, stop)
-                    self._progress(len(res["scenarios"]))
+            conn = self._conn()
+            engine = self._engine
+            engine[2].clear()
+            if self._job["stop"]:  # Stop pressed before the job reached the simulation process
+                raise _Stopped()
+            with self._send_lock:
+                conn.send(("run", job))
+            while True:
+                msg = conn.recv()
+                kind = msg[0]
+                if kind == "progress":
+                    self._progress(msg[1])
+                elif kind == "coarse":
+                    idx, arr = msg[1], msg[2]
+                    res["values"][idx] = arr
+                    res["ready"][idx] = True
+                elif kind == "fine":
+                    idx, block = msg[1], msg[2]
+                    for v in focus:
+                        res["fine"]["values"][v][idx] = block[v]
+                        res["fine"]["ready"][v][idx] = True
+                elif kind == "bands":
+                    res["bands"] = msg[1]
+                    res["bands_n"] = msg[2] if len(msg) > 2 else None
+                    res["bands_version"] = res.get("bands_version", 0) + 1
+                elif kind == "done":
+                    outcome = "finished"
+                    break
+                elif kind == "stopped":
+                    outcome, message = "stopped", "stopped"
+                    break
+                elif kind == "error":
+                    message = self.session._hide(msg[1])
+                    break
         except _Stopped:
+            outcome, message = "stopped", "stopped"
+        except (EOFError, OSError) as exc:  # the simulation process ended: stopped by Stop, or killed / out of memory
+            if self._job["stop"]:
+                outcome, message = "stopped", "stopped"
+            else:
+                message = f"the simulation process ended unexpectedly ({type(exc).__name__}); run the experiment again"
+            self._engine = None
+        if outcome != "finished":
             with self._lock:
                 if not res["ready"].all():
                     self._results.pop(key, None)
-            self._job.update(state="stopped", message="stopped")
-            return
-        except Exception as exc:  # noqa: BLE001 - reported to the page
-            with self._lock:
-                if not res["ready"].all():
-                    self._results.pop(key, None)
-            self._job.update(state="failed", message=self.session._hide(f"{type(exc).__name__}: {exc}"))
+            self._job.update(state=outcome, message=message or outcome)
             return
         fine_n = len(res["fine"]["time"]) if res["fine"] else 0
         msg = (f"{len(res['scenarios'])} scenario(s), {res['time'].size} times"
-               + (f" (plotted variables: {fine_n:,})" if fine_n else "") + f", {_time.perf_counter() - t0:.1f} s")
+               + (f" (plotted variables: {fine_n:,})" if fine_n else "")
+               + (f", bands from {res['bands_n']} draws" if res.get("bands_n") else "") + f", {_time.perf_counter() - t0:.1f} s")
         self._job.update(state="finished", message=msg)
 
     def _progress(self, n):
         self._job.update(done=self._job["done"] + int(n))
 
     def status(self) -> dict:
-        return {k: v for k, v in self._job.items() if k not in ("thread", "stop")}
+        """The job, and how many scenarios of its result are ready (the page fetches the result only when it grows)."""
+        out = {k: v for k, v in self._job.items() if k not in ("thread", "stop")}
+        r = self._results.get(out.get("key"))
+        out["ready"] = int(r["ready"].sum()) if r is not None else 0
+        out["bands"] = int(r.get("bands_version", 0)) if r is not None else 0
+        out["bands_n"] = r.get("bands_n") if r is not None else None
+        return out
+
+    def prepare(self, spec: dict) -> dict:
+        """Prepare the uncertain continuation (after-data mode "gp") of a run for an end time in the simulation process,
+        before it is simulated: its model is built and loaded there (the drives' GPs are fitted when the run is
+        opened). Returns at once."""
+        _run_dir, model, _info = self._model(spec.get("project"), spec.get("run"))
+        t_end = float((spec.get("grid") or {}).get("t_end", spec.get("t_end", 960.0)))
+        scheme = "mixed" if (spec.get("after_data") or {}).get("mode") == "gp_mixed" else "per_drive"
+        path = self._last_model
+        if path and t_end > 0:
+            threading.Thread(target=self._send, args=(("prepare_gp", path, t_end, scheme),), daemon=True).start()
+        return {"state": "preparing", "t_end": t_end}
 
     def stop(self) -> dict:
+        """Stop the running simulation: the simulation process is asked to stop between blocks, and ended if it has
+        not stopped a second later (a block of a large scan can take long); the next experiment starts a new one."""
         if self._job["state"] == "running":
             self._job["stop"] = True
+            engine = self._engine
+            if engine is not None:
+                engine[2].set()  # no lock and no pipe: Stop never waits for a busy simulation process
+            threading.Timer(1.0, self._kill_if_running, args=(self._job.get("key"),)).start()
         return self.status()
+
+    def _kill_if_running(self, key) -> None:
+        if self._job["state"] == "running" and self._job.get("key") == key and self._engine is not None:
+            proc = self._engine[0]
+            proc.terminate()
+            proc.join(2)
+            if proc.is_alive():
+                proc.kill()
+                proc.join(2)
+            if self._last_model:  # a fresh simulation process, compiling the open model before the next experiment
+                threading.Timer(0.5, lambda: self._send(("warm", self._last_model))).start()
 
     def impact_json(self, key, scenario, modality) -> dict:
         """``impact`` for the page: the 15 strongest Δ curves and an envelope of the others (no full curves)."""
@@ -793,7 +1267,8 @@ class Explorer:
                     "series": {s: a[idx].astype(np.float32) for s, a in series.items()}, "bands": {},
                     "observed": obs.get(v)}
             if r["bands"] and q in ("value", "fold_change"):
-                for s in scen:
+                gp = r["meta"]["spec"].get("after_data", {}).get("mode") == "gp"  # the prediction's own band too
+                for s in (["baseline", *scen] if gp else scen):
                     b = r["bands"].get(s)
                     if b:
                         lo = _band(b["0.025"][:, vi], r, s, vi, q)
@@ -960,21 +1435,6 @@ def _warm_matplotlib() -> None:
         pass
 
 
-def _warm(path: Path) -> None:
-    """Compile the fitted model once in the background when a run is opened: sbmlsim keeps compiled models, so the
-    first simulation does not wait for the compilation (about a minute for a model of a few hundred states)."""
-    try:
-        from sbmlsim.simulator import Simulator
-
-        from phoskintime.networkmodel.sim.run import TOLERANCES
-
-        s = Simulator()
-        s.set_integrator_settings(**TOLERANCES)
-        s.load(path)
-    except Exception:  # noqa: BLE001, S110 - only a head start; the simulation compiles it again if needed
-        pass
-
-
 def _baseline_times(run_dir: Path) -> dict:
     """The run's baseline times per layer (``model_spec/spec.json``), {} when not recorded."""
     try:
@@ -1029,7 +1489,7 @@ def scenario_sbml(model, perturbations, meta: dict, scenario: str) -> str:
 
     from phoskintime.networkmodel.sim.experiments import apply_structure, parameter_changes
 
-    doc = libsbml.readSBMLFromString(apply_structure(model, perturbations))
+    doc = libsbml.readSBMLFromString(after_data(apply_structure(model, perturbations), meta["spec"].get("after_data")))
     m = doc.getModel()
     before, timed = parameter_changes(model, perturbations)
     for pid, val in before.items():
@@ -1085,18 +1545,25 @@ def figure(explorer, r: dict, req: dict, fmt: str) -> bytes:
             if not variables:
                 raise ValueError("choose at least one variable")
             scen = [s for s in req.get("scenarios") or [] if s in r["scenarios"] and s != "baseline"]
-            fig = Figure(figsize=(6.2, 2.9 * len(variables)), layout="constrained")
+            fig = Figure(figsize=(6.2, 3.1 * len(variables)))
+            fig.subplots_adjust(left=.14, right=.96, top=1 - .5 / (3.1 * len(variables)), bottom=.5 / (3.1 * len(variables)),
+                                hspace=.75)
             axs = fig.subplots(len(variables), 1, sharex=True, squeeze=False)[:, 0]
             xl = req.get("xlim") or [None, None]
             plots = explorer.plot_data(req.get("key"), variables, q, scen, xl[0], xl[1], px=1500,
                                        observed=bool(req.get("observed")))
+            edges = _edges_of(explorer, r)
             for ax, p in zip(axs, plots):
                 t = p["time"]
-                ax.plot(*_xy(t, p["series"]["baseline"], req), color=BASELINE_COLOR, lw=1.4, ls="--",
-                        label="baseline (fitted)")
+                ax.plot(*_xy(t, p["series"]["baseline"], req), color=PREDICTED_COLOR, lw=1.5, ls="--", label="predicted")
+                if "baseline" in p["bands"]:  # uncertain continuation of the inputs (after-data mode "gp")
+                    hi, lo = p["bands"]["baseline"]
+                    tt, lo2 = _xy(t, lo, req)
+                    ax.fill_between(tt, lo2, _xy(t, hi, req)[1], color=PREDICTED_COLOR, alpha=.15, lw=0)
                 for k, s in enumerate(x for x in p["series"] if x != "baseline"):
-                    c = SERIES_COLORS[k % len(SERIES_COLORS)]
-                    ax.plot(*_xy(t, p["series"][s], req), color=c, lw=1.7, label=scenario_label(s))
+                    st = scenario_style(s, k)
+                    c = st["color"]
+                    ax.plot(*_xy(t, p["series"][s], req), label=scenario_label(s), **st)
                     if s in p["bands"]:
                         hi, lo = p["bands"][s]
                         tt, lo2 = _xy(t, lo, req)
@@ -1104,31 +1571,36 @@ def figure(explorer, r: dict, req: dict, fmt: str) -> bytes:
                 if p["observed"]:
                     ax.scatter(*_xy(np.asarray(p["observed"]["time"], float), np.asarray(p["observed"]["fc"], float), req),
                                color="#222222", s=18, zorder=4, label="observed")
-                ax.set_title(f"{p['label']} · {r['meta'].get('abbr', '')}", loc="left", weight="bold")
+                regs = regulators_of(edges, p["var"])
+                ax.set_title(f"{p['label']} · {r['meta'].get('abbr', '')}", loc="left", weight="bold", pad=16 if regs else 6)
+                if regs:
+                    ax.text(0, 1.015, regs, transform=ax.transAxes, fontsize=8, color="#555555", ha="left", va="bottom")
                 ax.set_ylabel(QUANTITY_LABELS[q])
                 _axes(ax, req, t)
             axs[-1].set_xlabel(_xlabel(req))
-            axs[0].legend(frameon=False, fontsize=8, loc="best")
+            for ax in axs:
+                _legend(fig, ax, fontsize=8)
         elif panel == "delta":
             imp = explorer.impact(req.get("key"), req.get("scenario"), req.get("modality", "mrna"))
             t = r["time"]
-            fig = Figure(figsize=(7.2, 4.4), layout="constrained")
+            fig = Figure(figsize=(7.2, 4.4))
+            fig.subplots_adjust(left=.12, right=.96, top=.9, bottom=.13)
             ax = fig.subplots()
             top = set(imp["delta"])  # the 15 strongest, as on the page
             k = 0
             for g, d in imp["delta_full"].items():
                 d = np.asarray(d, dtype=float)
                 if g in top:
-                    ax.plot(*_xy(t, d, req), color=SERIES_COLORS[k % len(SERIES_COLORS)], lw=1.6, label=g)
+                    ax.plot(*_xy(t, d, req), color=PERTURBED_COLORS[k % len(PERTURBED_COLORS)], lw=1.6, label=g)
                     k += 1
                 else:
                     ax.plot(*_xy(t, d, req), color=BASELINE_COLOR, lw=.7, alpha=.3)
             ax.axhline(0, color=".6", lw=.6)
-            ax.set_ylabel(f"Δ {'mRNA' if imp['modality'] == 'mrna' else 'protein'} (perturbed − baseline)")
+            ax.set_ylabel(f"Δ {'mRNA' if imp['modality'] == 'mrna' else 'protein'} vs predicted")
             ax.set_xlabel(_xlabel(req))
-            ax.set_title(f"Change over time · {imp['scenario']}", loc="left", weight="bold")
+            ax.set_title(f"Change over time · {r['meta'].get('abbr', '')}", loc="left", weight="bold")
             _axes(ax, req, t)
-            ax.legend(frameon=False, fontsize=7, ncol=3, loc="best")
+            _legend(fig, ax, fontsize=7, ncol=2)
         elif panel == "impact":
             imp = explorer.impact(req.get("key"), req.get("scenario"), req.get("modality", "mrna"))
             rows = [x for x in imp["rows"] if x["log2_end"] is not None and x["area"] is not None]
@@ -1142,14 +1614,13 @@ def figure(explorer, r: dict, req: dict, fmt: str) -> bytes:
                 ax.annotate(row["gene"], (row["log2_end"], row["area"]), xytext=(4, 3), textcoords="offset points",
                             fontsize=8)
             ax.axvline(0, color=".6", lw=.6)
-            ax.set_xlabel("log₂(perturbed / baseline) at the end time")
+            ax.set_xlabel("log₂ ratio at the end time")
             ax.set_ylabel("Area of |Δ| over time")
-            ax.set_title(f"Impact · {imp['scenario']} · {imp['modality']}", loc="left", weight="bold")
+            ax.set_title(f"Impact · {r['meta'].get('abbr', '')} · {imp['modality']}", loc="left", weight="bold")
             fig.colorbar(sc, ax=ax, shrink=.8, label="log₂ ratio")
             _axes(ax, {**req, "xscale": "linear"}, None)
         else:
             raise ValueError("panel must be trajectories, delta or impact")
-        fig.text(0.01, 0, _caption(r), fontsize=7, color="#555555", ha="left", va="top")
         buf = io.BytesIO()
         FigureCanvasAgg(fig)
         fig.savefig(buf, format=fmt, dpi=300, bbox_inches="tight", pad_inches=.08)
@@ -1192,7 +1663,48 @@ def _xy(t, y, req):
 
 
 def _xlabel(req) -> str:
-    return "Time (min, t = 0 not shown)" if req.get("xscale") == "log" else "Time (min)"
+    return "Time (min, log)" if req.get("xscale") in ("log", "symlog") else "Time (min)"
+
+
+def _edges_of(explorer, r) -> dict:
+    """The interactions of a result's model (for the kinase/TF subtitles)."""
+    with explorer._model_lock:
+        for _, model, info in explorer._models.values():
+            if model.sha256 == r["meta"]["model_sha256"]:
+                return info["edges"]
+    return interactions(r["model"])
+
+
+def _legend(fig, ax, **kw) -> None:
+    """A legend inside the axes where it covers no data; when every inside place would, beside the axes (right),
+    so the plotting area keeps its size (the PDF is cropped to its content)."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    handles, labels = ax.get_legend_handles_labels()
+    if not handles:
+        return
+    canvas = fig.canvas if isinstance(fig.canvas, FigureCanvasAgg) else FigureCanvasAgg(fig)
+    fig.draw_without_rendering()  # the axis limits and transforms as they will be drawn
+    renderer = canvas.get_renderer()
+    pts = []
+    for line in ax.get_lines():
+        xy = np.asarray(line.get_xydata(), float)
+        xy = xy[np.isfinite(xy).all(axis=1)]
+        if len(xy):
+            pts.append(ax.transData.transform(xy))
+    for col in ax.collections:
+        off = np.asarray(col.get_offsets(), float)
+        if off.size:
+            pts.append(ax.transData.transform(off))
+    pts = np.concatenate(pts) if pts else np.zeros((0, 2))
+    for loc in ("upper right", "upper left", "lower right", "lower left", "center right", "center left"):
+        leg = ax.legend(loc=loc, frameon=False, **kw)
+        bb = leg.get_window_extent(renderer).expanded(1.04, 1.08)  # a little room around the text
+        inside = (pts[:, 0] >= bb.x0) & (pts[:, 0] <= bb.x1) & (pts[:, 1] >= bb.y0) & (pts[:, 1] <= bb.y1)
+        if not inside.any():
+            return
+        leg.remove()
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), borderaxespad=0, frameon=False, **kw)
 
 
 def _axes(ax, req, t):
@@ -1213,13 +1725,3 @@ def _axes(ax, req, t):
             setter(float(lim[0]), float(lim[1]))
     ax.grid(axis="y", alpha=.2)
     ax.minorticks_off()
-
-
-def _caption(r) -> str:
-    from phoskintime.common.results import package_version
-    from phoskintime.networkmodel.sim.run import TOLERANCES
-
-    m = r["meta"]
-    return (f"Run {m['run']} · {m['family']} · model sha256 {m['model_sha256'][:12]} · PhosKinTime "
-            f"{package_version() or ''} · {m['created'][:10]}\n{m.get('abbr_long', m['description'])[:170]} · sbmlsim rtol "
-            f"{TOLERANCES['relative_tolerance']:g}, atol {TOLERANCES['absolute_tolerance']:g}")

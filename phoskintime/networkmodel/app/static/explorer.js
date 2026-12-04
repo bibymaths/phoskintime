@@ -9,11 +9,14 @@
   const COLORS = ['#a34c23', '#795897', '#287962', '#9a7104', '#14667d', '#b76a3b', '#3c3558', '#a62e63', '#007777',
     '#d0a600'];
   const BASE = '#8a8f98';
-  const OBS = '#222222';
+  const RED = '#c0392b'; // the unperturbed prediction
+  const OBS = () => css('--pkv-ink', '#222222'); // observed points: the theme's ink (dark in light mode, light in dark)
   const MAX_PLOTS = 24;
   const QLABEL = { value: 'Amount (a.u.)', fold_change: 'Fold change (vs the run\'s baseline time)', delta: 'Δ vs baseline',
     log2_ratio: 'log₂(perturbed / baseline)' };
-  const AXIS = { value: 'Amount (a.u.)', fold_change: 'Fold change', delta: 'Δ vs baseline', log2_ratio: 'log₂ ratio' };
+  const AXIS = { value: 'Amount', fold_change: 'Fold change', delta: 'Δ vs predicted', log2_ratio: 'log₂ ratio' };
+  const XLABEL = () => (['log', 'symlog'].includes(X.view.xscale) ? 'Time (min, log)' : 'Time (min)');
+  const PERTURBED = COLORS.filter((c) => c !== '#a34c23'); // never the red-brown next to the red prediction
   const GROUP_LABEL = { mrna: 'mRNA', protein: 'Protein (unmodified)', site: 'Phosphosites', state: 'States',
     total: 'Total protein', site_drive: 'Phosphorylation drive', kinase_drive: 'Kinase drive',
     kinase_activity: 'Kinase activity', tf_input: 'TF input', synthesis: 'mRNA synthesis', other: 'Other' };
@@ -107,6 +110,8 @@
       el('div', { class: 'xp-bar' },
         el('button', { type: 'button', class: 'primary', onclick: () => drawer('exp') }, 'Experiment'),
         el('button', { type: 'button', id: 'xp-vars-btn', onclick: () => drawer('vars') }, 'Variables'),
+        el('button', { type: 'button', id: 'xp-stop-bar', class: 'xp-stop', disabled: true, onclick: stop,
+          title: 'stop the simulation now (ends the simulation process if it does not stop by itself within a second)' }, '■ Stop'),
         el('span', { id: 'xp-chip', class: 'xp-chip' }, 'no simulation yet'),
         el('span', { id: 'xp-toolbar', class: 'xp-tools' })),
       el('div', { id: 'xp-plots', class: 'xp-grid' }),
@@ -120,10 +125,25 @@
         el('div', { id: 'xp-form' }),
         el('h2', {}, 'Time grid'),
         el('div', { class: 'xp-row' },
-          el('label', {}, 'End (min) ', el('input', { id: 'xp-tend', type: 'number', min: '1', step: 'any', value: '960' })),
+          el('label', {}, 'End (min) ', el('input', { id: 'xp-tend', type: 'number', min: '1', step: 'any', value: '960',
+            onchange: () => { if ($('#xp-after') && ['gp', 'gp_mixed'].includes($('#xp-after').value)) prepareGP(); } })),
           el('label', {}, 'Points ', el('input', { id: 'xp-n', type: 'number', min: '2', max: '1000000', step: '1', value: '1000',
             title: 'up to 1,000,000: above 2,000 the plotted variables get every point, all others 2,000 (impact panels, tables)' })),
           el('label', {}, 'Spacing ', select('xp-spacing', [['log', 'log'], ['linear', 'linear']], 'log'))),
+        el('h2', {}, 'After the last data point', typeof info === 'function' ? info('The kinase drives and the drives of TFs without sites follow the measured time course; after its last time point their curve has to be assumed. Hold: the value at the last time point stays (the stimulus is sustained, as the fit assumes). Return to baseline: each drive decays back to its unstimulated level (fold change 1) with the time constant τ, as when the stimulus fades or is removed. Follow the trend: a drive that is already heading back to baseline at the last data point continues there smoothly at its own final rate (τ from its end slope); a drive that is flat or moving away is held, since the data give no rate for it. Fitted to the last points: the same, but the rate is the one that best matches the last four measured values instead of the slope at the very last point, which is less sensitive to that one point. Uncertain (Gaussian process): instead of one assumption, each drive gets a smooth statistical continuation learned from its own measured values (a Gaussian process on its log fold change over log time, which returns to baseline far from the data). The line follows its mean; the band shows where the draws of these continuations put each plotted variable (2.5–97.5 %), first from 20 draws, then from all. Only drives that can affect a plotted variable are varied, so the band matches what is plotted. The fitted parameters stay fixed: the band shows the uncertainty of the input after the data, not of the fit. Shared GP for TF drives (experimental): the same, but the TF drives, which have fewer measured time points, share one length scale and noise level fitted jointly over all of them, with an amplitude each (the kinase drives keep their own); in a test on held-out last time points this forecast the TF drives better and gave honest 95 % intervals, with wider bands. Kinase activity, phosphorylation drives, TF inputs and all states follow. Only these simulations change: the fit and the run stay as they are.') : ''),
+        el('div', { class: 'xp-row' },
+          el('label', {}, select('xp-after', [['hold', 'hold (sustained stimulus)'], ['baseline', 'return to baseline (stimulus fades)'],
+            ['slope', 'follow the trend (slope-matched)'], ['fit', 'follow the trend (fitted to the last points)'],
+            ['gp', 'uncertain (Gaussian process)'], ['gp_mixed', 'uncertain, shared GP for TF drives (experimental)']], 'hold',
+            { onchange: () => {
+              const m = $('#xp-after').value;
+              $('#xp-tau-box').hidden = m !== 'baseline';
+              $('#xp-draws-box').hidden = m !== 'gp' && m !== 'gp_mixed';
+              if (m === 'gp' || m === 'gp_mixed') prepareGP();
+            } })),
+          el('label', { id: 'xp-tau-box', hidden: true }, 'τ (min) ', el('input', { id: 'xp-tau', type: 'number', min: '0.1', step: 'any', value: '60' })),
+          el('label', { id: 'xp-draws-box', hidden: true, title: 'continuations drawn for the band: a first band from 20 draws appears right away, then the band from all' },
+            'draws ', el('input', { id: 'xp-draws', type: 'number', min: '1', max: '1000', step: '1', value: '100' }))),
         X.info.draws ? el('label', {}, el('input', { id: 'xp-bands', type: 'checkbox' }),
           ' Bands over the posterior (presets)') : null,
         el('div', { class: 'actions' },
@@ -218,10 +238,23 @@
       ...rows, el('details', { class: 'xp-control', open: true }, el('summary', {}, 'Remove interactions'), kSel, tSel, edges));
   }
 
+  function afterData() {
+    const m = $('#xp-after').value;
+    if (m === 'baseline') return { mode: 'baseline', tau: Number($('#xp-tau').value) };
+    if (m === 'gp' || m === 'gp_mixed') return { mode: m, draws: Number($('#xp-draws').value) };
+    return { mode: m };
+  }
+
+  function prepareGP() { // build and load the uncertain continuation's model in the background, before Simulate
+    api('/api/explorer/prepare', { method: 'POST', body: { project: X.app.project, run: X.app.run,
+      grid: { t_end: Number($('#xp-tend').value) }, after_data: { mode: $('#xp-after').value } } }).catch(() => {});
+  }
+
   function spec() {
     const p = $('#xp-preset').value;
     const s = { project: X.app.project, run: X.app.run, preset: p,
       grid: { t_end: Number($('#xp-tend').value), n: Number($('#xp-n').value), spacing: $('#xp-spacing').value },
+      after_data: afterData(),
       bands: !!($('#xp-bands') && $('#xp-bands').checked) };
     if (p !== 'custom') {
       if ($('#xp-target')) s.target = $('#xp-target').value;
@@ -249,7 +282,7 @@
   async function run(refine = false) {
     let s;
     try { s = refine && X.spec ? { ...X.spec } : spec(); } catch (e) { status(e.message, 'error'); return; }
-    if (!refine) { X.spec = s; if (!X.selected.length) defaultSelection(); X.shown = 0; }
+    if (!refine) { X.spec = s; if (!X.selected.length) defaultSelection(); X.shown = 0; X.bandsShown = 0; }
     s.focus = X.selected.slice();
     $('#xp-run').disabled = true;
     status('simulating …');
@@ -260,6 +293,7 @@
       X.spec = s;
       X.refining = refine;
       $('#xp-stop').disabled = r.state !== 'running';
+      $('#xp-stop-bar').disabled = r.state !== 'running';
       poll();
     } catch (e) {
       status(e.message.includes('already running') ? 'a simulation is already running' : e.message, 'error');
@@ -271,20 +305,23 @@
     clearTimeout(X.timer);
     let st;
     try { st = await getJSON('/api/explorer/status'); } catch (e) { status(e.message, 'error'); return; }
+    for (const b of ['#xp-stop', '#xp-stop-bar']) if ($(b)) $(b).disabled = st.state !== 'running';
     if (st.state === 'running') {
-      status(X.refining ? `adding the newly plotted variables at full resolution … ${st.done} / ${st.total}`
-        : `simulating … ${st.done} / ${st.total}`);
-      if (!X.refining) { // draw the scenarios finished so far (results arrive block by block)
+      status(st.done === 0 ? 'preparing the model …'
+        : X.refining ? `adding the newly plotted variables at full resolution … ${st.done} / ${st.total}`
+          : `simulating … ${st.done} / ${st.total}` + (st.bands_n ? ` · band from ${st.bands_n} draws, more coming` : ''));
+      // draw the scenarios finished so far (results arrive block by block), and a first band as soon as it is there
+      const newBand = (st.bands || 0) > (X.bandsShown || 0);
+      if (!X.refining && ((st.ready > (X.shown || 0) && st.ready >= 2) || (newBand && st.ready >= 1))
+          && (newBand || Date.now() - (X.lastDraw || 0) > 1500)) {
         try {
           const ri = await getJSON(`/api/explorer/result?${qs({ key: st.key })}`);
-          if (ri.ready.length > (X.shown || 0) && ri.ready.length >= Math.min(2, ri.scenarios.length)) {
-            X.shown = ri.ready.length;
-            if (!X.result || X.result.key !== ri.key) { X.result = ri; adopt(); } else X.result = ri;
-            drawAll(false);
-          }
+          X.shown = st.ready; X.lastDraw = Date.now(); X.bandsShown = st.bands || 0;
+          if (!X.result || X.result.key !== ri.key) { X.result = ri; adopt(); } else X.result = ri;
+          drawAll(false);
         } catch (e) { /* not in memory yet */ }
       }
-      X.timer = setTimeout(poll, 400);
+      X.timer = setTimeout(poll, 500);
       return;
     }
     $('#xp-run').disabled = false;
@@ -316,7 +353,9 @@
   }
 
   async function stop() {
+    status('stopping …', 'warning');
     try { await api('/api/explorer/stop', { method: 'POST', body: {} }); } catch (e) { status(e.message, 'error'); }
+    poll();
   }
 
   function defaultSelection() {
@@ -444,6 +483,20 @@
         X.view.quantity = 'fold_change'; $('#xp-q').value = 'fold_change';
         status('observed data are fold changes: quantity switched to fold change', 'ok');
       }
+      if (k === 'observed' && X.view.observed) { // protein data are total protein: show it next to the unmodified form
+        const ids = new Set(X.info.variables.map((x) => x.id));
+        const out = [];
+        for (const v of X.selected) {
+          out.push(v);
+          const tot = `Ptotal_${v.slice(2)}`;
+          if (v.startsWith('P_') && ids.has(tot) && !X.selected.includes(tot)) out.push(tot);
+        }
+        if (out.length !== X.selected.length) {
+          X.selected = out.slice(0, MAX_PLOTS);
+          renderPicker(); ensureFine();
+          status('protein data are total protein: its plots were added next to the unmodified protein', 'ok');
+        }
+      }
       if (k === 'quantity' && X.view.quantity !== 'fold_change' && X.view.observed) status('observed data are shown with fold change only', 'warning');
       drawAll();
     };
@@ -457,7 +510,6 @@
         el('div', {}, el('b', {}, 'SBML of '), sbmlSel,
           el('button', { type: 'button', onclick: () => download(`/api/explorer/sbml?${qs({ key: X.key, scenario: sbmlSel.value })}`) }, 'Save')),
         el('div', {}, el('b', {}, 'All plots (CBC 2026 style) '),
-          el('button', { type: 'button', onclick: () => saveFigure('trajectories', X.selected, 'png') }, 'PNG'),
           el('button', { type: 'button', onclick: () => saveFigure('trajectories', X.selected, 'pdf') }, 'PDF'))));
     bar.replaceChildren(
       scen.length > 1 ? el('label', { title: 'scenarios drawn' }, scenSel) : null,
@@ -479,7 +531,7 @@
   function saveFigure(panel, vars, fmt, plot) {
     const sc = plot ? plot.scales : null;
     const lim = (s) => (s && Number.isFinite(s.min) && Number.isFinite(s.max) ? [s.min, s.max] : null);
-    if (vars.length > 12) status('the figure shows the first 12 plotted variables (one PNG/PDF per plot is on each plot)', 'warning');
+    if (vars.length > 12) status('the figure shows the first 12 plotted variables (each plot has its own PDF button)', 'warning');
     download('/api/explorer/figure', { method: 'POST', body: { key: X.key, panel, vars: vars.slice(0, 12),
       scenarios: X.view.scenarios, scenario: X.view.impactScenario, quantity: X.view.quantity, modality: X.view.modality,
       xscale: panel === 'impact' ? 'linear' : X.view.xscale, yscale: panel === 'impact' ? 'linear' : X.view.yscale,
@@ -560,75 +612,20 @@
     return '';
   }
 
-  // PNG drawn in the page (no server, no Matplotlib): the plot redrawn at 3× size off screen in the CBC 2026 colours
-  // and fonts, with its title, regulators, legend and caption
-  function savePNG(card) {
-    const u = card.plot, k = 3, meta = X.result.meta || {};
-    const W = u.width, H = u.height;
-    const big = (o) => ({ ...o, width: W * k, height: H * k, legend: { show: false }, cursor: { show: false }, hooks: {},
-      axes: o.axes.map((a) => ({ ...a, stroke: '#1b1f27', grid: { stroke: '#e3e6ea', width: k }, ticks: { stroke: '#c3c9d2', width: k },
-        font: `${11 * k}px DejaVu Sans, sans-serif`, labelFont: `${12 * k}px DejaVu Sans, sans-serif`, size: a.size * k, labelSize: a.labelSize * k })),
-      series: o.series.map((x, i) => (i ? { ...x, width: (x.width ?? 1) * k, dash: x.dash && x.dash.map((d) => d * k),
-        points: x.points && x.points.show ? { ...x.points, size: (x.points.size || 5) * k } : { show: false } } : x)) });
-    const off = el('div', { class: 'xp-offscreen' });
-    document.body.append(off);
-    const u2 = new uPlot(big(u._opts), u.data, off);
-    u2.batch(() => { u2.setScale('x', { min: u.scales.x.min, max: u.scales.x.max }); u2.setScale('y', { min: u.scales.y.min, max: u.scales.y.max }); });
-    const shown = u._opts.series.slice(1).filter((x) => x.label && !/ (97\.5|2\.5) %$/.test(x.label));
-    const c = document.createElement('canvas');
-    const g = c.getContext('2d');
-    const font = (px, bold) => `${bold ? 'bold ' : ''}${px * k}px DejaVu Sans, sans-serif`;
-    const Wc = W * k + 20 * k;
-    // legend items flowed left to right by their measured width
-    g.font = font(10);
-    const items = []; let lx = 0, ly = 0;
-    for (const x of shown) {
-      const w = 30 * k + g.measureText(x.label).width + 16 * k;
-      if (lx && lx + w > Wc - 20 * k) { lx = 0; ly += 1; }
-      items.push({ x, lx, ly }); lx += w;
-    }
-    // caption lines wrapped to the width
-    g.font = font(8.5);
-    const wrap = (text) => { const out = []; let line = ''; for (const wd of String(text).split(' ')) { const t2 = line ? `${line} ${wd}` : wd; if (g.measureText(t2).width > Wc - 20 * k && line) { out.push(line); line = wd; } else line = t2; } if (line) out.push(line); return out; };
-    const caption = [...wrap(meta.abbr_long || ''), ...wrap(`Run ${meta.run} · ${meta.family} · model sha256 ${(meta.model_sha256 || '').slice(0, 12)} · ${meta.created || ''} · ${card.note.textContent}`)];
-    const regs = regulators(card.p.var);
-    const head = (regs ? 36 : 26) * k, legend = (ly + 1) * 18 * k + 10 * k, foot = caption.length * 12 * k + 10 * k;
-    c.width = Wc; c.height = head + H * k + legend + foot;
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
-    g.fillStyle = '#1b1f27'; g.font = font(14, true);
-    g.fillText(`${card.p.label} · ${meta.abbr || ''}`, 10 * k, 18 * k);
-    if (regs) { g.font = font(10); g.fillStyle = '#555'; g.fillText(regs, 10 * k, 31 * k); }
-    g.drawImage(u2.ctx.canvas, 10 * k, head);
-    g.font = font(10);
-    for (const { x, lx: ix, ly: iy } of items) {
-      const cx = 14 * k + ix, cy = head + H * k + 12 * k + iy * 18 * k;
-      if (x.paths && !x.width) { g.fillStyle = x.stroke || '#222'; g.beginPath(); g.arc(cx + 11 * k, cy, 3.5 * k, 0, 7); g.fill(); }
-      else { g.strokeStyle = x.stroke || '#222'; g.lineWidth = 2 * k; g.setLineDash((x.dash || []).map((d) => d * k)); g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + 22 * k, cy); g.stroke(); g.setLineDash([]); }
-      g.fillStyle = '#1b1f27'; g.fillText(x.label, cx + 28 * k, cy + 4 * k);
-    }
-    g.fillStyle = '#555'; g.font = font(8.5);
-    caption.forEach((line, n) => g.fillText(line, 10 * k, head + H * k + legend + 10 * k + n * 12 * k));
-    u2.destroy(); off.remove();
-    c.toBlob((blob) => {
-      const name = `${(meta.run || 'run').slice(0, 22)}_${(meta.abbr || 'plot').replace(/[^A-Za-z0-9.+-]+/g, '-').slice(0, 30)}_${card.p.var}.png`;
-      const url = URL.createObjectURL(blob);
-      const a = el('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      status(`saved ${name}`, 'ok');
-    }, 'image/png');
-  }
-
-  // dose-response scenarios (name[fraction]): the fitted value (fraction 0) solid grey, lower activity in blues with
-  // dash patterns per run, the fraction in the legend (SBML4Humans colours scan runs by their relation to the default)
+  // a scenario in a legend, without the experiment (the title carries it): a dose as "25 %" in blues with dash
+  // patterns, a D5 scenario by its target, any other as "perturbed" (SBML4Humans colours scan runs similarly)
   function scanStyle(name, k) {
     const m = name.match(/\[([0-9.eE+-]+)\]$/);
-    if (!m) return { label: name, stroke: COLORS[(k - 1) % COLORS.length], width: 1.8 };
+    if (!m) {
+      const d5 = name.match(/^d5_(inhibit|knockdown)_(.+)$/);
+      const lab = d5 ? `${d5[2]} ${d5[1] === 'inhibit' ? 'inhibited' : 'knocked down'}` : 'perturbed';
+      return { label: lab, stroke: PERTURBED[(k - 1) % PERTURBED.length], width: 1.8 };
+    }
     const f = Number(m[1]);
-    if (f === 0) return { label: '0 % (fitted)', stroke: '#555b66', width: 1.8 };
     const dashes = [[], [8, 3], [3, 3], [10, 3, 2, 3], [1, 3], [14, 4]];
     const light = Math.round(70 - 45 * f); // stronger inhibition, darker blue
-    return { label: `${Math.round(f * 100)} % inhibited`, stroke: `hsl(196 72% ${light}%)`,
-      width: 1.8, dash: dashes[(k - 1) % dashes.length] };
+    return { label: `${Math.round(f * 100)} %`, stroke: f === 0 ? '#555b66' : `hsl(196 72% ${light}%)`,
+      width: 1.8, dash: f === 0 ? [] : dashes[(k - 1) % dashes.length] };
   }
 
   function makePlot(target, opts, data) {
@@ -675,83 +672,111 @@
     return { cols, hidden: start };
   }
 
+  // plots load as they come into view (a few screens of margin), in batches: only what is seen crosses the network
+  function plotPx() {
+    const w = $('#xp-plots').clientWidth || 900;
+    return Math.max(240, Math.round((w > 1100 ? w / 2 : w) / 1.4)); // ~3 points per pixel column after M4
+  }
+
+  function makeCard(v) {
+    const meta = X.result.meta || {};
+    const regs = regulators(v);
+    const holder = el('div', { class: 'xp-plot' });
+    const note = el('p', { class: 'hint xp-res' }, 'loading …');
+    const card = el('div', { class: 'card xp-card' },
+      el('div', { class: 'xp-card-head' },
+        el('div', {}, el('h3', {}, label(v), el('span', { class: 'xp-abbr', title: meta.abbr_long || '' }, meta.abbr ? ` ${meta.abbr}` : '')),
+          regs ? el('div', { class: 'xp-regs' }, regs) : null),
+        el('span', {}, el('button', { type: 'button', title: 'PDF, vector (CBC 2026 style)', onclick: () => saveFigure('trajectories', [v], 'pdf', card.plot) }, 'PDF'))),
+      holder, note, el('p', { class: 'hint xp-caption' }, meta.abbr_long || ''),
+      el('p', { class: 'hint xp-caption' }, `Run ${meta.run} · ${meta.family} · model sha256 ${(meta.model_sha256 || '').slice(0, 12)} · ${(meta.created || '').replace('T', ' ')}`),
+      definitionPanel(v));
+    card.holder = holder; card.note = note; card.v = v;
+    return card;
+  }
+
   async function drawAll(impactToo = true) {
     const id = (X.drawId = (X.drawId || 0) + 1); // a newer call supersedes this one
     for (const p of X.plots) p.destroy();
     X.plots = [];
+    if (X.io) X.io.disconnect();
     const box = $('#xp-plots');
     if (!X.key || !X.result) { box.replaceChildren(); return; }
-    if (!X.selected.length) { box.replaceChildren(el('p', { class: 'hint' }, 'Choose variables on the left.')); }
+    if (!X.selected.length) { box.replaceChildren(el('p', { class: 'hint' }, 'Choose variables (Variables).')); }
     else {
-      const box0 = $('#xp-plots');
-      const px = Math.max(320, (box0.clientWidth || 900) / (box0.clientWidth > 900 ? 2 : 1) - 40);
-      let plots;
-      try { plots = await fetchPlots(X.selected, null, null, px); } catch (e) { status(e.message, 'error'); return; }
-      if (id !== X.drawId) return;
-      const logx = X.view.xscale === 'log';
-      const cards = plots.map((p) => {
-        const holder = el('div', { class: 'xp-plot' });
-        const note = el('p', { class: 'hint xp-res' });
-        const meta = X.result.meta || {};
-        const regs = regulators(p.var);
-        const card = el('div', { class: 'card xp-card' },
-          el('div', { class: 'xp-card-head' },
-            el('div', {}, el('h3', {}, p.label, el('span', { class: 'xp-abbr', title: meta.abbr_long || '' }, meta.abbr ? ` ${meta.abbr}` : '')),
-              regs ? el('div', { class: 'xp-regs' }, regs) : null),
-            el('span', {}, el('button', { type: 'button', title: 'PNG, drawn here (3×)', onclick: () => savePNG(card) }, 'PNG'),
-              el('button', { type: 'button', title: 'PDF, vector (CBC 2026 style)', onclick: () => saveFigure('trajectories', [p.var], 'pdf', card.plot) }, 'PDF'))),
-          holder, note, el('p', { class: 'hint xp-caption' }, meta.abbr_long || ''), definitionPanel(p.var));
-        card.holder = holder; card.note = note; card.p = p;
-        return card;
-      });
+      const cards = X.selected.map(makeCard);
       box.replaceChildren(...cards);
-      for (const card of cards) {
-        const p = card.p, v = p.var;
-        const names = p.series;
-        const { cols, hidden } = columns(p, logx);
-        const series = [{}, ...Object.keys(names).map((n, k) => (n === 'baseline'
-          ? { label: 'baseline (fitted)', stroke: BASE, dash: [6, 4], width: 1.4 }
-          : scanStyle(n, k)))];
-        const bands = [];
-        for (const n of Object.keys(p.bands)) {
-          const c = COLORS[Math.max(0, Object.keys(names).indexOf(n) - 1) % COLORS.length];
-          series.push({ label: `${n} 97.5 %`, stroke: c, width: 0, points: { show: false } },
-            { label: `${n} 2.5 %`, stroke: c, width: 0, points: { show: false } });
-          bands.push({ series: [series.length - 2, series.length - 1], fill: `${c}33` });
+      let queue = [], timer = null;
+      const flush = async () => {
+        const batch = queue; queue = []; timer = null;
+        if (!batch.length || id !== X.drawId) return;
+        let plots;
+        try { plots = await fetchPlots(batch.map((c) => c.v), null, null, plotPx()); } catch (e) { status(e.message, 'error'); return; }
+        if (id !== X.drawId) return;
+        for (const p of plots) {
+          const card = batch.find((c) => c.v === p.var);
+          if (card) renderCard(card, p, id);
         }
-        if (p.observed && cols.length > series.length) {
-          series.push({ label: 'observed', stroke: OBS, paths: () => null, points: { show: true, size: 7, fill: OBS } });
+      };
+      X.io = new IntersectionObserver((entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting || e.target._requested) continue;
+          e.target._requested = true;
+          queue.push(e.target);
         }
-        const resNote = (q) => `${q.source === 'fine' ? 'full resolution' : 'coarse grid'} · ${q.n.toLocaleString()} of ${q.n_total.toLocaleString()} points drawn`
-          + (hidden ? ' · t = 0 not shown on the log axis' : '');
-        card.note.textContent = resNote(p);
-        if (X.view.observed && v.startsWith('P_')) {
-          card.append(el('p', { class: 'hint' }, `the measured protein is total protein: tick "${label(`Ptotal_${v.slice(2)}`)}" to see its data`));
-        }
-        const ally = [];
-        for (const c of cols.slice(1)) for (let i = 0; i < c.length; i += Math.max(1, Math.floor(c.length / 2000))) if (c[i] !== null) ally.push(c[i]);
-        const t = cols[0], full = [t[0], t[t.length - 1]];
-        const refetch = async (u) => { // zoom or pan: the visible range at full detail
-          const { min, max } = u.scales.x;
-          const span = full[1] - full[0];
-          if (Math.abs(min - full[0]) <= 1e-9 * span && Math.abs(max - full[1]) <= 1e-9 * span && !u._zoomed) return;
-          u._zoomed = true;
-          let q;
-          try { [q] = await fetchPlots([v], min, max, u.width); } catch (e) { return; }
-          if (!q || id !== X.drawId) return;
-          u._busy = true; u.setData(columns(q, logx).cols, false); u._busy = false;
-          card.note.textContent = resNote(q);
-        };
-        card.plot = makePlot(card.holder, {
-          scales: { x: { time: false, ...scale(X.view.xscale, Array.from(cols[0])) }, y: scale(X.view.yscale, ally) },
-          axes: axes(logx ? 'Time (min, t = 0 not shown)' : 'Time (min)', AXIS[X.view.quantity]),
-          series, bands,
-          hooks: { setScale: [(u, key) => { if (key === 'x' && u._ready && !u._busy) { clearTimeout(u._zt); u._zt = setTimeout(() => refetch(u), 150); } }] },
-        }, cols);
-        card.plot._ready = true;
-      }
+        if (queue.length && !timer) timer = setTimeout(flush, 40);
+      }, { rootMargin: '600px 0px' });
+      for (const c of cards) X.io.observe(c);
     }
     if (impactToo && id === X.drawId) await drawImpact(id);
+  }
+
+  function renderCard(card, p, id) {
+    const logx = X.view.xscale === 'log';
+    const v = p.var;
+    const names = p.series;
+    const { cols, hidden } = columns(p, logx);
+    const series = [{}, ...Object.keys(names).map((n, k) => (n === 'baseline'
+      ? { label: 'predicted', stroke: RED, dash: [6, 4], width: 1.5 }
+      : scanStyle(n, k)))];
+    const bands = [];
+    for (const n of Object.keys(p.bands)) {
+      const c = n === 'baseline' ? RED : PERTURBED[Math.max(0, Object.keys(names).indexOf(n) - 1) % PERTURBED.length];
+      series.push({ label: `${n} 97.5 %`, stroke: c, width: 0, points: { show: false } },
+        { label: `${n} 2.5 %`, stroke: c, width: 0, points: { show: false } });
+      bands.push({ series: [series.length - 2, series.length - 1], fill: `${c}33` });
+    }
+    if (p.observed && cols.length > series.length) {
+      series.push({ label: 'observed', stroke: OBS(), paths: () => null, points: { show: true, size: 7, fill: OBS() } });
+    }
+    const resNote = (q) => `${q.source === 'fine' ? 'full resolution' : 'coarse grid'} · ${q.n.toLocaleString()} of ${q.n_total.toLocaleString()} points drawn`
+      + (hidden ? ' · t = 0 not shown on the log axis' : '');
+    card.note.textContent = resNote(p);
+    if (X.view.observed && v.startsWith('P_')) {
+      card.append(el('p', { class: 'hint' }, `measured protein is total protein (unmodified + phosphorylated forms, as the fit compares it): see "${label(`Ptotal_${v.slice(2)}`)}"`));
+    }
+    const ally = [];
+    for (const c of cols.slice(1)) for (let i = 0; i < c.length; i += Math.max(1, Math.floor(c.length / 2000))) if (c[i] !== null) ally.push(c[i]);
+    const t = cols[0], full = [t[0], t[t.length - 1]];
+    const refetch = async (u) => { // zoom or pan: the visible range at full detail
+      const { min, max } = u.scales.x;
+      const span = full[1] - full[0];
+      if (Math.abs(min - full[0]) <= 1e-9 * span && Math.abs(max - full[1]) <= 1e-9 * span && !u._zoomed) return;
+      u._zoomed = true;
+      let q;
+      try { [q] = await fetchPlots([v], min, max, u.width / 1.4); } catch (e) { return; }
+      if (!q || id !== X.drawId) return;
+      u._busy = true; u.setData(columns(q, logx).cols, false); u._busy = false;
+      card.note.textContent = resNote(q);
+    };
+    card.plot = makePlot(card.holder, {
+      scales: { x: { time: false, ...scale(X.view.xscale, Array.from(cols[0])) }, y: scale(X.view.yscale, ally) },
+      axes: axes(XLABEL(), AXIS[X.view.quantity]),
+      series, bands,
+      hooks: { setScale: [(u, key) => { if (key === 'x' && u._ready && !u._busy) { clearTimeout(u._zt); u._zt = setTimeout(() => refetch(u), 150); } }] },
+    }, cols);
+    card.plot._ready = true;
+    card.p = p;
   }
 
   // --------------------------------------------------------------------------------------------- impact
@@ -772,11 +797,9 @@
       { onchange: (ev) => { X.view.impactScenario = ev.target.value; drawAll(); } });
     const deltaHolder = el('div', { class: 'xp-plot' }), scatterHolder = el('div', { class: 'xp-plot' });
     const deltaCard = el('div', { class: 'xp-card' }, el('div', { class: 'xp-card-head' }, el('h3', {}, 'Change over time (perturbed − baseline)'),
-      el('span', {}, el('button', { type: 'button', onclick: () => saveFigure('delta', [], 'png', deltaCard.plot) }, 'PNG'),
-        el('button', { type: 'button', onclick: () => saveFigure('delta', [], 'pdf', deltaCard.plot) }, 'PDF'))), deltaHolder);
+      el('span', {}, el('button', { type: 'button', onclick: () => saveFigure('delta', [], 'pdf', deltaCard.plot) }, 'PDF'))), deltaHolder);
     const scatterCard = el('div', { class: 'xp-card' }, el('div', { class: 'xp-card-head' }, el('h3', {}, 'Impact: end-point log₂ ratio against area of |Δ|'),
-      el('span', {}, el('button', { type: 'button', onclick: () => saveFigure('impact', [], 'png') }, 'PNG'),
-        el('button', { type: 'button', onclick: () => saveFigure('impact', [], 'pdf') }, 'PDF'))), scatterHolder);
+      el('span', {}, el('button', { type: 'button', onclick: () => saveFigure('impact', [], 'pdf') }, 'PDF'))), scatterHolder);
     const table = el('table', {}, el('thead', {}, el('tr', {}, ['Gene', 'log₂ ratio (end)', 'Area |Δ|'].map((h) => el('th', { scope: 'col' }, h)))),
       el('tbody', {}, r.top.map((x) => el('tr', {}, el('td', {}, x.gene),
         el('td', {}, x.log2_end === null ? '–' : x.log2_end.toFixed(3)), el('td', {}, x.area === null ? '–' : x.area.toPrecision(4))))));
@@ -799,7 +822,7 @@
       bands.push({ series: [series.length - 2, series.length - 1], fill: `${BASE}33` });
     }
     deltaCard.plot = makePlot(deltaHolder, { scales: { x: { time: false, ...scale(X.view.xscale, t) }, y: scale(X.view.yscale, cols.slice(1).flat()) },
-      axes: axes(logx ? 'Time (min, t = 0 not shown)' : 'Time (min)', `Δ ${X.view.modality === 'mrna' ? 'mRNA' : 'protein'}`),
+      axes: axes(XLABEL(), `Δ ${X.view.modality === 'mrna' ? 'mRNA' : 'protein'} vs predicted`),
       series, bands, legend: { show: false } }, cols);
 
     // impact scatter (x sorted for uPlot), the top 15 labelled
@@ -829,5 +852,8 @@
     }
   });
   window.addEventListener('resize', () => { if (X.result) clearTimeout(X.rs), X.rs = setTimeout(drawAll, 250); });
+  // the theme changes: redraw, so the colours that follow it (observed points, axes) follow too
+  new MutationObserver(() => { if (X.result && !$('section[data-panel="explorer"]').hidden) drawAll(false); })
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   window.explorer = { show };
 })();

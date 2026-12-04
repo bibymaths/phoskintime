@@ -31,6 +31,7 @@ section[data-panel="explorer"] .xp-scrim { position: fixed; inset: 0; z-index: 4
 section[data-panel="explorer"] .xp-drawer { position: fixed; top: 12px; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 50;
   width: min(560px, calc(100vw - 24px)); overflow: auto; padding: 14px 18px; border-radius: 12px; box-shadow: var(--pkv-shadow-pop);
   background: color-mix(in srgb, var(--pkv-surface) 92%, transparent); animation: xp-in .14s ease-out; }
+section[data-panel="explorer"] #xp-drawer-exp { width: min(960px, calc(100vw - 48px)); }
 @keyframes xp-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 section[data-panel="explorer"] .xp-drawer-head { display: flex; justify-content: space-between; align-items: center; }
 section[data-panel="explorer"] .xp-drawer-head h2 { margin: 0; }
@@ -79,5 +80,5 @@ section[data-panel="explorer"] th, section[data-panel="explorer"] td { padding: 
 section[data-panel="explorer"] .u-legend { font-size: .78rem; }
 section[data-panel="explorer"] .u-select { background: color-mix(in srgb, var(--pkv-accent) 18%, transparent); }
 @media (max-width: 1100px) { section[data-panel="explorer"] .xp-grid, section[data-panel="explorer"] .xp-grid2 { grid-template-columns: 1fr; } }
-.xp-offscreen { position: fixed; left: -20000px; top: 0; }  /* the off-screen copy of a plot for its PNG */
 section[data-panel="explorer"] .u-over { cursor: grab; }
+section[data-panel="explorer"] .xp-stop:not(:disabled) { background: var(--pkv-bad-ink); border-color: var(--pkv-bad-ink); color: #fff; font-weight: 600; }

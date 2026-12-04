@@ -5,9 +5,16 @@
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
 const STEPS = ['project', 'setup', 'validation', 'run', 'results', 'explorer'];
 const LABELS = {
-  default_model: 'Model family', fit_engine: 'Fit engine', n_starts: 'Multistart starts', cores: 'Cores',
-  seed: 'Seed', profile_likelihood: 'Profile likelihood', tf_data_drive_measurement: 'Data driving TFs without sites',
-  observation_model: 'Observation model',
+  default_model: 'Phosphorylation model', fit_engine: 'Fitting method', n_starts: 'Number of fits', cores: 'CPU cores',
+  seed: 'Random seed', profile_likelihood: 'Check parameter identifiability', tf_data_drive_measurement: 'Data that drives TFs without sites',
+  observation_model: 'How model and data are compared', fit_tolerance: 'Fit precision', tf_kinase_input: 'TFs that are kinases',
+  tf_orphan_policy: 'TFs without sites', data_drive_fallback: 'TFs without the chosen data', weight_smoothing_kin: 'Kinase-weight smoothing',
+  weight_smoothing_tf: 'TF-weight smoothing', weight_smoothing_signed: 'Smoothing of negative weights', weight_smoothing_estimate: 'Fit the smoothing',
+  missing_alpha_policy: 'Links without a weight', ck_prior_centre: 'Kinase activity starting point', tf_sign_source: 'TF sign (activating/repressing)',
+  tf_sign_policy_missing: 'Links without a sign', kinopt_alpha_source: 'KinOpt weights used', kinopt_ensemble_tol: 'KinOpt ensemble window',
+  kinopt_ensemble_member: 'KinOpt solution', noise_sigma: 'Noise level', noise_delta_protein: 'Protein noise', noise_delta_mrna: 'mRNA noise',
+  noise_delta_phospho: 'Phosphosite noise', profile_walk: 'Profile stepping', profile_restarts: 'Restarts per profile step',
+  n_eff_rule: 'Independent data points', observable_reference: 'Fold change relative to', sigma_prior_sd: 'Noise freedom',
 };
 const TABLES = [['parameters', 'Parameters and labels'], ['multistart', 'Multistart'], ['missing', 'Not in this run']];
 
@@ -66,9 +73,21 @@ function table(columns, rows, total) {
 }
 
 function stats(target, pairs) {
-  $(target).replaceChildren(...pairs.map(([k, v]) => el('div', { class: 'stat' }, el('div', { class: 'k' }, k),
-    el('div', { class: 'v' }, typeof v === 'string' ? v : fmt(v)))));
+  $(target).replaceChildren(...pairs.map(([k, v, why]) => el('div', { class: Array.isArray(v) ? 'stat wide' : 'stat' },
+    el('div', { class: 'k' }, k, why ? info(why) : ''),
+    el('div', { class: 'v' }, Array.isArray(v) ? el('ul', {}, v.map((x) => el('li', {}, x))) : typeof v === 'string' ? v : fmt(v)))));
 }
+
+// an ⓘ next to a label: its explanation shows on hover or focus, and stays open after a click
+function info(text) {
+  if (!text) return '';
+  const pop = el('span', { class: 'info-pop', role: 'tooltip' }, text);
+  const b = el('button', { type: 'button', class: 'info', 'aria-label': 'explanation' }, 'i');
+  const wrap = el('span', { class: 'info-wrap' }, b, pop);
+  b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); wrap.classList.toggle('open'); });
+  return wrap;
+}
+document.addEventListener('click', (e) => { for (const w of $$('.info-wrap.open')) if (!w.contains(e.target)) w.classList.remove('open'); });
 
 function badge(s) { return el('span', { class: `badge ${String(s || 'unknown').replace(/ /g, '-')}` }, s || 'unknown'); }
 
@@ -153,21 +172,19 @@ function applyProject(info) {
 }
 
 function renderInputs() {
-  const rows = Object.entries(state.info.inputs).map(([role, i]) => {
-    const meta = state.meta.inputs[role];
-    const file = el('input', { type: 'file', accept: meta.suffix, 'aria-label': `upload ${role}` });
+  const cards = Object.entries(state.info.inputs).map(([role, i]) => {
+    const file = el('input', { type: 'file', accept: i.suffix, class: 'file', id: `file-${role}` });
     file.addEventListener('change', () => upload(role, file));
-    const path = el('input', { type: 'text', placeholder: `path in the workspace (${meta.suffix})`, 'aria-label': `${role} path` });
-    const set = el('button', { type: 'button', onclick: () => setInput(role, path.value.trim()) }, 'Set');
-    const status = i.path ? (i.exists ? badge('ok') : el('span', { class: 'badge error' }, 'missing'))
-      : el('span', { class: `badge ${i.required ? 'error' : 'warning'}` }, i.required ? 'required' : 'not set');
-    const clear = !i.required && i.path ? el('button', { type: 'button', class: 'ghost', onclick: () => setInput(role, '') }, 'Clear') : '';
-    return el('div', { class: 'input-row' },
-      el('div', {}, el('strong', {}, role), el('div', { class: 'hint' }, i.label)),
-      el('div', {}, status, ' ', el('code', { class: 'path' }, i.path || '—')),
-      el('div', { class: 'ctl' }, file, path, set, clear));
+    const status = i.path ? (i.exists ? el('span', { class: 'badge ok' }, 'uploaded') : el('span', { class: 'badge error' }, 'file missing'))
+      : el('span', { class: `badge ${i.required ? 'error' : 'neutral'}` }, i.required ? 'required' : 'optional');
+    const remove = !i.required && i.path ? el('button', { type: 'button', class: 'ghost', onclick: () => setInput(role, '') }, 'Remove') : '';
+    return el('div', { class: `input-card ${i.exists ? 'done' : ''}` },
+      el('div', { class: 'head' }, el('strong', {}, i.title || role), info(i.info), status),
+      el('p', { class: 'hint' }, i.short || i.label),
+      el('div', { class: 'file-line' }, i.file ? el('span', { class: 'file-name', title: i.file }, i.file) : el('span', { class: 'hint' }, `no file (${i.suffix})`)),
+      el('div', { class: 'ctl' }, el('label', { class: 'button-like', for: `file-${role}` }, i.file ? 'Replace …' : 'Upload …'), file, remove));
   });
-  $('#inputs').replaceChildren(...rows);
+  $('#inputs').replaceChildren(...cards);
 }
 
 async function upload(role, input) {
@@ -214,7 +231,9 @@ function field(spec) {
     else if (spec.kind === 'int' || spec.kind === 'float') state.settings[name] = Number(raw);
     else state.settings[name] = raw;
   });
-  return el('label', {}, el('span', {}, LABELS[name] || name), input, el('span', { class: 'hint' }, spec.help || ''));
+  return el('div', { class: 'setting' },
+    el('label', { for: `set-${name}` }, LABELS[name] || name.replace(/_/g, ' '), info(spec.info)),
+    Object.assign(input, { id: `set-${name}` }), el('span', { class: 'hint' }, spec.help || ''));
 }
 
 function renderSettings() {
@@ -237,7 +256,7 @@ async function save() {
   try {
     const info = await api('/api/settings', { method: 'POST', body: { project: state.project, settings } });
     applyProject(info);
-    msg('#setup-msg', 'ok', `Saved to config.toml: ${Object.keys(settings).join(', ')}.`);
+    msg('#setup-msg', 'ok', `Saved: ${Object.keys(settings).map((k) => LABELS[k] || k).join(', ')}.`);
     loadConfigText();
   } catch (e) { msg('#setup-msg', 'error', e.message); }
 }
@@ -256,10 +275,11 @@ async function validate() {
     $('#warnings').replaceChildren(...r.warnings.map((x) => el('li', {}, x)));
     $('#warnings-card').hidden = !r.warnings.length;
     const counts = Object.entries(r.counts || {});
-    $('#counts').replaceChildren(table(['Item', 'Value'], counts.map(([k, v]) => [k, typeof v === 'object' && v !== null ? JSON.stringify(v) : v])));
+    const flat = (v) => (v && typeof v === 'object' ? Object.entries(v).map(([a, b]) => `${a.replace(/_/g, ' ')}: ${b && typeof b === 'object' ? JSON.stringify(b) : b}`).join(' · ') : v);
+    $('#counts').replaceChildren(table(['What', 'Count'], counts.map(([k, v]) => [k.replace(/_/g, ' '), flat(v)])));
     $('#counts-card').hidden = !counts.length;
-    if (r.ok) msg('#validation-msg', 'ok', 'A run can build its network from these inputs (warnings are listed below).');
-    else msg('#validation-msg', 'error', 'Fix the errors below (inputs or settings) and check again.');
+    if (r.ok) msg('#validation-msg', 'ok', 'Everything needed for a run is in place.' + (r.warnings.length ? ' Have a look at the notes below.' : ''));
+    else msg('#validation-msg', 'error', 'Some problems need fixing first (listed below): change the files or settings in step 2 and check again.');
   } catch (e) { msg('#validation-msg', 'error', e.message); }
   $('#validate').disabled = false;
   $('#validate-busy').textContent = '';
@@ -283,18 +303,60 @@ function showRun(s) {
   $('#run-state').replaceWith(Object.assign(badge(s.state), { id: 'run-state' }));
   $('#run-chip').replaceChildren(badge(`${s.run}: ${s.state}`));
   $('#run-chip').firstChild.className = `badge ${s.state}`;
-  $('#run-text').textContent = `runs/${s.run}/` + (s.started ? ` · started ${s.started}` : '') +
-    (s.finished ? ` · ended ${s.finished}` : '') + (s.exit_code !== null && s.exit_code !== undefined ? ` · exit code ${s.exit_code}` : '');
-  const log = $('#log');
-  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
-  log.textContent = (s.log || []).join('\n');
-  if (atEnd) log.scrollTop = log.scrollHeight;
+  const when = (x) => (x ? x.replace('T', ' ').slice(0, 16) : '');
+  $('#run-text').textContent = `${s.run}` + (s.started ? ` · started ${when(s.started)}` : '') +
+    (s.finished ? ` · ended ${when(s.finished)}` : '') + (s.state === 'failed' && s.exit_code !== null ? ` · exit code ${s.exit_code}` : '');
+  state.runStarted = s.started ? new Date(s.started) : null;
+  state.runEnded = s.finished ? new Date(s.finished) : null;
+  tickElapsed();
+  flowLog($('#log'), s.log || [], s.state !== 'running');
   $('#stop').disabled = s.state !== 'running';
   $('#start').disabled = s.state === 'running';
   $('#to-results').disabled = s.state !== 'finished';
-  if (s.state === 'failed') msg('#run-msg', 'error', `The run failed (exit code ${s.exit_code}); see the log.`);
+  if (s.state === 'failed') msg('#run-msg', 'error', 'The run stopped with an error: the last lines of the progress below say why.');
   else if (s.state === 'stopped') msg('#run-msg', 'warning', 'The run was stopped.');
-  else if (s.state === 'finished') msg('#run-msg', 'ok', 'The run finished.');
+  else if (s.state === 'finished') msg('#run-msg', 'ok', 'The run finished: see its results in step 5.');
+  else msg('#run-msg', '', '');
+}
+
+// elapsed time of the shown run, updated every second while it runs
+function tickElapsed() {
+  clearTimeout(state.elapsedTimer);
+  if (!state.runStarted) { $('#run-elapsed').textContent = ''; return; }
+  const sec = Math.max(0, Math.round(((state.runEnded || new Date()) - state.runStarted) / 1000));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = sec % 60;
+  $('#run-elapsed').textContent = ` · ${h ? `${h} h ` : ''}${m} min ${x} s`;
+  if (!state.runEnded) state.elapsedTimer = setTimeout(tickElapsed, 1000);
+}
+
+// a log that flows: new lines are added at a steady pace (the backlog is shown within about a second),
+// and the view follows the end unless the reader scrolled up
+function flowLog(box, lines, finished) {
+  const f = box._flow || (box._flow = { shown: [], queue: [], timer: null });
+  const last = f.shown.length ? f.shown[f.shown.length - 1] : null;
+  let start = 0;
+  if (last !== null) {
+    const k = lines.lastIndexOf(last);
+    start = k >= 0 ? k + 1 : 0;
+    if (k < 0) { f.shown = []; box.textContent = ''; }
+  }
+  const fresh = lines.slice(start).filter((x) => !f.queue.includes(x));
+  if (!f.shown.length && fresh.length > 60) { // first view: the earlier part at once, the last lines flowing
+    f.shown = fresh.slice(0, -20); box.textContent = f.shown.join('\n'); fresh.splice(0, fresh.length - 20);
+  }
+  f.queue.push(...fresh);
+  const step = () => {
+    if (!f.queue.length) { f.timer = null; return; }
+    const n = finished ? f.queue.length : Math.max(1, Math.ceil(f.queue.length / 15));
+    const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 8;
+    const add = f.queue.splice(0, n);
+    f.shown.push(...add);
+    if (f.shown.length > 2000) f.shown.splice(0, f.shown.length - 2000);
+    box.textContent = f.shown.join('\n');
+    if (atEnd) box.scrollTop = box.scrollHeight;
+    f.timer = setTimeout(step, 70);
+  };
+  if (!f.timer) step();
 }
 
 async function pollRun() {
@@ -310,7 +372,7 @@ async function pollRun() {
   try {
     const s = await api(`/api/job?${qs({ project: state.project, run: state.run, lines: 400 })}`);
     showRun(s);
-    if (s.state === 'running') state.timer = setTimeout(pollRun, 1500);
+    if (s.state === 'running') state.timer = setTimeout(pollRun, 1000);
   } catch (e) {
     msg('#run-msg', 'error', e.message);
     state.timer = setTimeout(pollRun, 4000);
@@ -352,11 +414,15 @@ async function loadResults() {
   const r = state.results;
   $('#results-body').hidden = false;
   const s = r.summary;
-  const labels = Object.entries(s.labels || {}).map(([k, v]) => `${k}: ${v}`).join(' · ');
+  const labels = Object.entries(s.labels || {}).map(([k, v]) => `${v} × ${k}`);
   stats('#summary', [
-    ['Objective (scalar_objective.csv)', s.objective], ['Starts', s.starts], ['Converged', s.converged],
-    ['Near converged', s.near_converged], ['Accepted', s.accepted], ['Model', s.model], ['Fit engine', s.fit_engine],
-    ['Observation model', s.observation_model], ['Parameter labels', labels || '–'],
+    ['Best fit (objective)', s.objective, 'How far the best fit is from the data: lower is better. Compare it only between runs of the same data and settings.'],
+    ['Fits started', s.starts, 'How many times the fit was started from different values.'],
+    ['Fits that converged', s.converged, 'Fits the optimiser finished properly. Many failures can mean the model is hard to fit; the best of the converged ones is kept.'],
+    ['Nearly converged', s.near_converged, 'Fits that stopped just short of a clean finish.'],
+    ['Fits accepted', s.accepted, 'Converged fits that passed the checks and were considered for the best fit.'],
+    ['Phosphorylation model', s.model], ['Fitting method', s.fit_engine], ['Model–data comparison', s.observation_model],
+    ['Parameters', labels.length ? labels : '–', 'How many parameters the data determine (two-sided), only bound from one side, or leave free. Without the identifiability check they are "not assessed".'],
   ]);
   renderBundle(r.bundle);
   $('#tabs').replaceChildren(...TABLES.filter(([n]) => r.tables[n]).map(([n, label]) => el('button', {
@@ -365,58 +431,7 @@ async function loadResults() {
   const t = r.tables[state.table];
   $('#table').replaceChildren(t ? table(t.columns, t.rows, t.total) : '');
   renderAnalyses(r.analyses);
-  loadExperiments();
-}
-
-async function loadExperiments() {
-  try {
-    state.experiments = await api(`/api/experiments?${qs({ project: state.project, run: state.run })}`);
-  } catch (e) { msg('#experiment-msg', 'error', e.message); return; }
-  const x = state.experiments;
-  $('#experiment-form').hidden = !x.available;
-  if (!x.available) { msg('#experiment-msg', 'warning', x.reason); return; }
-  const preset = $('#experiment-preset');
-  const chosen = preset.value;
-  preset.replaceChildren(...x.presets.map((p) => el('option', { value: p, selected: p === chosen }, p)));
-  renderExperimentForm();
-  $('#experiment-bundles').replaceChildren(...x.bundles.map((n) => el('li', {}, el('a', {
-    href: `/api/experiment-bundle?${qs({ project: state.project, run: state.run, name: n, token: TOKEN })}`,
-    download: true }, n))));
-}
-
-function renderExperimentForm() {
-  const x = state.experiments;
-  const p = $('#experiment-preset').value;
-  const needs = { inhibit: 'kinases', knockout: 'kinases', dose_response: 'kinases', pulse: 'kinases', knockdown: 'genes' }[p];
-  $('#experiment-target-box').hidden = !needs;
-  if (needs) {
-    const target = $('#experiment-target').value;
-    $('#experiment-target').replaceChildren(...x[needs].map((n) => el('option', { value: n, selected: n === target }, n)));
-  }
-  $('#experiment-fraction-box').hidden = !['inhibit', 'knockdown'].includes(p);
-  $('#experiment-toff-box').hidden = p !== 'pulse';
-  $('#experiment-bands-box').hidden = !x.draws;
-}
-
-async function runExperiment() {
-  $('#experiment-run').disabled = true;
-  msg('#experiment-msg', '', 'running …');
-  try {
-    const p = $('#experiment-preset').value;
-    const needsTarget = !$('#experiment-target-box').hidden;
-    await api('/api/experiment', { method: 'POST', body: { project: state.project, run: state.run, preset: p,
-      target: needsTarget ? $('#experiment-target').value : null, fraction: Number($('#experiment-fraction').value),
-      t_off: Number($('#experiment-toff').value), bands: !$('#experiment-bands-box').hidden && $('#experiment-bands').checked } });
-    await pollExperiment();
-  } catch (e) { msg('#experiment-msg', 'error', e.message); $('#experiment-run').disabled = false; }
-}
-
-async function pollExperiment() {
-  const s = await api(`/api/job?${qs({ project: state.project, run: state.run, name: 'experiment', lines: 20 })}`);
-  if (s.state === 'running') { setTimeout(pollExperiment, 1000); return; }
-  $('#experiment-run').disabled = false;
-  msg('#experiment-msg', s.state === 'finished' ? 'ok' : 'error', (s.log || []).slice(-1)[0] || s.state);
-  loadExperiments();
+  watchAnalyses();
 }
 
 function renderBundle(name) {
@@ -443,21 +458,54 @@ async function makeBundle() {
 
 function renderAnalyses(list) {
   const cli = state.meta.cli_only_analyses || [];
-  $('#cli-only').textContent = cli.length ? `On the command line only (they take workbooks or networks, not a run): ${cli.join(', ')}.` : '';
-  $('#analyses').replaceChildren(...list.map((a) => el('div', { class: 'analysis-row' },
-    el('div', {}, el('strong', {}, a.name), el('div', { class: 'hint' }, a.kind)),
-    el('div', {}, a.description, el('div', { class: 'hint' }, `writes: ${a.writes}`,
-      a.available ? '' : ` · needs ${a.needs.join(', ')}`)),
-    badge(a.state),
+  $('#cli-only').textContent = cli.length ? `Also available on the command line (they work on the input files, not on a run): ${cli.join(', ')}.` : '';
+  $('#analyses').replaceChildren(...list.map((a) => el('div', { class: `analysis-card ${a.state}` },
+    el('div', { class: 'head' }, el('strong', {}, a.title || a.name), info(`Results go to ${a.writes} in the run folder.`), badge(a.state)),
+    el('p', {}, a.description),
+    el('p', { class: 'hint' }, a.why),
+    el('p', { class: 'hint' }, a.duration ? `Takes ${a.duration}.` : '',
+      a.available ? '' : ` Not available for this run: it needs ${a.needs.join(', ')}.`),
     el('div', { class: 'row' },
-      el('button', { type: 'button', disabled: !a.available || a.state === 'running', onclick: () => startAnalysis(a.name) }, 'Run'),
-      el('button', { type: 'button', class: 'ghost', disabled: a.state === 'not started', onclick: () => showAnalysis(a.name) }, 'Log')))));
+      el('button', { type: 'button', class: 'primary', disabled: !a.available || ['running', 'queued'].includes(a.state), onclick: () => startAnalysis(a.name) },
+        a.state === 'finished' ? 'Run again' : 'Run'),
+      el('button', { type: 'button', class: 'ghost', disabled: a.state === 'not started', onclick: () => showAnalysis(a.name) }, 'Progress'),
+      ['running', 'queued'].includes(a.state) ? el('button', { type: 'button', class: 'ghost', onclick: () => stopAnalysisNamed(a.name) }, a.state === 'queued' ? 'Cancel' : 'Stop') : ''))));
+}
+
+// while an analysis runs or waits, its state is refreshed every few seconds
+async function watchAnalyses() {
+  clearTimeout(state.watchTimer);
+  if (!state.results || state.step !== 'results') return;
+  const busy = state.results.analyses.filter((a) => ['running', 'queued'].includes(a.state));
+  if (!busy.length) return;
+  let changed = false;
+  for (const a of busy) {
+    try {
+      const s = await api(`/api/job?${qs({ project: state.project, run: state.run, name: a.name, lines: 0 })}`);
+      if (s.state !== a.state) { a.state = s.state; changed = true; }
+    } catch (e) { /* next round */ }
+  }
+  if (changed) renderAnalyses(state.results.analyses);
+  state.watchTimer = setTimeout(watchAnalyses, 3000);
+}
+
+async function stopAnalysisNamed(name) {
+  try { await api('/api/stop', { method: 'POST', body: { project: state.project, run: state.run, name } }); } catch (e) { msg('#results-msg', 'error', e.message); }
+  const a = state.results.analyses.find((x) => x.name === name);
+  if (a) { try { a.state = (await api(`/api/job?${qs({ project: state.project, run: state.run, name, lines: 0 })}`)).state; } catch (e) { /* shown next round */ } }
+  renderAnalyses(state.results.analyses);
+  if (state.analysis === name) showAnalysis(name);
 }
 
 async function startAnalysis(name) {
   try {
-    await api('/api/analysis', { method: 'POST', body: { project: state.project, run: state.run, name } });
-    showAnalysis(name);
+    const s = await api('/api/analysis', { method: 'POST', body: { project: state.project, run: state.run, name } });
+    const a = state.results.analyses.find((x) => x.name === name);
+    if (a) a.state = s.state;
+    renderAnalyses(state.results.analyses);
+    if (s.state === 'queued') msg('#results-msg', 'ok', `${a ? a.title : name} waits: it starts when the analysis before it has finished.`);
+    else showAnalysis(name);
+    watchAnalyses();
   } catch (e) { msg('#results-msg', 'error', `${name}: ${e.message}`); }
 }
 
@@ -467,13 +515,14 @@ async function showAnalysis(name) {
   try {
     const s = await api(`/api/job?${qs({ project: state.project, run: state.run, name, lines: 300 })}`);
     $('#analysis-log-title').hidden = false;
-    $('#analysis-log-title').replaceChildren(`${name} `, badge(s.state),
-      s.exit_code !== null && s.exit_code !== undefined ? el('span', { class: 'hint' }, ` exit code ${s.exit_code}`) : '');
+    const a = state.results && state.results.analyses.find((x) => x.name === name);
+    $('#analysis-log-title').replaceChildren(`Progress: ${a ? a.title : name} `, badge(s.state));
     $('#analysis-log').hidden = false;
-    $('#analysis-log').textContent = (s.log || []).join('\n');
-    $('#analysis-log').scrollTop = $('#analysis-log').scrollHeight;
+    const box = $('#analysis-log');
+    if (box._for !== name) { box._flow = null; box.textContent = ''; box._for = name; }
+    flowLog(box, s.log || [], s.state !== 'running');
     $('#analysis-ctl').hidden = s.state !== 'running';
-    if (s.state === 'running') state.analysisTimer = setTimeout(() => showAnalysis(name), 2000);
+    if (s.state === 'running' || s.state === 'queued') state.analysisTimer = setTimeout(() => showAnalysis(name), 1500);
     else if (state.results) {
       const a = state.results.analyses.find((x) => x.name === name);
       if (a && a.state !== s.state) { a.state = s.state; renderAnalyses(state.results.analyses); }
@@ -510,8 +559,6 @@ async function init() {
   $('#to-results').addEventListener('click', () => go('results'));
   $('#make-bundle').addEventListener('click', makeBundle);
   $('#analysis-stop').addEventListener('click', stopAnalysis);
-  $('#experiment-preset').addEventListener('change', renderExperimentForm);
-  $('#experiment-run').addEventListener('click', runExperiment);
   await loadProjects();
   if (state.meta) $('#vis-link').href = state.meta.vis_url;
   go('project');
