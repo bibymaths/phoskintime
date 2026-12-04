@@ -36,8 +36,9 @@ _STATIC = {"/static/app.js": "application/javascript; charset=utf-8",
            "/static/explorer.js": "application/javascript; charset=utf-8",
            "/static/explorer.css": "text/css; charset=utf-8",
            "/static/uPlot.iife.min.js": "application/javascript; charset=utf-8",
-           "/static/uPlot.min.css": "text/css; charset=utf-8"}
-_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " \
+           "/static/uPlot.min.css": "text/css; charset=utf-8",
+           "/static/cpdust.wasm": "application/wasm"}
+_CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " \
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 _TOKEN_HEADER = "X-PhosKinTime-Token"
 _MAX_JSON_BYTES = 1_000_000

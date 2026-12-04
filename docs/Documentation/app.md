@@ -65,11 +65,95 @@ from the command line with the config.toml the run was started with instead. The
 dose-response or design D5, with bands over the posterior when the run has draws; each runs as
 [`phoskintime simulate run`](experiments.md) and its experiment bundle can be downloaded.
 
+## Experiment Explorer
+
+The **Explorer** step simulates experiments on a finished run's fitted SBML model (sbmlsim, the tolerances of
+`phoskintime.networkmodel.sim`) and plots any variable of the model. Nothing is written into the run folder.
+
+**Experiment.** A preset (the time course as fitted, kinase inhibition or knockout, dose response, pulse, gene
+knockdown, design D5) or a custom set of
+perturbations: scale fitted parameters, optionally within a time window, or remove a kinase → site or TF → gene
+interaction. The baseline (the fitted model, unperturbed) is always simulated with it.
+
+**Time grid.** End time and number of points, log or linear spacing; up to 1,000,000 points. Above 2,000 points
+the plotted variables get every point and all others 2,000 (for the impact panels and tables).
+
+**After the last data point.** The input drives (the kinase drives and the drives of TFs without sites) follow the
+measured time course; after its last time point their curve is an assumption:
+
+| option | the drive after its last data point |
+|---|---|
+| hold | keeps its last value (a sustained stimulus, as the fit assumes) |
+| return to baseline | decays to fold change 1 with time constant τ |
+| follow the trend (slope-matched) | continues to baseline at the rate of its end slope, if it is already heading there; else held |
+| follow the trend (fitted to the last points) | the same, with the rate fitted to the last four measured values |
+| uncertain (Gaussian process) | a Gaussian process per drive, fitted to its log fold change over log time (Matérn ν = 5/2, mean 0: the unstimulated level); the line follows the mean, a band shows 2.5–97.5 % over the draws (a first band from 20 draws, then from all) |
+| uncertain, shared GP for TF drives (experimental) | the same, but the TF drives share one length scale and noise level, fitted jointly (empirical Bayes) |
+
+Only the drives that can affect a plotted variable are varied for the band. The fitted parameters stay fixed: the band
+is the uncertainty of the input after the data, not of the fit. The continuation is one smooth formula per drive
+(`phoskintime/networkmodel/app/extrapolation.py`), so the model compiles once and the draws run as one parallel scan.
+
+**Variables.** Every state (mRNA, protein forms, total protein) and the assignment rules of the drives and rates
+(phosphorylation drive of a site, kinase drive, kinase activity, TF input, mRNA synthesis), with their definitions
+and linked symbols. Up to 24 plots; each loads when it comes into view, decimated to the screen (M4: first, last,
+minimum and maximum per pixel column, so peaks survive), and at full resolution when you zoom. With **observed**,
+the run's measured fold changes are drawn on their curves.
+
+**Changepoints.** With **changepoints** (toolbar, on by default) each plot marks where a curve changes its level,
+for the prediction, each drawn scenario and the observed points alike: a thin dashed line per change in the curve's
+colour, every second interval between the prediction's changes lightly shaded, and a small "t = …" label along each
+line where it touches no other. Above the plots, a table lists which variable changed at what time, in time order:
+the time, the time points it lies between (or the span of a gradual change), the curve, the level before and after,
+and the direction and size of the change; a click on a row shows its plot. The PDF figures draw the same changes.
+
+They are the exact optimum of a Gaussian change-in-mean model, computed in the page by `cpdust.wasm` (Rust, source
+in `rust/cpdust/`):
+
+- the series is scaled by its noise, estimated from its differences (σ̂ = MAD(Δy) / (√2 · 0.6745)), and at least
+  10 % of its range, so a smooth simulated curve is cut only where its level moves visibly;
+- the penalty is MBIC ([Zhang and Siegmund 2007](https://doi.org/10.1111/j.1541-0420.2006.00662.x)), as in R's
+  changepoint package: 3 ln n per change and ln(length) per segment;
+- the optimum over all segmentations is found by optimal partitioning
+  ([Jackson et al. 2005](https://doi.org/10.1109/LSP.2001.838216)) with the pruning of DUST
+  ([Runge et al. 2025](https://doi.org/10.48550/arXiv.2507.02467)) in its closed one-parameter form; pruning makes it
+  fast and does not change the result (the tests compare it with unpruned optimal partitioning and with PELT,
+  [Killick et al. 2012](https://doi.org/10.1080/01621459.2012.737745));
+- a gradual change, which this model fits as several steps the same way with no plateau between, is reported as one
+  change, at the first time point past its half-way level.
+
+t is the first time point after a step. The changes are found on the curves as first drawn (the whole time range), so
+zooming does not move them. On a benchmark with known changes (piecewise-constant noisy series of 14 to 10,000
+points, smooth simulation-like curves, noise only), this detector was more accurate than Bayesian online changepoint
+detection ([Adams and MacKay 2007](https://doi.org/10.48550/arXiv.0710.3742)) as in augurs 0.10.3 and 6 to 240 times
+faster in WebAssembly; a redraw of 12 plots of 2,000 points takes about 30 ms.
+
+**Impact.** For a perturbed scenario: the change of every gene over time (perturbed − baseline; the 15 strongest
+coloured) and each gene's log₂ ratio at the end time against the area of its change.
+
+**Save.** The data (CSV, Parquet, NumPy with the full resolution), the SBML of each scenario as simulated (the
+structural changes, parameter values and timed changes as events, checked with libSBML), and the figures as PDF
+(vector, embedded fonts) in the CBC 2026 style, per plot or all plots, with the view of the page (scales, ranges)
+and the changepoints.
+
 ## Security
 
 A random token per session (in the link; every request needs it), loopback binding and a loopback-only Host header,
 names restricted to letters, digits, `.`, `_` and `-`, every path resolved inside the workspace (no `..`, no absolute
 paths, no symlinks out), uploads limited to the known input roles and file types and to `--max-upload-mb` (200),
 commands only from fixed registries (the browser never sends a command line), and the response headers of KinOpt's
-and TFOpt's apps (strict Content-Security-Policy, no referrer, no framing, no caching). No request log is written,
-because the URLs carry the token.
+and TFOpt's apps (strict Content-Security-Policy, no referrer, no framing, no caching). The policy allows scripts
+only from the app itself and the compilation of WebAssembly (`'wasm-unsafe-eval'`, for the Explorer's
+`cpdust.wasm`), not `eval` of JavaScript. No request log is written, because the URLs carry the token.
+
+## Third-party code and references
+
+The page draws its plots with [uPlot](https://github.com/leeoniya/uPlot) 1.6.32 (MIT, © Leon Sorokin), which is
+bundled with the app (`static/uPlot.iife.min.js`, `static/uPlot.LICENSE`). The Explorer's variable details
+(definitions with linked symbols, references, scoped search) follow
+[SBML4Humans](https://github.com/matthiaskoenig/sbml4humans) (MIT, © 2021-2026 Matthias König). The Gaussian
+processes are fitted with [scikit-learn](https://github.com/scikit-learn/scikit-learn)
+([Pedregosa et al. 2011](https://jmlr.org/papers/v12/pedregosa11a.html)); the model is that of
+[Rasmussen and Williams 2006](https://doi.org/10.7551/mitpress/3206.001.0001). Plot decimation follows M4
+([Jugel et al. 2014](https://doi.org/10.14778/2732951.2732953)). The changepoint methods are cited in
+[Changepoints](#experiment-explorer) above; all references: [Cite](cite.md).

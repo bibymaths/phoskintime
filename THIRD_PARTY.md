@@ -13,6 +13,15 @@ Copyright (c) 2026, BioVisForge, licensed under BSD-3-Clause (same terms as Phos
 redistribution with the copyright notice, the conditions and the disclaimer; no endorsement by the copyright holder's
 name).
 
+## uPlot and SBML4Humans (the app)
+
+`phoskintime/networkmodel/app/static/uPlot.iife.min.js` and `uPlot.min.css` are [uPlot](https://github.com/leeoniya/uPlot)
+1.6.32, Copyright (c) 2022 Leon Sorokin, MIT License (the full text: `static/uPlot.LICENSE`); they are redistributed
+unchanged and draw the app's plots. The Experiment Explorer's variable details (definitions with linked symbols,
+references, scoped search) follow [SBML4Humans](https://github.com/matthiaskoenig/sbml4humans), Copyright (c) 2021-2026
+Matthias König, MIT License; no code of it is copied. `static/cpdust.wasm` is built from PhosKinTime's own
+`rust/cpdust/` (BSD-3-Clause), which has no dependencies.
+
 ## SBML ecosystem (imported, not redistributed)
 
 PhosKinTime describes, simulates and fits its models with these libraries ([Standards and tools](docs/Documentation/standards.md)).
@@ -65,6 +74,13 @@ Other tools, standards, inputs and methods PhosKinTime runs on (GitHub repositor
 | [OmniPath](https://github.com/saezlab/omnipath) ([Türei et al. 2016](https://doi.org/10.1038/nmeth.4077); [Türei et al. 2021](https://doi.org/10.15252/msb.20209923)) | enzyme-substrate data (an archived developer tool) | [docs](https://omnipath.readthedocs.io/en/latest/), [tutorial](https://omnipath.readthedocs.io/en/latest/api.html) |
 | [KinOpt](https://github.com/bibymaths/KinOpt) ([Mishra 2026](https://doi.org/10.5281/zenodo.24676890)) | kinase-phosphosite weights (external) | [docs](https://bibymaths.github.io/KinOpt/) |
 | [TFOpt](https://github.com/bibymaths/TFOpt) ([Normann and Mishra 2026](https://doi.org/10.5281/zenodo.24690567)) | TF-target weights (external) | [docs](https://bibymaths.github.io/TFOpt/) |
+| [scikit-learn](https://github.com/scikit-learn/scikit-learn) ([Pedregosa et al. 2011](https://jmlr.org/papers/v12/pedregosa11a.html)) | Gaussian processes of the app's Explorer | [docs](https://scikit-learn.org/stable/modules/gaussian_process.html) |
+| Gaussian processes ([Rasmussen and Williams 2006](https://doi.org/10.7551/mitpress/3206.001.0001)) | uncertain drives after the data (Explorer) | [docs](https://gaussianprocess.org/gpml/) |
+| Optimal partitioning ([Jackson et al. 2005](https://doi.org/10.1109/LSP.2001.838216)) | changepoints (Explorer, `rust/cpdust`) | [docs](https://arxiv.org/abs/math/0309285) |
+| PELT ([Killick et al. 2012](https://doi.org/10.1080/01621459.2012.737745)) | changepoints: the reference the pruning is tested against | [docs](https://arxiv.org/abs/1101.1438) |
+| DUST ([Runge et al. 2025](https://doi.org/10.48550/arXiv.2507.02467)) | changepoints: the pruning | [docs](https://github.com/vrunge/dust) |
+| MBIC ([Zhang and Siegmund 2007](https://doi.org/10.1111/j.1541-0420.2006.00662.x)) | changepoints: the penalty | [docs](https://cran.r-project.org/package=changepoint) |
+| M4 ([Jugel et al. 2014](https://doi.org/10.14778/2732951.2732953)) | plot decimation in the Explorer | — |
 
 ## Documentation site (loaded from a CDN, not distributed)
 

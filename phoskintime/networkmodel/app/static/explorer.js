@@ -25,7 +25,7 @@
 
   const X = { app: null, info: null, key: null, result: null, selected: [], plots: [], timer: null,
     view: { quantity: 'value', xscale: 'linear', yscale: 'linear', scenarios: [], observed: false, modality: 'mrna',
-      impactScenario: null } };
+      impactScenario: null, changepoints: true }, cps: {} };
 
   // ------------------------------------------------------------------------------------------------ helpers
 
@@ -114,6 +114,7 @@
           title: 'stop the simulation now (ends the simulation process if it does not stop by itself within a second)' }, '■ Stop'),
         el('span', { id: 'xp-chip', class: 'xp-chip' }, 'no simulation yet'),
         el('span', { id: 'xp-toolbar', class: 'xp-tools' })),
+      el('details', { id: 'xp-cps', class: 'card xp-cps', hidden: true, open: true }),
       el('div', { id: 'xp-plots', class: 'xp-grid' }),
       el('div', { class: 'card', id: 'xp-impact', hidden: true }),
       credit,
@@ -517,6 +518,8 @@
       el('label', { title: 'x axis' }, 'x ', sel('xp-xs', scales, X.view.xscale, 'xscale')),
       el('label', { title: 'y axis' }, 'y ', sel('xp-ys', scales, X.view.yscale, 'yscale')),
       el('label', {}, el('input', { type: 'checkbox', checked: X.view.observed, onchange: set('observed') }), ' observed'),
+      el('label', { title: 'changepoints: where a curve or the observed points change level (exact Gaussian mean changes, MBIC penalty; in the figures too)' },
+        el('input', { type: 'checkbox', checked: X.view.changepoints, onchange: set('changepoints') }), ' changepoints'),
       el('button', { type: 'button', onclick: drawAll, title: 'drag: pan · wheel: zoom x (Shift+wheel: y) · Shift+drag: box zoom' }, 'Reset zoom'),
       menu);
     status(`${X.result.meta.abbr || ''} · ${X.result.scenarios.length} scenario(s) to ${X.result.t_end} min · ${X.result.fine
@@ -535,7 +538,8 @@
     download('/api/explorer/figure', { method: 'POST', body: { key: X.key, panel, vars: vars.slice(0, 12),
       scenarios: X.view.scenarios, scenario: X.view.impactScenario, quantity: X.view.quantity, modality: X.view.modality,
       xscale: panel === 'impact' ? 'linear' : X.view.xscale, yscale: panel === 'impact' ? 'linear' : X.view.yscale,
-      observed: X.view.observed, xlim: sc ? lim(sc.x) : null, ylim: sc ? lim(sc.y) : null, fmt } });
+      observed: X.view.observed, xlim: sc ? lim(sc.x) : null, ylim: sc ? lim(sc.y) : null, fmt,
+      changepoints: panel === 'trajectories' && X.view.changepoints ? cpPayload(vars.slice(0, 12)) : null } });
   }
 
   // ---------------------------------------------------------------------------------------------- plots
@@ -628,6 +632,163 @@
       width: 1.8, dash: f === 0 ? [] : dashes[(k - 1) % dashes.length] };
   }
 
+  // ---------------------------------------------------------------------------------------------- changepoints
+  // cpdust.wasm (rust/cpdust): the exact changepoints in the mean of a series. Gaussian cost on the series scaled by a
+  // robust noise estimate (MAD of its differences, at least CP_FLOOR × its range, so a smooth simulated curve is cut
+  // only where its level moves by a visible amount), MBIC penalty, DUST pruning. Any series: a simulated curve or the
+  // observed points. Found on the series as first drawn (whole time range), so zooming does not move them; the PDF
+  // draws the same ones.
+  const CP_FLOOR = 0.1;
+  const CP = { exports: null, loading: null };
+
+  function cpLoad() {
+    if (!CP.loading) {
+      CP.loading = fetch(`/static/cpdust.wasm?token=${encodeURIComponent(TOKEN)}`)
+        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })
+        .then((b) => WebAssembly.instantiate(b))
+        .then(({ instance }) => { CP.exports = instance.exports; })
+        .catch((e) => status(`changepoints unavailable (cpdust.wasm: ${e.message})`, 'warning'));
+    }
+    return CP.loading;
+  }
+
+  // changes of level of (t, y): [{t, from, to, before, after}]. t: the first time after a step, or for a gradual change
+  // (a ramp: steps the same way with no plateau between) the first time past its half-way level; from–to: the times
+  // it spans; before/after: the mean levels around it
+  function detectChanges(t, y) {
+    const W = CP.exports;
+    if (!W || !t || !y) return [];
+    const idx = [];
+    for (let i = 0; i < y.length; i++) if (y[i] !== null && Number.isFinite(y[i]) && Number.isFinite(t[i])) idx.push(i);
+    const n = idx.length;
+    if (n < 4) return [];
+    const p = W.cp_alloc(n);
+    const buf = new Float64Array(W.memory.buffer, p, n);
+    for (let k = 0; k < n; k++) buf[k] = y[idx[k]];
+    const o = W.cp_alloc(3 * n);
+    const m = W.cp_detect(p, n, 0, CP_FLOOR, o);
+    const r = Array.from(new Float64Array(W.memory.buffer, o, 3 * m)); // a new view: the memory may have grown
+    W.cp_free(p, n); W.cp_free(o, 3 * n);
+    const ch = [];
+    for (let j = 0; j < m; j++) ch.push({ at: r[3 * j], from: r[3 * j + 1], to: r[3 * j + 2] });
+    const mean = (a, b) => { let s = 0; for (let k = a; k < b; k++) s += y[idx[k]]; return b > a ? s / (b - a) : NaN; };
+    return ch.map((c, j) => ({ t: t[idx[c.at]], from: t[idx[Math.max(0, c.from - 1)]], to: t[idx[c.to]],
+      before: mean(j ? ch[j - 1].to : 0, c.from), after: mean(c.to, j + 1 < m ? ch[j + 1].from : n), ramp: c.to > c.from }));
+  }
+
+  // the curves of a plot with their changepoints: the prediction, each drawn scenario, the observed points
+  function cpCurves(p) {
+    const out = Object.keys(p.series).map((n, k) => {
+      const st = n === 'baseline' ? { label: 'predicted', stroke: RED } : scanStyle(n, k);
+      return { curve: n, label: st.label, color: st.stroke, cps: detectChanges(p.time, p.series[n]) };
+    });
+    if (p.observed) out.push({ curve: 'observed', label: 'observed', color: OBS(), cps: detectChanges(p.observed.time, p.observed.fc) });
+    return out;
+  }
+
+  const fmtT = (t) => (Math.abs(t) >= 100 ? String(Math.round(t)) : String(Number(t.toPrecision(3))));
+  const fmtV = (v) => (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-2 && v !== 0) ? v.toExponential(2) : String(Number(v.toPrecision(3))));
+
+  function cpPayload(vars) {
+    const out = {};
+    for (const v of vars) if (X.cps[v]) out[v] = X.cps[v].map((c) => ({ curve: c.curve, times: c.cps.map((x) => x.t) }));
+    return out;
+  }
+
+  // uPlot draw hook: every second segment of the first curve with changepoints (the prediction when it has any) lightly
+  // shaded, a dashed line per changepoint in its curve's colour, "t = …" written along the line where there is room
+  function cpDraw(curves) {
+    return (u) => {
+      if (!X.view.changepoints || !curves || !curves.some((c) => c.cps.length)) return;
+      const ctx = u.ctx, { left, top, width, height } = u.bbox, r = uPlot.pxRatio || 1;
+      const xs = u.scales.x;
+      const pos = (t) => Math.min(left + width, Math.max(left, u.valToPos(t, 'x', true)));
+      const inside = (t) => t > xs.min && t < xs.max && !(xs.distr === 3 && t <= 0);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(left, top, width, height); ctx.clip();
+      const main = curves.find((c) => c.cps.length);
+      const edges = main.cps.map((x) => x.t).filter((t) => !(xs.distr === 3 && t <= 0));
+      ctx.fillStyle = css('--pkv-ink', '#1b1f27');
+      ctx.globalAlpha = 0.06;
+      for (let j = 0; j < edges.length; j += 2) {
+        const a = pos(edges[j]), b = j + 1 < edges.length ? pos(edges[j + 1]) : left + width;
+        if (b > a) ctx.fillRect(a, top, b - a, height);
+      }
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = r;
+      ctx.setLineDash([4 * r, 3 * r]);
+      ctx.font = `${9 * r}px DejaVu Sans, sans-serif`;
+      const lines = [];
+      for (const c of [main, ...curves.filter((x) => x !== main)]) {
+        ctx.strokeStyle = c.color;
+        for (const x of c.cps) {
+          if (!inside(x.t)) continue;
+          const px = Math.round(u.valToPos(x.t, 'x', true)) + 0.5;
+          ctx.beginPath(); ctx.moveTo(px, top); ctx.lineTo(px, top + height); ctx.stroke();
+          lines.push({ px, t: x.t, color: c.color });
+        }
+      }
+      // a label left of its line, else right of it, where no other line or label is; none where neither side is free
+      const gap = 11 * r, taken = [], labelled = [];
+      for (const ln of lines) {
+        if (labelled.some((q) => Math.abs(q - ln.px) < 1)) continue; // curves changing at the same time: one label
+        for (const side of [-1, 1]) {
+          const a = Math.min(ln.px, ln.px + side * gap), b = Math.max(ln.px, ln.px + side * gap);
+          if (lines.some((q) => Math.abs(q.px - ln.px) >= 1 && q.px > a - 0.5 && q.px < b + 0.5) || taken.some(([u0, u1]) => a < u1 && u0 < b)) continue;
+          taken.push([a, b]); labelled.push(ln.px);
+          ctx.save(); ctx.fillStyle = ln.color; ctx.translate(ln.px + side * 2 * r, top + 4 * r); ctx.rotate(-Math.PI / 2);
+          ctx.textAlign = 'right'; ctx.textBaseline = side < 0 ? 'bottom' : 'top';
+          ctx.fillText(`t = ${fmtT(ln.t)}`, 0, 0); ctx.restore();
+          break;
+        }
+      }
+      ctx.restore();
+    };
+  }
+
+  // the summary over the plotted variables: which changed at what time, in time order
+  async function cpSummary(id) {
+    const box = $('#xp-cps');
+    if (!X.view.changepoints || !X.selected.length || !X.result) { box.hidden = true; return; }
+    await cpLoad();
+    if (!CP.exports || id !== X.drawId) { box.hidden = true; return; }
+    const missing = X.selected.filter((v) => !X.cps[v]);
+    if (missing.length) {
+      let plots;
+      try { plots = await fetchPlots(missing, null, null, plotPx()); } catch (e) { return; }
+      if (id !== X.drawId) return;
+      for (const p of plots) if (!X.cps[p.var]) X.cps[p.var] = cpCurves(p);
+    }
+    const rows = [];
+    for (const v of X.selected) for (const c of X.cps[v] || []) for (const x of c.cps) rows.push({ v, c, x });
+    rows.sort((a, b) => a.x.t - b.x.t || a.v.localeCompare(b.v));
+    const changed = new Set(rows.map((r) => r.v));
+    const go = (v) => { const card = [...$('#xp-plots').children].find((c) => c.v === v); if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+    const shown = rows.slice(0, 400);
+    box.replaceChildren(
+      el('summary', {}, el('b', {}, 'Changepoints'), ` · ${rows.length} in ${changed.size} of ${X.selected.length} plotted variable(s)`
+        + (rows.length ? ` · first at t = ${fmtT(rows[0].x.t)} min` : '')),
+      rows.length ? el('div', { class: 'xp-cps-body' }, el('table', { class: 'data' },
+        el('thead', {}, el('tr', {}, ...['t (min)', 'over (min)', 'variable', 'curve', 'level before → after', 'change'].map((h) => el('th', {}, h)))),
+        el('tbody', {}, ...shown.map(({ v, c, x }) => {
+          const up = x.after > x.before;
+          const dot = el('span', { class: 'xp-cps-dot' });
+          dot.style.background = c.color; // a property, not a style attribute (the page's CSP allows no inline styles)
+          const rel = x.before !== 0 ? ` (${up ? '+' : ''}${fmtV(100 * (x.after - x.before) / Math.abs(x.before))} %)` : '';
+          return el('tr', { class: 'xp-cps-row', title: 'show the plot', onclick: () => go(v) },
+            el('td', { class: 'num' }, fmtT(x.t)),
+            el('td', { class: 'num', title: x.ramp ? 'a gradual change: the time span of the ramp' : 'a step between two time points' },
+              `${fmtT(x.from)}–${fmtT(x.to)}`),
+            el('td', {}, label(v)),
+            el('td', {}, dot, ` ${c.label}`),
+            el('td', { class: 'num' }, `${fmtV(x.before)} → ${fmtV(x.after)}`),
+            el('td', {}, `${up ? '↑' : '↓'}${rel}`));
+        }))), shown.length < rows.length ? el('p', { class: 'hint' }, `the first ${shown.length} of ${rows.length} are listed`) : null)
+        : el('p', { class: 'hint' }, 'none: no plotted curve changes its level by more than its noise (and 10 % of its range).'),
+      el('p', { class: 'hint' }, 'Exact changepoints in the mean of each curve (Gaussian cost, MBIC penalty, DUST pruning; noise from the differences of the series, at least 10 % of its range); a gradual change, which this model fits as several steps the same way with no plateau between, counts as one. Found in this page by cpdust.wasm on the curves as drawn. t: the first time point after a step, or past the half-way level of a gradual change; over: the time points it lies between, or the span of the gradual change.'));
+    box.hidden = false;
+  }
+
   function makePlot(target, opts, data) {
     const width = Math.max(320, target.clientWidth - 8);
     const plot = new uPlot({ width, height: 260, cursor: { drag: { x: true, y: true, uni: 20 } }, legend: { live: true },
@@ -699,9 +860,12 @@
     const id = (X.drawId = (X.drawId || 0) + 1); // a newer call supersedes this one
     for (const p of X.plots) p.destroy();
     X.plots = [];
+    X.cps = {};
     if (X.io) X.io.disconnect();
     const box = $('#xp-plots');
-    if (!X.key || !X.result) { box.replaceChildren(); return; }
+    if (!X.key || !X.result) { box.replaceChildren(); $('#xp-cps').hidden = true; return; }
+    if (X.view.changepoints) { await cpLoad(); if (id !== X.drawId) return; }
+    cpSummary(id);
     if (!X.selected.length) { box.replaceChildren(el('p', { class: 'hint' }, 'Choose variables (Variables).')); }
     else {
       const cards = X.selected.map(makeCard);
@@ -769,11 +933,17 @@
       u._busy = true; u.setData(columns(q, logx).cols, false); u._busy = false;
       card.note.textContent = resNote(q);
     };
+    let curves = null;
+    if (X.view.changepoints && CP.exports) {
+      curves = X.cps[v] || (X.cps[v] = cpCurves(p));
+      const parts = curves.filter((c) => c.cps.length).map((c) => `${c.label}: t = ${c.cps.map((x) => fmtT(x.t)).join(', ')}`);
+      card.holder.after(el('p', { class: 'hint xp-cpnote' }, parts.length ? `changepoints (min) · ${parts.join(' · ')}` : 'no changepoints'));
+    }
     card.plot = makePlot(card.holder, {
       scales: { x: { time: false, ...scale(X.view.xscale, Array.from(cols[0])) }, y: scale(X.view.yscale, ally) },
       axes: axes(XLABEL(), AXIS[X.view.quantity]),
       series, bands,
-      hooks: { setScale: [(u, key) => { if (key === 'x' && u._ready && !u._busy) { clearTimeout(u._zt); u._zt = setTimeout(() => refetch(u), 150); } }] },
+      hooks: { draw: [cpDraw(curves)], setScale: [(u, key) => { if (key === 'x' && u._ready && !u._busy) { clearTimeout(u._zt); u._zt = setTimeout(() => refetch(u), 150); } }] },
     }, cols);
     card.plot._ready = true;
     card.p = p;

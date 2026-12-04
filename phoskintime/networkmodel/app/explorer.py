@@ -1553,8 +1553,10 @@ def figure(explorer, r: dict, req: dict, fmt: str) -> bytes:
             plots = explorer.plot_data(req.get("key"), variables, q, scen, xl[0], xl[1], px=1500,
                                        observed=bool(req.get("observed")))
             edges = _edges_of(explorer, r)
+            found = req.get("changepoints") if isinstance(req.get("changepoints"), dict) else {}
             for ax, p in zip(axs, plots):
                 t = p["time"]
+                colors = {"baseline": PREDICTED_COLOR, "observed": "#222222"}
                 ax.plot(*_xy(t, p["series"]["baseline"], req), color=PREDICTED_COLOR, lw=1.5, ls="--", label="predicted")
                 if "baseline" in p["bands"]:  # uncertain continuation of the inputs (after-data mode "gp")
                     hi, lo = p["bands"]["baseline"]
@@ -1563,6 +1565,7 @@ def figure(explorer, r: dict, req: dict, fmt: str) -> bytes:
                 for k, s in enumerate(x for x in p["series"] if x != "baseline"):
                     st = scenario_style(s, k)
                     c = st["color"]
+                    colors[s] = c
                     ax.plot(*_xy(t, p["series"][s], req), label=scenario_label(s), **st)
                     if s in p["bands"]:
                         hi, lo = p["bands"][s]
@@ -1577,6 +1580,7 @@ def figure(explorer, r: dict, req: dict, fmt: str) -> bytes:
                     ax.text(0, 1.015, regs, transform=ax.transAxes, fontsize=8, color="#555555", ha="left", va="bottom")
                 ax.set_ylabel(QUANTITY_LABELS[q])
                 _axes(ax, req, t)
+                _changepoints(ax, found.get(p["var"]), colors)
             axs[-1].set_xlabel(_xlabel(req))
             for ax in axs:
                 _legend(fig, ax, fontsize=8)
@@ -1696,6 +1700,10 @@ def _legend(fig, ax, **kw) -> None:
         off = np.asarray(col.get_offsets(), float)
         if off.size:
             pts.append(ax.transData.transform(off))
+    for txt in ax.texts:  # changepoint labels: points along each label
+        bb = txt.get_window_extent(renderer)
+        f = np.linspace(0, 1, 7)
+        pts.append(np.column_stack([bb.x0 + f * bb.width, bb.y0 + f * bb.height]))
     pts = np.concatenate(pts) if pts else np.zeros((0, 2))
     for loc in ("upper right", "upper left", "lower right", "lower left", "center right", "center left"):
         leg = ax.legend(loc=loc, frameon=False, **kw)
@@ -1705,6 +1713,61 @@ def _legend(fig, ax, **kw) -> None:
             return
         leg.remove()
     ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), borderaxespad=0, frameon=False, **kw)
+
+
+def _fmt_time(t: float) -> str:
+    """A changepoint time as the page writes it: whole minutes from 100 min, else three significant digits."""
+    return str(round(t)) if abs(t) >= 100 else f"{t:.3g}"
+
+
+def _changepoints(ax, curves, colors: dict) -> None:
+    """The changepoints the page found for a plot (cpdust.wasm; ``[{"curve", "times"}]``): every second segment of the
+    first curve with changepoints (the prediction when it has any) lightly shaded, a thin dashed line per changepoint in
+    its curve's colour, and "t = …" in small type along the line, only where it touches no other label."""
+    if not isinstance(curves, list):
+        return
+    lo, hi = ax.get_xlim()
+    logx = ax.get_xscale() == "log"
+    clean = []
+    for c in curves[:20]:
+        if not isinstance(c, dict) or c.get("curve") not in colors or not isinstance(c.get("times"), list):
+            continue
+        ts = sorted(float(x) for x in c["times"][:500] if isinstance(x, (int, float)) and np.isfinite(x)
+                    and not (logx and x <= 0))
+        if ts:
+            clean.append((c["curve"], ts))
+    if not clean:
+        return
+    clean.sort(key=lambda c: c[0] != "baseline")  # the prediction first (shading, label priority)
+    edges = clean[0][1]
+    for j in range(0, len(edges), 2):
+        a, b = max(edges[j], lo), (min(edges[j + 1], hi) if j + 1 < len(edges) else hi)
+        if b > a:
+            ax.axvspan(a, b, color="#1b1f27", alpha=.06, lw=0, zorder=0)
+    trans = ax.get_xaxis_transform()
+    gap = 5.5 * 1.35 * ax.figure.dpi / 72  # the height of a label line, in display units
+    lines = []
+    for curve, ts in clean:
+        inside = [x for x in ts if lo < x < hi]
+        if inside:
+            ax.vlines(inside, 0, 1, transform=trans, colors=colors[curve], lw=.6, linestyles=(0, (3, 2)), alpha=.9,
+                      zorder=1.5)
+            lines += [(ax.transData.transform((x, 1.0))[0], x, curve) for x in inside]
+    taken, labelled = [], []  # (from, to) in display x of the labels placed; their lines
+    for px, x, curve in lines:
+        if any(abs(px - q) < 1 for q in labelled):  # curves changing at the same time: one label
+            continue
+        for side in (-1, 1):  # left of the line, else right of it: where no other line or label is
+            a, b = sorted((px, px + side * gap))
+            if any(a - .5 < q < b + .5 for q, _, _ in lines if abs(q - px) >= 1) or any(a < v and u < b for u, v in taken):
+                continue
+            taken.append((a, b))
+            labelled.append(px)
+            ax.annotate(f"t = {_fmt_time(x)}", (x, .985), xycoords=trans, xytext=(1.2 * side, 0),
+                        textcoords="offset points", rotation=90, ha="right" if side < 0 else "left", va="top",
+                        fontsize=5.5, color=colors[curve])
+            break
+    ax.set_xlim(lo, hi)
 
 
 def _axes(ax, req, t):

@@ -89,7 +89,7 @@ All three run the same code on the same files: a `config.toml` and a run folder.
 | way | start | reference |
 |---|---|---|
 | **Command line** | `pixi run phoskintime --help`: `example`, `validate`, `run`, `bundle`, `analyze`, `simulate`, `export`, `app`, `prep`, `clean` | [Command line](Documentation/cli.md) |
-| **App** | `pixi run app`: a guided page in your browser (local only) to set up, run, browse, analyse and experiment, with a video tutorial | [The PhosKinTime app](Documentation/app.md) |
+| **App** | `pixi run app`: a guided page in your browser (local only) to set up, run, browse, analyse and experiment; its Experiment Explorer plots any variable of a fitted model, with uncertain drives after the data and changepoints; with a video tutorial | [The PhosKinTime app](Documentation/app.md) |
 | **Library** | `from phoskintime.networkmodel import api`: `validate_inputs`, `run`, `read_results`, `make_bundle`, `check_bundle`, `simulate` | [Library](Documentation/library.md) |
 
 ## The model
