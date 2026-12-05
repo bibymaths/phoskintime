@@ -418,3 +418,117 @@ def test_main_parses_its_options(monkeypatch, tmp_path):
     monkeypatch.setattr(srv, "serve", lambda **kw: seen.update(kw) or 0)
     assert m.main(["--port", "0", "--no-browser", "--workspace", str(tmp_path), "--max-upload-mb", "1"]) == 0
     assert seen == {"port": 0, "open_browser": False, "workspace": tmp_path, "max_upload_bytes": 1 << 20}
+
+
+# ------------------------------------------------------------------------------------------ SBGN maps (Explorer)
+
+def _tiny_sbml(n_tf=120):
+    """A small model with PhosKinTime's naming: genes A and NKX3_1 (an underscore), site S_620 of A, kinase K1 scaled
+    by ck_K1, TF inputs with a positive, a negative, a zero and a long sum of weights."""
+    import libsbml
+
+    doc = libsbml.SBMLDocument(3, 2)
+    m = doc.createModel()
+    m.setId("phoskintime_distributive")
+    c = m.createCompartment(); c.setId("cell"); c.setConstant(True); c.setSize(1)
+
+    def species(i, boundary=False):
+        s = m.createSpecies(); s.setId(i); s.setCompartment("cell"); s.setInitialAmount(1.0)
+        s.setBoundaryCondition(boundary); s.setHasOnlySubstanceUnits(True); s.setConstant(False)
+
+    def param(i, v=None):
+        p = m.createParameter(); p.setId(i); p.setConstant(v is not None)
+        if v is not None:
+            p.setValue(v)
+
+    def rule(var, formula):
+        r = m.createAssignmentRule(); r.setVariable(var); r.setMath(libsbml.parseL3Formula(formula))
+
+    def reaction(i, reactants=(), products=(), modifiers=(), law="1"):
+        r = m.createReaction(); r.setId(i); r.setReversible(False)
+        for s in reactants:
+            x = r.createReactant(); x.setSpecies(s); x.setStoichiometry(1); x.setConstant(True)
+        for s in products:
+            x = r.createProduct(); x.setSpecies(s); x.setStoichiometry(1); x.setConstant(True)
+        for s in modifiers:
+            r.createModifier().setSpecies(s)
+        r.createKineticLaw().setMath(libsbml.parseL3Formula(law))
+
+    tfs = [f"TFD_T{j}" for j in range(n_tf)]
+    for s in ["R_A", "P_A", "X_A_S_620", "R_NKX3_1", "P_NKX3_1"]:
+        species(s)
+    for s in ["K_K1", "TFD_POS", "TFD_NEG", "TFD_ZERO", *tfs]:
+        species(s, boundary=True)
+        rule(s, "1")
+    param("ck_K1", 0.5)
+    for p in ("Kt_K1", "S_A_S_620", "TFinput_A", "TFinput_NKX3_1", "Ptotal_A"):
+        param(p)
+    rule("Kt_K1", "ck_K1 * K_K1")
+    rule("S_A_S_620", "-2 * Kt_K1")
+    rule("TFinput_A", "(3 * TFD_POS + -1 * TFD_NEG + 0 * TFD_ZERO) / 2")
+    rule("TFinput_NKX3_1", " + ".join(f"0.01 * {t}" for t in tfs) + " + 0.5 * Ptotal_A")
+    rule("Ptotal_A", "P_A + X_A_S_620")
+    reaction("rx_transcription_A", products=["R_A"], modifiers=["TFD_POS", "TFD_NEG", "TFD_ZERO"])
+    reaction("rx_transcription_NKX3_1", products=["R_NKX3_1"], modifiers=tfs)
+    reaction("rx_translation_A", products=["P_A"], modifiers=["R_A"])
+    reaction("rx_phosphorylation_A_S_620", reactants=["P_A"], products=["X_A_S_620"], modifiers=["K_K1"])
+    reaction("rx_mrna_A", reactants=["R_A"])
+    return libsbml.writeSBMLToString(doc)
+
+
+def test_sbgn_plan_reads_genes_sites_and_signed_weights():
+    from phoskintime.networkmodel.app import sbgn
+    from phoskintime.networkmodel.exchange.sbgn import _terms
+
+    plan = sbgn.plan_from_sbml(_tiny_sbml())
+    assert plan.genes == ["A", "NKX3_1"] and plan.sites == {"A": ["S_620"], "NKX3_1": []}
+    assert plan.kinases == ["K1"] and plan.model_code == 0
+    assert _terms(plan.assignments["S_A_S_620"]) == {"K_K1": -1.0}  # -2 * ck_K1 (0.5) * K_K1
+    assert _terms(plan.assignments["TFinput_A"]) == {"TFD_POS": 1.5, "TFD_NEG": -0.5}  # / 2; the exact zero left out
+    long = _terms(plan.assignments["TFinput_NKX3_1"])
+    assert len(long) == 121 and long["Ptotal_A"] == 0.5  # a long sum (a deep chain of +) is read whole
+    with pytest.raises(ValueError):
+        sbgn.plan_from_sbml("<sbml/>")
+
+
+def test_sbgn_maps_are_valid_signed_and_carry_the_libsbgnpy_notice():
+    import re
+
+    from phoskintime.networkmodel.app import sbgn
+
+    out = sbgn.maps(_tiny_sbml(), "map", note="Scenario baseline.")
+    pd, af = out["pd"].decode(), out["af"].decode()
+    for text in (pd, af):
+        assert "Copyright (c) 2025 Matthias König" in text and "MIT License" in text and "Scenario baseline." in text
+        assert re.search(r"<map [^>]*>\s*<notes>", text)  # notes first, where SBGN-ML puts them
+    arcs = lambda t: re.findall(r'<arc [^>]*class="([^"]+)"', t)  # noqa: E731
+    pd_arcs = arcs(pd)
+    assert pd_arcs.count("catalysis") == 1 and pd_arcs.count("stimulation") >= 1
+    assert pd_arcs.count("inhibition") == 1  # TFD_NEG; TFD_ZERO is modulation, not inhibition
+    assert pd_arcs.count("modulation") == 1
+    assert "negative influence" in arcs(af)  # K1 -> A S_620 (weight -1)
+    v = out["view"]["pd"]
+    assert {"glyphs", "arcs"} <= set(v) and all({"id", "c", "b"} <= set(g) for g in v["glyphs"])
+    ids = {g["id"] for g in v["glyphs"]}
+    assert all(a["s"] in ids and a["t"] in ids for a in v["arcs"])  # ports resolved to their process glyphs
+
+
+def test_sbgn_routes_need_a_result(server):
+    session, base = server
+    h = {"X-PhosKinTime-Token": session.token}
+    code, _ = _req(base + "/api/explorer/sbgn?key=0000000000000000&scenario=baseline&kind=pd", headers=h)
+    assert code == 404
+    code, _ = _req(base + "/api/explorer/sbgn_view?key=0000000000000000&scenario=baseline&kind=xx", headers=h)
+    assert code in (400, 404)
+
+
+def test_sbgn_view_keeps_the_lists_and_counts_apart(monkeypatch, session):
+    from phoskintime.networkmodel.app import explorer as ex
+    from phoskintime.networkmodel.app import sbgn
+
+    x = ex.Explorer(session)
+    out = sbgn.maps(_tiny_sbml(), "map")
+    monkeypatch.setattr(x, "_sbgn_maps", lambda key, scenario: out)
+    v = x.sbgn_view("k", "baseline", "pd")
+    assert isinstance(v["glyphs"], list) and isinstance(v["arcs"], list)
+    assert v["n_glyphs"] == len(v["glyphs"]) and v["n_arcs"] == len(v["arcs"]) and "König" in v["notice"]

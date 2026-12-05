@@ -595,6 +595,12 @@
           el('button', { type: 'button', title: 'only the plotted variables', onclick: () => saveData('csv', true) }, 'CSV (plotted)')),
         el('div', {}, el('b', {}, 'SBML of '), sbmlSel,
           el('button', { type: 'button', onclick: () => download(`/api/explorer/sbml?${qs({ key: X.key, scenario: sbmlSel.value })}`) }, 'Save')),
+        el('div', { title: 'the scenario\'s model as SBGN-ML maps (PhosKinTime\'s writer, libsbgnpy): structure and fitted signs; timed changes are not drawn' },
+          el('b', {}, 'SBGN of that scenario '),
+          el('button', { type: 'button', onclick: () => sbgnView(sbmlSel.value, 'pd') }, 'View'),
+          el('button', { type: 'button', onclick: () => sbgnSave(sbmlSel.value, 'pd') }, 'Process Description'),
+          el('button', { type: 'button', onclick: () => sbgnSave(sbmlSel.value, 'af') }, 'Activity Flow')),
+        el('p', { class: 'hint xp-credit' }, 'SBGN maps with libsbgnpy (MIT, © 2025 Matthias König).'),
         el('div', {}, el('b', {}, 'All plots (CBC 2026 style) '),
           el('button', { type: 'button', onclick: () => saveFigure('trajectories', X.selected, 'pdf') }, 'PDF'))));
     bar.replaceChildren(
@@ -1163,9 +1169,159 @@
       }] } }, [pts.map((p) => p.log2_end), pts.map((p) => p.area)]);
   }
 
+  // ------------------------------------------------------------------------------------------------- SBGN maps
+
+  // A scenario's SBGN map (sbgn_view): drawn here as SVG, in the writer's grid layout (pan: drag, zoom: wheel; search
+  // centres a node; a click marks its arcs). Glyph shapes and arc ends follow SBGN PD L1V2 and AF L1V1.
+  const SVG = 'http://www.w3.org/2000/svg';
+  function sv(tag, attrs = {}, ...children) {
+    const e = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) e.setAttribute(k, v);
+    for (const c of children.flat()) if (c !== null && c !== undefined) e.append(c instanceof Node ? c : String(c));
+    return e;
+  }
+  const SBGN_END = { // arc class -> marker at the target end
+    production: 'filled', catalysis: 'circle', stimulation: 'open', 'necessary stimulation': 'necessary',
+    inhibition: 'bar', modulation: 'diamond', 'positive influence': 'open', 'negative influence': 'bar',
+    'unknown influence': 'diamond', 'absolute inhibition': 'bar', 'absolute stimulation': 'open' };
+  const SBGN_TONE = { inhibition: 'neg', 'negative influence': 'neg', stimulation: 'pos', 'positive influence': 'pos',
+    catalysis: 'pos', 'necessary stimulation': 'pos' };
+
+  function sbgnSave(scenario, kind) {
+    download(`/api/explorer/sbgn?${qs({ key: X.key, scenario, kind })}`);
+  }
+
+  function sbgnMarkers() {
+    const m = (id, path, fill, w = 10) => sv('marker', { id, viewBox: `0 0 ${w} 10`, refX: w, refY: 5, markerWidth: w,
+      markerHeight: 10, orient: 'auto', markerUnits: 'userSpaceOnUse' }, sv('path', { d: path, class: fill ? 'sg-fill' : 'sg-open' }));
+    return sv('defs', {},
+      m('sg-filled', 'M0,0 L10,5 L0,10 z', true), m('sg-open', 'M0,0 L10,5 L0,10 z', false),
+      m('sg-circle', 'M5,1 A4,4 0 1 1 5,9 A4,4 0 1 1 5,1 z', false), m('sg-bar', 'M8,0 L8,10 M7,0 L7,10', false, 8),
+      m('sg-diamond', 'M0,5 L5,0 L10,5 L5,10 z', false), m('sg-necessary', 'M2,0 L2,10 M6,0 L16,5 L6,10 z', false, 16));
+  }
+
+  function sbgnGlyph(g) {
+    const [x, y, w, h] = g.b;
+    const r = Math.min(10, h / 3);
+    let shape;
+    switch (g.c) {
+      case 'macromolecule': shape = sv('rect', { x, y, width: w, height: h, rx: r, ry: r }); break;
+      case 'nucleic acid feature': shape = sv('path', { d: `M${x},${y} h${w} v${h - r} a${r},${r} 0 0 1 -${r},${r} h-${w - 2 * r} a${r},${r} 0 0 1 -${r},-${r} z` }); break;
+      case 'process': case 'omitted process': case 'uncertain process': shape = sv('rect', { x, y, width: w, height: h }); break;
+      case 'source and sink': shape = sv('g', {}, sv('circle', { cx: x + w / 2, cy: y + h / 2, r: w / 2 }),
+        sv('line', { x1: x, y1: y + h, x2: x + w, y2: y })); break;
+      case 'simple chemical': case 'unspecified entity': shape = sv('ellipse', { cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 }); break;
+      default: shape = sv('rect', { x, y, width: w, height: h, rx: 3, ry: 3 }); // biological activity and others
+    }
+    const node = sv('g', { class: `sg-g sg-${g.c.replace(/\s+/g, '-')}`, 'data-id': g.id }, shape);
+    if (g.t && g.c !== 'process') {
+      const t = g.t.length > 18 ? `${g.t.slice(0, 17)}…` : g.t;
+      node.append(sv('text', { x: x + w / 2, y: y + h / 2, class: 'sg-label' }, t), sv('title', {}, `${g.t} (${g.c})`));
+    } else if (g.t) node.append(sv('title', {}, `${g.t} (process)`));
+    for (const c of g.s || []) { // state variables (stadium) and units of information (box)
+      const [cx, cy, cw, ch] = c.b;
+      node.append(c.c === 'state variable' ? sv('rect', { x: cx, y: cy, width: cw, height: ch, rx: ch / 2, ry: ch / 2, class: 'sg-sub' })
+        : sv('rect', { x: cx, y: cy, width: cw, height: ch, class: 'sg-sub' }));
+      if (c.t) node.append(sv('text', { x: cx + cw / 2, y: cy + ch / 2, class: 'sg-sublabel' }, c.t.length > 8 ? `${c.t.slice(0, 7)}…` : c.t));
+    }
+    return node;
+  }
+
+  async function sbgnView(scenario, kind) {
+    document.getElementById('xp-sbgn')?.remove();
+    const msgBox = el('div', { class: 'hint' }, 'drawing the map (the first time for a scenario takes a few seconds) …');
+    const host = el('div', { class: 'xp-sbgn-canvas' }, msgBox);
+    const info = el('div', { class: 'xp-sbgn-info hint' });
+    const kinds = select('xp-sbgn-kind', [['pd', 'Process Description'], ['af', 'Activity Flow']], kind,
+      { onchange: (e) => sbgnView(scenario, e.target.value) });
+    const search = el('input', { type: 'search', placeholder: 'find a gene or kinase', 'aria-label': 'find a node' });
+    const close = () => { document.getElementById('xp-sbgn')?.remove(); document.body.classList.remove('xp-has-max'); };
+    const box = el('div', { id: 'xp-sbgn', class: 'xp-sbgn card', role: 'dialog', 'aria-label': 'SBGN map' },
+      el('div', { class: 'xp-sbgn-bar' }, el('b', {}, `SBGN · ${scenario}`), kinds, search,
+        el('button', { type: 'button', onclick: () => fit() }, 'Fit'),
+        el('button', { type: 'button', onclick: () => sbgnSave(scenario, kinds.value) }, 'Save .sbgn'),
+        el('button', { type: 'button', class: 'ghost', onclick: close, 'aria-label': 'close' }, '✕')),
+      host, info);
+    document.body.append(box); document.body.classList.add('xp-has-max');
+    let v;
+    try { v = await getJSON(`/api/explorer/sbgn_view?${qs({ key: X.key, scenario, kind })}`); } catch (e) {
+      msgBox.replaceChildren(el('div', { class: 'msg error' }, e.message)); return;
+    }
+    if (!document.body.contains(box)) return;
+    const byId = new Map(v.glyphs.map((g) => [g.id, g]));
+    let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+    for (const g of v.glyphs) {
+      const [x, y, w, h] = g.b; minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + h);
+    }
+    const arcs = sv('g', { class: 'sg-arcs' }, v.arcs.map((a, i) => {
+      const end = SBGN_END[a.c];
+      return sv('line', { x1: a.p[0], y1: a.p[1], x2: a.p[2], y2: a.p[3], 'data-i': i, 'data-s': a.s, 'data-t': a.t,
+        class: `sg-arc ${SBGN_TONE[a.c] ? `sg-${SBGN_TONE[a.c]}` : ''}`, 'marker-end': end ? `url(#sg-${end})` : null },
+      sv('title', {}, a.c));
+    }));
+    const nodes = sv('g', {}, v.glyphs.map(sbgnGlyph));
+    const world = sv('g', {}, arcs, nodes);
+    const svg = sv('svg', { class: 'xp-sbgn-svg', role: 'img', 'aria-label': `${v.name} map of ${scenario}` }, sbgnMarkers(), world);
+    host.replaceChildren(svg);
+    let tf = { k: 1, x: 0, y: 0 };
+    const apply = () => world.setAttribute('transform', `translate(${tf.x},${tf.y}) scale(${tf.k})`);
+    const fit = () => {
+      const r = svg.getBoundingClientRect();
+      const k = Math.min(r.width / (maxX - minX + 80), r.height / (maxY - minY + 80));
+      tf = { k, x: (r.width - (maxX - minX) * k) / 2 - minX * k, y: (r.height - (maxY - minY) * k) / 2 - minY * k };
+      apply();
+    };
+    const centre = (g, k = 1.2) => {
+      const r = svg.getBoundingClientRect();
+      tf = { k, x: r.width / 2 - (g.b[0] + g.b[2] / 2) * k, y: r.height / 2 - (g.b[1] + g.b[3] / 2) * k };
+      apply();
+    };
+    fit();
+    svg.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const r = svg.getBoundingClientRect(); const px = e.clientX - r.left; const py = e.clientY - r.top;
+      const f = Math.exp(-e.deltaY * 0.0015); const k = Math.max(0.01, Math.min(8, tf.k * f));
+      tf = { k, x: px - (px - tf.x) * (k / tf.k), y: py - (py - tf.y) * (k / tf.k) }; apply();
+    }, { passive: false });
+    let drag = null;
+    svg.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, tx: tf.x, ty: tf.y, moved: false }; svg.setPointerCapture(e.pointerId); });
+    svg.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
+      tf.x = drag.tx + e.clientX - drag.x; tf.y = drag.ty + e.clientY - drag.y; apply();
+    });
+    const mark = (id) => {
+      for (const n of svg.querySelectorAll('.sg-on')) n.classList.remove('sg-on');
+      if (!id) { info.textContent = `${v.name}: ${v.glyphs.length.toLocaleString()} glyphs, ${v.arcs.length.toLocaleString()} arcs · ${v.notice}`; return; }
+      const g = byId.get(id);
+      svg.querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.add('sg-on');
+      const near = new Set();
+      for (const a of arcs.children) {
+        if (a.dataset.s === id || a.dataset.t === id) { a.classList.add('sg-on'); near.add(a.dataset.s === id ? a.dataset.t : a.dataset.s); }
+      }
+      for (const n of near) svg.querySelector(`[data-id="${CSS.escape(n)}"]`)?.classList.add('sg-on');
+      const names = [...near].map((n) => byId.get(n)).filter((x) => x && x.t).map((x) => x.t);
+      info.textContent = `${g.t || g.id} (${g.c}): ${near.size} connected${names.length ? ` — ${[...new Set(names)].slice(0, 12).join(', ')}${names.length > 12 ? ' …' : ''}` : ''}`;
+    };
+    svg.addEventListener('pointerup', (e) => {
+      const moved = drag && drag.moved; drag = null;
+      if (moved) return;
+      const g = e.target.closest('.sg-g'); mark(g ? g.dataset.id : null);
+    });
+    search.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const q = search.value.trim().toLowerCase(); if (!q) return;
+      const hit = v.glyphs.find((g) => (g.t || '').toLowerCase() === q) || v.glyphs.find((g) => (g.t || '').toLowerCase().startsWith(q));
+      if (hit) { centre(hit); mark(hit.id); } else info.textContent = `no node "${search.value}"`;
+    });
+    mark(null);
+    new ResizeObserver(() => fit()).observe(host);
+  }
+
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (document.getElementById('xp-scrim') && !$('#xp-scrim').hidden) drawer(null);
+    if (document.getElementById('xp-sbgn')) { document.getElementById('xp-sbgn').remove(); document.body.classList.remove('xp-has-max'); }
+    else if (document.getElementById('xp-scrim') && !$('#xp-scrim').hidden) drawer(null);
     else if (X.maxCard) maximize(null);
   });
   document.addEventListener('keydown', (e) => { // Ctrl/Cmd+K: search variables (as in SBML4Humans)

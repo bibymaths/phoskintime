@@ -268,6 +268,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._download(*x.export_data(q("key"), q("fmt"), names("vars") or None))
         elif path == "/api/explorer/sbml":
             self._download(*x.export_sbml(q("key"), q("scenario")))
+        elif path == "/api/explorer/sbgn":
+            self._download(*x.export_sbgn(q("key"), q("scenario"), q("kind") or "pd"))
+        elif path == "/api/explorer/sbgn_view":
+            self._json_gz(200, x.sbgn_view(q("key"), q("scenario"), q("kind") or "pd"))
         else:
             self._error(404, "not found")
 

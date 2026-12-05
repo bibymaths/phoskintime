@@ -124,3 +124,28 @@ section[data-panel="explorer"] .xp-tex .xp-sym:hover { text-decoration: underlin
 section[data-panel="explorer"] .xp-tex-by { margin: 0 0 4px; font-size: .78rem; }
 section[data-panel="explorer"] .xp-defmath[data-note]::after { content: attr(data-note); display: block; margin-top: 4px;
   font-size: .82rem; color: var(--pkv-ink-3); }
+
+/* SBGN map of a scenario (sbgnView): fills the window, drawn as SVG in the writer's grid layout */
+.xp-sbgn { position: fixed; inset: 0; z-index: 950; margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  border-radius: 0; background: var(--pkv-surface); }
+.xp-sbgn-bar { display: flex; flex-wrap: wrap; gap: var(--pkv-space-2, 8px); align-items: center; padding: 8px 12px;
+  border-bottom: 1px solid var(--pkv-border); }
+.xp-sbgn-bar input[type=search] { min-width: 14em; }
+.xp-sbgn-canvas { position: relative; overflow: hidden; }
+.xp-sbgn-svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; }
+.xp-sbgn-svg:active { cursor: grabbing; }
+.xp-sbgn-info { padding: 6px 12px; border-top: 1px solid var(--pkv-border); min-height: 1.6em; }
+.xp-sbgn-svg .sg-g > rect, .xp-sbgn-svg .sg-g > path, .xp-sbgn-svg .sg-g > ellipse, .xp-sbgn-svg .sg-g circle,
+.xp-sbgn-svg .sg-g line { fill: var(--pkv-surface); stroke: var(--pkv-ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.xp-sbgn-svg .sg-nucleic-acid-feature > path { fill: var(--pkv-accent-soft); }
+.xp-sbgn-svg .sg-sub { fill: var(--pkv-surface); stroke: var(--pkv-ink-2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.xp-sbgn-svg text { fill: var(--pkv-ink); font: 12px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.xp-sbgn-svg .sg-sublabel { font-size: 9px; fill: var(--pkv-ink-2); }
+.xp-sbgn-svg .sg-arc { stroke: var(--pkv-ink-3); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.xp-sbgn-svg .sg-arc.sg-pos { stroke: #117733; }
+.xp-sbgn-svg .sg-arc.sg-neg { stroke: #cc3311; }
+.xp-sbgn-svg marker .sg-fill { fill: var(--pkv-ink-3); stroke: none; }
+.xp-sbgn-svg marker .sg-open { fill: var(--pkv-surface); stroke: var(--pkv-ink-3); stroke-width: 1.2; }
+.xp-sbgn-svg .sg-on > rect, .xp-sbgn-svg .sg-on > path, .xp-sbgn-svg .sg-on > ellipse { stroke: var(--pkv-accent); stroke-width: 3; }
+.xp-sbgn-svg .sg-arc.sg-on { stroke: var(--pkv-accent); stroke-width: 2.5; }
+section[data-panel="explorer"] .xp-credit { margin: 6px 0 0; font-size: 0.85em; }

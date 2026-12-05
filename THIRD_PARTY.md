@@ -31,6 +31,28 @@ KaTeX notes in its sources that some of its glyphs derive from fonts under the S
 part of PhosKinTime and not distributed with it: `tools/install_sbml2latex.sh` builds it from its own repository into
 the user's cache, and the app runs it as a separate program.
 
+The Explorer's SBGN maps (`phoskintime/networkmodel/app/sbgn.py`, drawn by `phoskintime.networkmodel.exchange.sbgn`) are
+written and validated with [libsbgnpy](https://github.com/matthiaskoenig/libsbgnpy) 0.7.3 (imported, not
+redistributed; listed below). Its notice, which every map the app writes also carries in its `<notes>` and the
+Explorer shows with the map:
+
+```text
+Copyright (c) 2025 Matthias König
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## SBML ecosystem (imported, not redistributed)
 
 PhosKinTime describes, simulates and fits its models with these libraries ([Standards and tools](docs/Documentation/standards.md)).

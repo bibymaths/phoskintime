@@ -151,6 +151,24 @@ and the changepoints. A figure's file name is the run and model family followed 
 experiment: `<run>_<family>_<title>_<experiment>.pdf`, for example `tnbc-m0-best_combinatorial_EGFR-mRNA_KO-EGFR.pdf`,
 `..._6-plots_KO-EGFR.pdf` or `..._change-over-time-mRNA_KO-EGFR.pdf`.
 
+### SBGN maps of an experiment
+
+**Save → SBGN of that scenario** (the scenario chosen for the SBML) gives the scenario's model, as the Explorer simulated
+it, as two SBGN-ML maps: **Process Description** (SBGN PD L1V2.1: mRNA and protein forms with their phosphosites as
+state variables, one process per reaction, sources and sinks for synthesis and decay, kinase catalysis, TF stimulation
+or inhibition by the sign of the fitted weight) and **Activity Flow** (SBGN AF L1V1.2: kinase → site and TF → gene
+influences, positive or negative by the fitted weight). **View** draws the map in the page (drag to pan, wheel to zoom,
+type a gene or kinase and Enter to find it, click a node to mark its arcs and neighbours; Esc closes); **Save .sbgn**
+and the two buttons save the files, which open in SBGN viewers such as [Newt](https://newteditor.org).
+
+The maps are made by PhosKinTime's own SBGN writer, the one of `phoskintime export standards`, from the scenario's SBML:
+a removed interaction or a knockout is in the map; timed changes (pulses, washouts) are SBML events, which SBGN cannot
+draw. Kinase → site weights include the kinase scale (`Kt = ck · K`). A TF with a fitted weight of exactly 0 is drawn
+as modulation (sign unknown). The layout is the writer's grid (one row per gene); a viewer can lay the map out again.
+Each map is checked against the SBGN-ML schema and the specification rules (libsbgnpy); the slower schematron rules
+are checked by `phoskintime export standards`. Every map names libsbgnpy and its notice in its notes. Nothing is
+sent outside the computer.
+
 ### Formulas in LaTeX
 
 The definitions are typeset from [SBML2LaTeX](https://github.com/draeger-lab/SBML2LaTeX)
@@ -189,7 +207,10 @@ bundled with the app (`static/uPlot.iife.min.js`, `static/uPlot.LICENSE`; `stati
 The formulas come from [SBML2LaTeX](https://github.com/draeger-lab/SBML2LaTeX)
 ([Dräger et al. 2009](https://doi.org/10.1093/bioinformatics/btp170); GPL-3.0, external, see above). The Explorer's variable details
 (definitions with linked symbols, references, scoped search) follow
-[SBML4Humans](https://github.com/matthiaskoenig/sbml4humans) (MIT, © 2021-2026 Matthias König). The Gaussian
+[SBML4Humans](https://github.com/matthiaskoenig/sbml4humans) (MIT, © 2021-2026 Matthias König). The SBGN maps are
+written and validated with [libsbgnpy](https://github.com/matthiaskoenig/libsbgnpy) 0.7.3 (MIT License, Copyright (c)
+2025 Matthias König; the full notice: [THIRD_PARTY.md](https://github.com/bibymaths/phoskintime/blob/main/THIRD_PARTY.md))
+on [SBGN](https://sbgn.github.io/) ([Le Novère et al. 2009](https://doi.org/10.1038/nbt.1558)). The Gaussian
 processes are fitted with [scikit-learn](https://github.com/scikit-learn/scikit-learn)
 ([Pedregosa et al. 2011](https://jmlr.org/papers/v12/pedregosa11a.html)); the model is that of
 [Rasmussen and Williams 2006](https://doi.org/10.7551/mitpress/3206.001.0001). Plot decimation follows M4

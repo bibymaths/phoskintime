@@ -907,6 +907,8 @@ class Explorer:
         self._engine = None  # (process, connection, stop flag) of the simulation process (_worker_main)
         self._last_model = None  # the model last opened: a new simulation process compiles it straight away
         self._send_lock = threading.Lock()
+        self._sbgn: OrderedDict = OrderedDict()  # SBGN maps of recent (result, scenario) pairs (LRU, SBGN_CACHE)
+        self._sbgn_lock = threading.Lock()
         self._job = {"key": None, "state": "idle", "done": 0, "total": 0, "message": "", "thread": None,
                      "stop": False}
         from phoskintime.networkmodel.app.latex import Store
@@ -1416,6 +1418,50 @@ class Explorer:
         text = scenario_sbml(r["model"], r["perturbations"][scenario], r["meta"], scenario)
         return text.encode(), f"{self._stem(r, scenario)}.xml", "application/xml"
 
+    SBGN_CACHE = 4
+
+    def _sbgn_maps(self, key, scenario) -> dict:
+        """The SBGN maps of a scenario as simulated (``sbgn.maps`` of ``scenario_sbml``), kept for the last few."""
+        from phoskintime.networkmodel.app import sbgn
+
+        r = self._result(key)
+        if scenario not in r["perturbations"]:
+            raise KeyError(f"no scenario {scenario!r}")
+        with self._sbgn_lock:
+            hit = self._sbgn.get((key, scenario))
+            if hit is not None:
+                self._sbgn.move_to_end((key, scenario))
+                return hit
+            m = r["meta"]
+            text = scenario_sbml(r["model"], r["perturbations"][scenario], m, scenario, check=False)
+            note = (f"Run {m['run']} ({m['family']} model), scenario {scenario}: {m['description']}. The model of the "
+                    "scenario as the PhosKinTime Explorer simulated it; timed changes (SBML events) are not drawn.")
+            out = sbgn.maps(text, stem="map", family=m["family"], note=note)
+            self._sbgn[(key, scenario)] = out
+            while len(self._sbgn) > self.SBGN_CACHE:
+                self._sbgn.popitem(last=False)
+            return out
+
+    def export_sbgn(self, key, scenario, kind) -> tuple[bytes, str, str]:
+        """A scenario's SBGN-ML map: ``kind`` pd (Process Description) or af (Activity Flow)."""
+        from phoskintime.networkmodel.app.sbgn import KINDS
+
+        if kind not in KINDS:
+            raise ValueError("SBGN map: pd (Process Description) or af (Activity Flow)")
+        out = self._sbgn_maps(key, scenario)
+        return out[kind], f"{self._stem(self._result(key), scenario)}_{kind}.sbgn", "application/xml"
+
+    def sbgn_view(self, key, scenario, kind) -> dict:
+        """A scenario's SBGN map as the page draws it: glyphs, arcs, counts, the map's name and libsbgnpy's notice."""
+        from phoskintime.networkmodel.app.sbgn import KINDS, LIBSBGNPY_NOTICE
+
+        if kind not in KINDS:
+            raise ValueError("SBGN map: pd (Process Description) or af (Activity Flow)")
+        out = self._sbgn_maps(key, scenario)
+        counts = {f"n_{k}": n for k, n in out["report"][kind].items()}  # n_glyphs, n_arcs (glyphs/arcs: the lists)
+        return {**out["view"][kind], **counts, "kind": kind, "name": KINDS[kind], "scenario": scenario,
+                "notice": LIBSBGNPY_NOTICE}
+
     def export_figure(self, req: dict) -> tuple[bytes, str, str]:
         r = self._result(req.get("key"))
         fmt = req.get("fmt", "png")
@@ -1509,7 +1555,7 @@ def observed_points(run_dir, variables) -> dict:
 
 # ---------------------------------------------------------------------------------------------------- SBML
 
-def scenario_sbml(model, perturbations, meta: dict, scenario: str) -> str:
+def scenario_sbml(model, perturbations, meta: dict, scenario: str, check: bool = True) -> str:
     """The scenario's SBML: ``apply_structure``, then the initial parameter changes as values and the timed changes as
     events (trigger ``time >= t``, persistent, no delay); libSBML consistency errors raise ``ValueError``."""
     import libsbml
@@ -1540,6 +1586,8 @@ def scenario_sbml(model, perturbations, meta: dict, scenario: str) -> str:
     note = (f"<body xmlns=\"http://www.w3.org/1999/xhtml\"><p>PhosKinTime Explorer: run {meta['run']}, scenario "
             f"{scenario} ({meta['description']}); fitted model sha256 {meta['model_sha256']}; {meta['created']}.</p></body>")
     m.appendNotes(note)
+    if not check:  # the SBGN maps: validated as SBGN; sbmlutils' unit check takes minutes on a large model
+        return libsbml.writeSBMLToString(doc)
     from sbmlutils.validation import ValidationOptions, validate_doc
 
     import contextlib
