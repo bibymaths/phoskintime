@@ -909,6 +909,8 @@ class Explorer:
         self._send_lock = threading.Lock()
         self._job = {"key": None, "state": "idle", "done": 0, "total": 0, "message": "", "thread": None,
                      "stop": False}
+        from phoskintime.networkmodel.app.latex import Store
+        self._latex = Store()  # the models' formulas in LaTeX (SBML2LaTeX, when installed)
 
     # ---------------------------------------------------------------------------------------- the model
 
@@ -948,6 +950,7 @@ class Explorer:
                     "family": _family(run_dir, model)}
             self._models[key] = (run_dir, model, info)
             self._last_model = str(path)
+            self._latex.start(path, model.sha256)  # in the background, once per model
             threading.Thread(target=self._send, args=(("warm", str(path)),), daemon=True).start()
             while len(self._models) > self.MODELS:
                 self._models.popitem(last=False)
@@ -955,6 +958,14 @@ class Explorer:
 
     def model_info(self, project, run) -> dict:
         return {**self._model(project, run)[2], "run": run}
+
+    def latex(self, project, run, variable) -> dict:
+        """A variable's definition in LaTeX (SBML2LaTeX): {state, latex}; see ``latex.Store.get``."""
+        _, model, info = self._model(project, run)
+        plottable = {v["id"] for v in info["variables"]}
+        if variable not in plottable:
+            raise KeyError(f"no variable {variable!r}")
+        return self._latex.get(model.sha256, variable, plottable)
 
     # ------------------------------------------------------------------------------------------ the job
 
@@ -1411,8 +1422,24 @@ class Explorer:
         if fmt not in ("png", "pdf"):
             raise ValueError("format must be png or pdf")
         data = figure(self, r, req, fmt)
-        return data, f"{self._stem(r)}_{_slug(req.get('panel', 'plot'), 12)}.{fmt}", \
-            "image/png" if fmt == "png" else "application/pdf"
+        return data, f"{figure_name(r, req)}.{fmt}", "image/png" if fmt == "png" else "application/pdf"
+
+
+def figure_name(r: dict, req: dict) -> str:
+    """A figure's file name: run and model family, then the figure's title and the experiment as suffixes, e.g.
+    ``run-01_combinatorial_EGFR-mRNA_KO-EGFR`` (one plot), ``..._6-plots_KO-EGFR``, ``..._change-over-time-mRNA_KO-EGFR``."""
+    m = r["meta"]
+    panel = req.get("panel", "trajectories")
+    if panel == "trajectories":
+        names = [v for v in req.get("vars") or [] if v in r["variables"]][:12]
+        title = label(names[0]) if len(names) == 1 else f"{len(names)}-plots"
+    else:
+        mod = "mRNA" if req.get("modality", "mrna") == "mrna" else "protein"
+        title = f"{'change-over-time' if panel == 'delta' else 'impact'}-{mod}"
+        if req.get("scenario") and req.get("scenario") not in ("custom", r["meta"]["spec"].get("preset")):
+            title += f"-{req['scenario']}"
+    experiment = m.get("abbr") or "experiment"
+    return f"{_slug(m['run'], 22)}_{_slug(m['family'], 14)}_{_slug(title, 40)}_{_slug(experiment, 32)}"
 
 
 def _pad8(b: bytes, fill: bytes = b"\0") -> bytes:

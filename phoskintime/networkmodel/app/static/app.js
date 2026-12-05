@@ -540,6 +540,21 @@ async function stopAnalysis() {
 // ------------------------------------------------------------------------------------------------- init
 
 async function init() {
+  // the steps bar (1–6): hidden or shown with ☰, remembered; the Explorer fits its plots to the new width
+  const shell = document.querySelector('.shell'), sideBtn = $('#side-toggle');
+  const setSide = (hidden) => {
+    shell.classList.toggle('side-hidden', hidden);
+    sideBtn.setAttribute('aria-expanded', String(!hidden));
+    sideBtn.title = hidden ? 'Show the steps (1–6)' : 'Hide the steps (1–6)';
+    sideBtn.setAttribute('aria-label', hidden ? 'Show the steps' : 'Hide the steps');
+  };
+  setSide(localStorage.getItem('phoskintime-side') === 'hidden');
+  sideBtn.addEventListener('click', () => {
+    const hidden = !shell.classList.contains('side-hidden');
+    setSide(hidden);
+    localStorage.setItem('phoskintime-side', hidden ? 'hidden' : 'shown');
+    window.dispatchEvent(new Event('pkt-layout'));
+  });
   const saved = localStorage.getItem('phoskintime-theme');
   if (saved) document.documentElement.dataset.theme = saved;
   $('#theme').addEventListener('click', () => {

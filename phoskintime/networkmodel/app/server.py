@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 import shutil
 import sys
 import urllib.parse
@@ -46,7 +47,22 @@ VIS_URL = "https://biovisforge.github.io/phoskintime-vis/"
 
 
 def _static_bytes(name: str) -> bytes:
-    return resources.files("phoskintime.networkmodel.app").joinpath("static", name).read_bytes()
+    return resources.files("phoskintime.networkmodel.app").joinpath("static", *name.split("/")).read_bytes()
+
+
+def _katex_files() -> dict:
+    """The bundled KaTeX (``static/katex``: the script, its style sheet, the woff2 fonts) as served path -> type; a
+    fixed list, read once, so no other path under it can be asked for."""
+    base = resources.files("phoskintime.networkmodel.app").joinpath("static", "katex")
+    out = {"/static/katex/katex.min.js": "application/javascript; charset=utf-8",
+           "/static/katex/katex.min.css": "text/css; charset=utf-8"}
+    for f in base.joinpath("fonts").iterdir():
+        if f.name.endswith(".woff2") and re.fullmatch(r"KaTeX_[A-Za-z0-9-]+\.woff2", f.name):
+            out[f"/static/katex/fonts/{f.name}"] = "font/woff2"
+    return out
+
+
+_KATEX = _katex_files()
 
 
 def _version() -> str:
@@ -160,6 +176,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, html, "text/html; charset=utf-8")
         elif path in _STATIC:
             self._send(200, _static_bytes(path.rsplit("/", 1)[1]), _STATIC[path])
+        elif path in _KATEX:  # the Explorer's formulas; the style sheet's font URLs get the session token
+            data = _static_bytes(path[len("/static/"):])
+            if path.endswith(".css"):
+                data = data.replace(b".woff2)", b".woff2?token=" + urllib.parse.quote(s.token).encode() + b")")
+            self._send(200, data, _KATEX[path])
         elif path == "/api/state":
             from phoskintime.networkmodel.analysis import ANALYSES
             self._json(200, {"version": _version(), "workspace": str(s.workspace), "projects": s.projects(),
@@ -230,6 +251,8 @@ class _Handler(BaseHTTPRequestHandler):
         names = lambda k: [v for v in q(k).split(",") if v]  # noqa: E731
         if path == "/api/explorer/model":
             self._json_gz(200, x.model_info(q("project"), q("run")))
+        elif path == "/api/explorer/latex":
+            self._json(200, x.latex(q("project"), q("run"), q("id")))
         elif path == "/api/explorer/status":
             self._json(200, x.status())
         elif path == "/api/explorer/result":

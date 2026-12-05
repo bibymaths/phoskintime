@@ -159,6 +159,10 @@ body { min-height: 100vh; }
 .ver { font-weight: 400; color: var(--pkv-ink-3); font-size: var(--pkv-text-xs); }
 .top .right { display: flex; gap: 6px; align-items: center; margin-left: auto; font-size: var(--pkv-text-xs);
   color: var(--pkv-ink-2); }
+/* the steps bar hidden (☰ in the top bar; remembered): the page takes its place */
+.shell.side-hidden { grid-template-areas: 'top top' 'main main'; grid-template-columns: minmax(0, 1fr); }
+.shell.side-hidden .side { display: none; }
+#side-toggle { padding: 2px 9px; font-size: 1rem; line-height: 1.4; }
 .side { grid-area: side; background: var(--pkv-surface); border-right: 1px solid var(--pkv-border);
   padding: var(--pkv-space-3) var(--pkv-space-2); }
 .side ol { list-style: none; margin: 0; padding: 0; }

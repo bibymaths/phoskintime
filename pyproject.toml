@@ -104,7 +104,7 @@ include = ["phoskintime", "phoskintime.*"]
 
 [tool.setuptools.package-data]
 "phoskintime.common.bundle" = ["contract/*/*.json", "schema/*.json"]
-"phoskintime.networkmodel.app" = ["static/*"]
+"phoskintime.networkmodel.app" = ["static/*", "static/katex/*", "static/katex/fonts/*"]
 "phoskintime.networkmodel.sim" = ["golden/*"]
 
 [tool.ruff]

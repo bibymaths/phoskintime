@@ -22,6 +22,15 @@ references, scoped search) follow [SBML4Humans](https://github.com/matthiaskoeni
 Matthias König, MIT License; no code of it is copied. `static/cpdust.wasm` is built from PhosKinTime's own
 `rust/cpdust/` (BSD-3-Clause), which has no dependencies.
 
+`phoskintime/networkmodel/app/static/katex/` is [KaTeX](https://github.com/KaTeX/KaTeX) 0.16.47 (`katex.min.js`, and
+`katex.min.css` with only its woff2 font sources kept, and the woff2 fonts), Copyright (c) 2013-2020 Khan Academy and
+other contributors, MIT License (the full text: `static/katex/KaTeX.LICENSE`); it typesets the Explorer's formulas.
+KaTeX notes in its sources that some of its glyphs derive from fonts under the SIL Open Font License 1.1.
+
+[SBML2LaTeX](https://github.com/draeger-lab/SBML2LaTeX) (Dräger et al. 2009, GPL-3.0) makes those formulas. It is not
+part of PhosKinTime and not distributed with it: `tools/install_sbml2latex.sh` builds it from its own repository into
+the user's cache, and the app runs it as a separate program.
+
 ## SBML ecosystem (imported, not redistributed)
 
 PhosKinTime describes, simulates and fits its models with these libraries ([Standards and tools](docs/Documentation/standards.md)).
@@ -81,6 +90,8 @@ Other tools, standards, inputs and methods PhosKinTime runs on (GitHub repositor
 | DUST ([Runge et al. 2025](https://doi.org/10.48550/arXiv.2507.02467)) | changepoints: the pruning | [docs](https://github.com/vrunge/dust) |
 | MBIC ([Zhang and Siegmund 2007](https://doi.org/10.1111/j.1541-0420.2006.00662.x)) | changepoints: the penalty | [docs](https://cran.r-project.org/package=changepoint) |
 | M4 ([Jugel et al. 2014](https://doi.org/10.14778/2732951.2732953)) | plot decimation in the Explorer | — |
+| [SBML2LaTeX](https://github.com/draeger-lab/SBML2LaTeX) ([Dräger et al. 2009](https://doi.org/10.1093/bioinformatics/btp170)) | the Explorer's formulas in LaTeX (external, GPL-3.0) | [docs](https://github.com/draeger-lab/SBML2LaTeX#readme) |
+| [KaTeX](https://github.com/KaTeX/KaTeX) | typesetting the Explorer's formulas (bundled, MIT) | [docs](https://katex.org/docs/supported.html) |
 
 ## Documentation site (loaded from a CDN, not distributed)
 

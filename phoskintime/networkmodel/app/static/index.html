@@ -16,12 +16,14 @@
 <body>
 <div class="shell">
   <header class="top">
+    <button id="side-toggle" class="ghost" type="button" title="Hide the steps (1–6)" aria-label="Hide the steps"
+      aria-controls="side-nav" aria-expanded="true">☰</button>
     <span class="brand"><img src="/static/favicon.svg?token=__TOKEN__" alt="">PhosKinTime <span class="ver">__PKT_VERSION__</span></span>
     <span class="hint">network model, guided</span>
     <div class="right"><span id="project-chip"></span><span id="run-chip"></span>
       <button id="theme" type="button" title="Light or dark">Theme</button></div>
   </header>
-  <nav class="side" aria-label="Steps">
+  <nav class="side" id="side-nav" aria-label="Steps">
     <ol id="steps">
       <li><button type="button" data-step="project"><span class="num">1</span>Project</button></li>
       <li><button type="button" data-step="setup"><span class="num">2</span>Data and settings</button></li>

@@ -31,7 +31,20 @@ section[data-panel="explorer"] .xp-scrim { position: fixed; inset: 0; z-index: 4
 section[data-panel="explorer"] .xp-drawer { position: fixed; top: 12px; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 50;
   width: min(560px, calc(100vw - 24px)); overflow: auto; padding: 14px 18px; border-radius: 12px; box-shadow: var(--pkv-shadow-pop);
   background: color-mix(in srgb, var(--pkv-surface) 92%, transparent); animation: xp-in .14s ease-out; }
-section[data-panel="explorer"] #xp-drawer-exp { width: min(960px, calc(100vw - 48px)); }
+section[data-panel="explorer"] #xp-drawer { width: min(1100px, calc(100vw - 48px)); padding-bottom: 0; }
+/* the panel's tabs: Experiment | Variables */
+section[data-panel="explorer"] .xp-tabs { display: flex; gap: 4px; }
+section[data-panel="explorer"] .xp-tabs button { font-size: 1.05rem; font-weight: 600; padding: 6px 14px; border-radius: 8px 8px 0 0;
+  border: 1px solid transparent; border-bottom: 2px solid transparent; background: none; color: var(--pkv-ink); opacity: .65; }
+section[data-panel="explorer"] .xp-tabs button[aria-selected="true"] { opacity: 1; border-bottom-color: var(--pkv-accent); }
+section[data-panel="explorer"] .xp-panel { padding-top: 6px; }
+/* Start (green when the experiment is complete) and Stop (red), at the foot of the panel on both tabs */
+section[data-panel="explorer"] .xp-actions { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; margin: 12px -18px 0;
+  padding: 10px 18px; border-top: 1px solid var(--pkv-border); background: color-mix(in srgb, var(--pkv-surface) 96%, transparent); }
+section[data-panel="explorer"] .xp-start { min-width: 7em; font-weight: 600; }
+section[data-panel="explorer"] .xp-start.ready { background: #1e8e3e; border-color: #1e8e3e; color: #fff; }
+section[data-panel="explorer"] .xp-start.ready:hover { background: #18773a; }
+section[data-panel="explorer"] .xp-stop { min-width: 5em; color: #c62828; border-color: #c62828; }
 @keyframes xp-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 section[data-panel="explorer"] .xp-drawer-head { display: flex; justify-content: space-between; align-items: center; }
 section[data-panel="explorer"] .xp-drawer-head h2 { margin: 0; }
@@ -81,7 +94,8 @@ section[data-panel="explorer"] .u-legend { font-size: .78rem; }
 section[data-panel="explorer"] .u-select { background: color-mix(in srgb, var(--pkv-accent) 18%, transparent); }
 @media (max-width: 1100px) { section[data-panel="explorer"] .xp-grid, section[data-panel="explorer"] .xp-grid2 { grid-template-columns: 1fr; } }
 section[data-panel="explorer"] .u-over { cursor: grab; }
-section[data-panel="explorer"] .xp-stop:not(:disabled) { background: var(--pkv-bad-ink); border-color: var(--pkv-bad-ink); color: #fff; font-weight: 600; }
+section[data-panel="explorer"] .xp-stop:not(:disabled) { background: #c62828; border-color: #c62828; color: #fff; font-weight: 600; }
+section[data-panel="explorer"] .xp-stop[hidden] { display: none; }
 
 /* changepoints: the summary over the plotted variables (which changed when) and the note under each plot */
 section[data-panel="explorer"] .xp-cps { margin: 8px 0 12px; }
@@ -91,3 +105,22 @@ section[data-panel="explorer"] .xp-cps-row { cursor: pointer; }
 section[data-panel="explorer"] .xp-cps-row:hover td { background: var(--pkv-surface-2); }
 section[data-panel="explorer"] .xp-cps-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; }
 section[data-panel="explorer"] .xp-cpnote { margin: 2px 0 0; }
+
+/* a plot in full screen: its card on the page's surface, the plot resized to the screen (fitFull) */
+/* a card covering the page's window (⛶): above everything, scrolls inside; the page behind does not scroll */
+section[data-panel="explorer"] .xp-card.xp-max { position: fixed; inset: 0; z-index: 900; margin: 0; max-width: none;
+  border-radius: 0; overflow: auto; padding: 16px 20px; box-sizing: border-box; background: var(--pkv-surface);
+  color: var(--pkv-ink); }
+body.xp-has-max { overflow: hidden; }
+section[data-panel="explorer"] .xp-full { padding: 0 8px; font-size: 1rem; line-height: 1.6; }
+section[data-panel="explorer"] .xp-cps-actions { margin: 6px 0 0; }
+
+/* a definition typeset in LaTeX (SBML2LaTeX, KaTeX); its plottable symbols are links */
+section[data-panel="explorer"] .xp-tex { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+section[data-panel="explorer"] .xp-tex .katex-display { margin: .4em 0; text-align: left; }
+section[data-panel="explorer"] .xp-tex .katex-display > .katex { text-align: left; }
+section[data-panel="explorer"] .xp-tex .xp-sym { cursor: pointer; color: var(--pkv-accent); }
+section[data-panel="explorer"] .xp-tex .xp-sym:hover { text-decoration: underline; }
+section[data-panel="explorer"] .xp-tex-by { margin: 0 0 4px; font-size: .78rem; }
+section[data-panel="explorer"] .xp-defmath[data-note]::after { content: attr(data-note); display: block; margin-top: 4px;
+  font-size: .82rem; color: var(--pkv-ink-3); }

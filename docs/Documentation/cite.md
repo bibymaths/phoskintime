@@ -93,6 +93,8 @@ Cite PhosKinTime and the works behind the parts your run used.
 | DUST ([Runge et al. 2025](https://doi.org/10.48550/arXiv.2507.02467)) | changepoints: the pruning | [docs](https://github.com/vrunge/dust) |
 | MBIC ([Zhang and Siegmund 2007](https://doi.org/10.1111/j.1541-0420.2006.00662.x)) | changepoints: the penalty | [docs](https://cran.r-project.org/package=changepoint) |
 | M4 ([Jugel et al. 2014](https://doi.org/10.14778/2732951.2732953)) | plot decimation in the Explorer | — |
+| [SBML2LaTeX](https://github.com/draeger-lab/SBML2LaTeX) ([Dräger et al. 2009](https://doi.org/10.1093/bioinformatics/btp170)) | the Explorer's formulas in LaTeX (external, GPL-3.0) | [docs](https://github.com/draeger-lab/SBML2LaTeX#readme) |
+| [KaTeX](https://github.com/KaTeX/KaTeX) | typesetting the Explorer's formulas (bundled, MIT) | [docs](https://katex.org/docs/supported.html) |
 | [uPlot](https://github.com/leeoniya/uPlot) | the app's plots (bundled, MIT) | [docs](https://github.com/leeoniya/uPlot#readme) |
 | [SBML4Humans](https://github.com/matthiaskoenig/sbml4humans) | the Explorer's variable details follow it (MIT) | [docs](https://sbml4humans.de/) |
 
@@ -106,6 +108,7 @@ An exported model's notes and a standards archive's `README.md` already carry ci
 - Bornstein, B. J. et al. (2008). LibSBML: an API library for SBML. Bioinformatics 24(6), 880-881. <https://doi.org/10.1093/bioinformatics/btn051>
 - Clerx, M. et al. (2020). CellML 2.0. Journal of Integrative Bioinformatics 17(2-3), 20200021. <https://doi.org/10.1515/jib-2020-0021>
 - Dalcin, L. and Fang, Y.-L. L. (2021). mpi4py: status update after 12 years of development. Computing in Science and Engineering 23(4), 47-54. <https://doi.org/10.1109/MCSE.2021.3083216>
+- Dräger, A. et al. (2009). SBML2LaTeX: conversion of SBML files into human-readable reports. Bioinformatics 25(11), 1455-1456. <https://doi.org/10.1093/bioinformatics/btp170>
 - Fritsch, F. N. and Carlson, R. E. (1980). Monotone piecewise cubic interpolation. SIAM Journal on Numerical Analysis 17(2), 238-246. <https://doi.org/10.1137/0717021>
 - Fröhlich, F. and Sorger, P. K. (2022). Fides: reliable trust-region optimization for parameter estimation of ordinary differential equation models. PLOS Computational Biology 18(7), e1010322. <https://doi.org/10.1371/journal.pcbi.1010322>
 - Fröhlich, F. et al. (2021). AMICI: high-performance sensitivity analysis for large ordinary differential equation models. Bioinformatics 37(20), 3676-3677. <https://doi.org/10.1093/bioinformatics/btab227>

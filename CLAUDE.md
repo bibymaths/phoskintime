@@ -21,7 +21,10 @@ The library is the package `phoskintime/` at the repository root (no `src/`).
 - `phoskintime/networkpruning/` – network pruning.
 - `phoskintime/common/bundle/` – the run bundle (`phoskintime bundle`); its contract is published to
   `contracts/phoskintime/` by `pixi run build-contract` (never edit the published copies by hand).
-- `tools/` – developer tools (`build_contract.py`, `build_brand.py`, `build_tutorials.py`, `check_release.py`, `cbc_dec_26.py`).
+- `tools/` – developer tools (`build_contract.py`, `build_brand.py`, `build_tutorials.py`, `check_release.py`, `cbc_dec_26.py`);
+  `install_sbml2latex.sh` builds SBML2LaTeX (GPL-3.0, external, never vendored) into the user cache for the app's formulas.
+- `rust/cpdust/` – the Explorer's changepoint detector; its WebAssembly build is `phoskintime/networkmodel/app/static/cpdust.wasm`
+  (rebuild with the commands in its `Cargo.toml`).
 - `notebooks/` – the tutorial notebooks `NN_*.ipynb` (00–12), rendered into the docs by `tools/build_tutorials.py`.
 - `tests/` – pytest suite.
 - `docs/` – documentation sources (zensical, configured by `zensical.toml`).

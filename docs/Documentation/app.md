@@ -70,6 +70,12 @@ dose-response or design D5, with bands over the posterior when the run has draws
 The **Explorer** step simulates experiments on a finished run's fitted SBML model (sbmlsim, the tolerances of
 `phoskintime.networkmodel.sim`) and plots any variable of the model. Nothing is written into the run folder.
 
+**Select** (in the bar with the view options) opens one wide panel with two tabs, **Experiment** and **Variables**
+(Ctrl+K opens the Variables tab with its search). At its foot, on both tabs, **Start** turns green when the
+experiment is complete (a preset with its target, or a custom experiment with at least one change; otherwise the
+panel says what is missing), and **Stop** (red) ends a running simulation. While the panel is closed, Stop is in the
+bar.
+
 **Experiment.** A preset (the time course as fitted, kinase inhibition or knockout, dose response, pulse, gene
 knockdown, design D5) or a custom set of
 perturbations: scale fitted parameters, optionally within a time window, or remove a kinase → site or TF → gene
@@ -96,8 +102,13 @@ is the uncertainty of the input after the data, not of the fit. The continuation
 
 **Variables.** Every state (mRNA, protein forms, total protein) and the assignment rules of the drives and rates
 (phosphorylation drive of a site, kinase drive, kinase activity, TF input, mRNA synthesis), with their definitions
-and linked symbols. Up to 24 plots; each loads when it comes into view, decimated to the screen (M4: first, last,
-minimum and maximum per pixel column, so peaks survive), and at full resolution when you zoom. With **observed**,
+and linked symbols. A variable's definition (under its plot) is typeset in LaTeX: the assignment rule, or for a
+state its rate of change as the sum of its reactions' rates, each marked with its reaction (see
+[Formulas in LaTeX](#formulas-in-latex)); every plottable symbol in it is a link that adds its plot. Up to 24 plots; each loads when it comes into view, decimated to the screen (M4: first, last,
+minimum and maximum per pixel column, so peaks survive), and at full resolution when you zoom. **⛶** makes a plot's card
+cover the window, with everything it has (title, notes, definition): the same plot is resized to the window, with its
+data and view (no new request, nothing drawn twice); Esc or ⛶ returns. **☰** in the top bar hides or shows the steps
+bar (1–6) on every page; the choice is remembered. With **observed**,
 the run's measured fold changes are drawn on their curves.
 
 **Changepoints.** With **changepoints** (toolbar, on by default) each plot marks where a curve changes its level,
@@ -105,7 +116,9 @@ for the prediction, each drawn scenario and the observed points alike: a thin da
 colour, every second interval between the prediction's changes lightly shaded, and a small "t = …" label along each
 line where it touches no other. Above the plots, a table lists which variable changed at what time, in time order:
 the time, the time points it lies between (or the span of a gradual change), the curve, the level before and after,
-and the direction and size of the change; a click on a row shows its plot. The PDF figures draw the same changes.
+and the direction and size of the change; a click on a row shows its plot. **Save CSV** writes every row of it
+(with the run, the experiment and the quantity) as `<run>_<experiment>_changepoints_<quantity>.csv`. The PDF figures
+draw the same changes.
 
 They are the exact optimum of a Gaussian change-in-mean model, computed in the page by `cpdust.wasm` (Rust, source
 in `rust/cpdust/`):
@@ -134,7 +147,28 @@ coloured) and each gene's log₂ ratio at the end time against the area of its c
 **Save.** The data (CSV, Parquet, NumPy with the full resolution), the SBML of each scenario as simulated (the
 structural changes, parameter values and timed changes as events, checked with libSBML), and the figures as PDF
 (vector, embedded fonts) in the CBC 2026 style, per plot or all plots, with the view of the page (scales, ranges)
-and the changepoints.
+and the changepoints. A figure's file name is the run and model family followed by the figure's title and the
+experiment: `<run>_<family>_<title>_<experiment>.pdf`, for example `tnbc-m0-best_combinatorial_EGFR-mRNA_KO-EGFR.pdf`,
+`..._6-plots_KO-EGFR.pdf` or `..._change-over-time-mRNA_KO-EGFR.pdf`.
+
+### Formulas in LaTeX
+
+The definitions are typeset from [SBML2LaTeX](https://github.com/draeger-lab/SBML2LaTeX)
+([Dräger et al. 2009](https://doi.org/10.1093/bioinformatics/btp170)), which writes a LaTeX report of an SBML model,
+with [KaTeX](https://katex.org/) in the page. SBML2LaTeX is a Java program under the GPL-3.0, so it is an external
+tool, like KinOpt and TFOpt: not part of PhosKinTime and not distributed with it. Build it once into your cache
+(needs git, a JDK 8 or later and Apache Ant):
+
+```bash
+pixi run install-sbml2latex      # -> ~/.cache/phoskintime/sbml2latex/SBML2LaTeX-1.0-with-dependencies.jar
+```
+
+or point `PHOSKINTIME_SBML2LATEX` at a build of its jar. The script fetches SBML2LaTeX at a fixed commit and builds
+it for Java 8 (its source asks for Java 6, which current compilers refuse). When the Explorer opens a run, its model
+is converted once in the background (at low priority, at most two cores; about two minutes and up to 2.5 GB of memory
+for a model with 450 species and 1,000 rules, seconds for a small one) and the equations are kept by the model's
+sha256 in `~/.cache/phoskintime/sbml2latex/`. Until then, and without SBML2LaTeX, the definitions are shown as plain
+formulas.
 
 ## Security
 
@@ -144,12 +178,16 @@ paths, no symlinks out), uploads limited to the known input roles and file types
 commands only from fixed registries (the browser never sends a command line), and the response headers of KinOpt's
 and TFOpt's apps (strict Content-Security-Policy, no referrer, no framing, no caching). The policy allows scripts
 only from the app itself and the compilation of WebAssembly (`'wasm-unsafe-eval'`, for the Explorer's
-`cpdust.wasm`), not `eval` of JavaScript. No request log is written, because the URLs carry the token.
+`cpdust.wasm`), not `eval` of JavaScript. KaTeX is bundled (`static/katex`); the server hands out only its script,
+style sheet and fonts, from a fixed list. No request log is written, because the URLs carry the token.
 
 ## Third-party code and references
 
-The page draws its plots with [uPlot](https://github.com/leeoniya/uPlot) 1.6.32 (MIT, © Leon Sorokin), which is
-bundled with the app (`static/uPlot.iife.min.js`, `static/uPlot.LICENSE`). The Explorer's variable details
+The page draws its plots with [uPlot](https://github.com/leeoniya/uPlot) 1.6.32 (MIT, © Leon Sorokin) and its
+formulas with [KaTeX](https://github.com/KaTeX/KaTeX) 0.16.47 (MIT, © Khan Academy and other contributors), both
+bundled with the app (`static/uPlot.iife.min.js`, `static/uPlot.LICENSE`; `static/katex/`, `static/katex/KaTeX.LICENSE`).
+The formulas come from [SBML2LaTeX](https://github.com/draeger-lab/SBML2LaTeX)
+([Dräger et al. 2009](https://doi.org/10.1093/bioinformatics/btp170); GPL-3.0, external, see above). The Explorer's variable details
 (definitions with linked symbols, references, scoped search) follow
 [SBML4Humans](https://github.com/matthiaskoenig/sbml4humans) (MIT, © 2021-2026 Matthias König). The Gaussian
 processes are fitted with [scikit-learn](https://github.com/scikit-learn/scikit-learn)

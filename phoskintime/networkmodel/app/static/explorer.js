@@ -98,6 +98,7 @@
     root.replaceChildren(layout());
     renderForm();
     renderPicker();
+    for (const ev of ['input', 'change', 'click']) $('#xp-drawer').addEventListener(ev, () => setTimeout(updateStart, 0));
     drawer('exp');
   }
 
@@ -108,8 +109,8 @@
     const close = (id) => el('button', { type: 'button', class: 'xp-close', title: 'close (Esc)', onclick: () => drawer(null) }, '×');
     return el('div', { class: 'xp' },
       el('div', { class: 'xp-bar' },
-        el('button', { type: 'button', class: 'primary', onclick: () => drawer('exp') }, 'Experiment'),
-        el('button', { type: 'button', id: 'xp-vars-btn', onclick: () => drawer('vars') }, 'Variables'),
+        el('button', { type: 'button', class: 'primary', id: 'xp-select', title: 'the experiment and the variables to plot (Ctrl+K: variables)',
+          onclick: () => drawer(X.tab || 'exp') }, 'Select'),
         el('button', { type: 'button', id: 'xp-stop-bar', class: 'xp-stop', disabled: true, onclick: stop,
           title: 'stop the simulation now (ends the simulation process if it does not stop by itself within a second)' }, '■ Stop'),
         el('span', { id: 'xp-chip', class: 'xp-chip' }, 'no simulation yet'),
@@ -119,8 +120,13 @@
       el('div', { class: 'card', id: 'xp-impact', hidden: true }),
       credit,
       el('div', { class: 'xp-scrim', id: 'xp-scrim', hidden: true, onclick: () => drawer(null) }),
-      el('aside', { class: 'xp-drawer card', id: 'xp-drawer-exp', hidden: true },
-        el('div', { class: 'xp-drawer-head' }, el('h2', {}, 'Experiment'), close()),
+      el('aside', { class: 'xp-drawer card', id: 'xp-drawer', hidden: true },
+        el('div', { class: 'xp-drawer-head' },
+          el('div', { class: 'xp-tabs', role: 'tablist' },
+            el('button', { type: 'button', role: 'tab', id: 'xp-tab-exp', onclick: () => drawer('exp') }, 'Experiment'),
+            el('button', { type: 'button', role: 'tab', id: 'xp-vars-btn', onclick: () => drawer('vars') }, 'Variables')),
+          close()),
+        el('div', { class: 'xp-panel', id: 'xp-panel-exp', role: 'tabpanel' },
         el('label', {}, 'Experiment ', select('xp-preset', [['custom', 'Custom (several perturbations)'],
           ...X.info.presets.map((p) => [p, p])], 'custom', { onchange: renderForm })),
         el('div', { id: 'xp-form' }),
@@ -146,19 +152,28 @@
           el('label', { id: 'xp-draws-box', hidden: true, title: 'continuations drawn for the band: a first band from 20 draws appears right away, then the band from all' },
             'draws ', el('input', { id: 'xp-draws', type: 'number', min: '1', max: '1000', step: '1', value: '100' }))),
         X.info.draws ? el('label', {}, el('input', { id: 'xp-bands', type: 'checkbox' }),
-          ' Bands over the posterior (presets)') : null,
-        el('div', { class: 'actions' },
-          el('button', { type: 'button', class: 'primary', id: 'xp-run', onclick: () => { drawer(null); run(false); } }, 'Simulate'),
-          el('button', { type: 'button', id: 'xp-stop', onclick: stop, disabled: true }, 'Stop')),
-        el('div', { id: 'xp-status' })),
-      el('aside', { class: 'xp-drawer card', id: 'xp-drawer-vars', hidden: true },
-        el('div', { class: 'xp-drawer-head' }, el('h2', {}, 'Variables'), close()),
-        el('div', { id: 'xp-picker' })));
+          ' Bands over the posterior (presets)') : null),
+        el('div', { class: 'xp-panel', id: 'xp-panel-vars', role: 'tabpanel', hidden: true }, el('div', { id: 'xp-picker' })),
+        el('div', { class: 'actions xp-actions' },
+          el('button', { type: 'button', class: 'xp-start', id: 'xp-run', disabled: true,
+            title: 'simulate the experiment (green when it is complete)', onclick: () => { drawer(null); run(false); } }, 'Start'),
+          el('button', { type: 'button', class: 'xp-stop', id: 'xp-stop', onclick: stop, disabled: true }, 'Stop'),
+          el('span', { id: 'xp-why', class: 'hint' })),
+        el('div', { id: 'xp-status' })));
   }
 
-  function drawer(which) { // one overlay panel at a time over a blurred page; Esc or a click outside closes it
-    for (const d of ['exp', 'vars']) $(`#xp-drawer-${d}`).hidden = d !== which;
+  function drawer(which) { // the panel over a blurred page, on its Experiment or Variables tab; Esc or a click outside closes it
+    $('#xp-drawer').hidden = !which;
     $('#xp-scrim').hidden = !which;
+    $('#xp-stop-bar').hidden = !!which; // Stop is in the panel while it is open, in the bar while it is closed
+    if (which) {
+      X.tab = which;
+      for (const d of ['exp', 'vars']) {
+        $(`#xp-panel-${d}`).hidden = d !== which;
+        $(d === 'exp' ? '#xp-tab-exp' : '#xp-vars-btn').setAttribute('aria-selected', String(d === which));
+      }
+      updateStart();
+    }
   }
 
   // ------------------------------------------------------------------------------------------------- form
@@ -251,6 +266,24 @@
       grid: { t_end: Number($('#xp-tend').value) }, after_data: { mode: $('#xp-after').value } } }).catch(() => {});
   }
 
+  // Start: green and enabled when the experiment is complete and no simulation runs; else why not
+  function updateStart() {
+    const b = $('#xp-run'), why = $('#xp-why');
+    if (!b) return;
+    let reason = '';
+    if (X.running) reason = 'a simulation is running';
+    else {
+      try {
+        const s = spec();
+        if (s.preset === 'custom' && !s.controls.length && !s.edges.length) reason = 'set a scale other than 1 or remove an interaction';
+        if (!(s.grid.t_end > 0) || !(s.grid.n >= 2)) reason = 'set the end time and the number of points';
+      } catch (e) { reason = e.message; }
+    }
+    b.disabled = !!reason;
+    b.classList.toggle('ready', !reason);
+    if (why) why.textContent = reason;
+  }
+
   function spec() {
     const p = $('#xp-preset').value;
     const s = { project: X.app.project, run: X.app.run, preset: p,
@@ -285,7 +318,7 @@
     try { s = refine && X.spec ? { ...X.spec } : spec(); } catch (e) { status(e.message, 'error'); return; }
     if (!refine) { X.spec = s; if (!X.selected.length) defaultSelection(); X.shown = 0; X.bandsShown = 0; }
     s.focus = X.selected.slice();
-    $('#xp-run').disabled = true;
+    X.running = true; updateStart();
     status('simulating …');
     try {
       const r = await (await api('/api/explorer/simulate', { method: 'POST', body: s })).json();
@@ -298,7 +331,7 @@
       poll();
     } catch (e) {
       status(e.message.includes('already running') ? 'a simulation is already running' : e.message, 'error');
-      $('#xp-run').disabled = false;
+      X.running = false; updateStart();
     }
   }
 
@@ -308,6 +341,7 @@
     try { st = await getJSON('/api/explorer/status'); } catch (e) { status(e.message, 'error'); return; }
     for (const b of ['#xp-stop', '#xp-stop-bar']) if ($(b)) $(b).disabled = st.state !== 'running';
     if (st.state === 'running') {
+      if (!X.running) { X.running = true; updateStart(); }
       status(st.done === 0 ? 'preparing the model …'
         : X.refining ? `adding the newly plotted variables at full resolution … ${st.done} / ${st.total}`
           : `simulating … ${st.done} / ${st.total}` + (st.bands_n ? ` · band from ${st.bands_n} draws, more coming` : ''));
@@ -325,7 +359,7 @@
       X.timer = setTimeout(poll, 500);
       return;
     }
-    $('#xp-run').disabled = false;
+    X.running = false; updateStart();
     $('#xp-stop').disabled = true;
     if (st.state !== 'finished') { status(st.message || st.state, st.state === 'failed' ? 'error' : 'warning'); return; }
     status(st.message, 'ok');
@@ -441,17 +475,68 @@
       : tok));
   }
 
+  // KaTeX (bundled in static/katex, MIT), loaded the first time a definition is opened
+  let katexLoading = null;
+  function katexLoad() {
+    if (!katexLoading) {
+      katexLoading = new Promise((resolve, reject) => {
+        const tok = `?token=${encodeURIComponent(TOKEN)}`;
+        document.head.append(el('link', { rel: 'stylesheet', href: `/static/katex/katex.min.css${tok}` }));
+        const sc = el('script', { src: `/static/katex/katex.min.js${tok}` });
+        sc.onload = () => resolve(window.katex);
+        sc.onerror = () => { katexLoading = null; reject(new Error('KaTeX could not be loaded')); };
+        document.head.append(sc);
+      });
+    }
+    return katexLoading;
+  }
+
+  // a definition typeset in LaTeX (from SBML2LaTeX, made by the server once per model), its plottable symbols
+  // clickable; the plain formula until it is there, or when SBML2LaTeX is not installed
+  async function typeset(box, v) {
+    if (box._done || box._busy) return;
+    box._busy = true;
+    try {
+      const r = await getJSON(`/api/explorer/latex?${qs({ project: X.app.project, run: X.app.run, id: v.id })}`);
+      if (r.state === 'running') {
+        box.dataset.note = 'the LaTeX of this model is being made by SBML2LaTeX (once per model) …';
+        box._retry = setTimeout(() => { box._busy = false; if (box.isConnected && box.closest('details').open) typeset(box, v); }, 4000);
+        return;
+      }
+      if (r.state !== 'ready' || !r.latex) {
+        box.dataset.note = r.state === 'unavailable' ? 'LaTeX: install SBML2LaTeX (pixi run install-sbml2latex) to see the formulas typeset'
+          : r.state.startsWith('failed') ? `LaTeX: ${r.state}` : '';
+        box._done = true; return;
+      }
+      const katex = await katexLoad();
+      const out = el('div', { class: 'xp-tex' });
+      katex.render(r.latex, out, { displayMode: true, throwOnError: false, strict: 'ignore',
+        trust: (c) => c.command === '\\htmlData' });
+      for (const s of out.querySelectorAll('[data-sym]')) {
+        const sym = s.dataset.sym;
+        s.classList.add('xp-sym'); s.title = `plot ${label(sym)}`;
+        s.addEventListener('click', (e) => { e.preventDefault(); toggle(sym, true); });
+      }
+      box.replaceChildren(out, el('p', { class: 'hint xp-tex-by' }, 'typeset from SBML2LaTeX (Dräger et al. 2009) with KaTeX'));
+      box._done = true;
+    } catch (e) { box.dataset.note = `LaTeX: ${e.message}`; box._done = true; }
+    finally { if (box._done) box._busy = false; }
+  }
+
   function definitionPanel(id) {
     const v = variable(id);
     if (!v) return null;
     const params = (X.info.parameters || {})[v.gene] || {};
     const used = v.used_by || [];
-    return el('details', { class: 'xp-def' }, el('summary', {}, `${id}: definition and references`),
-      v.definition ? el('code', {}, ...linked(v.definition)) : el('p', { class: 'hint' }, 'no rule or reaction'),
+    const box = el('div', { class: 'xp-defmath' }, v.definition ? el('code', {}, ...linked(v.definition)) : el('p', { class: 'hint' }, 'no rule or reaction'));
+    const det = el('details', { class: 'xp-def' }, el('summary', {}, `${id}: definition and references`),
+      box,
       (v.uses || []).length ? el('p', {}, 'Reads: ', ...v.uses.flatMap((u, i) => [i ? ', ' : '', ...linked(u)])) : null,
       used.length ? el('p', {}, 'Used by: ', ...used.flatMap((u, i) => [i ? ', ' : '', ...linked(u)])) : null,
       Object.keys(params).length ? el('p', { class: 'hint' }, `Fitted parameters of ${v.gene}: `,
         Object.entries(params).map(([k, x]) => `${k} = ${Number(x).toPrecision(4)}`).join(' · ')) : null);
+    if (v.definition) det.addEventListener('toggle', () => { if (det.open) typeset(box, v); });
+    return det;
   }
 
   function toggle(id, on) {
@@ -746,6 +831,27 @@
     };
   }
 
+  // the changepoint table as CSV, made in the page (every row, with the run, the experiment and the quantity)
+  function cpCsv(rows) {
+    const m = X.result.meta || {};
+    const q = (v) => { const t = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const head = ['t_min', 'from_min', 'to_min', 'gradual', 'variable', 'label', 'curve', 'level_before', 'level_after', 'change',
+      'change_percent', 'quantity', 'experiment', 'run', 'family', 'model_sha256'];
+    const lines = [head.join(',')];
+    for (const { v, c, x } of rows) {
+      const pct = x.before !== 0 ? 100 * (x.after - x.before) / Math.abs(x.before) : '';
+      lines.push([x.t, x.from, x.to, x.ramp ? 1 : 0, v, label(v), c.label, x.before, x.after, x.after - x.before, pct,
+        X.view.quantity, m.abbr || '', m.run || '', m.family || '', m.model_sha256 || ''].map(q).join(','));
+    }
+    const slug = (t) => String(t || '').replace(/[^A-Za-z0-9.+-]+/g, '-').replace(/^-+|-+$/g, '') || 'x';
+    const name = `${slug(m.run)}_${slug(m.abbr)}_changepoints_${slug(X.view.quantity)}.csv`;
+    const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv' }));
+    const a = el('a', { href: url, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    status(`saved ${name}`, 'ok');
+  }
+
   // the summary over the plotted variables: which changed at what time, in time order
   async function cpSummary(id) {
     const box = $('#xp-cps');
@@ -785,8 +891,49 @@
             el('td', {}, `${up ? '↑' : '↓'}${rel}`));
         }))), shown.length < rows.length ? el('p', { class: 'hint' }, `the first ${shown.length} of ${rows.length} are listed`) : null)
         : el('p', { class: 'hint' }, 'none: no plotted curve changes its level by more than its noise (and 10 % of its range).'),
+      rows.length ? el('div', { class: 'xp-cps-actions' }, el('button', { type: 'button', title: 'every changepoint of the plotted variables, as a table',
+        onclick: () => cpCsv(rows) }, 'Save CSV')) : null,
       el('p', { class: 'hint' }, 'Exact changepoints in the mean of each curve (Gaussian cost, MBIC penalty, DUST pruning; noise from the differences of the series, at least 10 % of its range); a gradual change, which this model fits as several steps the same way with no plateau between, counts as one. Found in this page by cpdust.wasm on the curves as drawn. t: the first time point after a step, or past the half-way level of a gradual change; over: the time points it lies between, or the span of the gradual change.'));
     box.hidden = false;
+  }
+
+  // full window: the card itself (title, notes, definitions as they are) covers the page's window and its plot is
+  // resized to it; the plot keeps its data and its view (no new request, nothing drawn twice); Esc or the button returns.
+  // Not the browser's full screen: that resizes the window, and a resize redraws the cards.
+  function fullButton(cardOf) { // cardOf: () => the card (the button is made before its card exists)
+    return el('button', { type: 'button', class: 'xp-full', title: 'fill the window (Esc to return)', 'aria-label': 'fill the window',
+      onclick: () => maximize(cardOf()) }, '⛶');
+  }
+
+  function maximize(card) { // toggle: the card covers the window, or returns to its place
+    const was = X.maxCard;
+    if (was) {
+      was.classList.remove('xp-max');
+      document.body.classList.remove('xp-has-max');
+      X.maxCard = null;
+      fitFull(was);
+      if (X.resized) { X.resized = false; drawAll(); } // the window changed meanwhile: the other plots follow it
+    }
+    if (!card || card === was) return;
+    X.maxCard = card;
+    card.classList.add('xp-max');
+    document.body.classList.add('xp-has-max');
+    card.scrollTop = 0;
+    fitFull(card);
+  }
+
+  function fitFull(card) {
+    const u = card.plot;
+    if (!u) return;
+    if (card === X.maxCard) {
+      if (!u._small) u._small = { width: u.width, height: u.height };
+      const others = [...card.children].reduce((h, c) => h + (c.contains(u.root) ? 0 : c.getBoundingClientRect().height), 0);
+      const height = Math.max(240, Math.min(window.innerHeight - others - 90, Math.round(window.innerHeight * 0.85)));
+      u._busy = true; u.setSize({ width: Math.max(320, card.clientWidth - 40), height }); u._busy = false;
+    } else if (u._small) {
+      u._busy = true; u.setSize(u._small); u._busy = false;
+      u._small = null;
+    }
   }
 
   function makePlot(target, opts, data) {
@@ -848,7 +995,8 @@
       el('div', { class: 'xp-card-head' },
         el('div', {}, el('h3', {}, label(v), el('span', { class: 'xp-abbr', title: meta.abbr_long || '' }, meta.abbr ? ` ${meta.abbr}` : '')),
           regs ? el('div', { class: 'xp-regs' }, regs) : null),
-        el('span', {}, el('button', { type: 'button', title: 'PDF, vector (CBC 2026 style)', onclick: () => saveFigure('trajectories', [v], 'pdf', card.plot) }, 'PDF'))),
+        el('span', {}, el('button', { type: 'button', title: 'PDF, vector (CBC 2026 style)', onclick: () => saveFigure('trajectories', [v], 'pdf', card.plot) }, 'PDF'),
+          ' ', fullButton(() => card))),
       holder, note, el('p', { class: 'hint xp-caption' }, meta.abbr_long || ''),
       el('p', { class: 'hint xp-caption' }, `Run ${meta.run} · ${meta.family} · model sha256 ${(meta.model_sha256 || '').slice(0, 12)} · ${(meta.created || '').replace('T', ' ')}`),
       definitionPanel(v));
@@ -858,6 +1006,7 @@
 
   async function drawAll(impactToo = true) {
     const id = (X.drawId = (X.drawId || 0) + 1); // a newer call supersedes this one
+    if (X.maxCard) { X.maxCard.classList.remove('xp-max'); document.body.classList.remove('xp-has-max'); X.maxCard = null; }
     for (const p of X.plots) p.destroy();
     X.plots = [];
     X.cps = {};
@@ -967,9 +1116,9 @@
       { onchange: (ev) => { X.view.impactScenario = ev.target.value; drawAll(); } });
     const deltaHolder = el('div', { class: 'xp-plot' }), scatterHolder = el('div', { class: 'xp-plot' });
     const deltaCard = el('div', { class: 'xp-card' }, el('div', { class: 'xp-card-head' }, el('h3', {}, 'Change over time (perturbed − baseline)'),
-      el('span', {}, el('button', { type: 'button', onclick: () => saveFigure('delta', [], 'pdf', deltaCard.plot) }, 'PDF'))), deltaHolder);
+      el('span', {}, el('button', { type: 'button', onclick: () => saveFigure('delta', [], 'pdf', deltaCard.plot) }, 'PDF'), ' ', fullButton(() => deltaCard))), deltaHolder);
     const scatterCard = el('div', { class: 'xp-card' }, el('div', { class: 'xp-card-head' }, el('h3', {}, 'Impact: end-point log₂ ratio against area of |Δ|'),
-      el('span', {}, el('button', { type: 'button', onclick: () => saveFigure('impact', [], 'pdf') }, 'PDF'))), scatterHolder);
+      el('span', {}, el('button', { type: 'button', onclick: () => saveFigure('impact', [], 'pdf') }, 'PDF'), ' ', fullButton(() => scatterCard))), scatterHolder);
     const table = el('table', {}, el('thead', {}, el('tr', {}, ['Gene', 'log₂ ratio (end)', 'Area |Δ|'].map((h) => el('th', { scope: 'col' }, h)))),
       el('tbody', {}, r.top.map((x) => el('tr', {}, el('td', {}, x.gene),
         el('td', {}, x.log2_end === null ? '–' : x.log2_end.toFixed(3)), el('td', {}, x.area === null ? '–' : x.area.toPrecision(4))))));
@@ -999,7 +1148,7 @@
     const pts = r.rows.filter((x) => x.log2_end !== null && x.area !== null).sort((a, b) => a.log2_end - b.log2_end);
     const labelled = new Set(r.top.map((x) => x.gene));
     const ink = css('--pkv-ink', '#1b1f27');
-    makePlot(scatterHolder, {
+    scatterCard.plot = makePlot(scatterHolder, {
       scales: { x: { time: false }, y: {} }, legend: { show: false },
       axes: axes('log₂(perturbed / baseline) at the end time', 'Area of |Δ| over time'),
       series: [{}, { label: 'genes', stroke: '#14667d', paths: () => null, points: { show: true, size: 6, fill: '#14667d' } }],
@@ -1014,14 +1163,22 @@
       }] } }, [pts.map((p) => p.log2_end), pts.map((p) => p.area)]);
   }
 
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.getElementById('xp-scrim') && !$('#xp-scrim').hidden) drawer(null); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (document.getElementById('xp-scrim') && !$('#xp-scrim').hidden) drawer(null);
+    else if (X.maxCard) maximize(null);
+  });
   document.addEventListener('keydown', (e) => { // Ctrl/Cmd+K: search variables (as in SBML4Humans)
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && document.getElementById('xp-search')
         && !document.querySelector('section[data-panel="explorer"]').hidden) {
       e.preventDefault(); drawer('vars'); document.getElementById('xp-search').focus();
     }
   });
-  window.addEventListener('resize', () => { if (X.result) clearTimeout(X.rs), X.rs = setTimeout(drawAll, 250); });
+  window.addEventListener('resize', () => {
+    if (X.maxCard) { X.resized = true; fitFull(X.maxCard); return; } // the covering card follows; the rest on return
+    if (X.result) clearTimeout(X.rs), X.rs = setTimeout(drawAll, 250);
+  });
+  window.addEventListener('pkt-layout', () => { if (X.result && !X.maxCard) clearTimeout(X.rs), X.rs = setTimeout(drawAll, 50); });
   // the theme changes: redraw, so the colours that follow it (observed points, axes) follow too
   new MutationObserver(() => { if (X.result && !$('section[data-panel="explorer"]').hidden) drawAll(false); })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
