@@ -46,7 +46,7 @@ CONTROLS = {
 }
 #: assignment-rule variables reported next to the states
 RULE_PREFIXES = ("K", "Kt", "S", "TFinput", "synth")
-GROUPS = {"R": "mrna", "P": "protein", "X": "site", "M": "state", "Ptotal": "total", "S": "site_drive",
+GROUPS = {"R": "mrna", "P": "protein", "X": "site", "Xsite": "site", "M": "state", "Ptotal": "total", "S": "site_drive",
           "K": "kinase_drive", "Kt": "kinase_activity", "TFinput": "tf_input", "synth": "synthesis"}
 QUANTITIES = ("value", "fold_change", "delta", "log2_ratio")
 QUANTITY_LABELS = {"value": "Amount", "fold_change": "Fold change", "delta": "Δ vs predicted", "log2_ratio": "log₂ ratio"}
@@ -88,7 +88,7 @@ def label(var: str) -> str:
         return f"{rest} mRNA"
     if head == "P":
         return f"{rest} protein (unmodified)"
-    if head == "X":
+    if head in ("X", "Xsite"):
         return site_label(rest)
     if head == "M":
         gene, _, k = rest.rpartition("_")
@@ -106,6 +106,12 @@ def label(var: str) -> str:
     if head == "synth":
         return f"{rest} mRNA synthesis rate"
     return var
+
+
+def var_label(var: str, variables) -> str:
+    """``label``, with "(chain state)" for a raw state ``X_`` of a model whose sites are occupancies (``Xsite_``)."""
+    text = label(var)
+    return f"{text} (chain state)" if var.startswith("X_") and f"Xsite_{var[2:]}" in variables else text
 
 
 def owner(var: str, genes) -> str | None:
@@ -303,7 +309,7 @@ def regulators_of(edges: dict, var: str) -> str:
     """Kinases on a site (its state or phosphorylation drive), TFs of a gene (mRNA, TF input, synthesis): the
     subtitle of a plot."""
     head, _, rest = var.partition("_")
-    if head in ("S", "X"):
+    if head in ("S", "X", "Xsite"):
         xs = [k for k, s in edges.get("kinase_site", []) if s == rest]
         what = "kinases"
     elif head in ("TFinput", "R", "synth"):
@@ -398,11 +404,83 @@ def references(definitions: dict, ids) -> tuple[dict, dict]:
 
 
 def variables_of(model) -> list:
-    """Every state (``sim.run.outputs``) and the drive and rate rules (``RULE_PREFIXES``), in that order."""
-    states = list(model.species) + sorted(v for v in rules_of(model) if v.startswith("Ptotal_"))  # sim.run.outputs
+    """Every state (``sim.run.outputs``), the site occupancies (``Xsite_``, ``with_site_occupancy``) and the drive and
+    rate rules (``RULE_PREFIXES``), in that order."""
+    rules = rules_of(model)
+    states = (list(model.species) + sorted(v for v in rules if v.startswith("Ptotal_"))  # sim.run.outputs
+              + [v for v in rules if v.startswith("Xsite_")])
     seen = set(states)
     rules = sorted(v for v in rules_of(model) if v.partition("_")[0] in RULE_PREFIXES and v not in seen)
     return states + rules
+
+
+def site_carriers(sbml: str) -> dict:
+    """``{(gene, site): [state ids]}``: the states that carry each phosphosite, read from the model's phosphorylation
+    reactions (``rx_phosphorylation_*``, the site from the drive ``S_<gene>_<site>`` in the rate law): the products of
+    the site's reactions and every state reachable from them by further phosphorylation (a phosphorylation only adds
+    sites). Distributive and saturation: the site's own state ``X_<gene>_<site>``; sequential: the chain from the site
+    to its end (KNOWN_ISSUES N20); combinatorial: every pattern ``M_<gene>_<mask>`` with the site's bit. The sum of
+    these states is the site occupancy the fit compares with the data (``exchange.petab.series_formula``)."""
+    import libsbml
+
+    m = libsbml.readSBMLFromString(sbml).getModel()
+    genes = sorted((s.getId()[2:] for s in m.getListOfSpecies() if s.getId().startswith("R_")), key=len, reverse=True)
+    onward: dict = {}  # state -> states one phosphorylation further
+    direct: dict = {}  # (gene, site) -> products of its phosphorylation reactions
+    for r in m.getListOfReactions():
+        if not r.getId().startswith("rx_phosphorylation_") or r.getNumReactants() != 1 or r.getNumProducts() != 1:
+            continue
+        a, b = r.getReactant(0).getSpecies(), r.getProduct(0).getSpecies()
+        onward.setdefault(a, set()).add(b)
+        law = libsbml.formulaToL3String(r.getKineticLaw().getMath()) if r.isSetKineticLaw() else ""
+        drive = next((t for t in re.findall(r"\bS_[A-Za-z0-9_]+", law)), None)
+        if drive is None:
+            continue
+        gene = next((g for g in genes if drive.startswith(f"S_{g}_")), None)
+        if gene is not None:
+            direct.setdefault((gene, drive[len(gene) + 3:]), []).append(b)
+    out = {}
+    for key, starts in direct.items():
+        seen, stack = [], list(starts)
+        while stack:
+            x = stack.pop(0)
+            if x not in seen:
+                seen.append(x)
+                stack.extend(sorted(onward.get(x, ())))
+        out[key] = seen
+    return out
+
+
+def with_site_occupancy(model):
+    """The model with one assignment rule per phosphosite, ``Xsite_<gene>_<site>`` = the sum of the states carrying it
+    (``site_carriers``), when a site is carried by more than its own state (sequential, combinatorial); the model
+    unchanged otherwise. The rules only report: no rate law reads them, so every simulation is the model's own. The
+    Explorer shows them as the phosphosites, with the observed points, as the fit does; the raw states stay
+    available as states."""
+    import libsbml
+
+    from phoskintime.networkmodel.sim.model import FittedModel
+
+    carriers = site_carriers(model.sbml)
+    if all(states == [f"X_{g}_{site}"] for (g, site), states in carriers.items()):
+        return model
+    doc = libsbml.readSBMLFromString(model.sbml)
+    m = doc.getModel()
+    for (g, site), states in carriers.items():
+        pid = f"Xsite_{g}_{site}"
+        if m.getElementBySId(pid) is not None:
+            continue
+        p = m.createParameter()
+        p.setId(pid)
+        p.setName(f"{g} {site} site occupancy")
+        p.setConstant(False)
+        sp = m.getSpecies(states[0])
+        if sp is not None and sp.isSetSubstanceUnits():
+            p.setUnits(sp.getSubstanceUnits())
+        rule = m.createAssignmentRule()
+        rule.setVariable(pid)
+        rule.setMath(libsbml.parseL3Formula(" + ".join(states)))
+    return FittedModel.from_sbml(libsbml.writeSBMLToString(doc), model.source)
 
 
 _RULES: OrderedDict = OrderedDict()
@@ -815,12 +893,15 @@ def run_bands(model, res: dict, draws, groups, simulator, stop):
 
 def baseline_index(time, variables, baseline_times: dict) -> np.ndarray:
     """Per variable, the grid index of its fold-change reference: the run's baseline time of its layer (mRNA:
-    ``rna``, e.g. 4 min; everything else: ``protein``/``phospho``, usually 0), as the fit and its data use it."""
+    ``rna``, e.g. 4 min; sites ``X_``/``Xsite_``: ``phospho``; everything else: ``protein``; usually 0), as the fit
+    and its data use it."""
     t = np.asarray(time, float)
     bt = {k: float(v) for k, v in (baseline_times or {}).items()}
     at = lambda x: int(np.argmin(np.abs(t - x)))  # noqa: E731
     rna, other = at(bt.get("rna", 0.0)), at(bt.get("protein", 0.0))
-    return np.array([rna if v.startswith(("R_", "synth_", "TFinput_")) else other for v in variables], dtype=int)
+    pho = at(bt.get("phospho", bt.get("protein", 0.0)))  # sites: the phospho baseline (simulate.py pho_b)
+    return np.array([rna if v.startswith(("R_", "synth_", "TFinput_")) else pho if v.startswith(("X_", "Xsite_"))
+                     else other for v in variables], dtype=int)
 
 
 def derive(q: str, v, base, ref_index: int):
@@ -936,9 +1017,11 @@ class Explorer:
             if key in self._models:
                 self._models.move_to_end(key)
                 return self._models[key]
-            model = sim.load(run_dir)
+            model = with_site_occupancy(sim.load(run_dir))  # sequential, combinatorial: sites as the fit sees them
             genes = sorted(set(model.genes) | set(model.kinases))
             variables = variables_of(model)
+            variable_set = set(variables)
+            occupancy = any(v.startswith("Xsite_") for v in variables)
             definitions = definitions_of(model)
             uses, used_by = references(definitions, list(variables) + list(model.parameters))
             params: dict = {}
@@ -948,7 +1031,9 @@ class Explorer:
                     params.setdefault(g, {})[pid] = val
             info = {"kinases": model.kinases, "genes": model.genes,
                     "sites": sorted(k[3:] for k in model.parameters if k.startswith("Dp_")),
-                    "variables": [{"id": v, "label": label(v), "group": GROUPS.get(v.partition("_")[0], "other"),
+                    "variables": [{"id": v, "label": var_label(v, variable_set),
+                                   "group": "state" if occupancy and v.startswith("X_") else
+                                   GROUPS.get(v.partition("_")[0], "other"),
                                    "gene": owner(v, genes), "definition": definitions.get(v, ""),
                                    "uses": uses.get(v, []), "used_by": used_by.get(v, [])}
                                   for v in variables],
@@ -1270,6 +1355,7 @@ class Explorer:
         scen = [s for s in scen if r["ready"][r["scenarios"].index(s)]]
         run_dir = _run_dir(self, r) if observed and q == "fold_change" else None
         obs = observed_points(run_dir, variables) if run_dir else {}
+        obs = {k: o for k, o in obs.items() if not (k.startswith("X_") and f"Xsite_{k[2:]}" in names)}  # chain states
         out = []
         for v in [x for x in variables if x in names]:
             curves, source = {}, "coarse"
@@ -1287,7 +1373,7 @@ class Explorer:
                           int(np.argmin(np.abs(tt - ref_t)))).astype(np.float32, copy=False)
                 for s, (t, y, base) in curves.items()})
             idx = m4(tt, list(series.values()), t0, t1, px)
-            item = {"var": v, "label": label(v), "source": source, "n_total": int(tt.size), "time": tt[idx],
+            item = {"var": v, "label": var_label(v, names), "source": source, "n_total": int(tt.size), "time": tt[idx],
                     "series": {s: a[idx].astype(np.float32) for s, a in series.items()}, "bands": {},
                     "observed": obs.get(v)}
             if r["bands"] and q in ("value", "fold_change"):
@@ -1396,7 +1482,7 @@ class Explorer:
                     extra = {"fine_time": r["fine"]["time"], "fine_variables": np.array(fv),
                              "fine_values": np.stack([r["fine"]["values"][v] for v in fv], axis=-1)}
             np.savez_compressed(buf, time=r["time"], values=r["values"][:, :, cols], scenarios=np.array(r["scenarios"]),
-                                variables=np.array(variables), labels=np.array([label(v) for v in variables]),
+                                variables=np.array(variables), labels=np.array([var_label(v, set(r["variables"])) for v in variables]),
                                 info_json=np.array(json.dumps(r["meta"], default=str)), **extra)
             return buf.getvalue(), f"{self._stem(r)}.npz", "application/octet-stream"
         T = r["time"].size
@@ -1409,7 +1495,7 @@ class Explorer:
             q = {k: quantity(r, k, s, cols) for k in QUANTITIES}
             frames.append(pd.DataFrame({"scenario": name, "time": np.repeat(r["time"], len(cols)),
                                         "variable": np.tile(variables, T),
-                                        "label": np.tile([label(v) for v in variables], T),
+                                        "label": np.tile([var_label(v, set(r["variables"])) for v in variables], T),
                                         **{k: a.ravel() for k, a in q.items()}}))
         df = pd.concat(frames, ignore_index=True)
         if fmt == "csv":
@@ -1489,7 +1575,7 @@ def figure_name(r: dict, req: dict) -> str:
     panel = req.get("panel", "trajectories")
     if panel == "trajectories":
         names = [v for v in req.get("vars") or [] if v in r["variables"]][:12]
-        title = label(names[0]) if len(names) == 1 else f"{len(names)}-plots"
+        title = var_label(names[0], r["variables"]) if len(names) == 1 else f"{len(names)}-plots"
     else:
         mod = "mRNA" if req.get("modality", "mrna") == "mrna" else "protein"
         title = f"{'change-over-time' if panel == 'delta' else 'impact'}-{mod}"
@@ -1553,7 +1639,7 @@ def observed_points(run_dir, variables) -> dict:
             d = tables["rna"][tables["rna"]["protein"].astype(str) == rest]
         elif head == "Ptotal" and "protein" in tables:
             d = tables["protein"][tables["protein"]["protein"].astype(str) == rest]
-        elif head == "X" and "phospho" in tables:
+        elif head in ("X", "Xsite") and "phospho" in tables:
             p = tables["phospho"]
             d = p[(p["protein"].astype(str) + "_" + p["psite"].astype(str)) == rest]
         else:

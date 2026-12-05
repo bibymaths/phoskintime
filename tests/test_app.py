@@ -648,3 +648,62 @@ def test_bundle_upload_over_http_opens_the_explorer_source(server, tmp_path):
     assert code == 415
     code, body = _req(base + "/api/explorer/model?bundle=0123456789ab", headers=h)
     assert code == 404
+
+
+# --------------------------------------------------------------- phosphosites of sequential and combinatorial models
+
+@pytest.mark.parametrize("code", [0, 1, 2, 4])
+def test_site_carriers_are_the_fits_observables(code, tmp_path):
+    """The states carrying a site are those the fit (and the PEtab export) sum for its observed fold change."""
+    import re
+
+    import phoskintime.networkmodel.exchange.sbml as ex
+    from phoskintime.networkmodel.app.explorer import site_carriers
+    from phoskintime.networkmodel.exchange.petab import series_formula
+    from phoskintime.networkmodel.exchange.sbml_model import write_sbml
+    from tests.test_export_petab import Sys
+
+    s = Sys(code)
+    plan = ex.make_plan(s, s.p, model_code=code)
+    write_sbml(plan, s, tmp_path / "m.xml")
+    carriers = site_carriers((tmp_path / "m.xml").read_text())
+    for pi, gene in enumerate(s.idx.proteins):
+        for si, site in enumerate(s.idx.sites[pi]):
+            _, formula = series_formula(plan, s.idx, s.y0(), "phospho", pi, si)
+            assert sorted(carriers[(gene, site)]) == sorted(set(re.findall(r"\b(?:X|M)_[A-Za-z0-9_]+", formula)))
+
+
+@pytest.mark.parametrize("code", [0, 1, 2])
+def test_explorer_shows_site_occupancy_and_keeps_the_dynamics(code, tmp_path):
+    import phoskintime.networkmodel.exchange.sbml as ex
+    from phoskintime.networkmodel.app.explorer import var_label, variables_of, with_site_occupancy
+    from phoskintime.networkmodel.exchange.sbml_model import write_sbml
+    from phoskintime.networkmodel.sim.model import FittedModel
+    from tests.test_export_petab import Sys
+
+    s = Sys(code)
+    write_sbml(ex.make_plan(s, s.p, model_code=code), s, tmp_path / "m.xml")
+    model = FittedModel.from_sbml((tmp_path / "m.xml").read_text(), "m.xml")
+    out = with_site_occupancy(model)
+    if code == 0:  # distributive: the site is its own state
+        assert out is model
+        return
+    rules = out.rules()
+    assert set(out.species) == set(model.species) and out.parameters == model.parameters  # nothing simulated changes
+    assert {k: v for k, v in rules.items() if not k.startswith("Xsite_")} == model.rules()
+    if code == 1:
+        assert rules["Xsite_EGFR_T_693"].replace(" ", "") == "X_EGFR_T_693+X_EGFR_Y_1172"
+    else:
+        assert set(rules["Xsite_EGFR_Y_1172"].replace(" ", "").split("+")) == {"M_EGFR_2", "M_EGFR_3"}
+    variables = variables_of(out)
+    assert "Xsite_EGFR_T_693" in variables and var_label("Xsite_EGFR_T_693", variables) == "EGFR pT693"
+    if code == 1:
+        assert var_label("X_EGFR_T_693", variables) == "EGFR pT693 (chain state)"
+
+
+def test_site_fold_change_uses_the_phospho_baseline():
+    from phoskintime.networkmodel.app.explorer import baseline_index
+
+    t = [0.0, 1.0, 2.0, 4.0]
+    got = baseline_index(t, ["R_A", "P_A", "Xsite_A_S_1", "X_A_S_1"], {"rna": 4.0, "protein": 0.0, "phospho": 1.0})
+    assert got.tolist() == [3, 0, 1, 1]

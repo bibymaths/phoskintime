@@ -70,6 +70,13 @@ dose-response or design D5, with bands over the posterior when the run has draws
 The **Explorer** step simulates experiments on a finished run's fitted SBML model (sbmlsim, the tolerances of
 `phoskintime.networkmodel.sim`) and plots any variable of the model. Nothing is written into the run folder.
 
+In the sequential and combinatorial models a phosphosite is the sum of the states that carry it, as in the fit
+([Model equations: States and observed phosphosites](equations/index.md#states-and-observed-phosphosites)). The
+Explorer adds these sums as the variables `Xsite_<gene>_<site>` and lists them, with the observed points, under
+Phosphosites; its fold change uses the run's phospho baseline time. The single states stay under States (in the
+sequential model "chain state"). Their own fold change can be very large, because the later states of a chain start
+near 0.
+
 **Select** (in the bar with the view options) opens one wide panel with two tabs, **Experiment** and **Variables**
 (Ctrl+K opens the Variables tab with its search). At its foot, on both tabs, **Start** turns green when the
 experiment is complete (a preset with its target, or a custom experiment with at least one change; otherwise the
