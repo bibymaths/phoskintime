@@ -70,7 +70,7 @@ coverage.xml
 
 # Runtime log files (loggers write dated *.log files into the working directory)
 *.log
-
+.last/
 # Default output folders of analysis/figure scripts
 /dynestyx_ode_smoothing/
 /poster_figures/
