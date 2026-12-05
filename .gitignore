@@ -80,3 +80,6 @@ coverage.xml
 
 # Derived from third-party databases (OmniPath) with their own licences: never committed
 networks/
+
+# Run bundles the app's Explorer unpacked (in its workspace)
+.explorer_bundles/

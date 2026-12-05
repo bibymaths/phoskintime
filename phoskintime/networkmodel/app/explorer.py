@@ -914,11 +914,18 @@ class Explorer:
 
     # ---------------------------------------------------------------------------------------- the model
 
-    def _model(self, project, run):
+    def _source(self, project, run, bundle=None) -> tuple[Path, str]:
+        """(run folder, run name): a finished run of a project, or a run bundle opened in the page
+        (``Session.open_bundle``), whose folder holds the same files."""
+        if bundle:
+            return self.session.bundle_dir(bundle)
+        return self.session._finished(project, run), run
+
+    def _model(self, project, run, bundle=None):
         """(run folder, FittedModel, its metadata), cached by the model file's mtime."""
         from phoskintime.networkmodel import sim
 
-        run_dir = self.session._finished(project, run)
+        run_dir, _name = self._source(project, run, bundle)
         path = run_dir / "model" / "model.xml"
         if not path.is_file():
             raise FileNotFoundError(f"run {run} has no model/model.xml")
@@ -956,12 +963,13 @@ class Explorer:
                 self._models.popitem(last=False)
             return self._models[key]
 
-    def model_info(self, project, run) -> dict:
-        return {**self._model(project, run)[2], "run": run}
+    def model_info(self, project, run, bundle=None) -> dict:
+        info = self._model(project, run, bundle)[2]
+        return {**info, "run": self._source(project, run, bundle)[1] if bundle else run, "bundle": bundle or None}
 
-    def latex(self, project, run, variable) -> dict:
+    def latex(self, project, run, variable, bundle=None) -> dict:
         """A variable's definition in LaTeX (SBML2LaTeX): {state, latex}; see ``latex.Store.get``."""
-        _, model, info = self._model(project, run)
+        _, model, info = self._model(project, run, bundle)
         plottable = {v["id"] for v in info["variables"]}
         if variable not in plottable:
             raise KeyError(f"no variable {variable!r}")
@@ -976,8 +984,11 @@ class Explorer:
         memory is reused; focus variables it lacks are added (``refine``)."""
         if not isinstance(spec, dict):
             raise ValueError("the request body must be an experiment")
-        project, run = spec.get("project"), spec.get("run")
-        run_dir, model, info = self._model(project, run)
+        project, run, bundle = spec.get("project"), spec.get("run"), spec.get("bundle") or None
+        run_dir, model, info = self._model(project, run, bundle)
+        if bundle:  # the run's own name (figure and data file names)
+            run = self._source(project, run, bundle)[1]
+            spec = {**spec, "project": None, "run": run}
         grid = spec.get("grid") or {}
         t_end, n, spacing = float(grid.get("t_end", 960.0)), int(grid.get("n", 1000)), grid.get("spacing", "log")
         fine = dense_grid(t_end, n, spacing) if n > COARSE_POINTS else None
@@ -999,7 +1010,7 @@ class Explorer:
         elif after["mode"] != "baseline":
             after = {"mode": after["mode"]}
         spec = {**spec, "after_data": after}
-        canon = {k: spec.get(k) for k in ("project", "run", "preset", "target", "fraction", "t_off", "controls", "after_data",
+        canon = {k: spec.get(k) for k in ("project", "run", "bundle", "preset", "target", "fraction", "t_off", "controls", "after_data",
                                           "edges", "grid", "bands")}
         key = hashlib.sha256(json.dumps({**canon, "model": model.sha256}, sort_keys=True, default=str).encode()
                              ).hexdigest()[:16]
@@ -1195,7 +1206,7 @@ class Explorer:
         """Prepare the uncertain continuation (after-data mode "gp") of a run for an end time in the simulation process,
         before it is simulated: its model is built and loaded there (the drives' GPs are fitted when the run is
         opened). Returns at once."""
-        _run_dir, model, _info = self._model(spec.get("project"), spec.get("run"))
+        _run_dir, model, _info = self._model(spec.get("project"), spec.get("run"), spec.get("bundle") or None)
         t_end = float((spec.get("grid") or {}).get("t_end", spec.get("t_end", 960.0)))
         scheme = "mixed" if (spec.get("after_data") or {}).get("mode") == "gp_mixed" else "per_drive"
         path = self._last_model

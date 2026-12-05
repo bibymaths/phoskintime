@@ -334,3 +334,12 @@ pre.log.flow { max-height: 340px; min-height: 120px; line-height: 1.45; font-siz
 .stat.wide { grid-column: 1 / -1; }
 .stat.wide .v { font-size: var(--pkv-text-sm); font-weight: 400; line-height: 1.6; }
 .stat.wide .v ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* a run bundle dragged over the page (it opens in the Explorer when dropped) */
+body.dropping::after { content: 'Drop a run bundle (.pkt.zip) to open it in the Explorer'; position: fixed; inset: 12px;
+  z-index: 1000; display: grid; place-items: center; border: 2px dashed var(--pkv-accent); border-radius: 12px;
+  background: color-mix(in srgb, var(--pkv-surface) 88%, transparent); color: var(--pkv-ink); font-weight: 600;
+  pointer-events: none; }
+label.linklike { color: var(--pkv-accent); text-decoration: underline; cursor: pointer; }
+.xp-bundle-open { margin-top: -4px; }
+body.busy { cursor: progress; }

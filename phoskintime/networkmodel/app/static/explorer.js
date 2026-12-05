@@ -85,14 +85,18 @@
 
   // ------------------------------------------------------------------------------------------------- page
 
+  // the model the Explorer works on: a run of the selected project, or a run bundle dropped on the page
+  const source = () => (X.app && X.app.bundle ? { bundle: X.app.bundle.bundle } : { project: X.app.project, run: X.app.run });
+  const sourceKey = (a) => (a.bundle ? `bundle:${a.bundle.bundle}` : `${a.project}/${a.run}`);
+
   async function show(appState) {
     X.app = appState;
     const root = $('#explorer-root');
-    if (X.info && X.info.run === appState.run && root.dataset.run === `${appState.project}/${appState.run}`) return;
-    root.dataset.run = `${appState.project}/${appState.run}`;
+    if (X.info && root.dataset.run === sourceKey(appState)) return;
+    root.dataset.run = sourceKey(appState);
     root.replaceChildren(el('p', { class: 'hint' }, 'loading the model …'));
     try {
-      X.info = await getJSON(`/api/explorer/model?${qs({ project: appState.project, run: appState.run })}`);
+      X.info = await getJSON(`/api/explorer/model?${qs(source())}`);
     } catch (e) { root.replaceChildren(el('div', { class: 'msg error' }, e.message)); return; }
     X.key = null; X.result = null; X.selected = [];
     root.replaceChildren(layout());
@@ -262,7 +266,7 @@
   }
 
   function prepareGP() { // build and load the uncertain continuation's model in the background, before Simulate
-    api('/api/explorer/prepare', { method: 'POST', body: { project: X.app.project, run: X.app.run,
+    api('/api/explorer/prepare', { method: 'POST', body: { ...source(),
       grid: { t_end: Number($('#xp-tend').value) }, after_data: { mode: $('#xp-after').value } } }).catch(() => {});
   }
 
@@ -286,7 +290,7 @@
 
   function spec() {
     const p = $('#xp-preset').value;
-    const s = { project: X.app.project, run: X.app.run, preset: p,
+    const s = { ...source(), preset: p,
       grid: { t_end: Number($('#xp-tend').value), n: Number($('#xp-n').value), spacing: $('#xp-spacing').value },
       after_data: afterData(),
       bands: !!($('#xp-bands') && $('#xp-bands').checked) };
@@ -497,7 +501,7 @@
     if (box._done || box._busy) return;
     box._busy = true;
     try {
-      const r = await getJSON(`/api/explorer/latex?${qs({ project: X.app.project, run: X.app.run, id: v.id })}`);
+      const r = await getJSON(`/api/explorer/latex?${qs({ ...source(), id: v.id })}`);
       if (r.state === 'running') {
         box.dataset.note = 'the LaTeX of this model is being made by SBML2LaTeX (once per model) …';
         box._retry = setTimeout(() => { box._busy = false; if (box.isConnected && box.closest('details').open) typeset(box, v); }, 4000);
