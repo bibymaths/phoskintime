@@ -250,9 +250,9 @@ class _Handler(BaseHTTPRequestHandler):
         x = self.explorer
         names = lambda k: [v for v in q(k).split(",") if v]  # noqa: E731
         if path == "/api/explorer/model":
-            self._json_gz(200, x.model_info(q("project"), q("run")))
+            self._json_gz(200, x.model_info(q("project"), q("run"), q("bundle") or None))
         elif path == "/api/explorer/latex":
-            self._json(200, x.latex(q("project"), q("run"), q("id")))
+            self._json(200, x.latex(q("project"), q("run"), q("id"), q("bundle") or None))
         elif path == "/api/explorer/status":
             self._json(200, x.status())
         elif path == "/api/explorer/result":
@@ -290,6 +290,23 @@ class _Handler(BaseHTTPRequestHandler):
             s.check_upload(q("project"), q("role"), q("filename"), length)  # before the body is read
             data = self.rfile.read(length)
             self._json(200, s.save_upload(q("project"), q("role"), q("filename"), data))
+            return
+        if path == "/api/explorer/bundle":  # a run bundle dropped on the page, for the Explorer
+            length = self._length() if self.headers.get("Content-Length") else -1
+            s.check_bundle_upload(q("filename"), length)  # before the body is read
+            target = s.bundle_upload_path()
+            try:
+                with target.open("wb") as fh:
+                    left = length
+                    while left > 0:
+                        chunk = self.rfile.read(min(left, 1 << 20))
+                        if not chunk:
+                            raise ValueError("the upload ended early")
+                        fh.write(chunk)
+                        left -= len(chunk)
+                self._json(200, s.open_bundle(target, q("filename")))
+            finally:
+                target.unlink(missing_ok=True)
             return
         body = self._body_json()
         if path == "/api/project":

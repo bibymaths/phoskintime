@@ -169,6 +169,20 @@ Each map is checked against the SBGN-ML schema and the specification rules (libs
 are checked by `phoskintime export standards`. Every map names libsbgnpy and its notice in its notes. Nothing is
 sent outside the computer.
 
+### A run bundle in the Explorer
+
+A run bundle (`phoskintime bundle create <run> --zip`, the `.pkt.zip` phoskintime-vis reads) opens in the Explorer
+without a project: drop it anywhere on the app's page, or choose it with **choose a file** in step 6. The top bar then
+shows `bundle: <run>`; choosing a project or a run in steps 1–5 returns to the workspace.
+
+The app checks the bundle against its contract (schema and every file's sha256; contracts 1.0 and 1.1) and unpacks
+what the Explorer reads into `<workspace>/.explorer_bundles/<12 characters of the zip's sha256>/<run>/`, as the run
+folder has it: the model (`provenance/model/model.xml`, byte for byte), `metadata.json` (model family and baseline
+times), the observed fold changes (from `tables/trajectories`) and, when the bundle has them, the Laplace posterior
+draws (`arrays/posterior_draws`). Plots, observed points, bands, changepoints, definitions and the file names of figures
+and data are the same as for the run opened from the workspace. A bundle dropped again is not unpacked again. Bundles
+are made only from runs that finished (`model_trajectories.csv`); a bundle larger than 1 GB is refused.
+
 ### Formulas in LaTeX
 
 The definitions are typeset from [SBML2LaTeX](https://github.com/draeger-lab/SBML2LaTeX)

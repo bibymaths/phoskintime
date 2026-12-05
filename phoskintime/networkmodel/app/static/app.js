@@ -19,7 +19,7 @@ const LABELS = {
 const TABLES = [['parameters', 'Parameters and labels'], ['multistart', 'Multistart'], ['missing', 'Not in this run']];
 
 const state = { step: 'project', meta: null, project: null, info: null, settings: {}, run: null, runState: null,
-  results: null, table: 'parameters', timer: null, analysis: null, analysisTimer: null };
+  bundle: null, results: null, table: 'parameters', timer: null, analysis: null, analysisTimer: null };
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -97,7 +97,7 @@ function reachable(step) {
   switch (step) {
     case 'project': return true;
     case 'setup': case 'validation': case 'run': case 'results': return state.project !== null;
-    case 'explorer': return state.project !== null && state.run !== null;
+    case 'explorer': return state.bundle !== null || (state.project !== null && state.run !== null);
     default: return false;
   }
 }
@@ -121,7 +121,51 @@ function renderSteps() {
     b.classList.toggle('current', s === state.step);
     if (s === state.step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
   }
-  $('#project-chip').replaceChildren(state.project ? el('span', { class: 'badge running' }, state.project) : '');
+  $('#project-chip').replaceChildren(state.project ? el('span', { class: 'badge running' }, state.project) : '',
+    state.bundle ? el('span', { class: 'badge', title: `run bundle ${state.bundle.file}` }, `bundle: ${state.bundle.run}`) : '');
+}
+
+// ------------------------------------------------------------------------------------- run bundle (Explorer)
+
+// A run bundle (.pkt.zip, phoskintime bundle create --zip) dropped anywhere on the page, or chosen in step 6, opens in
+// the Explorer: the server checks it against its contract and unpacks what the Explorer reads; no project is needed.
+async function openBundle(file) {
+  const fail = (text) => { // shown in step 6, or as an alert when the bundle was dropped on another step
+    if (state.step === 'explorer') msg('#xp-bundle-msg', 'error', text); else window.alert(text);
+  };
+  if (!file || !/\.zip$/i.test(file.name)) {
+    fail(`${file ? file.name : 'the file'}: a run bundle is a .zip file (phoskintime bundle create --zip)`);
+    return;
+  }
+  if (state.step === 'explorer') msg('#xp-bundle-msg', 'ok', `opening ${file.name} …`);
+  document.body.classList.add('busy');
+  try {
+    const b = await api(`/api/explorer/bundle?${qs({ filename: file.name })}`, { method: 'POST', raw: file });
+    state.bundle = b;
+    msg('#xp-bundle-msg', '', '');
+    go('explorer');
+  } catch (e) { fail(`${file.name}: ${e.message}`); } finally { document.body.classList.remove('busy'); }
+}
+
+function bundleDrop() {
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); // a file dropped on the page is not opened by the browser in place of the app
+    const zip = [...(e.dataTransfer.items || [])].some((i) => i.kind === 'file');
+    e.dataTransfer.dropEffect = zip ? 'copy' : 'none';
+    document.body.classList.add('dropping');
+  });
+  window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    document.body.classList.remove('dropping');
+    if (e.target.closest && e.target.closest('input[type=file]')) return; // a file input takes its own drop
+    const file = [...e.dataTransfer.files].find((f) => /\.zip$/i.test(f.name)) || e.dataTransfer.files[0];
+    openBundle(file);
+  });
+  $('#bundle-file').addEventListener('change', (e) => { openBundle(e.target.files[0]); e.target.value = ''; });
 }
 
 // ---------------------------------------------------------------------------------------------- project
@@ -140,6 +184,7 @@ async function loadProjects() {
 
 function choose(project) {
   state.project = project;
+  state.bundle = null;
   state.info = null; state.run = null; state.runState = null; state.results = null;
   msg('#project-msg', '', '');
   go('setup');
@@ -292,6 +337,7 @@ async function start() {
   try {
     const s = await api('/api/run', { method: 'POST', body: { project: state.project, name: $('#run-name').value.trim() } });
     state.run = s.run;
+    state.bundle = null;
     state.results = null;
     showRun(s);
     pollRun();
@@ -391,7 +437,7 @@ async function loadRuns() {
     const r = await api(`/api/runs?${qs({ project: state.project })}`);
     $('#no-runs').hidden = r.runs.length > 0;
     $('#runs').replaceChildren(...r.runs.map((x) => el('button', {
-      type: 'button', class: x.run === state.run ? 'current' : '', onclick: () => { state.run = x.run; state.results = null; loadRuns(); } },
+      type: 'button', class: x.run === state.run ? 'current' : '', onclick: () => { state.run = x.run; state.bundle = null; state.results = null; loadRuns(); } },
     el('span', {}, x.run), el('span', {}, badge(x.state), ' ', el('span', { class: 'hint' },
       x.objective === null ? '' : `objective ${fmt(x.objective)}`, x.bundle ? ' · bundle' : '')))));
     if (state.run && r.runs.some((x) => x.run === state.run)) loadResults();
@@ -563,6 +609,7 @@ async function init() {
     localStorage.setItem('phoskintime-theme', next);
   });
   for (const b of $$('#steps button')) b.addEventListener('click', () => go(b.dataset.step));
+  bundleDrop();
   for (const b of $$('[data-goto]')) b.addEventListener('click', () => go(b.dataset.goto));
   $('#new-example').addEventListener('click', () => create(true));
   $('#new-own').addEventListener('click', () => create(false));

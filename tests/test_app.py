@@ -532,3 +532,119 @@ def test_sbgn_view_keeps_the_lists_and_counts_apart(monkeypatch, session):
     v = x.sbgn_view("k", "baseline", "pd")
     assert isinstance(v["glyphs"], list) and isinstance(v["arcs"], list)
     assert v["n_glyphs"] == len(v["glyphs"]) and v["n_arcs"] == len(v["arcs"]) and "König" in v["notice"]
+
+
+# ------------------------------------------------------------------------------- run bundle in the Explorer
+
+_SBML = ('<?xml version="1.0" encoding="UTF-8"?>\n<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" '
+         'version="2"><model id="phoskintime_distributive"/></sbml>\n')
+
+
+def _bundled_run(tmp_path, draws=True):
+    """A synthetic run with a model and (optionally) Laplace draws, and its bundle zip."""
+    import numpy as np
+    import pandas as pd
+
+    from phoskintime.common.bundle.build import make_bundle
+    from phoskintime.common.bundle.synthetic import write_synthetic_run
+
+    run = write_synthetic_run(tmp_path / "src" / "syn-run", git_commit="a" * 40)
+    (run / "model").mkdir(exist_ok=True)
+    (run / "model" / "model.xml").write_text(_SBML)
+    if draws:
+        names = list(pd.read_csv(run / "parameter_status.csv")["parameter"])
+        rng = np.random.default_rng(0)
+        df = pd.DataFrame({"chain": 0, **{n: rng.lognormal(size=12) for n in names[:-1]}})  # the last one fixed
+        (run / "posterior").mkdir(exist_ok=True)
+        df.to_csv(run / "posterior" / "posterior_samples.csv", index=False)
+    return run, make_bundle(run, tmp_path / "syn-run.pkt.zip", zip=True)
+
+
+def _open(session, zip_path, name="syn-run.pkt.zip"):
+    import shutil
+    up = session.bundle_upload_path()
+    shutil.copy(zip_path, up)
+    try:
+        return session.open_bundle(up, name)
+    finally:
+        up.unlink()
+
+
+def test_bundle_unpacks_what_the_explorer_reads_as_the_run_has_it(session, tmp_path):
+    import pandas as pd
+
+    from phoskintime.networkmodel.app.explorer import _baseline_times, _family, observed_points
+    from phoskintime.networkmodel.sim.run import load_draws
+
+    run, zip_path = _bundled_run(tmp_path)
+    b = _open(session, zip_path)
+    assert b["run"] == "syn-run" and b["draws"] is True and len(b["bundle"]) == 12
+    folder, name = session.bundle_dir(b["bundle"])
+    assert name == "syn-run" and session._inside(folder)
+    assert (folder / "model" / "model.xml").read_bytes() == (run / "model" / "model.xml").read_bytes()
+    assert (folder / "metadata.json").read_bytes() == (run / "metadata.json").read_bytes()
+    meta = json.loads((run / "metadata.json").read_text())
+    assert _baseline_times(folder) == (meta["effective_settings"].get("baseline_times") or {})
+    assert _family(folder, None) == meta["effective_settings"]["model"]
+    # observed points: the run's own observed values, every one of them, unchanged
+    traj = pd.read_csv(run / "model_trajectories.csv")
+    obs_col = next(c for c in ("value_obs", "observed", "fc_obs", "obs") if c in traj)
+    n_obs = int(traj[obs_col].notna().sum())
+    got = sum(len(pd.read_csv(f)) for f in (folder / "observations_scaled").glob("*.csv"))
+    assert got == n_obs
+    variables = [f"R_{p}" for p in pd.read_csv(folder / "observations_scaled" / "rna.csv")["protein"].unique()]
+    assert observed_points(folder, variables)
+    # posterior draws: the same values, rows and parameters as the run's (the fixed parameter is left out)
+    dr, db = load_draws(run, n=200), load_draws(folder, n=200)
+    assert sorted(dr.columns) == sorted(db.columns)
+    assert dr[sorted(dr.columns)].to_numpy().tobytes() == db[sorted(dr.columns)].to_numpy().tobytes()
+    # opened again: the same folder, not unpacked again
+    stamp = (folder / "model" / "model.xml").stat().st_mtime_ns
+    assert _open(session, zip_path) == b and (folder / "model" / "model.xml").stat().st_mtime_ns == stamp
+    assert not list((session.workspace / backend.BUNDLE_DIR).glob("incoming-*"))
+
+
+def test_bundle_without_draws_and_refused_bundles(session, tmp_path):
+    _, zip_path = _bundled_run(tmp_path, draws=False)
+    b = _open(session, zip_path)
+    assert b["draws"] is False
+    assert not (session.bundle_dir(b["bundle"])[0] / "posterior").exists()
+    with pytest.raises(UploadError) as e:
+        session.check_bundle_upload("run.tar.gz", 10)
+    assert e.value.status == 415
+    with pytest.raises(UploadError) as e:
+        session.check_bundle_upload("run.zip", backend.DEFAULT_MAX_BUNDLE_BYTES + 1)
+    assert e.value.status == 413
+    junk = tmp_path / "junk.zip"
+    junk.write_bytes(b"not a zip")
+    with pytest.raises(UploadError) as e:
+        _open(session, junk, "junk.zip")
+    assert e.value.status == 422
+    # a zip that is not a valid bundle (a file changed after bundling) is refused by the contract check
+    changed = tmp_path / "changed.zip"
+    with zipfile.ZipFile(zip_path) as zin, zipfile.ZipFile(changed, "w") as zout:
+        for i in zin.infolist():
+            data = zin.read(i)
+            zout.writestr(i, data + b" " if i.filename.endswith("provenance/metadata.json") else data)
+    with pytest.raises(UploadError) as e:
+        _open(session, changed, "changed.zip")
+    assert e.value.status == 422 and "sha256" in str(e.value)
+    for bad in ("../x", "ABCDEF123456", "", "0123456789ab/.."):
+        with pytest.raises((PathError, KeyError)):
+            session.bundle_dir(bad)
+
+
+def test_bundle_upload_over_http_opens_the_explorer_source(server, tmp_path):
+    session, base = server
+    _, zip_path = _bundled_run(tmp_path)
+    h = {"X-PhosKinTime-Token": session.token}
+    code, body = _req(base + "/api/explorer/bundle?filename=syn-run.pkt.zip", data=zip_path.read_bytes(), headers=h)
+    assert code == 200, body
+    b = json.loads(body)
+    assert b["run"] == "syn-run" and b["draws"] is True
+    code, _ = _req(base + "/api/explorer/bundle?filename=syn-run.pkt.zip", data=zip_path.read_bytes())
+    assert code == 403  # the session token is needed
+    code, _ = _req(base + "/api/explorer/bundle?filename=x.txt", data=b"x", headers=h)
+    assert code == 415
+    code, body = _req(base + "/api/explorer/model?bundle=0123456789ab", headers=h)
+    assert code == 404
