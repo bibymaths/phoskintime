@@ -122,7 +122,6 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     from dataclasses import replace
 
     from sbmlsim.fit.options import ObjectiveType
-    from sbmlsim.fit.result import OptimizationResult
 
     from phoskintime.networkmodel.exchange.petab import load_sbmlsim
     from phoskintime.networkmodel.run.options import from_run
@@ -150,7 +149,7 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     runs.mkdir(parents=True, exist_ok=True)
     done_before = set()
     if any(runs.glob("*_run_*.json")):
-        done_before = {int(r) for r in OptimizationResult.from_directory(runs).df_fits["run"]}
+        done_before = {int(r) for r in fs.run_table(runs)["run"]}
     missing = [k for k in range(int(n_starts)) if k not in done_before]
     workers = 1 if bool(opts.get("fit_serial", False)) else max(1, min(int(cores), len(missing) or 1))
     if float(opts.get("fit_timeout", 0.0) or 0.0) > 0:
@@ -172,7 +171,7 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
                     max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
                 for _ in pool.map(_one_start, *zip(*jobs)):
                     pass
-    df = OptimizationResult.from_directory(runs).df_fits.sort_values("run").reset_index(drop=True)
+    df = fs.run_table(runs).sort_values("run").reset_index(drop=True)
     runtime = time.perf_counter() - t0
     repeats = [{"start_id": int(r["run"]), "values": {c: r[c] for c in df.columns}, "cost": float(r["cost"]),
                 "success": bool(r.get("success", True)), "runtime_seconds": float(r.get("duration", float("nan"))),

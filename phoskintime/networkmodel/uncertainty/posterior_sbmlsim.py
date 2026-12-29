@@ -130,7 +130,6 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
     from sbmlsim.fit.parameters import ParameterSet
     from phoskintime.networkmodel.exchange.petab import load_sbmlsim
     from sbmlsim.fit.posterior import posterior_laplace
-    from sbmlsim.fit.result import OptimizationResult
 
     from phoskintime.networkmodel.fit import fit_sbmlsim as fs
     from phoskintime.networkmodel.exchange.petab import name_map_of
@@ -157,7 +156,7 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
     multistart = json.loads((run / "metadata.json").read_text())["multistart"]
     # the scipy engine stores its starts as sbmlsim runs in a folder of its own (fit_scipy.RUNS_DIR)
     runs = multistart.get("runs_dir", fs.RUNS_DIR) if multistart.get("engine") == "scipy" else fs.RUNS_DIR
-    fits = OptimizationResult.from_directory(run / runs).df_fits
+    fits = fs.run_table(run / runs)  # "run" is the start's index, as best_start_id is
     best_id = int(multistart["best_start_id"])
     best = fits[fits["run"] == best_id].iloc[0]
     pids = [p.pid for p in problem.parameters]

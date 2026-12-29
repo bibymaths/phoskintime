@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **Bug fix: a resumed fit identifies its starts by the index in the run file's name.** With a run file missing, the
+  sbmlsim and scipy engines took the position among the files as the start, skipping the missing one and rerunning
+  another (the Laplace posterior could likewise read the wrong start as the best).
 - **An opt-in backend (`backend = "core"`, `--backend core`; default `sbmlsim`).** Simulations, exports and point evaluations run in
   phoskintime-core where the package (extra `core`, not yet published) is installed and takes the model;
   roadrunner computes them otherwise, with a logged reason, and computes everything else as before. A model with

@@ -194,6 +194,18 @@ def run_options(eff: dict) -> dict:
     return out
 
 
+def run_table(runs: Path):
+    """``df_fits`` of the sbmlsim runs in ``runs``, ``run`` = the start's index in its file's name
+    (``<id>_run_<k>.json``). sbmlsim's own ``run`` is the position among the files read, ordered by that index, so the
+    two differ when a run's file is missing."""
+    from sbmlsim.fit.result import OptimizationResult
+
+    df = OptimizationResult.from_directory(runs).df_fits
+    index = sorted(int(p.stem.rpartition("_")[2]) for p in runs.glob("*.json"))
+    df["run"] = [index[k] for k in df["run"]]
+    return df
+
+
 def fit_settings(eff: dict) -> dict:
     """What the run's options say about ``sbmlsim.fit.options.FitSettings``: the loss and the residual.
 
@@ -244,7 +256,6 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
 
     from sbmlsim.fit.options import ObjectiveType
     from phoskintime.networkmodel.exchange.petab import load_sbmlsim
-    from sbmlsim.fit.result import OptimizationResult
     from sbmlsim.fit.runner import run_optimization
 
     out = Path(output_dir)
@@ -266,8 +277,7 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     runs.mkdir(parents=True, exist_ok=True)
     done_before = set()
     if any(runs.glob("*_run_*.json")):
-        prev = OptimizationResult.from_directory(runs)
-        done_before = {int(r) for r in prev.df_fits["run"]}
+        done_before = {int(r) for r in run_table(runs)["run"]}
     missing = [k for k in range(int(n_starts)) if k not in done_before]
     t0 = time.perf_counter()
     if missing:
@@ -280,8 +290,7 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
         run_optimization(problem, settings, size=int(n_starts), seed=int(seed), n_cores=int(cores),
                          show_progress=shown(eff.get("progress")), runs_dir=runs, indices=missing,
                          **run_options(eff), **lsq_options(eff, len(problem.parameters)))
-    result = OptimizationResult.from_directory(runs)
-    df = result.df_fits.sort_values("run").reset_index(drop=True)
+    df = run_table(runs).sort_values("run").reset_index(drop=True)
     runtime = time.perf_counter() - t0
 
     repeats = [{"start_id": int(r["run"]), "values": {c: r[c] for c in df.columns}, "cost": float(r["cost"]),
