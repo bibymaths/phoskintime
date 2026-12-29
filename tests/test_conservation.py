@@ -169,7 +169,7 @@ def test_a_failed_solve_says_which_method_and_returns_none(pool, method):
     assert LABELS[method] in m.last_steady_state["error"] and "phoskintime_distributive" in m.last_steady_state["error"]
 
 
-def test_a_naive_newton_is_singular_on_the_pool_and_the_reduced_system_is_not(pool):
+def test_a_naive_newton_is_singular_on_the_pool_and_the_reduced_system_is_not(pool, monkeypatch):
     """The full Jacobian of a conserved pool has one zero eigenvalue per law (Γ J = 0), so a Newton step on the full
     system is singular; on the conservation-reduced system (Zᵀ J Z, Z a basis of null Γ) it is regular, and the polish
     from the simulated point keeps every conserved total."""
@@ -178,6 +178,7 @@ def test_a_naive_newton_is_singular_on_the_pool_and_the_reduced_system_is_not(po
                                                      rates_function)
 
     sys_ = pool.sys
+    monkeypatch.setattr(sys_, "backend", "sbmlsim", raising=False)  # roadrunner only: reads the polish record and its rates
     m = model_of(sys_)
     guess = np.asarray(sys_.y0(), float)
     y = m.steady_state(sys_, t0=0.0, guess=guess, tol=1e-8, options=SteadyStateOptions(method="simulation"))

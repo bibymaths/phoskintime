@@ -178,6 +178,7 @@ def test_the_methods_agree_and_the_polish_lowers_the_norm(model_id):
     from phoskintime.networkmodel.sim.steady import SteadyStateOptions
 
     sys_, sm = _small(model_id)
+    sys_.backend = "sbmlsim"  # roadrunner only: the core's rest search has no polish record
     g = np.ones(sys_.idx.state_dim)
     out, recs = {}, {}
     for method in ("simulation", "simulation+newton", "newton"):
@@ -202,6 +203,7 @@ def test_a_polish_that_does_not_lower_the_norm_is_not_kept(monkeypatch):
     from phoskintime.networkmodel.sim import steady as S
 
     sys_, sm = _small(0)
+    sys_.backend = "sbmlsim"  # roadrunner only: patches PhosKinTime's Newton polish
     real = S.newton_polish
 
     def worse(F, y, Z, **kw):
@@ -220,6 +222,7 @@ def test_a_polish_that_does_not_lower_the_norm_is_not_kept(monkeypatch):
 
 def test_an_unstable_rest_point_is_refused_with_the_reason(monkeypatch):
     sys_, sm = _small(0)
+    sys_.backend = "sbmlsim"  # roadrunner only: patches SbmlModel._stability
     monkeypatch.setattr(type(sm), "_stability", lambda *a: {"max_real_eigenvalue": 0.5, "checked": True,
                                                              "of": "full system"})
     assert sm.steady_state(sys_, t0=0.0, guess=np.ones(sys_.idx.state_dim), tol=1e-8) is None
@@ -264,6 +267,7 @@ def test_rest_report_skips_the_eigenvalues_above_the_size_limit(monkeypatch):
     from phoskintime.networkmodel.sim import steady as S
 
     sys_, sm = _small(0)
+    sys_.backend = "sbmlsim"  # roadrunner only: patches sim.steady.EIGEN_MAX_STATES (a constant; the core has its own)
     y = sm.steady_state(sys_, t0=0.0, guess=np.ones(sys_.idx.state_dim), tol=1e-8)
     rep = sm.rest_report(sys_, 0.0, y)
     assert rep["max_real_eigenvalue"] < 0 and rep["eigenvalues"] == "full system"
