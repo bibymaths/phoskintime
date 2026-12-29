@@ -4,7 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
-- **An opt-in backend (`backend = "core"`, `--backend core`; default `sbmlsim`).** Simulations and point evaluations run in
+- **An opt-in backend (`backend = "core"`, `--backend core`; default `sbmlsim`).** Simulations, exports and point evaluations run in
   phoskintime-core where the package (extra `core`, not yet published) is installed and takes the model;
   roadrunner computes them otherwise, with a logged reason, and computes everything else as before.
   `metadata.json` `backend` records it. Without the option nothing changes.

@@ -345,16 +345,11 @@ def evaluate(model: RunModel, times) -> dict:
               "S_all": [sid("S", g, str(site)) for i, g in enumerate(genes) for site in idx.sites[i]],
               "TF_inputs": [sid("TFinput", g) for g in genes], "synth": [sid("synth", g) for g in genes],
               "P_vec": _driver_ids(model, plan), "TFD": tfd, "rates": [r.id for r in plan.reactions]}
-    rr = sm.rr
-    sm.start(model.sys, float(times[0]), model.y0)
-    rr.integrator.relative_tolerance = float(s["rtol"])
-    rr.integrator.absolute_tolerance = float(s["atol"])
-    rr.integrator.maximum_num_steps = int(s["max_steps"])
     extra = [x for ids in groups.values() for x in ids]
-    rr.timeCourseSelections = ["time"] + sm.state_map + extra
-    res = np.asarray(rr.simulate(times=[float(x) for x in times]), dtype=np.float64)
-    Y = res[:, 1:1 + len(sm.state_map)]
-    out, col = {}, 1 + len(sm.state_map)
+    res = sm.trajectory(model.sys, times, model.y0, extra, rtol=float(s["rtol"]), atol=float(s["atol"]),
+                        max_steps=int(s["max_steps"]))
+    Y = res[:, :len(sm.state_map)]
+    out, col = {}, len(sm.state_map)
     for name, ids in groups.items():
         out[name] = res[:, col:col + len(ids)]
         col += len(ids)

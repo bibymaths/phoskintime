@@ -70,14 +70,10 @@ def _transcription_gain(ode_sys, idx, time_grid):
     from phoskintime.networkmodel.sim.simulate_sbml import model_of
 
     sm = model_of(ode_sys)
-    rr = sm.rr
     t = np.asarray(time_grid, dtype=float)
-    sm.start(ode_sys, float(t[0]), ode_sys.y0())
-    rr.integrator.relative_tolerance = float(ODE_REL_TOL)
-    rr.integrator.absolute_tolerance = float(ODE_ABS_TOL)
-    rr.integrator.maximum_num_steps = int(ODE_MAX_STEPS)
-    rr.timeCourseSelections = ["time"] + [sid("synth", g) for g in ode_sys.idx.proteins]
-    synth = np.asarray(rr.simulate(times=[float(x) for x in t]), dtype=float)[:, 1:]
+    ids = [sid("synth", g) for g in ode_sys.idx.proteins]
+    synth = sm.trajectory(ode_sys, t, ode_sys.y0(), ids, rtol=float(ODE_REL_TOL), atol=float(ODE_ABS_TOL),
+                          max_steps=int(ODE_MAX_STEPS))[:, len(sm.state_map):]
     return synth.max(axis=0) / np.maximum(np.asarray(ode_sys.A_i, dtype=float), 1e-300)
 
 

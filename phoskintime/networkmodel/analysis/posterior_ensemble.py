@@ -324,15 +324,8 @@ class Run:
 
     def simulate(self, times, y0, extra: list[str]) -> np.ndarray:
         """The SBML model with the System's current parameters from ``y0`` at ``times`` (first = start): states in
-        PhosKinTime's order, then the ``extra`` selections (``SbmlModel.simulate`` with more selections)."""
-        m, rr = self.model, self.model.rr
-        m.start(self.sys, float(times[0]), y0)
-        integ = rr.integrator
-        integ.relative_tolerance = self.tol["rtol"]
-        integ.absolute_tolerance = self.tol["atol"]
-        integ.maximum_num_steps = self.tol["max_steps"]
-        rr.timeCourseSelections = ["time"] + list(m.state_map) + list(extra)
-        return np.asarray(rr.simulate(times=[float(x) for x in times]), dtype=float)[:, 1:]
+        PhosKinTime's order, then the ``extra`` selections (``SbmlModel.trajectory``)."""
+        return self.model.trajectory(self.sys, times, y0, extra, **self.tol)
 
     def flux_ids(self, gene: str, site: str) -> list[str]:
         """Reaction ids of the phosphorylation of a site (one per pattern in the combinatorial model)."""

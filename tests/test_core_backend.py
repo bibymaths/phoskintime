@@ -289,3 +289,77 @@ def test_the_rest_report_stays_on_roadrunner():
     sys_.backend = "core"
     assert sm.rest_report(sys_, 0.0, y) == want
     assert _point_used() == {"core": 0, "sbmlsim": 0, "fallback_reasons": []}
+
+
+@needs_core
+def test_the_core_runtime_reproduces_the_golden_trajectories():
+    from phoskintime.networkmodel.sim import conformance
+
+    r = conformance.run(runtimes=("core",))
+    assert set(r["model"]) == set(conformance.MODELS)
+    assert r["ok"].eq(True).all(), r.to_string()
+
+
+def test_the_core_runtime_is_reported_as_skipped_without_the_package(monkeypatch):
+    from phoskintime.networkmodel.sim import conformance
+
+    monkeypatch.setattr(conformance, "find_spec", lambda name: None)
+    r = conformance.run(runtimes=("core",))
+    assert r["ok"].isna().all() and r["note"].str.startswith("skipped").all()
+
+
+def _tables(sm, sys_):
+    """The trajectory with rules and a reaction, as the exports read it (SbmlModel.trajectory), per backend."""
+    import libsbml
+
+    model = libsbml.readSBMLFromString(sm.sbml).getModel()
+    ids = _rule_ids(sm) + [r.getId() for r in model.getListOfReactions()]
+    out = {}
+    for backend in ("sbmlsim", "core"):
+        sys_.backend = backend
+        out[backend] = sm.trajectory(sys_, TIMES, sys_.y0(), ids, **TOL)
+    return out, ids
+
+
+@needs_core
+@FAMILIES
+def test_trajectories_with_rules_and_reactions(model_id):
+    sys_, sm = _small(model_id)
+    out, ids = _tables(sm, sys_)
+    assert out["core"].shape == (TIMES.size, sys_.idx.state_dim + len(ids))
+    _assert_close(out["sbmlsim"], out["core"])
+    used = _used()
+    assert used["core"] == 1 and used["sbmlsim"] == 0, used
+
+
+def test_trajectory_of_one_time_is_the_start():
+    sys_, sm = _small(0)
+    ids = _rule_ids(sm)[:3]
+    sys_.backend = "sbmlsim"
+    got = sm.trajectory(sys_, [0.0], sys_.y0(), ids, **TOL)
+    assert got.shape == (1, sys_.idx.state_dim + 3)
+    assert np.array_equal(got[0, :sys_.idx.state_dim], sys_.y0())
+    assert np.array_equal(got[0, sys_.idx.state_dim:], sm.values(sys_, 0.0, sys_.y0(), ids))
+
+
+@needs_core
+def test_the_export_tables_and_time_resolved_of_one_run(tmp_path):
+    """The users of ``trajectory`` on one invented run: assignment exports and the time-resolved evaluation."""
+    from phoskintime.networkmodel.run import api
+    from phoskintime.networkmodel.run.export import assignment_ids, export_assignments
+    from phoskintime.networkmodel.sim.simulate_sbml import model_of
+    from tests.synthetic_network import write_network, write_network_config
+
+    paths = write_network(tmp_path / "in", 6, seed=3)
+    conf = write_network_config(tmp_path / "in", paths)
+    out = {}
+    for backend in ("sbmlsim", "core"):
+        prob = api.problem(conf, ["--initial-condition-policy", "data", "--backend", backend],
+                           work_dir=tmp_path / backend)
+        s = prob.sys
+        ids = assignment_ids(s.idx, "S", "site") + assignment_ids(s.idx, "K", "kinase")
+        out[backend] = export_assignments(s, ids, TIMES)
+        assert out[backend].shape == (TIMES.size, len(ids))
+        assert model_of(s).state_map  # the model of this backend's System
+    _assert_close(out["sbmlsim"], out["core"])
+    assert _used()["core"] == 1

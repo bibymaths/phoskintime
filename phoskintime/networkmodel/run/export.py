@@ -577,7 +577,7 @@ def export_results(
 
 
 def export_assignments(sys, ids, times) -> np.ndarray:
-    """Values of assignment rules of the System's SBML model at ``times``, as roadrunner computes them.
+    """Values of assignment rules of the System's SBML model at ``times``, as the run's backend computes them.
 
     The rules are the model's own (a kinase drive ``K_<k>``, a site drive ``S_<gene>_<site>``, a TF input, a synthesis
     rate): one solve from the System's initial state with the System's current parameters, reporting ``ids``. Correct
@@ -597,17 +597,10 @@ def export_assignments(sys, ids, times) -> np.ndarray:
     if not ids:
         return np.empty((times.size, 0))
     m = model_of(sys)
-    rr = m.rr
-    m.start(sys, float(times[0]), np.asarray(sys.y0(), dtype=float))
     rc = _run_config.of(sys)
-    rr.integrator.relative_tolerance = float(rc.ODE_REL_TOL)
-    rr.integrator.absolute_tolerance = float(rc.ODE_ABS_TOL)
-    rr.integrator.maximum_num_steps = int(rc.ODE_MAX_STEPS)
-    rr.timeCourseSelections = ["time"] + list(ids)
-    if times.size == 1:
-        return np.array([[float(rr[i]) for i in ids]])
-    res = np.asarray(rr.simulate(times=[float(x) for x in times]), dtype=np.float64)
-    return res[:, 1:]
+    res = m.trajectory(sys, times, np.asarray(sys.y0(), dtype=float), ids, rtol=float(rc.ODE_REL_TOL),
+                       atol=float(rc.ODE_ABS_TOL), max_steps=int(rc.ODE_MAX_STEPS))
+    return res[:, len(m.state_map):]
 
 
 def assignment_ids(idx, aid: str, per: str) -> list[str]:

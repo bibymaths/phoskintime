@@ -42,6 +42,7 @@ def test_conformance_every_runtime_reproduces_the_golden_trajectories():
     r = conformance.run()
     assert not (r["ok"] == False).any(), r[r["ok"] == False].to_string()  # noqa: E712
     assert set(r["model"]) == set(conformance.MODELS)
+    assert set(r["runtime"]) == set(conformance.RUNTIMES)  # "core" too: ok None (skipped) without the package
     if node() is not None:
         assert (r[r.runtime == "browser"]["max_rel_diff"] <= conformance.TOLERANCE_REL).all()
 

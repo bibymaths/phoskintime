@@ -46,7 +46,8 @@ def _parser() -> argparse.ArgumentParser:
     web.add_argument("--out", type=Path, required=True)
     web.add_argument("--check", action="store_true", help="go/no-go: size, speed and agreement (needs Node.js)")
     conf = sub.add_parser("conformance", help="every runtime must reproduce the golden trajectories")
-    conf.add_argument("--runtimes", default="roadrunner,sbmlsim,browser")
+    conf.add_argument("--runtimes", default="roadrunner,sbmlsim,browser",
+                      help="comma separated; also: core (the optional package phoskintime-core)")
     return ap
 
 

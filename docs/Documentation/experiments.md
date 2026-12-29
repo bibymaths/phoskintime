@@ -148,3 +148,4 @@ phoskintime simulate conformance
 
 runs golden experiments on small synthetic networks of every model family in libroadrunner (PhosKinTime's own
 engine), sbmlsim and the browser engine. Each must reproduce the golden trajectories within 1e-6 relative.
+`--runtimes roadrunner,core` also checks phoskintime-core, the optional backend (skipped where it is not installed).

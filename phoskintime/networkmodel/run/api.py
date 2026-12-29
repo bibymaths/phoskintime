@@ -1503,8 +1503,9 @@ def conformance(runtimes=("roadrunner", "sbmlsim", "browser")):
     (`phoskintime.networkmodel.sim.conformance.run`).
 
     Args:
-        runtimes (Iterable[str]): ``roadrunner``, ``sbmlsim`` and ``browser`` (the browser engine needs Node.js;
-            without it its rows are skipped, ``ok`` None).
+        runtimes (Iterable[str]): ``roadrunner``, ``sbmlsim``, ``browser`` (the browser engine needs Node.js;
+            without it its rows are skipped, ``ok`` None) and, not by default, ``core`` (the optional package
+            phoskintime-core; skipped the same way).
 
     Returns:
         pandas.DataFrame: One row per runtime, model and scenario: ``max_rel_diff``, ``ok`` and ``note``. The command

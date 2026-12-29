@@ -3,8 +3,9 @@
 ``golden/`` holds the SBML models of small synthetic networks of every model family (invented rates) and the
 reference trajectories of a fixed set of experiments, computed with libroadrunner, the engine PhosKinTime fits
 with. A runtime passes when every trajectory agrees within ``TOLERANCE_REL`` of the largest value of the scenario.
-Runtimes: ``roadrunner`` (PhosKinTime's own), ``sbmlsim`` (local experiments) and ``browser`` (the WebAssembly
-engine under Node.js; skipped, and reported as skipped, without Node.js). ``tools/build_sim_golden.py`` rebuilds
+Runtimes: ``roadrunner`` (PhosKinTime's own), ``sbmlsim`` (local experiments), ``browser`` (the WebAssembly
+engine under Node.js; skipped, and reported as skipped, without Node.js) and ``core`` (phoskintime-core, the
+optional backend; skipped the same way where it is not installed). ``tools/build_sim_golden.py`` rebuilds
 the golden files when the model's mathematics changes on purpose.
 
 See Also:
@@ -15,6 +16,7 @@ See Also:
 """
 from __future__ import annotations
 
+from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +29,7 @@ from phoskintime.networkmodel.sim.web import WebError, node, simulate_node
 
 GOLDEN = Path(__file__).resolve().parent / "golden"
 MODELS = ("distributive", "sequential", "combinatorial", "saturation")
-RUNTIMES = ("roadrunner", "sbmlsim", "browser")
+RUNTIMES = ("roadrunner", "sbmlsim", "browser", "core")
 TOLERANCE_REL = 1e-6
 
 
@@ -62,10 +64,38 @@ def simulate_roadrunner(model: FittedModel, exp: Experiment) -> dict:
     return out
 
 
+def simulate_core(model: FittedModel, exp: Experiment) -> dict:
+    """``{scenario: values (time x variable)}`` of an experiment in phoskintime-core (the optional backend).
+
+    Raises:
+        RuntimeError: The core refuses the model or a solve fails.
+    """
+    from phoskintime_core import Model
+    from phoskintime_core._core import CoreError
+
+    from phoskintime.networkmodel.sim.core_runtime import METHOD
+
+    variables = outputs(model)
+    out = {}
+    for scenario, perts in exp.scenarios():
+        before, timed = parameter_changes(model, perts)
+        times = sorted({float(t) for t in times_for(exp, model)} | {0.0})
+        try:
+            out[scenario] = np.asarray(Model.from_sbml(apply_structure(model, perts)).simulate(
+                np.asarray(times), constants=before, changes=[(t, v) for t, v in timed if t < times[-1]],
+                selections=variables, t0=0.0, rtol=TOLERANCES["relative_tolerance"],
+                atol=TOLERANCES["absolute_tolerance"], method=METHOD, max_steps=100000))
+        except CoreError as exc:
+            raise RuntimeError(f"phoskintime-core: {exc}") from exc
+    return out
+
+
 def _run(runtime: str, model: FittedModel, experiments) -> dict:
     variables = outputs(model)
     if runtime == "roadrunner":
         return {k: v for e in experiments for k, v in simulate_roadrunner(model, e).items()}
+    if runtime == "core":
+        return {k: v for e in experiments for k, v in simulate_core(model, e).items()}
     if runtime == "sbmlsim":
         t = simulate(model, experiments).trajectories
         return {s: g.pivot(index="time", columns="variable", values="value")[variables].to_numpy(float)
@@ -90,6 +120,10 @@ def run(runtimes=RUNTIMES, models=MODELS) -> pd.DataFrame:
             if runtime == "browser" and node() is None:
                 rows.append({"runtime": runtime, "model": name, "scenario": "*", "max_rel_diff": np.nan, "ok": None,
                              "note": "skipped: Node.js not installed"})
+                continue
+            if runtime == "core" and find_spec("phoskintime_core") is None:
+                rows.append({"runtime": runtime, "model": name, "scenario": "*", "max_rel_diff": np.nan, "ok": None,
+                             "note": "skipped: phoskintime_core not installed"})
                 continue
             try:
                 got = _run(runtime, model, experiments)
