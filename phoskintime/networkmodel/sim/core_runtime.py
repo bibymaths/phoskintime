@@ -1,7 +1,10 @@
 """The optional phoskintime-core backend (run option ``backend = "core"``; default "sbmlsim": libroadrunner).
 
-So far the core serves plain simulation (``SbmlModel.simulate``) and point evaluations (``SbmlModel.rates`` and
-``values``): steady states, rest reports, exports and fits stay on roadrunner / sbmlsim whatever ``backend`` says.
+So far the core serves plain simulation (``SbmlModel.simulate``), the start state of the per-layer rule
+(``initial_state``) and point evaluations (``SbmlModel.rates`` and ``values``). A model with initial assignments takes
+``y0`` as its initial amounts in the core (``y0_mode="initial"``), as ``SbmlModel.start`` does; its point evaluations
+stay on roadrunner where they read quantities evaluated at the start, which the core's ``rhs`` and ``values`` take no
+start state for. Steady states, rest reports, exports and fits stay on roadrunner / sbmlsim whatever ``backend`` says.
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -55,13 +58,19 @@ def record() -> dict:
 class CoreSimulator:
     """The core backend of one SBML model; built on the first simulation under ``backend = "core"``."""
 
-    def __init__(self, sbml: str, plan, initial_reason: str | None):
-        """``initial_reason``: why the model cannot take ``y0`` as its state in the core (None: it can)."""
+    def __init__(self, sbml: str, plan, *, initial: bool, point_reason: str | None):
+        """``initial``: the model has initial assignments, so ``y0`` is its initial amounts (``y0_mode="initial"``);
+        ``point_reason``: why its point evaluations stay on roadrunner (None: the core takes them)."""
         self.model = None
-        self.reason = initial_reason
+        self.reason = None
+        self.point_reason = point_reason
+        self.y0_mode = "initial" if initial else "state"
+        #: delay-chain stages: states of the core model after the System's, started at their initial assignments
+        self._stages = list(getattr(plan, "rate_rules", None) or {})
+        self._n = len(plan.state_map)
+        #: the stages' values at the last time of the last ``simulate`` (stage id -> value)
+        self.final_stages: dict = {}
         self._logged: set[str] = set()
-        if initial_reason is not None:
-            return
         try:
             from phoskintime_core import Model
             from phoskintime_core._core import InvalidError, UnsupportedError  # not exported by the package
@@ -70,7 +79,7 @@ class CoreSimulator:
             self.reason = f"phoskintime_core is not importable ({exc})"
             return
         try:
-            self.model = Model.from_sbml(sbml, state_order=list(plan.state_map),
+            self.model = Model.from_sbml(sbml, state_order=list(plan.state_map) + self._stages,
                                          breakpoints=plan_extras(plan)["breakpoints"])
         except (UnsupportedError, InvalidError) as exc:
             self.reason = f"the core refuses the model: {exc}"
@@ -104,6 +113,9 @@ class CoreSimulator:
 
     def _point(self, constants: dict, call) -> np.ndarray | None:
         """``call(model)``, a point evaluation, or None: the caller uses roadrunner (reason logged)."""
+        if self.model is not None and self.point_reason is not None:
+            self._fallback(self.point_reason, "point_evaluation")
+            return None
         if not self._usable(constants, "point_evaluation"):
             return None
         from phoskintime_core._core import CoreError, InputError, InvalidError, UnsupportedError
@@ -126,6 +138,16 @@ class CoreSimulator:
         """The values of ``ids`` at (t, y), or None (roadrunner)."""
         return self._point(constants, lambda m: m.values(float(t), y, list(ids), constants=constants))
 
+    def _full(self, y0: np.ndarray) -> np.ndarray:
+        """``y0`` with the delay-chain stages' entries, which their initial assignments replace."""
+        y0 = np.asarray(y0, dtype=float)
+        return np.concatenate([y0, np.zeros(len(self._stages))]) if self._stages else y0
+
+    def initial_state(self, constants: dict, t0: float, y0: np.ndarray) -> np.ndarray | None:
+        """The state a solve from ``y0`` starts at (initial assignments evaluated from it), or None: roadrunner."""
+        out = self._point(constants, lambda m: m.initial_state(float(t0), constants=constants, y0=self._full(y0)))
+        return None if out is None else out[:self._n]
+
     def simulate(self, constants: dict, t: np.ndarray, y0: np.ndarray, *, rtol: float, atol: float,
                  max_steps: int, selections: list | None = None) -> np.ndarray | None:
         """Rows at ``t`` (first time = start) from ``y0``, or None: the caller uses roadrunner (reason logged).
@@ -137,6 +159,10 @@ class CoreSimulator:
             return None
         from phoskintime_core._core import CoreError, InputError, InvalidError, UnsupportedError
 
+        y0 = self._full(y0)
+        width = None if selections is None else len(selections)
+        if selections is not None and self._stages:
+            selections = list(selections) + self._stages
         if selections is not None:  # an id the core does not select: seen here, before the solve
             try:
                 self.model.values(float(t[0]), y0, list(selections), constants=constants)
@@ -145,11 +171,15 @@ class CoreSimulator:
                 return None
         try:
             out = self.model.simulate(t, constants=constants, y0=y0, t0=float(t[0]), selections=selections,
-                                      rtol=float(rtol), atol=float(atol), method=METHOD, max_steps=int(max_steps))
+                                      y0_mode=self.y0_mode, rtol=float(rtol), atol=float(atol), method=METHOD,
+                                      max_steps=int(max_steps))
         except (UnsupportedError, InvalidError) as exc:
             self._fallback(f"the core refuses the call: {exc}")
             return None
         except CoreError as exc:
             raise RuntimeError(f"phoskintime-core: {exc}") from exc
         self._count("simulation")
-        return np.asarray(out, dtype=float)
+        out = np.asarray(out, dtype=float)
+        if self._stages:  # without selections the stages follow the System's states, else the selected ids
+            self.final_stages = dict(zip(self._stages, out[-1, -len(self._stages):]))
+        return out[:, :self._n if width is None else width]

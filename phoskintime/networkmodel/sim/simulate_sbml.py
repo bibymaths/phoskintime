@@ -8,8 +8,8 @@ state, and integrates with CVODE.
 
 Entry points: ``simulate`` (trajectory at given times, PhosKinTime's state order) and ``rates`` (dy/dt at (t, y)).
 
-With the run option ``backend = "core"``, ``simulate``, ``trajectory``, ``rates`` and ``values`` run in
-phoskintime-core where it can (``sim.core_runtime``); steady states and rest reports stay on roadrunner.
+With the run option ``backend = "core"``, ``simulate``, ``trajectory``, ``initial_state``, ``rates`` and
+``values`` run in phoskintime-core where it can (``sim.core_runtime``); steady states and rest reports stay on roadrunner.
 
 See Also:
     - [libRoadRunner](https://github.com/sys-bio/roadrunner) ([Welsh et al. 2023](https://doi.org/10.1093/bioinformatics/btac770)):
@@ -248,6 +248,12 @@ class SbmlModel:
         the System's current parameters (KNOWN_ISSUES N18); ``y0`` itself for a model without them."""
         if not self._rest_pos.size:
             return np.asarray(y0, dtype=float).copy()
+        core = self._core_simulator(sys)
+        # a model with point_reason starts rr as before: its later point evaluations read that start's quantities
+        if core is not None and core.point_reason is None:
+            out = core.initial_state(self._constants(sys), t0, np.asarray(y0, dtype=float))
+            if out is not None:
+                return out
         return self.start(sys, float(t0), y0)
 
     def _set_state(self, y) -> None:
@@ -269,7 +275,8 @@ class SbmlModel:
         t = np.asarray(times, dtype=float)
         ids = list(ids)
         rr = self.rr
-        y0 = self.start(sys, float(t[0]), np.asarray(y0, dtype=float))
+        given = np.asarray(y0, dtype=float)
+        y0 = self.start(sys, float(t[0]), given)  # also under the core: point evaluations read this start on rr
         integ = rr.integrator
         integ.relative_tolerance = float(rtol)
         integ.absolute_tolerance = float(atol)
@@ -278,9 +285,12 @@ class SbmlModel:
             return np.concatenate([y0, [float(rr[i]) for i in ids]])[None, :]
         core = self._core_simulator(sys)
         if core is not None:
-            out = core.simulate(self._constants(sys), t, y0, rtol=rtol, atol=atol, max_steps=max_steps,
+            # with initial assignments the core takes the given start and evaluates them itself (y0_mode="initial")
+            out = core.simulate(self._constants(sys), t, given if self._initial else y0, rtol=rtol, atol=atol, max_steps=max_steps,
                                 selections=self.state_map + ids if ids else None)
             if out is not None:
+                for stage, value in core.final_stages.items():  # as a roadrunner solve leaves them, for rates()
+                    rr.model[stage] = float(value)
                 return out
         rr.timeCourseSelections = ["time"] + self.state_map + ids
         out = np.asarray(rr.simulate(times=[float(x) for x in t]), dtype=float)
@@ -294,10 +304,12 @@ class SbmlModel:
             return None
         with _BUILD_LOCK:
             if self._core is None:
-                # the core takes y0 as the state and would not evaluate initial assignments from it (self.start does)
-                reason = ("the model has initial assignments (per-layer rest states, {P0}-type formulas, derived "
-                          "groups or delay chains)") if self._initial or self._derived or self._chains else None
-                self._core = core_runtime.CoreSimulator(self.sbml, self._plan, reason)
+                # rates that read a quantity evaluated at the start need it; per-layer rest states are states only
+                reads_start = self._derived or self._chains or bool(getattr(self._plan, "initial_assignments", None))
+                reason = ("point evaluation of a model whose rates read quantities evaluated at the start ({P0}-type "
+                          "formulas, derived groups or delay chains)") if reads_start else None
+                self._core = core_runtime.CoreSimulator(self.sbml, self._plan, initial=self._initial,
+                                                        point_reason=reason)
         return self._core
 
     def steady_state(self, sys, *, t0: float, guess, tol: float, options=None):

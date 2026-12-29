@@ -6,7 +6,9 @@ All notable changes to this project are documented here.
 
 - **An opt-in backend (`backend = "core"`, `--backend core`; default `sbmlsim`).** Simulations, exports and point evaluations run in
   phoskintime-core where the package (extra `core`, not yet published) is installed and takes the model;
-  roadrunner computes them otherwise, with a logged reason, and computes everything else as before.
+  roadrunner computes them otherwise, with a logged reason, and computes everything else as before. A model with
+  initial assignments (the default per-layer start) runs there too, `y0` as its initial amounts; only the point
+  evaluations of a model whose rates read quantities evaluated at the start stay on roadrunner.
   `metadata.json` `backend` records it. Without the option nothing changes.
 - **A declared drive for TFs without data (`[[inputs]] tf_drive`; TFOpt#31, #87 task 4; owner decision
   2026-12-24).** A TF without data of the chosen measurement keeps its edges and follows the declared curve, in

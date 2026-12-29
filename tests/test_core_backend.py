@@ -155,12 +155,6 @@ def test_without_the_package_roadrunner_computes(monkeypatch, caplog):
     _assert_fallback(sm, sys_, caplog, "not importable")
 
 
-def test_a_model_with_initial_assignments_stays_on_roadrunner(caplog):
-    sys_, sm = _small(0)
-    sm._initial = True  # as for per-layer rest states or {P0}-type formulas
-    _assert_fallback(sm, sys_, caplog, "initial assignments")
-
-
 @needs_core
 def test_an_unknown_parameter_id_is_never_dropped(monkeypatch, caplog):
     sys_, sm = _small(0)
@@ -271,10 +265,10 @@ def test_an_id_the_core_does_not_select_falls_back_per_call(caplog):
     assert used["sbmlsim"] == 1 and used["core"] == 1, used
 
 
-def test_point_evaluations_of_a_refused_model_are_roadrunners_bit_for_bit():
+def test_point_evaluations_that_read_the_start_are_roadrunners_bit_for_bit():
     sys_, sm = _small(0)
     ids = _rule_ids(sm)
-    sm._initial = True
+    sm._derived = True  # as for derived groups or {P0}-type formulas
     out = _points(sm, sys_, ids)
     assert all(np.array_equal(out["sbmlsim"][k], out["core"][k]) for k in (0, 1))
     assert _point_used()["core"] == 0 and _point_used()["sbmlsim"] == 10
@@ -365,17 +359,8 @@ def test_the_export_tables_and_time_resolved_of_one_run(tmp_path):
     assert _used()["core"] == 1
 
 
-@needs_core
-@pytest.mark.parametrize("mechanism, policy", [(None, "per_layer"), ("activator_repressor", "data")],
-                         ids=["per_layer rest states", "derived group"])
-def test_initial_assignments_read_the_given_start_state(tmp_path, mechanism, policy):
-    """``SbmlModel.start`` on roadrunner evaluates initial assignments that read a species from ``y0``, not from the
-    SBML file's amounts, as the core's ``y0_mode="initial"`` does. It holds because ``set_parameters`` writes
-    ``init(<id>)`` on ``rr.model``: the same write on the RoadRunner object (``rr["init(<id>)"]``) after the amounts
-    would discard them (libroadrunner 2.12)."""
-    from phoskintime_core import Model
-    from phoskintime_core.export import plan_extras
-
+def _example(tmp_path, mechanism, policy):
+    """(System, fresh SbmlModel) of the generated example project."""
     from phoskintime.networkmodel.model import mechanism as M
     from phoskintime.networkmodel.run import api
     from phoskintime.networkmodel.sim.simulate_sbml import SbmlModel
@@ -384,31 +369,40 @@ def test_initial_assignments_read_the_given_start_state(tmp_path, mechanism, pol
     if mechanism:
         args += ["--mechanism", str(M.MODELS_DIR / "examples" / f"{mechanism}.toml")]
     sys_ = api.problem(api.write_example(tmp_path / "proj"), args, work_dir=tmp_path / "w").sys
-    code = getattr(getattr(sys_, "mechanism", None), "model_code", 0)
-    sm = SbmlModel(sys_, int(code))  # fresh: built from the data state, which is what the file holds
+    code = getattr(getattr(sys_, "mechanism", None), "model_code", None)
+    return sys_, SbmlModel(sys_, int(code or 0))
+
+
+STARTS = pytest.mark.parametrize(
+    "mechanism, policy, reads_start",
+    [(None, "per_layer", False), ("activator_repressor", "data", True), ("site_weighted_activity", "per_layer", True),
+     ("delayed_transcription", "data", True)],
+    ids=["per_layer rest states", "derived group", "initial amounts in the rates", "delay chain"])
+
+
+@needs_core
+@STARTS
+def test_initial_assignments_read_the_given_start_state(tmp_path, mechanism, policy, reads_start):
+    """A start with ``y0`` away from the SBML file's amounts: the core backend (``y0_mode="initial"``) and roadrunner
+    agree on the start state, the trajectory, the rules and the rates after it. Roadrunner evaluates from ``y0``
+    because ``set_parameters`` writes ``init(<id>)`` on ``rr.model``: the same write on the RoadRunner object
+    (``rr["init(<id>)"]``) after the amounts would discard them (libroadrunner 2.12). Point evaluations that read
+    quantities of the start stay on roadrunner, which stands at the core trajectory's start."""
+    sys_, sm = _example(tmp_path, mechanism, policy)
     assert sm._initial
-    data = sys_.data_y0()
-    other = 1.7 * data + 0.1
-    core = Model.from_sbml(sm.sbml, state_order=list(sm.state_map), breakpoints=plan_extras(sm._plan)["breakpoints"])
-
-    def assigned(y0):
-        """(the state a solve from y0 starts at, the values of the derived A) on roadrunner."""
-        start = sm.start(sys_, 0.0, y0)
-        ids = [i for i in sm.rr.model.getGlobalParameterIds() if i.startswith("A_")]
-        return start.copy(), np.array([sm.rr[i] for i in ids]), ids
-
-    start, a, ids = assigned(other)
-    base, a_data, _ = assigned(data)
-    if policy == "per_layer":  # the rest states read other species' amounts
-        assert not np.allclose(start[sm._rest_pos], base[sm._rest_pos])
-    else:  # A_<gene> reads R0_<gene>, the mRNA's initial amount
-        assert not np.allclose(a, a_data)
-
-    constants = sm._constants(sys_)
-    start, a, ids = assigned(other)
-    _assert_close(start, core.initial_state(0.0, constants=constants, y0=other))  # its y0 is "initial"
-    sys_.backend = "sbmlsim"
-    ref = sm.simulate(sys_, TIMES, y0=other, **TOL)
-    got = core.simulate(TIMES, constants=constants, y0=other, y0_mode="initial", rtol=TOL["rtol"], atol=TOL["atol"],
-                        method="kencarp5", max_steps=TOL["max_steps"])
-    _assert_close(ref, got)
+    other = 1.7 * sys_.data_y0() + 0.1
+    ids = _rule_ids(sm)
+    point = np.linspace(0.2, 2.0, other.size)
+    out = {}
+    for backend in ("sbmlsim", "core"):
+        sys_.backend = backend
+        start = sm.initial_state(sys_, t0=0.0, y0=other)
+        traj = sm.trajectory(sys_, TIMES, other, ids, **TOL)
+        out[backend] = start, traj, sm.rates(sys_, 3.0, point)
+    for k in range(3):
+        _assert_close(out["sbmlsim"][k], out["core"][k])
+    # the start matters: another one gives another trajectory
+    assert np.max(np.abs(sm.simulate(sys_, TIMES, **TOL) - out["core"][1][:, :other.size])) > 1e-3
+    used, points = _used(), _point_used()
+    assert used["core"] == 2 and used["sbmlsim"] == 0, used
+    assert (points["sbmlsim"] == 1) == reads_start and (points["core"] == 0) == reads_start, points
