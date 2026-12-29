@@ -1,5 +1,5 @@
-"""The run option ``backend = "core"`` (sim.core_runtime): plain simulation in phoskintime-core, checked against
-roadrunner on invented systems; libroadrunner stays the reference and the default.
+"""The run option ``backend = "core"`` (sim.core_runtime): simulation and point evaluations in phoskintime-core,
+checked against roadrunner on invented systems; libroadrunner stays the reference and the default.
 
 Trajectories: both at rtol = atol = 1e-10, difference <= 1e-6 of the scenario's largest value (at most 1e-6 absolute
 where that value is below 1). Refused models and calls return roadrunner's array bit for bit and log the reason.
@@ -212,3 +212,80 @@ def test_a_failed_solve_is_not_a_fallback():
     with pytest.raises(RuntimeError, match="phoskintime-core"):
         sm.simulate(sys_, TIMES, rtol=1e-10, atol=1e-10, max_steps=1)
     assert _used()["sbmlsim"] == 0
+
+
+def _rule_ids(sm):
+    """Every assignment-rule id of the System's SBML model."""
+    import libsbml
+
+    model = libsbml.readSBMLFromString(sm.sbml).getModel()
+    return [r.getVariable() for r in model.getListOfRules() if r.isAssignment()]
+
+
+def _points(sm, sys_, ids):
+    """rates and values at invented states and times, under each backend."""
+    rng = np.random.default_rng(3)
+    states = [(t, rng.uniform(0.05, 3.0, sys_.idx.state_dim)) for t in (0.0, 0.7, 4.0, 11.0, 30.0)]
+    out = {}
+    for backend in ("sbmlsim", "core"):
+        sys_.backend = backend
+        out[backend] = (np.array([sm.rates(sys_, t, y) for t, y in states]),
+                        np.array([sm.values(sys_, t, y, ids) for t, y in states]))
+    return out
+
+
+def _point_used():
+    from phoskintime.networkmodel.sim import core_runtime
+
+    return core_runtime.record()["point_evaluation"]
+
+
+@needs_core
+@FAMILIES
+def test_rates_and_every_assignment_are_roadrunners(model_id):
+    sys_, sm = _small(model_id)
+    ids = _rule_ids(sm)
+    assert ids
+    for _ in range(2):
+        out = _points(sm, sys_, ids)
+        for k in (0, 1):
+            _assert_close(out["sbmlsim"][k], out["core"][k])
+        sys_.c_k = sys_.c_k * 1.7  # invented parameter change
+        sys_.tf_scale = 1.9
+    used = _point_used()
+    assert used["core"] == 20 and used["sbmlsim"] == 0, used
+
+
+@needs_core
+def test_an_id_the_core_does_not_select_falls_back_per_call(caplog):
+    sys_, sm = _small(0)
+    y = np.ones(sys_.idx.state_dim)
+    ids = _rule_ids(sm)[:2]
+    concentration = "[P_P0]"  # roadrunner's concentration selection; the core has no such id
+    sys_.backend = "sbmlsim"
+    want = sm.values(sys_, 1.0, y, ids + [concentration])
+    sys_.backend = "core"
+    assert np.array_equal(sm.values(sys_, 1.0, y, ids + [concentration]), want)
+    _assert_close(want[:2], sm.values(sys_, 1.0, y, ids))  # the next call is the core's again
+    used = _point_used()
+    assert used["sbmlsim"] == 1 and used["core"] == 1, used
+
+
+def test_point_evaluations_of_a_refused_model_are_roadrunners_bit_for_bit():
+    sys_, sm = _small(0)
+    ids = _rule_ids(sm)
+    sm._initial = True
+    out = _points(sm, sys_, ids)
+    assert all(np.array_equal(out["sbmlsim"][k], out["core"][k]) for k in (0, 1))
+    assert _point_used()["core"] == 0 and _point_used()["sbmlsim"] == 10
+
+
+@needs_core
+def test_the_rest_report_stays_on_roadrunner():
+    sys_, sm = _small(0)
+    y = np.ones(sys_.idx.state_dim)
+    sys_.backend = "sbmlsim"
+    want = sm.rest_report(sys_, 0.0, y)
+    sys_.backend = "core"
+    assert sm.rest_report(sys_, 0.0, y) == want
+    assert _point_used() == {"core": 0, "sbmlsim": 0, "fallback_reasons": []}

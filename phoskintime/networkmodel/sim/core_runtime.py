@@ -1,7 +1,8 @@
 """The optional phoskintime-core backend (run option ``backend = "core"``; default "sbmlsim": libroadrunner).
 
-So far the core serves plain simulation only (``SbmlModel.simulate``): steady states, rates, rule values, exports and
-fits stay on roadrunner / sbmlsim whatever ``backend`` says. Under ``core`` a call goes back to roadrunner, with one
+So far the core serves plain simulation (``SbmlModel.simulate``) and point evaluations (``SbmlModel.rates`` and
+``values``): steady states, rest reports, exports and fits stay on roadrunner / sbmlsim whatever ``backend`` says.
+Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
 raised as ``RuntimeError``, as a failed CVODE solve is.
@@ -20,8 +21,9 @@ import numpy as np
 METHOD = "kencarp5"
 
 _LOCK = threading.Lock()
-_USED = {"core": 0, "sbmlsim": 0}
-_REASONS: dict[str, None] = {}  # ordered set of the fallback reasons
+AREAS = ("simulation", "point_evaluation")
+_USED = {a: {"core": 0, "sbmlsim": 0} for a in AREAS}
+_REASONS: dict[str, dict] = {a: {} for a in AREAS}  # per area an ordered set of the fallback reasons
 
 
 def requested(sys) -> str:
@@ -37,15 +39,17 @@ def requested(sys) -> str:
 def reset() -> None:
     """Forget the counts and reasons of ``record`` (the start of a run)."""
     with _LOCK:
-        _USED.update(core=0, sbmlsim=0)
-        _REASONS.clear()
+        for area in AREAS:
+            _USED[area].update(core=0, sbmlsim=0)
+            _REASONS[area].clear()
 
 
 def record() -> dict:
-    """Simulations under ``backend = "core"`` since ``reset``, in this process only (not in pool workers):
-    how many each backend computed, and why roadrunner was used."""
+    """Calls under ``backend = "core"`` since ``reset``, in this process only (not in pool workers): per area how
+    many each backend computed, and why roadrunner was used."""
     with _LOCK:
-        return {"requested": "core", "simulation": {**_USED, "fallback_reasons": list(_REASONS)}}
+        return {"requested": "core",
+                **{a: {**_USED[a], "fallback_reasons": list(_REASONS[a])} for a in AREAS}}
 
 
 class CoreSimulator:
@@ -71,40 +75,81 @@ class CoreSimulator:
         except (UnsupportedError, InvalidError) as exc:
             self.reason = f"the core refuses the model: {exc}"
 
-    def _fallback(self, reason: str) -> None:
+    def _fallback(self, reason: str, area: str = "simulation") -> None:
         with _LOCK:
-            _USED["sbmlsim"] += 1
-            _REASONS[reason] = None
+            _USED[area]["sbmlsim"] += 1
+            _REASONS[area][reason] = None
             first = reason not in self._logged
             self._logged.add(reason)
         if first:
             from phoskintime.config.logconf import setup_logger
 
-            setup_logger(__name__).warning("[Backend] simulation on roadrunner, not the core: %s", reason)
+            setup_logger(__name__).warning("[Backend] %s on roadrunner, not the core: %s", area.replace("_", " "),
+                                           reason)
 
-    def simulate(self, constants: dict, t: np.ndarray, y0: np.ndarray, *, rtol: float, atol: float,
-                 max_steps: int) -> np.ndarray | None:
-        """Rows at ``t`` (first time = start) from ``y0``, or None: the caller uses roadrunner (reason logged)."""
+    def _count(self, area: str) -> None:
+        with _LOCK:
+            _USED[area]["core"] += 1
+
+    def _usable(self, constants: dict, area: str) -> bool:
+        """Whether the core model takes these constants; else the reason is logged and counted."""
         if self.model is None:
-            self._fallback(self.reason)
-            return None
+            self._fallback(self.reason, area)
+            return False
         unknown = sorted(set(constants) - set(self.model.constant_ids))
         if unknown:
-            self._fallback(f"parameter ids that are no constant of the core model: {unknown[:5]}")
+            self._fallback(f"parameter ids that are no constant of the core model: {unknown[:5]}", area)
+            return False
+        return True
+
+    def _point(self, constants: dict, call) -> np.ndarray | None:
+        """``call(model)``, a point evaluation, or None: the caller uses roadrunner (reason logged)."""
+        if not self._usable(constants, "point_evaluation"):
+            return None
+        from phoskintime_core._core import CoreError, InputError, InvalidError, UnsupportedError
+
+        try:
+            out = call(self.model)
+        except (UnsupportedError, InvalidError, InputError) as exc:  # an id the core does not select, among others
+            self._fallback(f"the core refuses the call: {exc}", "point_evaluation")
+            return None
+        except CoreError as exc:
+            raise RuntimeError(f"phoskintime-core: {exc}") from exc
+        self._count("point_evaluation")
+        return np.asarray(out, dtype=float)
+
+    def rhs(self, constants: dict, t: float, y: np.ndarray) -> np.ndarray | None:
+        """dy/dt at (t, y) in state order, or None (roadrunner)."""
+        return self._point(constants, lambda m: m.rhs(float(t), y, constants=constants))
+
+    def values(self, constants: dict, t: float, y: np.ndarray, ids: list) -> np.ndarray | None:
+        """The values of ``ids`` at (t, y), or None (roadrunner)."""
+        return self._point(constants, lambda m: m.values(float(t), y, list(ids), constants=constants))
+
+    def simulate(self, constants: dict, t: np.ndarray, y0: np.ndarray, *, rtol: float, atol: float,
+                 max_steps: int, selections: list | None = None) -> np.ndarray | None:
+        """Rows at ``t`` (first time = start) from ``y0``, or None: the caller uses roadrunner (reason logged).
+        ``selections``: the columns (default the states)."""
+        if not self._usable(constants, "simulation"):
             return None
         if not np.all(np.diff(t) > 0.0):
             self._fallback("output times are not strictly ascending")
             return None
-        from phoskintime_core._core import CoreError, InvalidError, UnsupportedError
+        from phoskintime_core._core import CoreError, InputError, InvalidError, UnsupportedError
 
+        if selections is not None:  # an id the core does not select: seen here, before the solve
+            try:
+                self.model.values(float(t[0]), y0, list(selections), constants=constants)
+            except (UnsupportedError, InvalidError, InputError) as exc:
+                self._fallback(f"the core refuses the call: {exc}")
+                return None
         try:
-            out = self.model.simulate(t, constants=constants, y0=y0, t0=float(t[0]), rtol=float(rtol),
-                                      atol=float(atol), method=METHOD, max_steps=int(max_steps))
+            out = self.model.simulate(t, constants=constants, y0=y0, t0=float(t[0]), selections=selections,
+                                      rtol=float(rtol), atol=float(atol), method=METHOD, max_steps=int(max_steps))
         except (UnsupportedError, InvalidError) as exc:
             self._fallback(f"the core refuses the call: {exc}")
             return None
         except CoreError as exc:
             raise RuntimeError(f"phoskintime-core: {exc}") from exc
-        with _LOCK:
-            _USED["core"] += 1
+        self._count("simulation")
         return np.asarray(out, dtype=float)

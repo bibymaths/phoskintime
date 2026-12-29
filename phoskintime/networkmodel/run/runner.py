@@ -1470,7 +1470,7 @@ def _condition_outputs(args, problem_def, theta, df_prot, df_rna, df_pho, df_pho
 
 
 def _record_backend(args) -> None:
-    """``backend = "core"``: which backend computed the simulations (metadata.json "backend"; this process only)."""
+    """``backend = "core"``: which backend computed (metadata.json "backend"; this process only)."""
     if str(getattr(args, "backend", "sbmlsim")) != "core":
         return
     from phoskintime.common.results import update_metadata
@@ -1537,7 +1537,7 @@ def main():
         from phoskintime.networkmodel.sim import core_runtime
 
         core_runtime.reset()
-        logger.info("[Backend] core: plain simulations run in phoskintime-core where it takes the model")
+        logger.info("[Backend] core: simulations and point evaluations run in phoskintime-core where it takes the model")
 
     from phoskintime.networkmodel.model import mechanism as _mechanism_log
 

@@ -8,8 +8,8 @@ state, and integrates with CVODE.
 
 Entry points: ``simulate`` (trajectory at given times, PhosKinTime's state order) and ``rates`` (dy/dt at (t, y)).
 
-With the run option ``backend = "core"``, ``simulate`` alone runs in phoskintime-core where it can
-(``sim.core_runtime``); everything else here stays on roadrunner.
+With the run option ``backend = "core"``, ``simulate``, ``trajectory``, ``rates`` and ``values`` run in
+phoskintime-core where it can (``sim.core_runtime``); steady states and rest reports stay on roadrunner.
 
 See Also:
     - [libRoadRunner](https://github.com/sys-bio/roadrunner) ([Welsh et al. 2023](https://doi.org/10.1093/bioinformatics/btac770)):
@@ -260,22 +260,29 @@ class SbmlModel:
     def simulate(self, sys, t_eval, *, rtol: float, atol: float, max_steps: int, y0=None) -> np.ndarray:
         """Trajectory from ``y0`` (default ``sys.y0()``) at ``t_eval`` (first time = start), rows in ``t_eval``
         order, columns in PhosKinTime's state order."""
-        t = np.asarray(t_eval, dtype=float)
-        y0 = np.asarray(sys.y0() if y0 is None else y0, dtype=float)
+        y0 = sys.y0() if y0 is None else y0
+        return self.trajectory(sys, t_eval, y0, (), rtol=rtol, atol=atol, max_steps=max_steps)
+
+    def trajectory(self, sys, times, y0, ids, *, rtol: float, atol: float, max_steps: int) -> np.ndarray:
+        """One solve from ``y0`` at ``times`` (first = start) with the System's current parameters: the states in
+        PhosKinTime's order, then the model's quantities ``ids`` (rules, reaction rates)."""
+        t = np.asarray(times, dtype=float)
+        ids = list(ids)
         rr = self.rr
-        y0 = self.start(sys, float(t[0]), y0)
+        y0 = self.start(sys, float(t[0]), np.asarray(y0, dtype=float))
         integ = rr.integrator
         integ.relative_tolerance = float(rtol)
         integ.absolute_tolerance = float(atol)
         integ.maximum_num_steps = int(max_steps)
         if t.size == 1:
-            return y0[None, :]
+            return np.concatenate([y0, [float(rr[i]) for i in ids]])[None, :]
         core = self._core_simulator(sys)
         if core is not None:
-            out = core.simulate(self._constants(sys), t, y0, rtol=rtol, atol=atol, max_steps=max_steps)
+            out = core.simulate(self._constants(sys), t, y0, rtol=rtol, atol=atol, max_steps=max_steps,
+                                selections=self.state_map + ids if ids else None)
             if out is not None:
                 return out
-        rr.timeCourseSelections = ["time"] + self.state_map
+        rr.timeCourseSelections = ["time"] + self.state_map + ids
         out = np.asarray(rr.simulate(times=[float(x) for x in t]), dtype=float)
         return out[:, 1:]
 
@@ -335,7 +342,7 @@ class SbmlModel:
             return self._failed(rec, tol, opts)
         if self._initial:  # the accepted state's own initial amounts
             self.start(sys, t0, y, keep_state=True)
-        resid = self.rates(sys, t0, y)
+        resid = self._roadrunner_rates(sys, t0, y)
         rec["max_abs_rate"] = S.max_abs(resid)
         rec["min_state"] = float(np.min(y)) if y.size else 0.0
         rec["stability"] = self._stability(self.rr, self._order, y, deadline)
@@ -569,28 +576,44 @@ class SbmlModel:
         reason in ``eigenvalues``)."""
         from phoskintime.networkmodel.sim import steady as S
 
-        dy = self.rates(sys, t, y)  # sets the parameters, the time and the state on the model's instance
+        dy = self._roadrunner_rates(sys, t, y)  # sets the parameters, the time and the state on the model's instance
         st = self._stability(self.rr, self._order, np.asarray(y, float),
                              S.Deadline(S.SteadyStateOptions.of(sys).wall_time))
         return {"max_abs_rate": float(np.max(np.abs(dy))), "min_state": float(np.min(np.asarray(y, float))),
                 "max_real_eigenvalue": st["max_real_eigenvalue"],
                 "eigenvalues": st.get("of") if st["checked"] else f"skipped: {st['reason']}"}
-    def rates(self, sys, t: float, y) -> np.ndarray:
-        """dy/dt at (t, y) with the System's current parameters, in PhosKinTime's state order."""
+    def _set_point(self, sys, t: float, y) -> None:
+        """The System's current parameters, the time and the state on the model's instance."""
         self.set_parameters(sys)
         self.rr.model.setTime(float(t))
         self._set_state(y)
+
+    def _roadrunner_rates(self, sys, t: float, y) -> np.ndarray:
+        self._set_point(sys, t, y)
         na = self.rr.getRatesOfChangeNamedArray()
         cols = [c.strip("[]'").rstrip("'") for c in na.colnames]
         vals = np.asarray(na, dtype=float).ravel()
         return vals[[cols.index(s) for s in self.state_map]]
 
+    def rates(self, sys, t: float, y) -> np.ndarray:
+        """dy/dt at (t, y) with the System's current parameters, in PhosKinTime's state order."""
+        core = self._core_simulator(sys)
+        if core is not None:
+            self._set_point(sys, t, y)  # the model's instance stands at (t, y) under either backend
+            out = core.rhs(self._constants(sys), t, np.asarray(y, dtype=float))
+            if out is not None:
+                return out
+        return self._roadrunner_rates(sys, t, y)
+
     def values(self, sys, t: float, y, ids) -> np.ndarray:
         """Values of the model's assignment rules (or any symbol) ``ids`` at the state (t, y), with the System's
         current parameters: no solve."""
-        self.set_parameters(sys)
-        self.rr.model.setTime(float(t))
-        self._set_state(y)
+        self._set_point(sys, t, y)
+        core = self._core_simulator(sys)
+        if core is not None:
+            out = core.values(self._constants(sys), t, np.asarray(y, dtype=float), ids)
+            if out is not None:
+                return out
         return np.array([float(self.rr[i]) for i in ids], dtype=np.float64)
 
 
