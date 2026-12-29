@@ -5,7 +5,7 @@ So far the core serves plain simulation (``SbmlModel.simulate``), the start stat
 ``y0`` as its initial amounts in the core (``y0_mode="initial"``), as ``SbmlModel.start`` does; its point evaluations
 stay on roadrunner where they read quantities evaluated at the start, which the core's ``rhs`` and ``values`` take no
 start state for, and so does such a model's rest report. Steady states come from the core's rest search (not v0.7.x's
-"newton"). Fits stay on sbmlsim whatever ``backend`` says.
+"newton"). Of the fit engines the SciPy one evaluates the core's problem (``fit_backend``); the others stay on sbmlsim.
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -25,7 +25,7 @@ import numpy as np
 METHOD = "kencarp5"
 
 _LOCK = threading.Lock()
-AREAS = ("simulation", "point_evaluation", "steady_state")
+AREAS = ("simulation", "point_evaluation", "steady_state", "fit")
 _USED = {a: {"core": 0, "sbmlsim": 0} for a in AREAS}
 _REASONS: dict[str, dict] = {a: {} for a in AREAS}  # per area an ordered set of the fallback reasons
 
@@ -54,6 +54,41 @@ def record() -> dict:
     with _LOCK:
         return {"requested": "core",
                 **{a: {**_USED[a], "fallback_reasons": list(_REASONS[a])} for a in AREAS}}
+
+
+def fit_problem(petab_v1_dir, settings):
+    """phoskintime-core's problem of the run's PEtab v1 export, initialised with sbmlsim's ``settings``: residuals,
+    Jacobian and cost as sbmlsim's ``OptimizationProblem`` has them."""
+    from phoskintime_core.backend import load_petab
+
+    problem, _ = load_petab(petab_v1_dir)
+    problem.initialize(settings)
+    return problem
+
+
+def fit_backend(petab_v1_dir, settings, starts: int) -> str:
+    """Who evaluates the problem of a fit under ``backend = "core"``: "core", or "sbmlsim" (logged and counted, per
+    fit) when the package is not importable or the core refuses the problem, the settings or its run files."""
+    try:
+        from phoskintime_core._core import InputError, InvalidError, UnsupportedError
+        from phoskintime_core.runs import problem_records
+
+        problem_records(fit_problem(petab_v1_dir, settings))
+    except ImportError as exc:
+        reason = f"phoskintime_core is not importable ({exc})"
+    except (UnsupportedError, InvalidError, InputError) as exc:
+        reason = f"the core refuses the problem: {exc}"
+    else:
+        with _LOCK:
+            _USED["fit"]["core"] += starts
+        return "core"
+    with _LOCK:
+        _USED["fit"]["sbmlsim"] += starts
+        _REASONS["fit"][reason] = None
+    from phoskintime.config.logconf import setup_logger
+
+    setup_logger(__name__).warning("[Backend] fit on sbmlsim, not the core: %s", reason)
+    return "sbmlsim"
 
 
 class CoreSimulator:

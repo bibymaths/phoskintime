@@ -12,6 +12,7 @@ Runs the runner (minutes), so it runs only with PHOSKINTIME_E2E=1.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 
@@ -62,3 +63,43 @@ def test_the_runner_fits_with_scipy_as_sbmlsim_does_and_resumes(tmp_path):
     assert rc2 == 0, (tmp_path / "scipy" / "run_rerun.log").read_text()[-3000:]
     ms2 = json.loads((out2 / "metadata.json").read_text())["multistart"]
     assert ms2["resumed"] == 4 and ms2["best_start_id"] == ms["best_start_id"]
+
+
+@pytest.mark.skipif(importlib.util.find_spec("phoskintime_core") is None,
+                    reason="phoskintime_core (optional) is not installed")
+def test_the_scipy_engine_on_the_cores_problem(tmp_path):
+    """``--backend core``: sbmlsim's starts, run files sbmlsim reads, an objective no worse than the sbmlsim engine's
+    (1e-6 relative), and a resume that runs exactly a missing start."""
+    from sbmlsim.fit.result import OptimizationResult
+
+    def run(folder, engine, backend, rerun=False):
+        return run_networkmodel(folder, cores=4, settings={"n_starts": "4", "fit_engine": f'"{engine}"'},
+                                flags=["--seed", "3", "--backend", backend], rerun=rerun)
+
+    out, _conf, rc = run(tmp_path / "core", "scipy", "core")
+    assert rc == 0, (tmp_path / "core" / "run.log").read_text()[-3000:]
+    meta = json.loads((out / "metadata.json").read_text())
+    ms = meta["multistart"]
+    assert ms["engine"] == "scipy" and ms["status"] == "complete" and len(ms["starts"]) == 4 and ms["resumed"] == 0
+    assert meta["backend"]["fit"] == {"core": 4, "sbmlsim": 0, "fallback_reasons": []}
+
+    ref, _conf, rc = run(tmp_path / "sbmlsim", "sbmlsim", "sbmlsim")
+    assert rc == 0, (tmp_path / "sbmlsim" / "run.log").read_text()[-3000:]
+    x0 = {e: np.vstack(OptimizationResult.from_directory(d / "optimization" / f"{e}_runs").df_fits
+                       .sort_values("run")["x0"].to_numpy()) for e, d in (("scipy", out), ("sbmlsim", ref))}
+    assert np.allclose(x0["scipy"], x0["sbmlsim"], rtol=1e-12, atol=0)  # start k is the same point
+    best = {e: json.loads((d / "model_spec" / "fit.json").read_text())["objective"]
+            for e, d in (("scipy", out), ("sbmlsim", ref))}
+    assert best["scipy"] <= best["sbmlsim"] + 1e-6 * abs(best["sbmlsim"]), best
+
+    before = pd.read_csv(out / "optimization" / "multistart_summary.csv")
+    (gap,) = (out / "optimization" / "scipy_runs").glob("*_run_1.json")
+    gap.unlink()
+    out, _conf, rc = run(tmp_path / "core", "scipy", "core", rerun=True)
+    assert rc == 0, (tmp_path / "core" / "run.log").read_text()[-3000:]
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["multistart"]["resumed"] == 3 and meta["backend"]["fit"]["core"] == 1
+    after = pd.read_csv(out / "optimization" / "multistart_summary.csv")
+    assert list(after["start_id"]) == [0, 1, 2, 3]
+    assert after["final_objective"].to_numpy() == pytest.approx(before["final_objective"].to_numpy(), rel=1e-8,
+                                                                nan_ok=True)

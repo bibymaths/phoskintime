@@ -2,6 +2,9 @@
 (``<id>_run_<k>.json``), not by its position among the files that are there."""
 from __future__ import annotations
 
+import importlib.util
+
+import numpy as np
 import pytest
 
 from phoskintime.networkmodel.fit import fit_sbmlsim, fit_scipy
@@ -17,12 +20,20 @@ def example_problem(tmp_path_factory):
         yield api.problem(conf, work_dir=base / "work")
 
 
-@pytest.mark.parametrize("engine", [fit_sbmlsim, fit_scipy], ids=["sbmlsim", "scipy"])
-def test_a_resume_runs_exactly_the_missing_starts(example_problem, engine, tmp_path, monkeypatch):
+needs_core = pytest.mark.skipif(importlib.util.find_spec("phoskintime_core") is None,
+                                reason="phoskintime_core (optional) is not installed")
+
+
+@pytest.mark.parametrize("engine, backend",
+                         [(fit_sbmlsim, "sbmlsim"), (fit_scipy, "sbmlsim"),
+                          pytest.param(fit_scipy, "core", marks=needs_core)],
+                         ids=["sbmlsim", "scipy", "scipy on the core"])
+def test_a_resume_runs_exactly_the_missing_starts(example_problem, engine, backend, tmp_path, monkeypatch):
     from sbmlsim.fit import runner as sbml_runner
 
     prob = example_problem
-    eff = {**prob.settings, "baseline_times": dict(prob.sys.baseline_times), "model_code": 0}
+    eff = {**prob.settings, "baseline_times": dict(prob.sys.baseline_times), "model_code": 0,
+           "options": {**prob.settings.get("options", {}), "backend": backend}}
     ran = []
     if engine is fit_scipy:
         one_start = fit_scipy._one_start
@@ -52,3 +63,34 @@ def test_a_resume_runs_exactly_the_missing_starts(example_problem, engine, tmp_p
     # NaN (nan_ok): a start that failed fails again
     assert again["summary"]["final_objective"].to_numpy(float) == pytest.approx(want, rel=1e-8, nan_ok=True)
     assert again["best_start_id"] == first["best_start_id"]
+
+
+@needs_core
+def test_a_run_file_of_the_cores_problem_is_sbmlsims_byte_for_byte(example_problem, tmp_path):
+    """The same stored run from sbmlsim's ``_store_run`` on sbmlsim's problem and from the engine's writer on the
+    core's."""
+    from dataclasses import replace
+
+    from scipy.optimize import OptimizeResult
+    from sbmlsim.fit.options import RUN_IN_PYTHON, ObjectiveType
+    from sbmlsim.fit.runner import _store_run
+
+    prob = example_problem
+    eff = {**prob.settings, "baseline_times": dict(prob.sys.baseline_times), "model_code": 0}
+    yaml_file, _ref = fit_sbmlsim.write_problem(prob, prob.theta_start, tmp_path, eff=eff)
+    from phoskintime.networkmodel.exchange.petab import load_sbmlsim
+
+    _, settings = load_sbmlsim(yaml_file)
+    settings = replace(settings, objective=ObjectiveType.POSTERIOR, relative_tolerance=1e-8, absolute_tolerance=1e-8,
+                       **fit_sbmlsim.fit_settings(eff))
+    problem = fit_scipy._prepared(yaml_file, settings)
+    core = fit_scipy._prepared(yaml_file, settings, "core")
+    assert core.opid == problem.opid and core.pids == [p.pid for p in problem.parameters]
+    x = np.array([p.start_value for p in problem.parameters], dtype=float)
+    fit = OptimizeResult(x=x * 1.5, x0=x, cost=12.25, success=np.bool_(True), status=2, message="invented", nfev=7,
+                         njev=3, duration=0.5)
+    sid = f"{problem.opid}_run_2"
+    _store_run(problem=problem, settings=settings, runs_dir=tmp_path / "sbmlsim", fit=fit, trajectory=[], sid=sid,
+               run=2, optimizer_of=RUN_IN_PYTHON)
+    fit_scipy._store_core_run(core, 2, fit, tmp_path / "core")
+    assert (tmp_path / "core" / f"{sid}.json").read_bytes() == (tmp_path / "sbmlsim" / f"{sid}.json").read_bytes()

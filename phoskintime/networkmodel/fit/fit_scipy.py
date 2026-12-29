@@ -1,5 +1,9 @@
 """The main fit with SciPy's least squares on sbmlsim's problem (``fit_engine = "scipy"``; issue #109).
 
+With ``backend = "core"`` the residuals, the Jacobian (exact sensitivities) and the cost of the starts come from
+phoskintime-core's problem of the same PEtab export (``sim.core_runtime.fit_backend``; sbmlsim's where the core refuses
+it); the start values and the run files' format stay sbmlsim's.
+
 The problem, the residuals, the Jacobian, the bounds and the start values are those of the sbmlsim engine
 (``phoskintime.networkmodel.fit.fit_sbmlsim``): the same PEtab problem, read by sbmlsim, evaluated by sbmlsim-core.
 Only the optimizer differs: ``scipy.optimize.least_squares(method="trf")`` in Python instead of sbmlsim-core's trust
@@ -59,8 +63,18 @@ def unsupported(problem_def, eff: dict) -> list[str]:
     return why
 
 
-def _prepared(yaml_file, settings):
-    """sbmlsim's problem of the run, initialised with the fit's settings."""
+def _petab_v1(yaml_file) -> Path:
+    """The PEtab v1 export the run's v2 problem ``yaml_file`` was converted from (``fit_sbmlsim.write_problem``)."""
+    return Path(yaml_file).parent.parent / Path(PETAB_V1).name
+
+
+def _prepared(yaml_file, settings, backend: str = "sbmlsim"):
+    """The problem of the run (sbmlsim's, or phoskintime-core's of the same export), initialised with the fit's
+    settings."""
+    if backend == "core":
+        from phoskintime.networkmodel.sim.core_runtime import fit_problem
+
+        return fit_problem(_petab_v1(yaml_file), settings)
     from phoskintime.networkmodel.exchange.petab import load_sbmlsim
 
     problem, _ = load_sbmlsim(yaml_file)
@@ -68,7 +82,23 @@ def _prepared(yaml_file, settings):
     return problem
 
 
-def _one_start(yaml_file, settings, k: int, start, lsq: dict, runs_dir) -> int:
+def _store_core_run(problem, k: int, fit, runs_dir) -> None:
+    """sbmlsim's ``_store_run`` for a run of the core's problem: the same file (``phoskintime_core.runs``), the same
+    ``fit.repeat`` event, and a failed write never ends the fit."""
+    from phoskintime_core import runs as R
+    from sbmlsim.fit.options import RUN_IN_PYTHON
+    from sbmlsim.events import emit
+
+    emit("fit.repeat", opid=problem.opid, run=k)
+    try:
+        parameters, settings = R.problem_records(problem)
+        R.write_run(runs_dir, f"{problem.opid}_run_{k}", opid=problem.opid, parameters=parameters, fit=dict(fit),
+                    settings=settings, optimizer_of=RUN_IN_PYTHON)
+    except Exception as err:  # noqa: BLE001 - as sbmlsim's _store_run
+        logger.error("[Fit] scipy: run %d could not be stored: %s: %s", k, type(err).__name__, err)
+
+
+def _one_start(yaml_file, settings, k: int, start, lsq: dict, runs_dir, backend: str = "sbmlsim") -> int:
     """Fit start ``k`` from ``start`` (model units) and store it as sbmlsim's run ``k``; returns ``k``.
 
     Runs in a worker process: it builds its own problem (sbmlsim-core's problem is not shared between processes).
@@ -77,7 +107,7 @@ def _one_start(yaml_file, settings, k: int, start, lsq: dict, runs_dir) -> int:
     from sbmlsim.fit.options import RUN_IN_PYTHON
     from sbmlsim.fit.runner import _store_run
 
-    problem = _prepared(yaml_file, settings)
+    problem = _prepared(yaml_file, settings, backend)
     lower, upper = (np.asarray(problem.to_scale(b), dtype=float) for b in problem.bounds)
     x0 = np.clip(np.asarray(problem.to_scale(start), dtype=float), lower, upper)
     t0 = time.perf_counter()
@@ -93,6 +123,9 @@ def _one_start(yaml_file, settings, k: int, start, lsq: dict, runs_dir) -> int:
         fit = OptimizeResult(x=None, x0=np.asarray(start, dtype=float), cost=float("inf"), success=False, status=-1,
                              message=f"{type(exc).__name__}: {exc}", nfev=0, njev=0,
                              duration=time.perf_counter() - t0)
+    if backend == "core":
+        _store_core_run(problem, k, fit, runs_dir)
+        return k
     _store_run(problem=problem, settings=settings, runs_dir=Path(runs_dir), fit=fit, trajectory=[],
                sid=f"{problem.opid}_run_{k}", run=k, optimizer_of=RUN_IN_PYTHON)
     return k
@@ -159,7 +192,12 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
         logger.info("[Fit] scipy: %d starts (%d taken from %s), %s, %d processes; trf, ftol/xtol/gtol %g, max_nfev %s.",
                     len(missing), len(done_before), runs, objective.value, workers, lsq.get("ftol", float("nan")),
                     lsq.get("max_nfev", "scipy's"))
-        jobs = [(yaml_file, settings, k, starts[k], lsq, runs) for k in missing]
+        backend = "sbmlsim"
+        if str(opts.get("backend", "sbmlsim")) == "core":  # sim.core_runtime; the starts stay sbmlsim's
+            from phoskintime.networkmodel.sim.core_runtime import fit_backend
+
+            backend = fit_backend(_petab_v1(yaml_file), settings, len(missing))
+        jobs = [(yaml_file, settings, k, starts[k], lsq, runs, backend) for k in missing]
         if workers == 1:
             for job in jobs:
                 _one_start(*job)
