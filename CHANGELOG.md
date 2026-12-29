@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **An opt-in backend (`backend = "core"`, `--backend core`; default `sbmlsim`).** Plain simulations run in
+  phoskintime-core where the package (extra `core`, not yet published) is installed and takes the model;
+  roadrunner computes them otherwise, with a logged reason, and computes everything else as before.
+  `metadata.json` `backend` records it. Without the option nothing changes.
 - **A declared drive for TFs without data (`[[inputs]] tf_drive`; TFOpt#31, #87 task 4; owner decision
   2026-12-24).** A TF without data of the chosen measurement keeps its edges and follows the declared curve, in
   place of `data_drive_fallback`. The input takes `per = "tf"`, the kinds `expr`, `table`, `pchip` or `ptmcurve`, and

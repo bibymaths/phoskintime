@@ -82,6 +82,9 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+# backend = "core" (simulation in phoskintime-core; linux x86-64). Not on PyPI until the core is released: build the
+# wheel from the phoskintime-core repository.
+core = ["phoskintime-core==0.1.0"]
 # tables in a notebook cell (phoskintime.common.utils.display.show_table wraps markdown_table in IPython's Markdown)
 notebooks = ["ipython>=9.19,<10"]
 # MCMC over MPI (zeus.ChainManager); needs an MPI library (e.g. openmpi)

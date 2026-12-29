@@ -1469,6 +1469,16 @@ def _condition_outputs(args, problem_def, theta, df_prot, df_rna, df_pho, df_pho
             "dense": pd.concat(dense, ignore_index=True) if dense else None}
 
 
+def _record_backend(args) -> None:
+    """``backend = "core"``: which backend computed the simulations (metadata.json "backend"; this process only)."""
+    if str(getattr(args, "backend", "sbmlsim")) != "core":
+        return
+    from phoskintime.common.results import update_metadata
+    from phoskintime.networkmodel.sim import core_runtime
+
+    update_metadata(args.output_dir, {"backend": core_runtime.record()})
+
+
 def main():
     """Run the networkmodel entry point.
 
@@ -1523,6 +1533,11 @@ def main():
     logger.info("============================================================")
 
     logger.info("[Solver] Using the SBML model with libroadrunner (CVODE)")
+    if str(getattr(args, "backend", "sbmlsim")) == "core":
+        from phoskintime.networkmodel.sim import core_runtime
+
+        core_runtime.reset()
+        logger.info("[Backend] core: plain simulations run in phoskintime-core where it takes the model")
 
     from phoskintime.networkmodel.model import mechanism as _mechanism_log
 
@@ -2363,6 +2378,7 @@ def main():
                 logger.info("[Export] %s: %s", _what, _written)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[Export] %s not written: %s", _what, exc)
+    _record_backend(args)
     logger.info(f"[Complete] All results saved to: {args.output_dir}")
 
 

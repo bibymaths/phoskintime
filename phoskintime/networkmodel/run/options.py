@@ -72,6 +72,12 @@ OPTIONS: tuple[Option, ...] = (
          "scipy (SciPy's least squares, trf, on the sbmlsim problem's residuals and Jacobian; phoskintime.networkmodel.fit.fit_scipy; #109). "
          "Profiles, the posterior and empirical Bayes run in sbmlsim either way.", choices=("sbmlsim", "pypesto", "scipy"),
          run_default="sbmlsim"),
+    # --- the numerical backend (phoskintime.networkmodel.sim.core_runtime) ---------------------------------------
+    _opt("backend", "choice", "sbmlsim",
+         "Numerical backend: sbmlsim (libroadrunner, sbmlsim; the default) | core (phoskintime-core, optional; so "
+         "far plain simulation only, with roadrunner where the core is not installed or refuses the model; "
+         "metadata.json \"backend\" records which computed the run).", choices=("sbmlsim", "core"),
+         run_default="sbmlsim"),
     # --- the model's reactions (phoskintime.networkmodel.model.mechanism; PHASE_FINAL_ADD5) ---------------------------------------
     _opt("fit_tolerance", "float", 1e-12,
          "ftol, xtol and gtol of sbmlsim's least squares in every PhosKinTime fit (the main fit, the profiles' "

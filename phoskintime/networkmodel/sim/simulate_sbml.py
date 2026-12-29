@@ -8,6 +8,9 @@ state, and integrates with CVODE.
 
 Entry points: ``simulate`` (trajectory at given times, PhosKinTime's state order) and ``rates`` (dy/dt at (t, y)).
 
+With the run option ``backend = "core"``, ``simulate`` alone runs in phoskintime-core where it can
+(``sim.core_runtime``); everything else here stays on roadrunner.
+
 See Also:
     - [libRoadRunner](https://github.com/sys-bio/roadrunner) ([Welsh et al. 2023](https://doi.org/10.1093/bioinformatics/btac770)):
       [docs](https://libroadrunner.readthedocs.io/en/latest/), [tutorial](https://libroadrunner.readthedocs.io/en/latest/tutorial/tutorial.html)
@@ -161,6 +164,7 @@ class SbmlModel:
             shutil.rmtree(tmp, ignore_errors=True)
         self.rr = new_roadrunner(self.sbml)
         self.state_map = list(plan.state_map)
+        self._plan, self._core = plan, None  # the core backend's model: built on first use (core_runtime)
         self._lambdas = {lam for lam in ("lambda_kin", "lambda_tf") if lam in plan.parameters}
         # initial amounts read by the formulas ({P0}, {R0}, {x0}; exchange.sbml): initial assignments, evaluated
         # from the initial state at every start (start)
@@ -190,18 +194,25 @@ class SbmlModel:
         self._ids = {g.id: table.sbml_ids_of(g, sys.idx) for g in table.groups if g.id not in derived}
         self._derived = bool(derived)
 
+    def _constants(self, sys) -> dict:
+        """The id -> value pairs of the System's current parameters, as ``set_parameters`` writes them."""
+        p = _parameters(sys)
+        out = {}
+        for key, ids in self._ids.items():
+            for sid_, v in zip(ids, np.asarray(p[key], float).reshape(-1)):
+                out[sid_] = float(v)
+        for lam in ("lambda_kin", "lambda_tf"):
+            if lam in p and lam in self._lambdas:
+                out[lam] = p[lam]
+        return out
+
     def set_parameters(self, sys, rr=None, *, init: bool = False) -> None:
         """Set the System's current parameters (on ``rr``, default the model's instance); ``init``: as their initial
         values (``init(<id>)``), which the initial assignments read at the next ``resetAll``."""
-        p = _parameters(sys)
         m = (self.rr if rr is None else rr).model
         wrap = (lambda s: f"init({s})") if init else (lambda s: s)
-        for key, ids in self._ids.items():
-            for sid_, v in zip(ids, np.asarray(p[key], float).reshape(-1)):
-                m[wrap(sid_)] = float(v)
-        for lam in ("lambda_kin", "lambda_tf"):
-            if lam in p and lam in self._lambdas:
-                m[wrap(lam)] = p[lam]
+        for sid_, v in self._constants(sys).items():
+            m[wrap(sid_)] = v
 
     def start(self, sys, t0: float, y0, *, keep_state: bool = False) -> None:
         """Reset to the start of a solve: the System's current parameters, model time ``t0`` and the state ``y0``.
@@ -259,9 +270,28 @@ class SbmlModel:
         integ.maximum_num_steps = int(max_steps)
         if t.size == 1:
             return y0[None, :]
+        core = self._core_simulator(sys)
+        if core is not None:
+            out = core.simulate(self._constants(sys), t, y0, rtol=rtol, atol=atol, max_steps=max_steps)
+            if out is not None:
+                return out
         rr.timeCourseSelections = ["time"] + self.state_map
         out = np.asarray(rr.simulate(times=[float(x) for x in t]), dtype=float)
         return out[:, 1:]
+
+    def _core_simulator(self, sys):
+        """The core backend of this model (``sim.core_runtime``), None unless the System asks for ``backend = "core"``."""
+        from phoskintime.networkmodel.sim import core_runtime
+
+        if core_runtime.requested(sys) != "core":
+            return None
+        with _BUILD_LOCK:
+            if self._core is None:
+                # the core takes y0 as the state and would not evaluate initial assignments from it (self.start does)
+                reason = ("the model has initial assignments (per-layer rest states, {P0}-type formulas, derived "
+                          "groups or delay chains)") if self._initial or self._derived or self._chains else None
+                self._core = core_runtime.CoreSimulator(self.sbml, self._plan, reason)
+        return self._core
 
     def steady_state(self, sys, *, t0: float, guess, tol: float, options=None):
         """Rest point under the model held at ``t0`` (T1.2; the pre-stimulus drive) for the System's current

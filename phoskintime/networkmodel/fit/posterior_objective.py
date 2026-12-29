@@ -619,6 +619,7 @@ def build_run_system(args, cfg: dict, run_eff: dict, *, preprocess=None, log=Non
     sys_obj.steady_state_options = {k: opts[k] for k in ("steady_state_method", "steady_state_max_time",
                                                          "steady_state_wall_time")}
     sys_obj.steady_state_options["finished_run"] = str(opts["steady_state_method"]) == "newton"
+    sys_obj.backend = str(opts["backend"])  # sim.core_runtime
     sys_obj.observable_reference = str(opts["observable_reference"])
     _options.check_combinations(opts, scaling_method=run_eff["scaling_method"],
                                 initial_condition_policy=sys_obj.ic_policy)
