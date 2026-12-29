@@ -15,6 +15,9 @@ All notable changes to this project are documented here.
   Steady states and rest reports run there too (v0.7.x's `newton`, and a run that sets `steady_state_max_time`,
   stay on roadrunner; so do the rest reports of those start-reading models). The SciPy fit engine evaluates the
   core's problem there (sbmlsim's starts and run files; sbmlsim's problem where the core refuses it).
+  A new engine, `fit_engine = "core"` (also taken for `sbmlsim` under `backend = "core"` where it can fit the run),
+  runs the core's multistart least squares from the same starts; `differential_evolution`, a `fit_loss` other than
+  linear and correlated priors stay with sbmlsim.
   `metadata.json` `backend` records it. Without the option nothing changes.
 - **A declared drive for TFs without data (`[[inputs]] tf_drive`; TFOpt#31, #87 task 4; owner decision
   2026-12-24).** A TF without data of the chosen measurement keeps its edges and follows the declared curve, in

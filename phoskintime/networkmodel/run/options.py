@@ -69,13 +69,14 @@ OPTIONS: tuple[Option, ...] = (
     _opt("fit_engine", "choice", "sbmlsim",
          "Engine of the main fit: sbmlsim (least squares on the run's PEtab problem; phoskintime.networkmodel.fit.fit_sbmlsim) | "
          "pypesto (AMICI forward/adjoint sensitivities with fides; phoskintime.networkmodel.fit.fit_pypesto; the amici environment) | "
-         "scipy (SciPy's least squares, trf, on the sbmlsim problem's residuals and Jacobian; phoskintime.networkmodel.fit.fit_scipy; #109). "
-         "Profiles, the posterior and empirical Bayes run in sbmlsim either way.", choices=("sbmlsim", "pypesto", "scipy"),
+         "scipy (SciPy's least squares, trf, on the sbmlsim problem's residuals and Jacobian; phoskintime.networkmodel.fit.fit_scipy; #109) | "
+         "core (phoskintime-core's multistart least squares on the same problem; phoskintime.networkmodel.fit.fit_core; optional). "
+         "Profiles, the posterior and empirical Bayes run in sbmlsim either way.", choices=("sbmlsim", "pypesto", "scipy", "core"),
          run_default="sbmlsim"),
     # --- the numerical backend (phoskintime.networkmodel.sim.core_runtime) ---------------------------------------
     _opt("backend", "choice", "sbmlsim",
          "Numerical backend: sbmlsim (libroadrunner, sbmlsim; the default) | core (phoskintime-core, optional; so "
-         "far simulations and point evaluations, with roadrunner where the core is not installed or refuses the model; "
+         "far simulations, point evaluations, steady states and fits, with roadrunner where the core is not installed or refuses the model; "
          "metadata.json \"backend\" records which computed the run).", choices=("sbmlsim", "core"),
          run_default="sbmlsim"),
     # --- the model's reactions (phoskintime.networkmodel.model.mechanism; PHASE_FINAL_ADD5) ---------------------------------------

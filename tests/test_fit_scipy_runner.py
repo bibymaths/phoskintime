@@ -103,3 +103,52 @@ def test_the_scipy_engine_on_the_cores_problem(tmp_path):
     assert list(after["start_id"]) == [0, 1, 2, 3]
     assert after["final_objective"].to_numpy() == pytest.approx(before["final_objective"].to_numpy(), rel=1e-8,
                                                                 nan_ok=True)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("phoskintime_core") is None,
+                    reason="phoskintime_core (optional) is not installed")
+@pytest.mark.parametrize("flags, settings_engine", [((), "core"), (("--backend", "core"), "sbmlsim")],
+                         ids=["fit_engine core", "backend core"])
+def test_the_core_engine(tmp_path, flags, settings_engine):
+    """The core's own optimizer from sbmlsim's starts. Its minima are compared statistically, not start by start: the
+    best is no worse than sbmlsim's (1e-6 relative), as many starts reach within 1% of the best as sbmlsim's less one,
+    and the median of the starts' objectives is no worse than sbmlsim's by more than 1%. A resume runs exactly a missing
+    start."""
+    from sbmlsim.fit.result import OptimizationResult
+
+    def run(folder, engine, extra, rerun=False):
+        return run_networkmodel(folder, cores=4, settings={"n_starts": "4", "fit_engine": f'"{engine}"'},
+                                flags=["--seed", "3", *extra], rerun=rerun)
+
+    out, _conf, rc = run(tmp_path / "core", settings_engine, flags)
+    assert rc == 0, (tmp_path / "core" / "run.log").read_text()[-3000:]
+    meta = json.loads((out / "metadata.json").read_text())
+    ms = meta["multistart"]
+    assert ms["engine"] == "core" and ms["status"] == "complete" and len(ms["starts"]) == 4 and ms["resumed"] == 0
+    assert ms["versions"]["phoskintime-core"] and ms["completed"] >= 1
+    ref, _conf, rc = run(tmp_path / "sbmlsim", "sbmlsim", ("--backend", "sbmlsim"))
+    assert rc == 0, (tmp_path / "sbmlsim" / "run.log").read_text()[-3000:]
+
+    def table(folder, engine):
+        return OptimizationResult.from_directory(folder / "optimization" / f"{engine}_runs").df_fits.sort_values("run")
+
+    x0 = {e: np.vstack(table(d, e)["x0"].to_numpy()) for e, d in (("core", out), ("sbmlsim", ref))}
+    assert np.allclose(x0["core"], x0["sbmlsim"], rtol=1e-12, atol=0)
+    s = {e: pd.read_csv(d / "optimization" / "multistart_summary.csv") for e, d in (("core", out), ("sbmlsim", ref))}
+    f = {e: t.loc[t["success"], "final_objective"].to_numpy() for e, t in s.items()}
+    best = min(f["sbmlsim"])
+    assert min(f["core"]) <= best + 1e-6 * abs(best), f
+    near = {e: int(np.sum(v <= best + 0.01 * abs(best))) for e, v in f.items()}
+    assert near["core"] >= near["sbmlsim"] - 1, f
+    assert np.median(f["core"]) <= np.median(f["sbmlsim"]) + 0.01 * abs(best), f
+
+    before = s["core"]
+    (gap,) = (out / "optimization" / "core_runs").glob("*_run_1.json")
+    gap.unlink()
+    out, _conf, rc = run(tmp_path / "core", settings_engine, flags, rerun=True)
+    assert rc == 0, (tmp_path / "core" / "run_rerun.log").read_text()[-3000:]
+    assert json.loads((out / "metadata.json").read_text())["multistart"]["resumed"] == 3
+    after = pd.read_csv(out / "optimization" / "multistart_summary.csv")
+    assert list(after["start_id"]) == [0, 1, 2, 3]
+    assert after["final_objective"].to_numpy() == pytest.approx(before["final_objective"].to_numpy(), rel=1e-8,
+                                                                nan_ok=True)

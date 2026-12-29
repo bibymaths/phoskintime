@@ -1060,11 +1060,36 @@ ENGINE_TEXT = {
               "start_rule": "sbmlsim's start values: log-uniform Latin hypercube in the bounds of ln θ "
                             "(the sbmlsim problem's start_values), seeded with seed: start k as in the sbmlsim engine",
               "acceptance_rule": "SciPy status > 0 and a finite cost"},
+    "core": {"algorithm": "phoskintime-core's trust region reflective (ptrf) with its forward sensitivities",
+             "start_rule": "sbmlsim's start values: log-uniform Latin hypercube in the bounds of ln θ (the sbmlsim "
+                           "problem's start_values), seeded with seed: start k as in the sbmlsim engine",
+             "acceptance_rule": "the core reports convergence and a finite cost"},
     "pypesto": {"algorithm": "pyPESTO fides (trust region) with AMICI forward/adjoint sensitivities",
                 "start_rule": "Latin hypercube in the bounds of ln θ (log-uniform θ), seeded with seed "
                               "(phoskintime.networkmodel.fit.fit_pypesto.starts)",
                 "acceptance_rule": "fides exit flag >= 0 and a finite cost"},
 }
+
+
+def _fit_engine(problem_def, args, eff: dict) -> str:
+    """The engine of the main fit: ``fit_engine``, except that ``backend = "core"`` takes the core's engine for
+    "sbmlsim" where the core can fit the run."""
+    engine = str(getattr(args, "fit_engine", "sbmlsim"))
+    if engine != "sbmlsim" or str(getattr(args, "backend", "sbmlsim")) != "core":
+        return engine
+    from phoskintime.networkmodel.fit import fit_core
+
+    why = fit_core.unsupported(problem_def, eff)
+    if why:
+        _core_fit_fallback("; ".join(why), args)
+        return engine
+    return "core"
+
+
+def _core_fit_fallback(reason: str, args) -> None:
+    from phoskintime.networkmodel.sim import core_runtime
+
+    core_runtime.fit_fallback(reason, int(args.n_starts))
 
 
 def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
@@ -1078,17 +1103,31 @@ def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
         dict: The result of the engine's ``fit``.
     """
     from phoskintime.common.results import update_metadata
-    from phoskintime.networkmodel.fit import engine as engine_module, fit_sbmlsim
+    from phoskintime.networkmodel.fit import engine as engine_module, fit_core, fit_sbmlsim
     from phoskintime.networkmodel.run.run_settings import load_run_settings
 
-    engine = str(getattr(args, "fit_engine", "sbmlsim"))
-    module = engine_module(engine)
     eff = load_run_settings(args.output_dir)
+    engine = _fit_engine(problem_def, args, eff)
+    module = engine_module(engine)
     base = {"engine": engine, "n_starts": int(args.n_starts), "seed": int(args.seed),
             "requested": int(args.n_starts), "runs_dir": module.RUNS_DIR}
     try:
-        ms = module.fit(problem_def, theta_start, output_dir=Path(args.output_dir), eff=eff,
-                        n_starts=int(args.n_starts), seed=int(args.seed), cores=int(args.cores))
+        try:
+            ms = module.fit(problem_def, theta_start, output_dir=Path(args.output_dir), eff=eff,
+                            n_starts=int(args.n_starts), seed=int(args.seed), cores=int(args.cores))
+        except fit_core.CoreRefused as exc:
+            if str(getattr(args, "fit_engine", "sbmlsim")) != "sbmlsim":
+                raise  # the core engine was asked for
+            _core_fit_fallback(str(exc), args)
+            engine, module = "sbmlsim", fit_sbmlsim
+            base.update(engine=engine, runs_dir=module.RUNS_DIR)
+            ms = module.fit(problem_def, theta_start, output_dir=Path(args.output_dir), eff=eff,
+                            n_starts=int(args.n_starts), seed=int(args.seed), cores=int(args.cores))
+        else:
+            if engine == "core":
+                from phoskintime.networkmodel.sim import core_runtime
+
+                core_runtime.fit_used(int(args.n_starts) - len(ms["resumed"]))
     except BaseException as exc:
         update_metadata(args.output_dir, {"multistart": {**base, "status": "failed",
                                                          "error": f"{type(exc).__name__}: {exc}"}})

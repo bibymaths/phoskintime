@@ -5,7 +5,8 @@ So far the core serves plain simulation (``SbmlModel.simulate``), the start stat
 ``y0`` as its initial amounts in the core (``y0_mode="initial"``), as ``SbmlModel.start`` does; its point evaluations
 stay on roadrunner where they read quantities evaluated at the start, which the core's ``rhs`` and ``values`` take no
 start state for, and so does such a model's rest report. Steady states come from the core's rest search (not v0.7.x's
-"newton"). Of the fit engines the SciPy one evaluates the core's problem (``fit_backend``); the others stay on sbmlsim.
+"newton"). Of the fit engines the SciPy one evaluates the core's problem (``fit_backend``) and "core" (``fit.fit_core``, taken for
+"sbmlsim" under this backend) fits it with the core's optimizer; pyPESTO is AMICI's.
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -66,6 +67,22 @@ def fit_problem(petab_v1_dir, settings):
     return problem
 
 
+def fit_used(starts: int) -> None:
+    """Count ``starts`` fitted on the core's problem."""
+    with _LOCK:
+        _USED["fit"]["core"] += starts
+
+
+def fit_fallback(reason: str, starts: int) -> None:
+    """Log and count a fit of ``starts`` which sbmlsim computes under ``backend = "core"``."""
+    with _LOCK:
+        _USED["fit"]["sbmlsim"] += starts
+        _REASONS["fit"][reason] = None
+    from phoskintime.config.logconf import setup_logger
+
+    setup_logger(__name__).warning("[Backend] fit on sbmlsim, not the core: %s", reason)
+
+
 def fit_backend(petab_v1_dir, settings, starts: int) -> str:
     """Who evaluates the problem of a fit under ``backend = "core"``: "core", or "sbmlsim" (logged and counted, per
     fit) when the package is not importable or the core refuses the problem, the settings or its run files."""
@@ -79,15 +96,9 @@ def fit_backend(petab_v1_dir, settings, starts: int) -> str:
     except (UnsupportedError, InvalidError, InputError) as exc:
         reason = f"the core refuses the problem: {exc}"
     else:
-        with _LOCK:
-            _USED["fit"]["core"] += starts
+        fit_used(starts)
         return "core"
-    with _LOCK:
-        _USED["fit"]["sbmlsim"] += starts
-        _REASONS["fit"][reason] = None
-    from phoskintime.config.logconf import setup_logger
-
-    setup_logger(__name__).warning("[Backend] fit on sbmlsim, not the core: %s", reason)
+    fit_fallback(reason, starts)
     return "sbmlsim"
 
 

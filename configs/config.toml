@@ -165,6 +165,8 @@ seed = 42
 #              amici environment (pixi run -e amici ...). Profiles, the posterior and empirical Bayes run in sbmlsim.
 #   "scipy": SciPy's least_squares (trf, LAPACK) on sbmlsim's residuals, Jacobian, starts and tolerances
 #            (phoskintime.networkmodel.fit.fit_scipy; #109): faster on large networks; fit_algorithm = "least_square" only.
+#   "core": phoskintime-core's multistart least squares from sbmlsim's starts (optional package;
+#            phoskintime.networkmodel.fit.fit_core).
 # Every engine scores every repeat with PhosKinTime's own objective. Keys of the former JAX optimizers (optimizer,
 # max_iter, lbfgsb_*, slsqp_*, multistart_parallel; fit_engine = "jax") were removed in v0.7.0 and are refused.
 fit_engine = "sbmlsim"

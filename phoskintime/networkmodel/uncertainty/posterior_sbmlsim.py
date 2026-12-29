@@ -154,8 +154,8 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
     settings = replace(settings, objective=objective, relative_tolerance=float(rtol), absolute_tolerance=float(atol))
 
     multistart = json.loads((run / "metadata.json").read_text())["multistart"]
-    # the scipy engine stores its starts as sbmlsim runs in a folder of its own (fit_scipy.RUNS_DIR)
-    runs = multistart.get("runs_dir", fs.RUNS_DIR) if multistart.get("engine") == "scipy" else fs.RUNS_DIR
+    # the scipy and core engines store their starts as sbmlsim runs in folders of their own (their RUNS_DIR)
+    runs = multistart.get("runs_dir", fs.RUNS_DIR) if multistart.get("engine") in ("scipy", "core") else fs.RUNS_DIR
     fits = fs.run_table(run / runs)  # "run" is the start's index, as best_start_id is
     best_id = int(multistart["best_start_id"])
     best = fits[fits["run"] == best_id].iloc[0]

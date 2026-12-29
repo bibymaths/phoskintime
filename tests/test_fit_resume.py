@@ -7,7 +7,7 @@ import importlib.util
 import numpy as np
 import pytest
 
-from phoskintime.networkmodel.fit import fit_sbmlsim, fit_scipy
+from phoskintime.networkmodel.fit import fit_core, fit_sbmlsim, fit_scipy
 from phoskintime.networkmodel.run import api
 from tests.cov_fit_helpers import isolated_runtime
 
@@ -26,8 +26,9 @@ needs_core = pytest.mark.skipif(importlib.util.find_spec("phoskintime_core") is 
 
 @pytest.mark.parametrize("engine, backend",
                          [(fit_sbmlsim, "sbmlsim"), (fit_scipy, "sbmlsim"),
-                          pytest.param(fit_scipy, "core", marks=needs_core)],
-                         ids=["sbmlsim", "scipy", "scipy on the core"])
+                          pytest.param(fit_scipy, "core", marks=needs_core),
+                          pytest.param(fit_core, "sbmlsim", marks=needs_core)],
+                         ids=["sbmlsim", "scipy", "scipy on the core", "core engine"])
 def test_a_resume_runs_exactly_the_missing_starts(example_problem, engine, backend, tmp_path, monkeypatch):
     from sbmlsim.fit import runner as sbml_runner
 
@@ -35,7 +36,13 @@ def test_a_resume_runs_exactly_the_missing_starts(example_problem, engine, backe
     eff = {**prob.settings, "baseline_times": dict(prob.sys.baseline_times), "model_code": 0,
            "options": {**prob.settings.get("options", {}), "backend": backend}}
     ran = []
-    if engine is fit_scipy:
+    if engine is fit_core:
+        from phoskintime_core import runs as core_runs
+
+        store_run = core_runs.store_run
+        monkeypatch.setattr(core_runs, "store_run",
+                            lambda *a, **k: (ran.append(a[3]), store_run(*a, **k))[1])
+    elif engine is fit_scipy:
         one_start = fit_scipy._one_start
         monkeypatch.setattr(fit_scipy, "_one_start", lambda *job: (ran.append(job[2]), one_start(*job))[1])
     else:
@@ -94,3 +101,15 @@ def test_a_run_file_of_the_cores_problem_is_sbmlsims_byte_for_byte(example_probl
                run=2, optimizer_of=RUN_IN_PYTHON)
     fit_scipy._store_core_run(core, 2, fit, tmp_path / "core")
     assert (tmp_path / "core" / f"{sid}.json").read_bytes() == (tmp_path / "sbmlsim" / f"{sid}.json").read_bytes()
+
+
+@needs_core
+def test_a_start_out_of_time_is_recorded_as_not_converged(example_problem, tmp_path):
+    """``fit_timeout`` is the core's ``max_seconds``: such a start is ``MaxTime``, never a fit."""
+    prob = example_problem
+    eff = {**prob.settings, "baseline_times": dict(prob.sys.baseline_times), "model_code": 0,
+           "options": {**prob.settings.get("options", {}), "fit_timeout": 1e-6}}
+    with pytest.raises(RuntimeError, match="All 2 core repeats failed"):
+        fit_core.fit(prob, prob.theta_start, output_dir=tmp_path, eff=eff, n_starts=2, seed=3, cores=2)
+    runs = fit_sbmlsim.run_table(tmp_path / fit_core.RUNS_DIR)
+    assert list(runs["message"]) == ["MaxTime", "MaxTime"] and not runs["success"].any()
