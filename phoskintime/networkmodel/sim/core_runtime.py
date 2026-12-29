@@ -4,7 +4,8 @@ So far the core serves plain simulation (``SbmlModel.simulate``), the start stat
 (``initial_state``) and point evaluations (``SbmlModel.rates`` and ``values``). A model with initial assignments takes
 ``y0`` as its initial amounts in the core (``y0_mode="initial"``), as ``SbmlModel.start`` does; its point evaluations
 stay on roadrunner where they read quantities evaluated at the start, which the core's ``rhs`` and ``values`` take no
-start state for. Steady states, rest reports, exports and fits stay on roadrunner / sbmlsim whatever ``backend`` says.
+start state for, and so does such a model's rest report. Steady states come from the core's rest search (not v0.7.x's
+"newton"). Fits stay on sbmlsim whatever ``backend`` says.
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -24,7 +25,7 @@ import numpy as np
 METHOD = "kencarp5"
 
 _LOCK = threading.Lock()
-AREAS = ("simulation", "point_evaluation")
+AREAS = ("simulation", "point_evaluation", "steady_state")
 _USED = {a: {"core": 0, "sbmlsim": 0} for a in AREAS}
 _REASONS: dict[str, dict] = {a: {} for a in AREAS}  # per area an ordered set of the fallback reasons
 
@@ -147,6 +148,56 @@ class CoreSimulator:
         """The state a solve from ``y0`` starts at (initial assignments evaluated from it), or None: roadrunner."""
         out = self._point(constants, lambda m: m.initial_state(float(t0), constants=constants, y0=self._full(y0)))
         return None if out is None else out[:self._n]
+
+    def steady_state(self, constants: dict, t0: float, guess: np.ndarray, *, tol: float, wall_time: float,
+                     max_time: float | None) -> dict | None:
+        """The core's rest search from ``guess`` with time held at ``t0`` (its result dict, ``y`` in PhosKinTime's
+        state order or None when not accepted), or None: roadrunner. A state the core accepts only by its rounding
+        floor, above PhosKinTime's max |dy/dt| <= ``tol``, is left to roadrunner. ``max_time``: a limit on simulated time
+        the run set; the core has none (its ``max_time`` bounds a sum of continuation step sizes), so roadrunner."""
+        if max_time is not None and self.model is not None:
+            self._fallback("the run sets steady_state_max_time, which the core's rest search has no equivalent of",
+                           "steady_state")
+            return None
+        if not self._usable(constants, "steady_state"):
+            return None
+        from phoskintime_core._core import CoreError, InputError, InvalidError, UnsupportedError
+
+        try:
+            res = self.model.steady_state(float(t0), self._full(guess), constants=constants, tol=float(tol),
+                                          wall_time=float(wall_time))
+        except (UnsupportedError, InvalidError, InputError) as exc:
+            self._fallback(f"the core refuses the call: {exc}", "steady_state")
+            return None
+        except CoreError as exc:
+            raise RuntimeError(f"phoskintime-core: {exc}") from exc
+        if res["accepted"] and not res["max_abs_rate"] <= tol:
+            self._fallback("the core accepts the rest state by its rounding floor, above the tolerance", "steady_state")
+            return None
+        self._count("steady_state")
+        if res["y"] is not None:
+            res["y"] = np.asarray(res["y"], dtype=float)[:self._n]
+        return res
+
+    def rest_report(self, constants: dict, t: float, y: np.ndarray) -> dict | None:
+        """``Model.rest_report`` at (t, y), or None: roadrunner (also where the rates read quantities evaluated at
+        the start, which the core would evaluate from ``y``)."""
+        if self.model is not None and self.point_reason is not None:
+            self._fallback(self.point_reason, "steady_state")
+            return None
+        if not self._usable(constants, "steady_state"):
+            return None
+        from phoskintime_core._core import CoreError, InputError, InvalidError, UnsupportedError
+
+        try:
+            out = self.model.rest_report(float(t), self._full(y), constants=constants)
+        except (UnsupportedError, InvalidError, InputError) as exc:
+            self._fallback(f"the core refuses the call: {exc}", "steady_state")
+            return None
+        except CoreError as exc:
+            raise RuntimeError(f"phoskintime-core: {exc}") from exc
+        self._count("steady_state")
+        return dict(out)
 
     def simulate(self, constants: dict, t: np.ndarray, y0: np.ndarray, *, rtol: float, atol: float,
                  max_steps: int, selections: list | None = None) -> np.ndarray | None:

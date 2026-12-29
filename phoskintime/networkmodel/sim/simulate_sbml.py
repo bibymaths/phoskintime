@@ -9,7 +9,8 @@ state, and integrates with CVODE.
 Entry points: ``simulate`` (trajectory at given times, PhosKinTime's state order) and ``rates`` (dy/dt at (t, y)).
 
 With the run option ``backend = "core"``, ``simulate``, ``trajectory``, ``initial_state``, ``rates`` and
-``values`` run in phoskintime-core where it can (``sim.core_runtime``); steady states and rest reports stay on roadrunner.
+``values`` run in phoskintime-core where it can (``sim.core_runtime``), as do ``steady_state`` (not v0.7.x's "newton")
+and ``rest_report``.
 
 See Also:
     - [libRoadRunner](https://github.com/sys-bio/roadrunner) ([Welsh et al. 2023](https://doi.org/10.1093/bioinformatics/btac770)):
@@ -346,6 +347,12 @@ class SbmlModel:
                "accepted": False}
         self.last_steady_state = rec
         y = np.asarray(guess, dtype=float)
+        core = self._core_simulator(sys) if opts.method != "newton" else None  # v0.7.x's newton: old runs only
+        if core is not None:
+            res = core.steady_state(self._constants(sys), t0, y, tol=tol, wall_time=opts.wall_time,
+                                    max_time=None if opts.max_time == S.DEFAULT_MAX_TIME else opts.max_time)
+            if res is not None:
+                return self._core_rest(sys, t0, tol, opts, rec, res)
         if opts.method == "newton":
             y = self._newton_solve(sys, t0, y, tol, rec)
         else:
@@ -372,6 +379,38 @@ class SbmlModel:
                      lam is not None and lam >= 0.0),
                     ("a state is not finite", not np.all(np.isfinite(y)))) if bad))
             return self._failed(rec, tol, opts)
+        rec["accepted"] = True
+        self._log_steady_state(rec)
+        return y
+
+    def _core_rest(self, sys, t0, tol, opts, rec, res):
+        """``steady_state``'s record and return value from the core's rest search (one solve for "simulation" and
+        "simulation+newton"; ``time_reached`` is its pseudo-time)."""
+        lam, checked = res["max_real_eigenvalue"], bool(res["stability_checked"])
+        stability = {"max_real_eigenvalue": lam, "checked": checked}
+        if checked:
+            n_laws = int(res["conservation_laws"])
+            stability["of"] = f"conservation-reduced system ({n_laws} laws)" if n_laws else "full system"
+        else:
+            stability["reason"] = res["reason"]
+        status = res["status"]
+        rec.update(backend="core", status=status, time_reached=float(res["time_reached"]), steps=int(res["steps"]),
+                   max_abs_rate=float(res["max_abs_rate"]), min_state=float(res["min_state"]), stability=stability,
+                   wall_time_s=float(res["wall_time_s"]))
+        y = res["y"]
+        if not res["accepted"]:
+            if status == "converged":  # refused by the acceptance rule
+                rec.update(status="rejected", error="not accepted: " + ", ".join(
+                    w for w, bad in (
+                        (f"max |dy/dt| {rec['max_abs_rate']:.3g} > {tol:g}", not rec["max_abs_rate"] <= tol),
+                        (f"smallest state {rec['min_state']:.3g} < -{tol:g}", rec["min_state"] < -tol),
+                        (f"largest real eigenvalue {lam if lam is not None else float('nan'):.3g} >= 0",
+                         lam is not None and lam >= 0.0)) if bad))
+            elif status == "failed":
+                rec["error"] = res["reason"] or "the rest search did not converge"
+            return self._failed(rec, tol, opts)
+        if self._initial:  # the instance's initial assignments at the accepted state, as after a roadrunner solve
+            self.start(sys, t0, y, keep_state=True)
         rec["accepted"] = True
         self._log_steady_state(rec)
         return y
@@ -588,6 +627,12 @@ class SbmlModel:
         reason in ``eigenvalues``)."""
         from phoskintime.networkmodel.sim import steady as S
 
+        core = self._core_simulator(sys)
+        if core is not None:
+            self._set_point(sys, t, y)  # the model's instance stands at (t, y) under either backend
+            out = core.rest_report(self._constants(sys), t, np.asarray(y, dtype=float))
+            if out is not None:
+                return out
         dy = self._roadrunner_rates(sys, t, y)  # sets the parameters, the time and the state on the model's instance
         st = self._stability(self.rr, self._order, np.asarray(y, float),
                              S.Deadline(S.SteadyStateOptions.of(sys).wall_time))

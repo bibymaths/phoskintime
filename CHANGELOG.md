@@ -12,6 +12,8 @@ All notable changes to this project are documented here.
   roadrunner computes them otherwise, with a logged reason, and computes everything else as before. A model with
   initial assignments (the default per-layer start) runs there too, `y0` as its initial amounts; only the point
   evaluations of a model whose rates read quantities evaluated at the start stay on roadrunner.
+  Steady states and rest reports run there too (v0.7.x's `newton`, and a run that sets `steady_state_max_time`,
+  stay on roadrunner; so do the rest reports of those start-reading models).
   `metadata.json` `backend` records it. Without the option nothing changes.
 - **A declared drive for TFs without data (`[[inputs]] tf_drive`; TFOpt#31, #87 task 4; owner decision
   2026-12-24).** A TF without data of the chosen measurement keeps its edges and follows the declared curve, in

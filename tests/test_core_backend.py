@@ -275,17 +275,6 @@ def test_point_evaluations_that_read_the_start_are_roadrunners_bit_for_bit():
 
 
 @needs_core
-def test_the_rest_report_stays_on_roadrunner():
-    sys_, sm = _small(0)
-    y = np.ones(sys_.idx.state_dim)
-    sys_.backend = "sbmlsim"
-    want = sm.rest_report(sys_, 0.0, y)
-    sys_.backend = "core"
-    assert sm.rest_report(sys_, 0.0, y) == want
-    assert _point_used() == {"core": 0, "sbmlsim": 0, "fallback_reasons": []}
-
-
-@needs_core
 def test_the_core_runtime_reproduces_the_golden_trajectories():
     from phoskintime.networkmodel.sim import conformance
 
@@ -406,3 +395,87 @@ def test_initial_assignments_read_the_given_start_state(tmp_path, mechanism, pol
     used, points = _used(), _point_used()
     assert used["core"] == 2 and used["sbmlsim"] == 0, used
     assert (points["sbmlsim"] == 1) == reads_start and (points["core"] == 0) == reads_start, points
+
+
+def _rest_used():
+    from phoskintime.networkmodel.sim import core_runtime
+
+    return core_runtime.record()["steady_state"]
+
+
+def _rest(sm, sys_):
+    """Per backend: (rest state, its record, the rest report there and at the data state)."""
+    out = {}
+    for backend in ("sbmlsim", "core"):
+        sys_.backend = backend
+        y = sm.steady_state(sys_, t0=0.0, guess=sys_.data_y0(), tol=1e-8)
+        assert y is not None, sm.last_steady_state
+        out[backend] = y, dict(sm.last_steady_state), [sm.rest_report(sys_, 0.0, x) for x in (y, sys_.data_y0())]
+    return out
+
+
+def _assert_same_rest(out):
+    (y, rec, at), (y2, rec2, at2) = out["sbmlsim"], out["core"]
+    _assert_close(y, y2)
+    assert rec["accepted"] and rec2["accepted"] and rec2["backend"] == "core"
+    assert rec2["method_label"] == rec["method_label"] and rec2["max_abs_rate"] <= rec2["tolerance"]
+    for a, b in zip(at, at2):
+        assert a["eigenvalues"] == b["eigenvalues"]
+        assert abs(a["min_state"] - b["min_state"]) <= 1e-6 * max(1.0, abs(a["min_state"]))
+        assert b["max_real_eigenvalue"] == pytest.approx(a["max_real_eigenvalue"], rel=1e-6)
+    assert at2[0]["max_abs_rate"] <= 1e-8 and at[0]["max_abs_rate"] <= 1e-8
+    assert at2[1]["max_abs_rate"] == pytest.approx(at[1]["max_abs_rate"], rel=1e-6)
+
+
+@needs_core
+@FAMILIES
+def test_the_rest_state_and_report_are_roadrunners(model_id):
+    sys_, sm = _small(model_id)
+    _assert_same_rest(_rest(sm, sys_))
+    used = _rest_used()
+    assert used["core"] == 3 and used["sbmlsim"] == 0, used  # one solve, two reports
+
+
+@needs_core
+@pytest.mark.parametrize("mechanism, policy, reports_in_core",
+                         [(None, "per_layer", True), ("kinase_complex", "data", True),
+                          ("activator_repressor", "data", False), ("site_weighted_activity", "per_layer", False)],
+                         ids=["per_layer rest states", "conservation law", "derived group",
+                              "initial amounts in the rates"])
+def test_the_rest_state_of_the_example_project(tmp_path, mechanism, policy, reports_in_core):
+    """Reports of a model whose rates read quantities evaluated at the start stay on roadrunner."""
+    sys_, sm = _example(tmp_path, mechanism, policy)
+    _assert_same_rest(_rest(sm, sys_))
+    used = _rest_used()
+    assert (used["core"], used["sbmlsim"]) == ((3, 0) if reports_in_core else (1, 2)), used
+
+
+@needs_core
+def test_a_run_set_simulated_time_limit_is_roadrunners():
+    """The core has no limit on simulated time."""
+    from phoskintime.networkmodel.sim.steady import SteadyStateOptions
+
+    sys_, sm = _small(0)
+    sys_.backend = "core"
+    sm.steady_state(sys_, t0=0.0, guess=sys_.data_y0(), tol=1e-8, options=SteadyStateOptions(max_time=1e5))
+    used = _rest_used()
+    assert used["core"] == 0 and "steady_state_max_time" in used["fallback_reasons"][0]
+    assert "backend" not in sm.last_steady_state
+
+
+@needs_core
+def test_a_rest_state_accepted_only_by_the_cores_rounding_floor_is_roadrunners(monkeypatch):
+    sys_, sm = _small(0)
+    sys_.backend = "core"
+    core = sm._core_simulator(sys_)
+
+    class Floor:
+        constant_ids = core.model.constant_ids
+
+        def steady_state(self, *a, **k):
+            return {"accepted": True, "max_abs_rate": 1.0}
+
+    monkeypatch.setattr(core, "model", Floor())
+    y = sm.steady_state(sys_, t0=0.0, guess=sys_.data_y0(), tol=1e-8)
+    used = _rest_used()
+    assert y is not None and used["core"] == 0 and "rounding floor" in used["fallback_reasons"][0]

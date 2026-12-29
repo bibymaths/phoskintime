@@ -169,7 +169,7 @@ seed = 42
 # max_iter, lbfgsb_*, slsqp_*, multistart_parallel; fit_engine = "jax") were removed in v0.7.0 and are refused.
 fit_engine = "sbmlsim"
 # backend: "sbmlsim" (default): libroadrunner and sbmlsim. "core": phoskintime-core where it is installed (optional: the
-# extra "core"), so far for simulations, rates and rule values; roadrunner for everything else and wherever the core
+# extra "core"), so far for simulations, rates, rule values and steady states; roadrunner for everything else and wherever the core
 # refuses the model (logged; metadata.json "backend").
 backend = "sbmlsim"
 # ftol, xtol and gtol of sbmlsim's least squares in every fit (main fit, profile reference refits, empirical Bayes).
