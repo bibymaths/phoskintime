@@ -363,3 +363,52 @@ def test_the_export_tables_and_time_resolved_of_one_run(tmp_path):
         assert model_of(s).state_map  # the model of this backend's System
     _assert_close(out["sbmlsim"], out["core"])
     assert _used()["core"] == 1
+
+
+@needs_core
+@pytest.mark.parametrize("mechanism, policy", [(None, "per_layer"), ("activator_repressor", "data")],
+                         ids=["per_layer rest states", "derived group"])
+def test_initial_assignments_read_the_given_start_state(tmp_path, mechanism, policy):
+    """``SbmlModel.start`` on roadrunner evaluates initial assignments that read a species from ``y0``, not from the
+    SBML file's amounts, as the core's ``y0_mode="initial"`` does. It holds because ``set_parameters`` writes
+    ``init(<id>)`` on ``rr.model``: the same write on the RoadRunner object (``rr["init(<id>)"]``) after the amounts
+    would discard them (libroadrunner 2.12)."""
+    from phoskintime_core import Model
+    from phoskintime_core.export import plan_extras
+
+    from phoskintime.networkmodel.model import mechanism as M
+    from phoskintime.networkmodel.run import api
+    from phoskintime.networkmodel.sim.simulate_sbml import SbmlModel
+
+    args = ["--initial-condition-policy", policy]
+    if mechanism:
+        args += ["--mechanism", str(M.MODELS_DIR / "examples" / f"{mechanism}.toml")]
+    sys_ = api.problem(api.write_example(tmp_path / "proj"), args, work_dir=tmp_path / "w").sys
+    code = getattr(getattr(sys_, "mechanism", None), "model_code", 0)
+    sm = SbmlModel(sys_, int(code))  # fresh: built from the data state, which is what the file holds
+    assert sm._initial
+    data = sys_.data_y0()
+    other = 1.7 * data + 0.1
+    core = Model.from_sbml(sm.sbml, state_order=list(sm.state_map), breakpoints=plan_extras(sm._plan)["breakpoints"])
+
+    def assigned(y0):
+        """(the state a solve from y0 starts at, the values of the derived A) on roadrunner."""
+        start = sm.start(sys_, 0.0, y0)
+        ids = [i for i in sm.rr.model.getGlobalParameterIds() if i.startswith("A_")]
+        return start.copy(), np.array([sm.rr[i] for i in ids]), ids
+
+    start, a, ids = assigned(other)
+    base, a_data, _ = assigned(data)
+    if policy == "per_layer":  # the rest states read other species' amounts
+        assert not np.allclose(start[sm._rest_pos], base[sm._rest_pos])
+    else:  # A_<gene> reads R0_<gene>, the mRNA's initial amount
+        assert not np.allclose(a, a_data)
+
+    constants = sm._constants(sys_)
+    start, a, ids = assigned(other)
+    _assert_close(start, core.initial_state(0.0, constants=constants, y0=other))  # its y0 is "initial"
+    sys_.backend = "sbmlsim"
+    ref = sm.simulate(sys_, TIMES, y0=other, **TOL)
+    got = core.simulate(TIMES, constants=constants, y0=other, y0_mode="initial", rtol=TOL["rtol"], atol=TOL["atol"],
+                        method="kencarp5", max_steps=TOL["max_steps"])
+    _assert_close(ref, got)
