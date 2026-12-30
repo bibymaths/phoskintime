@@ -12,7 +12,8 @@ core for the reference refits (its optimizer) and for the residuals and exact Ja
 fits and variances take the core's problem, fit, Fisher information and Laplace approximation
 (``uncertainty.posterior_sbmlsim``, ``uncertainty.empirical_bayes_sbmlsim``). The MCMC target is the core's batched log
 density (``uncertainty.posterior_zeus``). The experiments of ``sim.run.simulate`` and the Explorer's scenarios, draws
-and bands are the core's ``run_scenarios`` (``ScanModel``).
+and bands are the core's ``run_scenarios`` (``ScanModel``). ``sim.bands``' two band reductions and forward
+sensitivities take the core on request (their argument ``backend``; ``band``, ``sensitivities``).
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -34,7 +35,8 @@ import numpy as np
 METHOD = "kencarp5"
 
 _LOCK = threading.Lock()
-AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile", "laplace", "empirical_bayes", "mcmc", "scan")
+AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile", "laplace", "empirical_bayes", "mcmc", "scan",
+         "sensitivity", "band")
 _USED = {a: {"core": 0, "sbmlsim": 0} for a in AREAS}
 _REASONS: dict[str, dict] = {a: {} for a in AREAS}  # per area an ordered set of the fallback reasons
 
@@ -219,6 +221,48 @@ class ScanModel:
             raise RuntimeError(f"phoskintime-core: {failed}")
         fit_used(len(jobs), "scan")
         return np.stack([np.asarray(r["values"], dtype=float) for r in out])
+
+
+def band(name: str, *args, **kwargs) -> tuple | None:
+    """``phoskintime_core.<name>`` (``percentile_band``, ``delta_band``): ``(low, mid, high)``, or None: the caller
+    uses numpy (reason logged and counted, area "band")."""
+    try:
+        import phoskintime_core
+        from phoskintime_core._core import InputError, InvalidError, UnsupportedError
+    except ImportError as exc:
+        fit_fallback(f"phoskintime_core is not importable ({exc})", 1, "band")
+        return None
+    try:
+        out = getattr(phoskintime_core, name)(*args, **kwargs)
+    except (UnsupportedError, InvalidError, InputError) as exc:
+        fit_fallback(f"the core refuses the call: {exc}", 1, "band")
+        return None
+    fit_used(1, "band")
+    return tuple(np.asarray(x, dtype=float) for x in out)
+
+
+def sensitivities(sbml: str, times, parameters: list, selections: list, *, rtol: float,
+                  atol: float) -> np.ndarray | None:
+    """d ``selections`` / d ``parameters`` at ``times`` from the model's initial state at ``times[0]``, an array
+    [time, selection, parameter] (``Model.sensitivities``), or None: the caller uses sbmlsim (reason logged and
+    counted, area "sensitivity"). A failed solve raises ``RuntimeError``."""
+    scan = ScanModel.of(sbml)
+    if scan.model is None:
+        fit_fallback(scan.reason, 1, "sensitivity")
+        return None
+    from phoskintime_core._core import CoreError, InputError, InvalidError, UnsupportedError
+
+    times = np.asarray(times, dtype=float)
+    try:
+        _, jac = scan.model.sensitivities(times, list(parameters), selections=list(selections), t0=float(times[0]),
+                                          rtol=float(rtol), atol=float(atol), method=METHOD)
+    except (UnsupportedError, InvalidError, InputError) as exc:
+        fit_fallback(f"the core refuses the call: {exc}", 1, "sensitivity")
+        return None
+    except CoreError as exc:
+        raise RuntimeError(f"phoskintime-core: {exc}") from exc
+    fit_used(1, "sensitivity")
+    return np.asarray(jac, dtype=float)
 
 
 class CoreSimulator:

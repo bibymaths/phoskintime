@@ -363,12 +363,13 @@ def varying(values, *, tol: float = 0.0) -> np.ndarray:
     return (np.nanmax(v, axis=0) - np.nanmin(v, axis=0)) > tol
 
 
-def percentile_band(draws, *, level: float = LEVEL) -> tuple:
+def percentile_band(draws, *, level: float = LEVEL, backend: str = "sbmlsim") -> tuple:
     """Method A's reduction: the pointwise percentiles of a set of simulated curves.
 
     Args:
         draws (ndarray): ``(m, nt)``, one simulated curve per ensemble member.
         level (float): The central mass the band covers.
+        backend (str): "core" reduces in phoskintime-core (the same definition), else or where it cannot, numpy.
 
     Returns:
         tuple: ``(low, median, high)``, each ``(nt,)``, with NaN wherever fewer than two members are finite.
@@ -379,6 +380,12 @@ def percentile_band(draws, *, level: float = LEVEL) -> tuple:
     y = np.asarray(draws, dtype=float)
     if y.ndim != 2 or y.shape[0] < 2:
         raise BandError(f"a percentile band needs at least two curves, got {y.shape}")
+    if backend == "core":
+        from phoskintime.networkmodel.sim import core_runtime
+
+        out = core_runtime.band("percentile_band", y, level=float(level))
+        if out is not None:
+            return out
     q = [50.0 * (1.0 - level), 50.0, 50.0 * (1.0 + level)]
     enough = np.isfinite(y).sum(axis=0) >= 2
     with np.errstate(invalid="ignore"):
@@ -387,7 +394,7 @@ def percentile_band(draws, *, level: float = LEVEL) -> tuple:
     return low, mid, high
 
 
-def delta_band(y, jac, cov, *, level: float = LEVEL, log_state: bool = True) -> tuple:
+def delta_band(y, jac, cov, *, level: float = LEVEL, log_state: bool = True, backend: str = "sbmlsim") -> tuple:
     """Method B's reduction: the first-order band of one curve from its sensitivities.
 
     The variance is accumulated one time point at a time rather than from a materialised
@@ -406,6 +413,7 @@ def delta_band(y, jac, cov, *, level: float = LEVEL, log_state: bool = True) -> 
         cov (ndarray): ``(k, k)``, the covariance of those coordinates, in the same scale as ``jac``.
         level (float): The central mass the band covers.
         log_state (bool): Propagate in log state, so the band stays positive.
+        backend (str): "core" reduces in phoskintime-core (the same definition), else or where it cannot, numpy.
 
     Returns:
         tuple: ``(low, y, high)``, each ``(nt,)``.
@@ -421,6 +429,12 @@ def delta_band(y, jac, cov, *, level: float = LEVEL, log_state: bool = True) -> 
     if c.shape != (j.shape[1], j.shape[1]):
         raise BandError(f"a covariance of {c.shape} does not match a jacobian of {j.shape}")
     z = z_for(level)
+    if backend == "core":
+        from phoskintime.networkmodel.sim import core_runtime
+
+        out = core_runtime.band("delta_band", v, j, c, level=float(level), log_state=bool(log_state))
+        if out is not None:
+            return out
     sd = np.full(v.shape, np.nan)
     for i in range(v.shape[0]):           # one time point at a time: the Jacobian is never held whole
         row = j[i]
@@ -460,7 +474,9 @@ def forward_sensitivities(sbml, curves, parameters, *, end: float, start: float 
         steps (int): Output steps.
         workers (int): Threads of the simulator; one is enough for one simulation.
         backend (str | None): What sbmlsim-core compiles the model with (``native-jit``, ``native-c``,
-            ``native-tiered``); None for its own default. Only the speed changes.
+            ``native-tiered``); None for its own default. Only the speed changes. "core": phoskintime-core
+            integrates the derivatives (``workers`` unused; of ``integrator`` only the two tolerances, default
+            1e-10 / 1e-12); where it cannot, sbmlsim.
         **integrator: Integrator settings, e.g. ``relative_tolerance``/``absolute_tolerance``.
 
     Returns:
@@ -469,13 +485,19 @@ def forward_sensitivities(sbml, curves, parameters, *, end: float, start: float 
     Raises:
         BandError: The model gives no sensitivity for a parameter or a curve asked for.
     """
-    from sbmlsim.simulation import Simulation
-    from sbmlsim.simulator import Simulator
-
     want = list(parameters)
     cols = list(curves)
     if not want or not cols:
         raise BandError("forward sensitivities need at least one parameter and one curve")
+    if backend == "core":
+        backend = None
+        out = _core_sensitivities(sbml, cols, want, np.linspace(float(start), float(end), int(steps) + 1), integrator)
+        if out is not None:
+            return out
+
+    from sbmlsim.simulation import Simulation
+    from sbmlsim.simulator import Simulator
+
     sim = Simulator(n_workers=int(workers), **({"backend": backend} if backend else {}), **integrator)
     model = sim.load(str(sbml))
     answer = sim.sensitivities(model, Simulation(start=float(start), end=float(end), steps=int(steps)),
@@ -487,6 +509,24 @@ def forward_sensitivities(sbml, curves, parameters, *, end: float, start: float 
         except (KeyError, IndexError, TypeError) as exc:
             raise BandError(f"the model gives no sensitivity of {c!r}: {exc}") from exc
     return out
+
+
+def _core_sensitivities(sbml, curves: list, parameters: list, times, integrator: dict) -> dict | None:
+    """``forward_sensitivities`` in phoskintime-core, or None (reason logged and counted)."""
+    from phoskintime.networkmodel.sim import core_runtime
+
+    settings = dict(integrator)
+    rtol = settings.pop("relative_tolerance", 1e-10)
+    atol = settings.pop("absolute_tolerance", 1e-12)
+    if settings or not all(isinstance(v, (int, float)) for v in (rtol, atol)):
+        core_runtime.fit_fallback(f"integrator settings the core does not take: {sorted(integrator)}", 1,
+                                  "sensitivity")
+        return None
+    text = str(sbml)
+    if not text.lstrip().startswith("<"):
+        text = Path(text).read_text(encoding="utf-8")
+    jac = core_runtime.sensitivities(text, times, parameters, curves, rtol=rtol, atol=atol)
+    return None if jac is None else {c: jac[:, k, :] for k, c in enumerate(curves)}
 
 
 def ensemble_curves(simulate, thetas) -> dict:

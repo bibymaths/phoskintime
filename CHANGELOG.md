@@ -24,6 +24,8 @@ All notable changes to this project are documented here.
   The experiments of `phoskintime simulate run` (`--backend core`) and the Explorer's scenarios, draws and bands run
   there too, at the same tolerances; a model the core refuses is simulated by sbmlsim, and the experiment bundle's
   `engine` names what computed it.
+  The design matrices (`sensitivity_matrix`, `experiment_design`) solve on the run's backend; `sim.bands`'
+  `percentile_band`, `delta_band` and `forward_sensitivities` take `backend="core"`.
   `metadata.json` `backend` records it. Without the option nothing changes.
 - **A declared drive for TFs without data (`[[inputs]] tf_drive`; TFOpt#31, #87 task 4; owner decision
   2026-12-24).** A TF without data of the chosen measurement keeps its edges and follows the declared curve, in

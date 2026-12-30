@@ -53,6 +53,15 @@ def problem(run):
     return load_problem(run["out"])
 
 
+def _patch_core_fit(monkeypatch, replacement):
+    """Replace phoskintime-core's optimizer too, where it is installed (``backend = "core"`` fits with it)."""
+    try:
+        from phoskintime_core.backend import CoreProblem
+    except ImportError:
+        return
+    monkeypatch.setattr(CoreProblem, "fit", replacement)
+
+
 def _table(run, relative):
     return pd.read_csv(run["out"] / relative)
 
@@ -285,6 +294,7 @@ def test_a_failed_reference_refit_is_recorded_and_stops_the_profiles(run, tmp_pa
         raise RuntimeError("solver failed")
 
     monkeypatch.setattr(sbml_runner, "run_optimization", _boom)
+    _patch_core_fit(monkeypatch, _boom)
     with pytest.raises(RuntimeError, match="No data-only reference refit converged"):
         run_profiles(run["out"], [0], cores=1, out_dir=tmp_path)
     ref = json.loads((tmp_path / "profiles" / "profile_reference.json").read_text())
