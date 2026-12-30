@@ -18,7 +18,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tests.cov_fit_helpers import isolated_runtime, make_project, run_main, small_walk
+from tests.cov_fit_helpers import (assert_core_fit_no_worse_and_a_minimum, isolated_runtime, make_project, run_main,
+                                   small_walk)
 
 SETTINGS = {"observation_model": '"log_fc_gaussian"', "method": '"mcmc"', "proteins": '["B"]', "min_steps": 10,
             "max_steps": 20, "checkpoint_every": 10, "laplace_draws": 40, "walkers_per_dim": 2, "chains": 2,
@@ -70,14 +71,19 @@ def _table(run, relative):
 def test_the_kept_repeat_is_the_lowest_phoskintime_objective(run, meta):
     ms = meta["multistart"]
     s = _table(run, "optimization/multistart_summary.csv")
-    assert ms["engine"] == "sbmlsim" and ms["status"] == "complete" and ms["requested"] == len(s) == 2
+    engine = ms["engine"]  # the run's backend; the engines' fits are compared by cost, in the test below
+    assert engine in ("sbmlsim", "core") and ms["status"] == "complete" and ms["requested"] == len(s) == 2
     ok = s[s["success"].astype(bool)]
     assert ms["completed"] == len(ok) >= 1 and ms["failed"] == len(s) - len(ok)
     best = ok.sort_values("final_objective").iloc[0]
     assert int(best["start_id"]) == ms["best_start_id"] and bool(best["selected_best"])
     assert s["selected_best"].sum() == 1
     assert list(s["seed"]) == [3, 4]
-    assert np.allclose(s["engine_cost"], s["sbmlsim_cost"])
+    assert np.allclose(s["engine_cost"], s[f"{engine}_cost"])
+
+
+def test_the_core_fit_of_the_runs_objective_is_no_worse_than_sbmlsims(run, tmp_path):
+    print("COST A", assert_core_fit_no_worse_and_a_minimum(run["out"], tmp_path, n_starts=2))
 
 
 def test_theta_hat_is_the_kept_repeat_and_the_rebuilt_objective_is_the_recorded_one(run, meta, problem):
@@ -115,16 +121,18 @@ def test_the_run_writes_its_network_and_frechet_outputs(run, problem):
 def test_a_rerun_of_the_fit_takes_every_repeat_from_its_files(run, meta, problem, monkeypatch):
     from sbmlsim.fit import runner as sbml_runner
 
-    from phoskintime.networkmodel.fit import fit_sbmlsim
+    from phoskintime.networkmodel.fit import fit_core, fit_sbmlsim
     from phoskintime.networkmodel.run.run_settings import load_run_settings
 
     def _no_fit(*a, **k):
         raise AssertionError("a finished fit must not run a repeat again")
 
     monkeypatch.setattr(sbml_runner, "run_optimization", _no_fit)
+    _patch_core_fit(monkeypatch, _no_fit)
+    engine = {"sbmlsim": fit_sbmlsim, "core": fit_core}[meta["multistart"]["engine"]]  # the one which fitted
     out = run["out"]
     before = _table(run, "optimization/multistart_summary.csv")
-    res = fit_sbmlsim.fit(problem, problem.theta_start, output_dir=out, eff=load_run_settings(out), n_starts=2,
+    res = engine.fit(problem, problem.theta_start, output_dir=out, eff=load_run_settings(out), n_starts=2,
                           seed=3, cores=1)
     assert res["resumed"] == [0, 1] and res["best_start_id"] == meta["multistart"]["best_start_id"]
     assert res["objective"] == "posterior"

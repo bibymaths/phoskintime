@@ -14,7 +14,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tests.cov_fit_helpers import ROOT, isolated_runtime, make_project, run_main
+from tests.cov_fit_helpers import (ROOT, assert_core_fit_no_worse_and_a_minimum, isolated_runtime, make_project,
+                                   run_main)
 
 SETTINGS = {"observation_model": '"log_fc_gaussian"', "method": '"mcmc"', "fit_tolerance": "1e-6",
             "sensitivity_analysis": "true"}
@@ -90,7 +91,9 @@ def test_network_preprocessing_keeps_a_pruned_table_for_the_workers(run):
 
 def test_empirical_bayes_pooling_is_recorded_and_the_final_fit_uses_the_pooled_prior(run, meta):
     pooling = meta["pooling"]
-    assert pooling["engine"] == "sbmlsim" and pooling["iterations"] == 2
+    # the run's backend: the engines' pooled priors differ (other optimizers, a flat direction), their fits of one
+    # objective are compared by cost in the test below
+    assert pooling["engine"] == meta["multistart"]["engine"] in ("sbmlsim", "core") and pooling["iterations"] == 2
     assert pooling["status"] in ("converged", "empirical_bayes_not_converged")
     assert pooling["variance_factor"] == 1.0  # likelihood mode
     (name, pool), = pooling["pools"].items()
@@ -104,6 +107,10 @@ def test_empirical_bayes_pooling_is_recorded_and_the_final_fit_uses_the_pooled_p
     assert {p.name for p in work.iterdir()} == {"none", "iter_01", "iter_02"}
     if not pooling["converged"]:
         assert any(f.startswith("NOT CONVERGED") for f in pooling["flags"])
+
+
+def test_the_core_fit_of_the_pooled_objective_is_no_worse_than_sbmlsims(run, tmp_path):
+    print("COST B", assert_core_fit_no_worse_and_a_minimum(run["out"], tmp_path, n_starts=4))
 
 
 def test_pre_equilibration_is_recorded_for_the_parameters_on_the_system(tmp_path, monkeypatch):
