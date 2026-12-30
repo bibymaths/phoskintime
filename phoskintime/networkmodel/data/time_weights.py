@@ -14,7 +14,7 @@ model's S and TF input read the weights over time. A network whose input has no 
 bundle) stays static. An edge the bundle does not cover keeps its static weight.
 
 The bundle's ``smooth`` manifest block may name ``time_unit`` (default minutes), ``t1`` (default: the first positive
-data time, with a warning) and ``interpolation`` (a bundle naming another rule is refused); a ``time_index`` column,
+difference of the data times from the first one, with a warning) and ``interpolation`` (a bundle naming another rule is refused); a ``time_index`` column,
 when present, joins the rows instead of the time labels.
 
 Entry points: ``build`` (the run's weights), ``assignments`` (the SBML expressions), ``write_reports``,
@@ -257,9 +257,10 @@ def read_bundle(path, edge_set: str) -> dict | None:
 
     t1 = smooth.get("t1", res.manifest.get("t1"))
     if t1 is None:
-        t1 = float(times[times > 0][0])
-        logger.warning("[Weights] %s names no t1: τ = ln(1 + t/t1) with t1 = %g min, the first positive data time",
-                       what, t1)
+        later = times[times > times[0]]  # ptmweight's rule: the smallest positive difference from the first time
+        t1 = float(later[0] - times[0]) if later.size else 1.0
+        logger.warning("[Weights] %s names no t1: τ = ln(1 + t/t1) with t1 = %g min, the first positive difference "
+                       "of the data times from the first one", what, t1)
     else:
         t1 = float(t1) * UNITS[unit]
     if not (math.isfinite(t1) and t1 > 0):

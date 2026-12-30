@@ -141,8 +141,8 @@ Rules:
   neither input has them, the run stops. A workbook input stays static.
 - The values are linear in τ = ln(1 + t/t1) between the data times, the end values are held, and the data times are
   breakpoints of the integrator.
-- `t1` and `time_unit` come from the manifest's `smooth` block; without them minutes and the first positive data time
-  are used, with a warning. An `interpolation` note naming another rule, or a `metric` other than `log1p`, is refused.
+- `t1` and `time_unit` come from the manifest's `smooth` block; without them minutes and the first positive difference of the
+  data times from the first one (ptmweight's rule) are used, with a warning. An `interpolation` note naming another rule, or a `metric` other than `log1p`, is refused.
   A `time_index` column, when present, joins the rows instead of the time labels.
 - The kinase inflow is S_i(t) = Σ_k α_ik(t)·c_k·u_k(t) and the TF weight w_gj(t) = α_gj(t)·β_j(t)
   (`tf_sign_source` `network` / `none`: sign·α·|β(t)|). The TF degree normalisation stays the static one.
@@ -153,7 +153,9 @@ Rules:
 - A sign change of a TF's β(t) is logged as a warning and listed in `metadata.json`.
 - PEtab pre-equilibration and the SBML export keep the same formulas. A core older than the one that reads τ knots as
   breakpoints gets the knots from PhosKinTime's own simulations only.
-- Parameter tables, loop gains and other coefficient summaries show the static weights.
+- `analyze ensemble`'s `kinase_site_coefficients.csv` adds one column `W_t<min>` per data time (`W` stays the static
+  weight; `equations.tex` points there), and `analyze insights`' `4_Feedback_Gain` has one row per loop and data time
+  (`time_min`), with the loop gain of α(t).
 
 The run writes `time_resolved_weights/`:
 

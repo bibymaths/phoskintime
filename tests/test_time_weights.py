@@ -295,6 +295,39 @@ def test_the_readers_rules(tmp_path, caplog):
     assert set(read_external_bundle(p, KINOPT_BUNDLE).tables) == {"edge_weights", "regulator_weights"}
 
 
+@pytest.mark.parametrize("times, t1", [([0.0, 2.0, 5.0, 9.0], 2.0), ([2.0, 5.0, 9.0, 20.0], 3.0)])
+def test_t1_without_a_note_is_the_first_positive_difference(tmp_path, caplog, times, t1):
+    """ptmweight's rule. With a first time of 2 it is 3, not the first positive time 2."""
+    caplog.set_level(logging.WARNING)
+    path = bundle(tmp_path, "KinOpt", times=times, alpha_t={k: [a] * 4 for k, a in KIN_STATIC.items()},
+                  beta_t={k: [v] * 4 for k, v in KIN_BETA.items()})
+    assert TW.read_bundle(path, "site_kinases")["t1"] == t1
+    assert "first positive difference" in caplog.text
+
+
+def test_coefficient_tables_and_loop_gains_follow_alpha_of_t(tmp_path):
+    from types import SimpleNamespace
+
+    from phoskintime.networkmodel.analysis import mechanistic_insights as mi
+    from phoskintime.networkmodel.analysis import posterior_ensemble as pe
+
+    net = system(tmp_path)
+    s, idx = net.sys, net.idx
+    names = [f"c_k[{k}]" for k in idx.kinases]
+    run = SimpleNamespace(sys=s, idx=idx, names=names, theta_hat=np.ones(len(names)),
+                          P=SimpleNamespace(to_physical_np=np.asarray))
+    co = pe._coefficients(run, "A", ["S_2"]).set_index("kinase")
+    assert co.loc["K2", "W"] == KIN_STATIC[("A", "S_2", "K2")]
+    np.testing.assert_allclose([co.loc["K2", f"W_t{t:g}"] for t in TIMES], KIN_A[("A", "S_2", "K2")])
+
+    mi.run_mechanistic_discovery(s, idx, pd.DataFrame({"tf": ["A"], "target": ["K1"]}), str(tmp_path))
+    loops = pd.read_excel(tmp_path / "Mechanistic_Discovery_Report.xlsx", sheet_name="4_Feedback_Gain")
+    assert list(loops["time_min"]) == TIMES
+    beta = np.array(KIN_A[("A", "S_1", "K1")]) + np.array(KIN_A[("A", "S_2", "K1")])
+    np.testing.assert_allclose(loops["Signaling_Beta"], beta)
+    np.testing.assert_allclose(loops["Loop_Gain"], loops["TF_Weight"] * beta)
+
+
 def test_masks_handover_and_drive_correction(tmp_path):
     wide = {("B", "Y_4", "K1"): 0.2, ("B", "Y_4", "K2"): 0.2}
     net = system(tmp_path, settings={"weights": '"time_resolved"', "weights_unresolved": '"static"'},

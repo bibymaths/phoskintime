@@ -6,7 +6,9 @@ All notable changes to this project are documented here.
 
 - **Time-resolved network weights** (#125): `weights = "time_resolved"` (default `static`, unchanged) reads α(t), β(t)
   of a contract 1.3 run bundle, piecewise-linear in ln(1 + t/t1) with the data times as breakpoints, and writes bands,
-  a resolved-edge mask, the kinase handover table, the drive correction and a static comparison
+  a resolved-edge mask, the kinase handover table, the drive correction and a static comparison; without a bundle `t1`,
+  t1 is the first positive difference of the data times from the first one; kinase-site coefficient tables and loop
+  gains show α(t)
   ([External tools](docs/Documentation/external_tools.md#time-resolved-weights)).
 - **Bug fix: `log_det_F` of a singular Fisher matrix is -inf.** A rank-deficient F (an eigenvalue at most
   `rank_tol`² of the largest) gave rounding noise, -inf or a finite number, on either backend; design scores and

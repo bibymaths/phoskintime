@@ -77,19 +77,25 @@ def _transcription_gain(ode_sys, idx, time_grid):
     return synth.max(axis=0) / np.maximum(np.asarray(ode_sys.A_i, dtype=float), 1e-300)
 
 
-def _tf_weight(ode_sys, target_i, tf_i):
+def _tf_weight(ode_sys, target_i, tf_i, tf_mat=None):
     """TF matrix weight of tf -> target divided by the target's TF row sum (tf_deg), as the right-hand side uses it.
 
     Args:
         ode_sys: Fitted system (needs ``tf_mat`` and ``tf_deg``).
         target_i (int): Target protein index.
         tf_i (int): TF protein index.
+        tf_mat: TF matrix at one time (time-resolved weights); None: ``ode_sys.tf_mat``.
 
     Returns:
         float: The normalised weight (the row sum is floored at 1e-12).
     """
-    w = float(ode_sys.tf_mat[target_i, tf_i])
+    w = float((ode_sys.tf_mat if tf_mat is None else tf_mat)[target_i, tf_i])
     return w / max(float(ode_sys.tf_deg[target_i]), 1e-12)
+
+
+def _ever_positive(matrices, s_start, s_end, k_idx) -> bool:
+    """Whether the kinase's summed weight on the sites ``s_start:s_end`` is positive at any of the times."""
+    return any(np.sum(W[s_start:s_end, k_idx].toarray()) > 0 for _, W, _ in matrices)
 
 
 def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, results_dir: str):
@@ -194,44 +200,55 @@ def run_mechanistic_discovery(ode_sys: System, idx: Index, df_tf: pd.DataFrame, 
     # ---------------------------------------------------------
     # Identifies loops where a TF regulates a Kinase, which in turn phosphorylates that TF.
     loop_data = []
-    W_csc = ode_sys.W_global.tocsc()
+    tw = getattr(ode_sys, "time_weights", None)
+    if tw is None:
+        matrices = [(None, ode_sys.W_global.tocsc(), None)]
+    else:  # time-resolved weights: the loop gain at every data time
+        from phoskintime.networkmodel.data.time_weights import matrix_at
 
-    # Iterate through TF network interactions
-    for _, row in df_tf.iterrows():
-        tf, target = row['tf'], row['target']
+        times = sorted({float(t) for s in tw.sets.values() for t in s.times})
+        matrices = [(t, matrix_at(ode_sys, "site_kinases", t).tocsc(), matrix_at(ode_sys, "regulators", t))
+                    for t in times]
+    for t, W_csc, tf_mat in matrices:
+        # Iterate through TF network interactions
+        for _, row in df_tf.iterrows():
+            tf, target = row['tf'], row['target']
 
-        # Check if the Target Gene is actually a Kinase in our model
-        if target in idx.kinases:
-            # Alpha: strength of TF -> kinase transcription = the TF matrix weight of the edge, normalised by the
-            # target's TF row sum, as the right-hand side uses it (N8)
-            if target in idx.p2i and tf in idx.p2i:
-                alpha = _tf_weight(ode_sys, idx.p2i[target], idx.p2i[tf])
-            else:
-                continue
+            # Check if the Target Gene is actually a Kinase in our model
+            if target in idx.kinases:
+                # Alpha: strength of TF -> kinase transcription = the TF matrix weight of the edge, normalised by the
+                # target's TF row sum, as the right-hand side uses it (N8)
+                if target in idx.p2i and tf in idx.p2i:
+                    alpha = _tf_weight(ode_sys, idx.p2i[target], idx.p2i[tf], tf_mat)
+                else:
+                    continue
 
-            # Beta: Strength of Kinase -> TF phosphorylation (Signaling feedback)
-            # Check if Kinase exists in kinase index and TF exists in protein index
-            if target in idx.k2i and tf in idx.p2i:
-                k_idx = idx.k2i[target]
-                tf_idx = idx.p2i[tf]
-                s_start = idx.offset_s[tf_idx]
-                s_end = s_start + idx.n_sites[tf_idx]
+                # Beta: Strength of Kinase -> TF phosphorylation (Signaling feedback)
+                # Check if Kinase exists in kinase index and TF exists in protein index
+                if target in idx.k2i and tf in idx.p2i:
+                    k_idx = idx.k2i[target]
+                    tf_idx = idx.p2i[tf]
+                    s_start = idx.offset_s[tf_idx]
+                    s_end = s_start + idx.n_sites[tf_idx]
 
-                # Sum of weights from this Kinase to all sites on the TF
-                # W_global is (Sites x Kinases)
-                beta = np.sum(W_csc[s_start:s_end, k_idx].toarray())
+                    # Sum of weights from this Kinase to all sites on the TF
+                    # W_global is (Sites x Kinases)
+                    beta = np.sum(W_csc[s_start:s_end, k_idx].toarray())
 
-                if beta > 0:
-                    loop_data.append({
-                        'TF': tf,
-                        'Kinase': target,
-                        'Loop_Gain': alpha * beta,
-                        'TF_Weight': alpha,
-                        'Signaling_Beta': beta
-                    })
+                    if beta > 0 or (t is not None and _ever_positive(matrices, s_start, s_end, k_idx)):
+                        loop_data.append({
+                            'TF': tf,
+                            'Kinase': target,
+                            'Loop_Gain': alpha * beta,
+                            'TF_Weight': alpha,
+                            'Signaling_Beta': beta,
+                            **({} if t is None else {'time_min': t}),
+                        })
 
     if loop_data:
-        df_loops = pd.DataFrame(loop_data).sort_values('Loop_Gain', ascending=False)
+        df_loops = pd.DataFrame(loop_data)
+        df_loops = (df_loops.sort_values('Loop_Gain', ascending=False) if tw is None
+                    else df_loops.sort_values(['TF', 'Kinase', 'time_min']))
     else:
         df_loops = pd.DataFrame(columns=['TF', 'Kinase', 'Loop_Gain', 'TF_Weight', 'Signaling_Beta'])
         logger.info("ℹ️ No feedback loops (TF -> Kinase -> TF) detected in the current network.")

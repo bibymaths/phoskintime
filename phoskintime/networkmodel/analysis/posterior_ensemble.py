@@ -650,7 +650,11 @@ def write_equations(folder: Path, run: Run, protein: str, sites: list[str], tabl
                     tuple(["parameter", "best fit"] + qcols), rows or (tuple(["none", ""] + [""] * len(qcols)),),
                     label="tab:params")]
     if crow:
-        tables.append(Table(p("Kinase → site coefficients W (the drive S = Σ_k W c_k K_k)").content,
+        caption = "Kinase → site coefficients W (the drive S = Σ_k W c_k K_k)"
+        if any(str(c).startswith("W_t") for c in coeffs.columns):
+            caption += ("; the weights change over time, W here is the static one (W at each data time: "
+                        "kinase_site_coefficients.csv)")
+        tables.append(Table(p(caption).content,
                             ("site", "kinase", "W", "c_k best fit"), crow, label="tab:coeffs"))
     blocks.append(Section("Parameters", tuple(tables), level=1, label="sec:params"))
     document = Document(f"PhosKinTime fitted equations: {protein}", tuple(blocks))
@@ -1076,7 +1080,18 @@ def _coefficients(run: Run, protein: str, sites: list[str]) -> pd.DataFrame:
             kn = run.idx.kinases[int(k)]
             ck = phys[run.names.index(f"c_k[{kn}]")] if f"c_k[{kn}]" in run.names else float("nan")
             rows.append({"site": s, "kinase": kn, "W": float(w), "c_k_best_fit": float(ck)})
-    return pd.DataFrame(rows, columns=["site", "kinase", "W", "c_k_best_fit"])
+    out = pd.DataFrame(rows, columns=["site", "kinase", "W", "c_k_best_fit"])
+    tw = getattr(run.sys, "time_weights", None)
+    sw = None if tw is None else tw.sets.get("site_kinases")
+    if sw is not None:  # time-resolved weights: W stays the static weight, one further column per data time
+        from phoskintime.networkmodel.data.time_weights import matrix_at
+
+        where = [(int(run.idx.offset_s[i]) + all_sites.index(s), run.idx.k2i[k])
+                 for s, k in zip(out["site"], out["kinase"])]
+        for t in sw.times:
+            M = matrix_at(run.sys, "site_kinases", float(t))
+            out[f"W_t{t:g}"] = [float(M[r, k]) for r, k in where]
+    return out
 
 
 def _json_default(o):
