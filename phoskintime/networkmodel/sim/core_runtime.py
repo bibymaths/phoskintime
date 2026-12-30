@@ -8,7 +8,9 @@ are read. Delay-chain stages hold, at a point, the values they have on roadrunne
 the core's rest search (not v0.7.x's "newton"). Of the fit engines the SciPy one evaluates the core's problem (``fit_backend``) and "core" (``fit.fit_core``, taken for
 "sbmlsim" under this backend) fits it with the core's optimizer; pyPESTO is AMICI's. The profile likelihoods take the
 core for the reference refits (its optimizer) and for the residuals and exact Jacobian of the walk with restarts
-(``uncertainty.profiles_sbmlsim``); walk "legacy" is sbmlsim's.
+(``uncertainty.profiles_sbmlsim``); walk "legacy" is sbmlsim's. The Laplace posterior and the empirical-Bayes inner
+fits and variances take the core's problem, fit, Fisher information and Laplace approximation
+(``uncertainty.posterior_sbmlsim``, ``uncertainty.empirical_bayes_sbmlsim``).
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -28,7 +30,7 @@ import numpy as np
 METHOD = "kencarp5"
 
 _LOCK = threading.Lock()
-AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile")
+AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile", "laplace", "empirical_bayes")
 _USED = {a: {"core": 0, "sbmlsim": 0} for a in AREAS}
 _REASONS: dict[str, dict] = {a: {} for a in AREAS}  # per area an ordered set of the fallback reasons
 
@@ -89,6 +91,26 @@ def count_fallback(starts: int, area: str) -> None:
     """Add ``starts`` to sbmlsim's count of ``area``; ``fit_fallback`` has logged the reason."""
     with _LOCK:
         _USED[area]["sbmlsim"] += starts
+
+
+def backend_problem(petab_v1_dir, settings, area: str, *, records: bool = False):
+    """phoskintime-core's problem of a PEtab v1 export for ``area`` (``fit_problem``), or None: sbmlsim computes it
+    (reason logged and counted). ``records``: the problem's run files must be writable too. A computed call is counted
+    by the caller (``fit_used``)."""
+    try:
+        from phoskintime_core._core import InputError, InvalidError, UnsupportedError
+        from phoskintime_core.runs import problem_records
+
+        problem = fit_problem(petab_v1_dir, settings)
+        if records:
+            problem_records(problem)
+    except ImportError as exc:
+        fit_fallback(f"phoskintime_core is not importable ({exc})", 1, area)
+    except (UnsupportedError, InvalidError, InputError) as exc:
+        fit_fallback(f"the core refuses the problem: {exc}", 1, area)
+    else:
+        return problem
+    return None
 
 
 def fit_backend(petab_v1_dir, settings, starts: int, area: str = "fit") -> str:

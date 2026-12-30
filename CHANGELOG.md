@@ -19,6 +19,8 @@ All notable changes to this project are documented here.
   differential_evolution`); a `fit_loss` other than linear and correlated priors stay with sbmlsim.
   Profile likelihoods take the core for the reference refits and for the residuals and exact Jacobian of the walk
   with restarts; walk `legacy` stays with sbmlsim.
+  The Laplace posterior and the empirical-Bayes inner fits and variances take the core's Fisher information and
+  Laplace approximation (exact sensitivities and prior Hessian; same files).
   `metadata.json` `backend` records it. Without the option nothing changes.
 - **A declared drive for TFs without data (`[[inputs]] tf_drive`; TFOpt#31, #87 task 4; owner decision
   2026-12-24).** A TF without data of the chosen measurement keeps its edges and follows the declared curve, in

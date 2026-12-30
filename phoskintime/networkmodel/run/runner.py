@@ -633,7 +633,7 @@ def _empirical_bayes_pooling_sbmlsim(args, problem_def, theta0):
     for flag in record["flags"]:
         logger.warning("[EmpiricalBayes] %s", flag)
     log = logger.info if record["converged"] else logger.warning
-    log("[EmpiricalBayes] %s after %d iterations (sbmlsim): %s", record["status"], record["iterations"],
+    log("[EmpiricalBayes] %s after %d iterations (%s): %s", record["status"], record["iterations"], record["engine"],
         "; ".join(f"{g}: mu {v['mu']:.4f}, tau {v['tau']:.4f}" for g, v in record["pools"].items()))
     return result["prior"], result["theta"]
 

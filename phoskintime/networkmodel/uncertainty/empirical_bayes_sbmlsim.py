@@ -17,6 +17,9 @@ The "none" fit (independent prior) is the baseline of the reported shifts and th
 ``fit_pools``. Prior modes: "penalty" with aggregation "sum" and one pseudo-observation, or "likelihood" with strength
 1 (the M-step assumes the members' prior is N(μ, τ²) in likelihood units).
 
+Under ``backend = "core"`` the inner fit is phoskintime-core's least squares (run files as sbmlsim's) and the variance
+step its Fisher information and Laplace posterior (``posterior_sbmlsim.laplace_at``).
+
 Entry point: ``fit_pools_sbmlsim`` (returns what ``empirical_bayes.fit_pools`` returns).
 
 See Also:
@@ -55,20 +58,20 @@ def _kappa(prior) -> float:
     return 2.0 * float(kappa)
 
 
-def _fit_and_laplace(problem_def, prior, theta_start, folder: Path, *, eff, cores, rtol, atol, laplace: bool):
+def _fit_and_laplace(problem_def, prior, theta_start, folder: Path, *, eff, cores, rtol, atol, laplace: bool,
+                     engines: set | None = None):
     """One sbmlsim fit of the problem with ``prior``, started at raw ``theta_start``; with ``laplace`` also the
-    Laplace covariance of ℓ at its optimum. Returns (raw θ, PhosKinTime objective, {ℓ id: index}, covariance)."""
+    Laplace covariance of ℓ at its optimum. Returns (raw θ, PhosKinTime objective, {ℓ id: index}, covariance).
+    ``engines`` collects who computed the fit and the variances ("core" under ``backend = "core"``, "sbmlsim")."""
     import pandas as pd
-    from sbmlsim.fit.fisher import DEFAULT_RANK_TOLERANCE, fisher_information
     from sbmlsim.fit.options import ObjectiveType, SamplingType
-    from sbmlsim.fit.parameters import ParameterSet
-    from sbmlsim.fit.posterior import posterior_laplace
     from sbmlsim.fit.result import OptimizationResult
     from sbmlsim.fit.runner import run_optimization
 
     from phoskintime.networkmodel.exchange.petab import convert, export_problem, load_sbmlsim
     from phoskintime.networkmodel.fit.fit_sbmlsim import _raw_vector
-    from phoskintime.networkmodel.uncertainty.posterior_sbmlsim import rank_tolerance
+    from phoskintime.networkmodel.run.options import from_run
+    from phoskintime.networkmodel.uncertainty.posterior_sbmlsim import laplace_at
 
     if folder.exists():
         shutil.rmtree(folder)
@@ -77,32 +80,49 @@ def _fit_and_laplace(problem_def, prior, theta_start, folder: Path, *, eff, core
                    log_parameters=True)
     yaml_file = convert(folder / "v1", folder / "v2")
 
-    def _problem():
-        p, s = load_sbmlsim(yaml_file)
-        return p, replace(s, objective=ObjectiveType.POSTERIOR, relative_tolerance=float(rtol),
-                          absolute_tolerance=float(atol))
-
+    changes = {"objective": ObjectiveType.POSTERIOR, "relative_tolerance": float(rtol),
+               "absolute_tolerance": float(atol)}
     table = pd.read_csv(folder / "v1" / "parameters.tsv", sep="\t").set_index("parameterId")
-    problem, settings = _problem()
+    problem, settings = load_sbmlsim(yaml_file)
+    settings = replace(settings, **changes)
+    core = None
+    if str(from_run(eff or {}).get("backend", "sbmlsim")) == "core":
+        from phoskintime.networkmodel.sim import core_runtime
+
+        core = core_runtime.backend_problem(folder / "v1", settings, "empirical_bayes", records=True)
+        if core is not None:
+            problem = core
     for p in problem.parameters:  # warm start: the nominal values are θ_start
         p.start_value = float(table.loc[p.pid, "nominalValue"])
     from phoskintime.networkmodel.fit.fit_sbmlsim import lsq_options
 
-    run_optimization(problem, settings, size=1, seed=0, n_cores=int(cores), show_progress=False,
-                     runs_dir=folder / "runs", sampling=SamplingType.START, **lsq_options(eff, len(problem.parameters)))
+    lsq = lsq_options(eff, len(problem.parameters))
+    if core is not None:
+        from phoskintime_core import runs as core_runs
+
+        res = core.fit(np.array([[p.start_value for p in core.parameters]], dtype=float), **lsq)
+        row = res["starts"][0]
+        if not math.isfinite(float(row["cost"])):  # a failed solve is never a fallback
+            raise RuntimeError(f"phoskintime-core: the fit failed: {row.get('message', '')}")
+        core_runs.store_run(core, row, folder / "runs", 0, options=res["options"])
+    else:
+        run_optimization(problem, settings, size=1, seed=0, n_cores=int(cores), show_progress=False,
+                         runs_dir=folder / "runs", sampling=SamplingType.START, **lsq)
+    used = "core" if core is not None else "sbmlsim"
+    if engines is not None:
+        engines.add(used)
     row = OptimizationResult.from_directory(folder / "runs").df_fits.sort_values("cost").iloc[0]
     values = {p.pid: float(row[p.pid]) for p in problem.parameters}
     theta = _raw_vector(problem_def, values)
     objective = float(problem_def.value(theta))
     if not laplace:
+        if core is not None:
+            core_runtime.fit_used(1, "empirical_bayes")
         return theta, objective, {}, None
-    ps = ParameterSet(sid="eb", values=values)
-    problem, settings = _problem()
-    fisher = fisher_information(problem, settings, ps, rank_tolerance=1e-300, n_cores=int(cores))
-    tol, _ = rank_tolerance(table, float(np.linalg.eigvalsh(np.asarray(fisher.matrix, float)).max()),
-                            DEFAULT_RANK_TOLERANCE)
-    problem, settings = _problem()
-    post = posterior_laplace(problem, settings, ps, rank_tolerance=tol, n_cores=int(cores))
+    post, _, _, _, engine = laplace_at(yaml_file, folder / "v1", values, "eb", changes, table, cores, problem=core,
+                                       area="empirical_bayes", core=core is not None)
+    if engines is not None:
+        engines.add(engine)
     return theta, objective, {pid: j for j, pid in enumerate(post.pids)}, np.asarray(post.covariance, float)
 
 
@@ -152,7 +172,8 @@ def fit_pools_sbmlsim(problem_def, *, theta0, output_dir, eff: dict, cores: int 
     nm = name_map_of(problem_def)
     lower = np.asarray(problem_def.lower, float)
     upper = np.asarray(problem_def.upper, float)
-    kw = {"eff": eff, "cores": cores, "rtol": rtol, "atol": atol}
+    engines: set = set()  # who computed the inner fits and variances
+    kw = {"eff": eff, "cores": cores, "rtol": rtol, "atol": atol, "engines": engines}
 
     def ln_theta(raw):
         return np.log(np.asarray(P.to_physical_np(np.asarray(raw, float)), float))
@@ -199,10 +220,13 @@ def fit_pools_sbmlsim(problem_def, *, theta0, output_dir, eff: dict, cores: int 
                         "wall_s": time.perf_counter() - begin}
         return out
 
-    record = {"variance_method": "sbmlsim Laplace (Gauss-Newton precision + prior Hessian)",
+    def _engine():
+        return "+".join(sorted(engines)) or "sbmlsim"
+
+    record = {"variance_method": f"{_engine()} Laplace (Gauss-Newton precision + prior Hessian)",
               "tau_hyperprior": f"ln tau ~ N(ln {TAU0:g}, {S_TAU:g}^2), MAP in ln tau", "tau_min": TAU_MIN,
               "mu_update": "unweighted mean of ln theta over the pool", "variance_factor": factor,
-              "engine": "sbmlsim", "acceleration": acceleration, "tol": float(tol), "none_objective": float(f_none), "none_wall_s": wall_none}
+              "engine": _engine(), "acceleration": acceleration, "tol": float(tol), "none_objective": float(f_none), "none_wall_s": wall_none}
     history = []
 
     def _flat(entries):
@@ -210,7 +234,12 @@ def fit_pools_sbmlsim(problem_def, *, theta0, output_dir, eff: dict, cores: int 
             entry.update(entry.pop("terms", {}))
         return entries
 
+    def _engines():  # as computed so far
+        record.update(engine=_engine(), variance_method=f"{_engine()} Laplace (Gauss-Newton precision + prior "
+                                                        "Hessian)")
+
     def _progress(entries):
+        _engines()
         if on_iteration is not None:
             on_iteration({**record, "status": "running", "converged": False, "iterations": len(entries),
                           "history": [dict(e) for e in entries]})
@@ -221,11 +250,13 @@ def fit_pools_sbmlsim(problem_def, *, theta0, output_dir, eff: dict, cores: int 
                                   acceleration=acceleration, tol=tol)
     except Exception as exc:
         error = exc if isinstance(exc, EmpiricalBayesError) else EmpiricalBayesError(f"empirical_bayes failed: {exc}")
+        _engines()
         error.record = {**record, "status": "empirical_bayes_failed", "error": str(exc), "iterations": len(history),
                         "history": _flat(history)}
         problem_def.set_prior(prior)
         raise error from exc
     _flat(res["history"])
+    _engines()
     ln_final, ln_none = ln_theta(res["theta"]), ln_theta(theta_none)
     shifts = {names[k]: float(ln_final[k] - ln_none[k]) for ks in pools.values() for k in ks}
     flags = _flags(res["status"], res["history"], max_iter)

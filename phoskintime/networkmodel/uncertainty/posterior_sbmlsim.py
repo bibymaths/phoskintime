@@ -18,6 +18,10 @@ Writes to ``out_dir`` (the files the bundle and the reports read):
 - posterior_diagnostics.json: method "laplace", the problems sbmlsim reports (a parameter at a bound, an interval past
   a bound), "clean" = no problem, the settings and versions.
 
+Under ``backend = "core"`` the Fisher information and the Laplace posterior are phoskintime-core's
+(``phoskintime_core.backend``, exact sensitivities and prior Hessian) on its problem of the same PEtab export, with
+sbmlsim's rank test and file formats (``laplace_at``).
+
 Entry point: ``run_posterior``.
 
 See Also:
@@ -98,6 +102,68 @@ def rank_tolerance(table: pd.DataFrame, data_precision_max: float, default: floa
                  f"precision {data_precision_max:.4g} + largest prior precision {max(prec):.4g}))")
 
 
+def laplace_at(yaml_file: Path, petab_v1: Path, values: dict, sid: str, changes: dict, table: pd.DataFrame,
+               cores: int, *, problem=None, area: str = "laplace", core: bool = False):
+    """The Laplace posterior at the parameter values ``values`` of the PEtab problem, with its rank tolerance
+    (``rank_tolerance`` of the data's Fisher information).
+
+    Args:
+        yaml_file (Path): PEtab v2 problem (sbmlsim's).
+        petab_v1 (Path): The PEtab v1 export it was converted from (phoskintime-core's).
+        values (dict): Parameter values by sbmlsim id.
+        sid (str): Id of the parameter set.
+        changes (dict): Fields of sbmlsim's ``FitSettings`` to set (objective, tolerances).
+        table (pd.DataFrame): PEtab v1 parameter table, indexed by parameterId.
+        cores (int): Threads of sbmlsim-core.
+        problem: A core problem already loaded with these settings, or None.
+        area (str): Area the call is counted in (metadata.json "backend").
+        core (bool): Ask the core (``backend = "core"``); a refusal goes back to sbmlsim, logged and counted.
+
+    Returns:
+        tuple: (posterior, rank tolerance, its rule, largest eigenvalue of the data's Fisher information,
+        engine "core" or "sbmlsim").
+    """
+    from sbmlsim.fit.fisher import DEFAULT_RANK_TOLERANCE, fisher_information
+    from sbmlsim.fit.parameters import ParameterSet
+    from sbmlsim.fit.posterior import posterior_laplace
+
+    from phoskintime.networkmodel.exchange.petab import load_sbmlsim
+
+    def _sbmlsim():  # a fresh problem per call (a Fisher call initialises it)
+        p, s = load_sbmlsim(yaml_file)
+        return p, replace(s, **changes)
+
+    def _tolerance(fisher):
+        data_max = float(np.linalg.eigvalsh(np.asarray(fisher.matrix, float)).max())
+        tol, rule = rank_tolerance(table, data_max, DEFAULT_RANK_TOLERANCE)
+        return data_max, tol, rule
+
+    ps = ParameterSet(sid=sid, values=values)
+    if core:
+        from phoskintime.networkmodel.sim import core_runtime
+
+        _, settings = _sbmlsim()
+        if problem is None:
+            problem = core_runtime.backend_problem(petab_v1, settings, area)
+        if problem is not None:
+            from phoskintime_core import backend as cb
+
+            try:
+                data_max, tol, rule = _tolerance(cb.fisher_information(problem, problem.settings, ps))
+                post = cb.posterior_laplace(problem, problem.settings, ps, rank_tolerance=tol)
+            except (cb.UnsupportedError, cb.InvalidError) as exc:  # never a failed solve
+                core_runtime.fit_fallback(f"the core refuses the call: {exc}", 1, area)
+            else:
+                core_runtime.fit_used(1, area)
+                return post, tol, rule, data_max, "core"
+    problem, settings = _sbmlsim()
+    data_max, tol, rule = _tolerance(fisher_information(problem, settings, ps, rank_tolerance=1e-300,
+                                                        n_cores=int(cores)))
+    problem, settings = _sbmlsim()
+    post = posterior_laplace(problem, settings, ps, rank_tolerance=tol, n_cores=int(cores))
+    return post, tol, rule, data_max, "sbmlsim"
+
+
 def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: int = 1,
                   rtol: float | None = None, atol: float | None = None) -> dict:
     """Laplace posterior of the run's sbmlsim fit (see the module docstring).
@@ -125,11 +191,11 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
     """
     from importlib.metadata import version
 
-    from sbmlsim.fit.fisher import DEFAULT_RANK_TOLERANCE, fisher_information
     from sbmlsim.fit.options import ObjectiveType
-    from sbmlsim.fit.parameters import ParameterSet
+
     from phoskintime.networkmodel.exchange.petab import load_sbmlsim
-    from sbmlsim.fit.posterior import posterior_laplace
+    from phoskintime.networkmodel.run.options import from_run
+    from phoskintime.networkmodel.run.run_settings import load_run_settings
 
     from phoskintime.networkmodel.fit import fit_sbmlsim as fs
     from phoskintime.networkmodel.exchange.petab import name_map_of
@@ -150,8 +216,7 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
         atol = float(rc.ODE_ABS_TOL) if atol is None else atol
     prior_on = problem_def.prior is not None and bool(getattr(problem_def.prior, "active", False))
     objective = ObjectiveType.POSTERIOR if prior_on else ObjectiveType.LIKELIHOOD
-    problem, settings = load_sbmlsim(yaml_file)
-    settings = replace(settings, objective=objective, relative_tolerance=float(rtol), absolute_tolerance=float(atol))
+    problem, _ = load_sbmlsim(yaml_file)
 
     multistart = json.loads((run / "metadata.json").read_text())["multistart"]
     # the scipy and core engines store their starts as sbmlsim runs in folders of their own (their RUNS_DIR)
@@ -160,14 +225,11 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
     best_id = int(multistart["best_start_id"])
     best = fits[fits["run"] == best_id].iloc[0]
     pids = [p.pid for p in problem.parameters]
-    ps = ParameterSet(sid=f"run_{best_id}", values={pid: float(best[pid]) for pid in pids})
     table = pd.read_csv(run / fs.PETAB_V1 / "parameters.tsv", sep="\t").set_index("parameterId")
-    fisher = fisher_information(problem, settings, ps, rank_tolerance=1e-300, n_cores=int(cores))
-    data_max = float(np.linalg.eigvalsh(np.asarray(fisher.matrix, float)).max())
-    tol, tol_rule = rank_tolerance(table, data_max, DEFAULT_RANK_TOLERANCE)
-    problem, settings = load_sbmlsim(yaml_file)  # a fresh problem for the posterior (the Fisher call initialised one)
-    settings = replace(settings, objective=objective, relative_tolerance=float(rtol), absolute_tolerance=float(atol))
-    post = posterior_laplace(problem, settings, ps, rank_tolerance=tol, n_cores=int(cores))
+    post, tol, tol_rule, data_max, engine = laplace_at(
+        yaml_file, run / fs.PETAB_V1, {pid: float(best[pid]) for pid in pids}, f"run_{best_id}",
+        {"objective": objective, "relative_tolerance": float(rtol), "absolute_tolerance": float(atol)}, table, cores,
+        core=str(from_run(load_run_settings(run)).get("backend", "sbmlsim")) == "core")
     post.write(out / "posterior.json")
     for msg in post.problems:
         logger.warning("[Posterior] Laplace: %s", msg)
@@ -207,7 +269,7 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
     d.insert(0, "chain", np.zeros(n_draws, dtype=int))
     d.to_csv(out / "posterior_samples.csv", index=False)
 
-    diag = {"method": "laplace", "engine": "sbmlsim", "objective": objective.value, "centre": f"sbmlsim run {best_id}",
+    diag = {"method": "laplace", "engine": engine, "objective": objective.value, "centre": f"sbmlsim run {best_id}",
             "draws": int(n_draws), "seed": int(seed),
             "draws_note": "independent draws of the Laplace normal of ln θ (no Markov chain: R-hat and ESS do not "
                           "apply)",
@@ -215,7 +277,8 @@ def run_posterior(run_dir, out_dir, *, draws: int = 1000, seed: int = 0, cores: 
             "max_rhat": None, "min_ess": None, "divergences": None,
             "n_parameters": int(post.k), "rank_tolerance": tol, "rank_tolerance_rule": tol_rule,
             "data_precision_max": data_max, "tolerances": {"relative": float(rtol), "absolute": float(atol)},
-            "versions": {p: version(p) for p in ("sbmlsim", "sbmlsim-core")},
+            "versions": {p: version(p) for p in ("sbmlsim", "sbmlsim-core")
+                         + (("phoskintime-core",) if engine == "core" else ())},
             "contraction_prior": "the run's prior on ln θ truncated at the bounds (as the fit uses it)",
             "contraction_bands": "> 0.9 data-determined, 0.5-0.9 partly, 0.2-0.5 weakly, < 0.2 prior-dominated"}
     (out / "posterior_diagnostics.json").write_text(json.dumps(diag, indent=2) + "\n", encoding="utf-8")
