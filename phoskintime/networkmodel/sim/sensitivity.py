@@ -33,6 +33,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
+
 
 #: the designs this module can build, by name
 DESIGNS = ("morris", "sobol", "fast", "lhs", "random", "local")
@@ -317,7 +319,7 @@ def by_observable(sbml, parameters, *, observables=None, reduce: str = "mean", t
                   levels: int = 4, seed: int = 0, start: float = 0.0, end: float = 120.0, steps: int = 96,
                   lower=None, upper=None, spread: float = SPREAD, conf_level: float = 0.95,
                   num_resamples: int = 100, workers: int | None = None, backend: str | None = None,
-                  progress: str | bool | None = None, **integrator):
+                  progress: str | bool | None = None, engine: str = "sbmlsim", **integrator):
     """Morris indices of a fitted model per parameter **and observable**, in sbmlsim.
 
     One Morris design over ``parameters`` (log-uniform in the bounds, see ``bound_distributions``), one scan of
@@ -347,6 +349,8 @@ def by_observable(sbml, parameters, *, observables=None, reduce: str = "mean", t
         workers (int | None): Engine threads; None lets the engine choose.
         backend (str | None): The backend the model is compiled with; None for the engine's default.
         progress (str | bool | None): What the engine shows while it evaluates the points.
+        engine (str): ``"sbmlsim"``, or ``"core"`` for phoskintime-core's design, scan and estimator
+            (``sim.core_gsa``: its own random streams); what the core cannot take stays with sbmlsim.
         **integrator: Integrator settings, e.g. ``relative_tolerance``.
 
     Returns:
@@ -366,6 +370,13 @@ def by_observable(sbml, parameters, *, observables=None, reduce: str = "mean", t
     if not names:
         raise SensitivityError("no parameter to vary")
     distributions = bound_distributions(model, names, lower=lower, upper=upper, spread=spread)
+    if engine == "core":
+        si = _core_by_observable(model, distributions, observables, reduce=reduce, trajectories=int(trajectories),
+                                 levels=int(levels), seed=int(seed), times=np.linspace(start, end, int(steps) + 1),
+                                 end=end, conf_level=float(conf_level), num_resamples=int(num_resamples),
+                                 workers=workers, integrator=integrator)
+        if si is not None:
+            return morris_table(si), si
     given = None if observables is None or isinstance(observables, dict) else list(observables)
     obs = (given if given and all(hasattr(o, "id") for o in given)     # ready-made observables, taken as they are
            else scalar_observables(model, observables, reduce=reduce, end=end))
@@ -377,6 +388,73 @@ def by_observable(sbml, parameters, *, observables=None, reduce: str = "mean", t
                         progress=progress, **integrator)
     si = indices("morris", result, conf_level=float(conf_level), num_resamples=int(num_resamples))
     return morris_table(si), si
+
+
+def _core_by_observable(model, distributions, observables, *, reduce, trajectories, levels, seed, times, end,
+                        conf_level, num_resamples, workers, integrator):
+    """``by_observable``'s ``SensitivityResult`` from the core, or None (sbmlsim; reason logged and counted). The
+    design's level k of L is the value at (k + 0.5) / L of the log-uniform range, as sbmlsim's design."""
+    import pandas as pd
+    from sbmlsim.sensitivity import SensitivityResult
+
+    from phoskintime.networkmodel.sim import core_gsa, core_runtime
+
+    if reduce not in REDUCTIONS:
+        raise SensitivityError(f"unknown reduction {reduce!r}; known: {', '.join(REDUCTIONS)}")
+    if isinstance(observables, dict):
+        items = {str(k): str(v) for k, v in observables.items()}
+    else:
+        chosen = model.species if observables is None else observables
+        if any(hasattr(o, "id") for o in chosen):
+            core_gsa.refuse("ready-made observables are sbmlsim formulas")
+            return None
+        items = {f"{s}__{reduce}": str(s) for s in chosen}
+    if not items:
+        raise SensitivityError("no observable: the model has no state, or the names are empty")
+    other = sorted(set(integrator) - {"relative_tolerance", "absolute_tolerance"})
+    if other:
+        core_gsa.refuse(f"integrator settings of sbmlsim: {other}")
+        return None
+    terms = [[t.strip() for t in expr.split("+")] for expr in items.values()]
+    selections = sorted({t for ts in terms for t in ts})
+    names = list(distributions)
+    scan = core_gsa.Scan.of(model.source, names, selections)
+    if scan is None:
+        return None
+    from phoskintime_core import gsa
+
+    unit = gsa.morris_sample(len(names), trajectories, levels=levels, seed=seed)
+    centred = (np.rint(unit * (levels - 1)) + 0.5) / levels
+    lo = np.log([distributions[p].lower for p in names])
+    hi = np.log([distributions[p].upper for p in names])
+    rtol = float(integrator.get("relative_tolerance", core_gsa.RTOL))
+    out = scan.run(np.exp(lo + centred * (hi - lo)), names, times, selections, rtol=rtol,
+                   atol=float(integrator.get("absolute_tolerance", core_gsa.ATOL)), threads=workers or 0)
+    if out is None:
+        return None
+    values, errors = out
+    failed = next((e for e in errors if e), None)
+    if failed:
+        raise RuntimeError(f"phoskintime-core: {failed}")
+    totals = np.stack([values[:, :, [selections.index(t) for t in ts]].sum(axis=2) for ts in terms], axis=2)
+    if reduce == "mean":  # trapezoidal, over the time between the first and the last point
+        span = times[-1] - times[0]
+        area = ((totals[:, 1:] + totals[:, :-1]) * np.diff(times)[None, :, None]).sum(axis=1) / 2.0
+        y = area / span if span > 0 else totals[:, -1]
+    else:
+        y = {"max": totals.max(axis=1), "min": totals.min(axis=1), "last": totals[:, -1]}[reduce]
+    found = core_gsa.estimate(
+        y, len(names), lambda v: gsa.morris_effects(unit, v, levels=levels, conf_level=conf_level,
+                                                    resamples=num_resamples, seed=seed),
+        MORRIS_INDICES, 0.0, rtol)
+    data = {f"{oid}.{key}": found[key][:, j] for j, oid in enumerate(items) for key in found}
+    attrs = {"method": "morris", "units": {}, "engine": "phoskintime-core",
+             "options": {"trajectories": trajectories, "levels": levels, "seed": seed, "conf_level": conf_level,
+                         "num_resamples": num_resamples}}
+    core_runtime.fit_used(1, core_gsa.AREA)
+    dataset = pd.DataFrame(data, index=pd.Index(names, name="parameter")).to_xarray()
+    dataset.attrs.update(attrs)
+    return SensitivityResult(dataset)
 
 
 def write_by_observable(table, out_dir, *, name: str = BY_OBSERVABLE_CSV) -> Path:

@@ -36,6 +36,7 @@ from SALib.analyze.morris import analyze
 import progressbar
 
 from phoskintime.networkmodel.run import config as _run_config
+from phoskintime.networkmodel.sim import core_gsa, core_runtime
 from phoskintime.networkmodel.sim.trajectory import simulate_and_measure
 
 from phoskintime.config.logconf import setup_logger
@@ -392,7 +393,8 @@ def run_sensitivity_analysis(sys, idx, fitted_params, output_dir, metric="l2_nor
     responses with SALib (95 % confidence). Writes to ``output_dir``: sensitivity_parameter_bounds.csv,
     sensitivity_model_responses.csv, sensitivity_indices.csv, sensitivity_trajectories.csv (the
     ``SENSITIVITY_TOP_CURVES`` strongest responses), sensitivity_mu_star.png and perturbation-cloud plots in
-    ``sensitivity_perturbations/``.
+    ``sensitivity_perturbations/``. Under ``backend = "core"`` the design and the indices are the core's
+    (``sim.core_gsa``: its own random streams, so other sample points for the same seed).
 
     Args:
         sys (System): The fitted model System; each thread perturbs a `System.private` copy of it, never this one.
@@ -450,13 +452,19 @@ def run_sensitivity_analysis(sys, idx, fitted_params, output_dir, metric="l2_nor
     bounds_df.to_csv(bounds_path, index=False)
     logger.info("[Sensitivity] Parameter bounds saved to %s", bounds_path)
 
-    param_values = morris.sample(
-        problem,
-        N=int(rc.SENSITIVITY_TRAJECTORIES),
-        num_levels=int(rc.SENSITIVITY_LEVELS),
-        local_optimization=True,
-        seed=seed,
-    )
+    core_design = None
+    if core_runtime.requested(sys) == "core":  # the core's design and estimator; the samples are simulated as below
+        core_design = core_gsa.morris_design(problem, rc.SENSITIVITY_TRAJECTORIES, rc.SENSITIVITY_LEVELS, seed)
+    if core_design is not None:
+        param_values = core_design[1]
+    else:
+        param_values = morris.sample(
+            problem,
+            N=int(rc.SENSITIVITY_TRAJECTORIES),
+            num_levels=int(rc.SENSITIVITY_LEVELS),
+            local_optimization=True,
+            seed=seed,
+        )
 
     results_y = np.full(len(param_values), np.nan, dtype=np.float64)
     trajectory_storage = []
@@ -557,14 +565,17 @@ def run_sensitivity_analysis(sys, idx, fitted_params, output_dir, metric="l2_nor
             f"See {response_path}."
         )
 
-    si = analyze(
-        problem,
-        param_values,
-        results_y,
-        conf_level=0.95,
-        print_to_console=False,
-        seed=seed,
-    )
+    if core_design is not None:
+        si = core_gsa.morris_indices(core_design[0], results_y, seed)
+    else:
+        si = analyze(
+            problem,
+            param_values,
+            results_y,
+            conf_level=0.95,
+            print_to_console=False,
+            seed=seed,
+        )
 
     df_sens = pd.DataFrame(
         {

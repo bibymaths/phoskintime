@@ -83,7 +83,48 @@ def protein_forms(sbml_path, protein: str) -> list[str]:
             and s.split("_", 2)[1] == protein]
 
 
-def run_gsa(sbml_path, parameters, proteins, *, n_samples: int = 128, seed: int = 0, times=TIME_GRID):
+def _core_gsa(sbml_path, parameters, proteins, n_samples: int, seed: int, times):
+    """``run_gsa`` in phoskintime-core (``sim.core_gsa``), or None (sbmlsim; reason logged and counted)."""
+    from phoskintime.networkmodel.exchange.experiments import parameter_values
+    from phoskintime.networkmodel.sim import core_gsa, core_runtime
+
+    forms = {p: f for p in proteins if (f := protein_forms(sbml_path, p))}
+    selections = [s for f in forms.values() for s in f]
+    scan = core_gsa.Scan.of(sbml_path, list(parameters), selections)
+    if scan is None:
+        return None
+    from phoskintime_core import gsa
+
+    values = parameter_values(sbml_path)
+    ref = np.array([values[p] for p in parameters], dtype=float)
+    lo, hi = ref * (1.0 - RELATIVE), ref * (1.0 + RELATIVE)
+    d = len(parameters)
+    unit = gsa.saltelli(d, int(n_samples), seed=int(seed))
+    grid = np.asarray(times, dtype=float)
+    out = scan.run(lo + unit * (hi - lo), list(parameters), grid, selections, rtol=core_gsa.RTOL, atol=core_gsa.ATOL)
+    if out is None:
+        return None
+    y, errors = out
+    totals = np.stack([y[:, :, [selections.index(s) for s in f]].sum(axis=2) for f in forms.values()], axis=2)
+    keys = ("S1", "S1_conf", "ST", "ST_conf")
+    found = core_gsa.estimate(
+        totals, d, lambda v: gsa.sobol_indices(v, d, conf_level=core_gsa.CONF_LEVEL, resamples=core_gsa.RESAMPLES,
+                                               seed=int(seed)), keys, np.nan, core_gsa.RTOL)
+    tables = {p: pd.DataFrame([{"time": float(time), "parameter": str(name),
+                                **{k: float(found[k][i, m, j]) for k in keys}}
+                               for i, name in enumerate(parameters) for m, time in enumerate(grid)])
+              for j, p in enumerate(forms)}
+    design = {"method": "sobol", "engine": "phoskintime-core",
+              "options": {"n": int(n_samples), "seed": int(seed), "second_order": False},
+              "distributions": {str(p): {"type": "uniform", "lower": float(a), "upper": float(b)}
+                                for p, a, b in zip(parameters, lo, hi)}}
+    failed = sum(bool(e) for e in errors)
+    core_runtime.fit_used(1, core_gsa.AREA)
+    return tables, design, {p: failed for p in forms}
+
+
+def run_gsa(sbml_path, parameters, proteins, *, n_samples: int = 128, seed: int = 0, times=TIME_GRID,
+            engine: str = "sbmlsim"):
     """Sobol indices of every protein's total amount over time, in one sbmlsim scan.
 
     Args:
@@ -93,6 +134,8 @@ def run_gsa(sbml_path, parameters, proteins, *, n_samples: int = 128, seed: int 
         n_samples (int): Base sample of the Sobol design (a power of two).
         seed (int): Seed of the design.
         times: Output times.
+        engine (str): ``"sbmlsim"``, or ``"core"`` for phoskintime-core's design, scan and estimator
+            (``sim.core_gsa``: its own random streams); what the core cannot take stays with sbmlsim.
 
     Returns:
         tuple[dict[str, pandas.DataFrame], dict, dict[str, int]]: Per protein a long table (time, parameter, S1,
@@ -104,6 +147,11 @@ def run_gsa(sbml_path, parameters, proteins, *, n_samples: int = 128, seed: int 
         - Sobol indices ([Sobol 2001](https://doi.org/10.1016/S0378-4754(00)00270-6); [Saltelli et al. 2010](https://doi.org/10.1016/j.cpc.2009.09.018)):
           [docs](https://matthiaskoenig.github.io/sbmlsim/sensitivity/)
     """
+    if engine == "core":
+        found = _core_gsa(Path(sbml_path), list(parameters), list(proteins), n_samples, seed, times)
+        if found is not None:
+            return found
+
     from sbmlsim.sensitivity import indices
     from sbmlsim.simulation import Scan
     from sbmlsim.simulation.observables import Formula
@@ -220,7 +268,9 @@ def _run_all(results_dir: Path, gsa_dir: Path, samples: int, seed: int, ph) -> i
     proteins = list(map(str, problem.net.idx.proteins))
     logger.info(f"[GSA] {len(params)} parameters, {len(proteins)} proteins, Sobol base sample {samples}: "
                 f"{samples * (len(params) + 2)} simulations; output {gsa_dir}")
-    tables, design, failed = run_gsa(xml, params, proteins, n_samples=samples, seed=seed)
+    from phoskintime.networkmodel.sim.core_runtime import configured_backend
+
+    tables, design, failed = run_gsa(xml, params, proteins, n_samples=samples, seed=seed, engine=configured_backend())
     (gsa_dir / "design.json").write_text(json.dumps(design, indent=1, default=str), encoding="utf-8")
     for p in proteins:
         if p not in tables:

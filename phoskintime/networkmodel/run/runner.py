@@ -748,6 +748,7 @@ def _sensitivity_by_observable(args, sys, idx, output_dir=None) -> None:
     import phoskintime.networkmodel.run.config as _nmc
     from phoskintime.networkmodel.exchange import sbml as _ex
     from phoskintime.networkmodel.exchange import sbml_model as _sm
+    from phoskintime.networkmodel.sim import core_runtime
     from phoskintime.networkmodel.sim import sensitivity as _sens
     from phoskintime.networkmodel.sim.model import load as _load_model
     from phoskintime.networkmodel.sim.simulate_sbml import _DataStart, _RestStart, _parameters
@@ -798,6 +799,7 @@ def _sensitivity_by_observable(args, sys, idx, output_dir=None) -> None:
             lower={p: float(model.parameters[p]) * (1.0 - perturbation) for p in names},
             upper={p: float(model.parameters[p]) * (1.0 + perturbation) for p in names},
             trajectories=trajectories, levels=int(_nmc.SENSITIVITY_LEVELS), seed=int(args.seed),
+            engine=core_runtime.requested(sys),
             start=float(np.min(times)), end=float(np.max(times)),
             backend=(getattr(args, "simulator_backend", "") or None), progress=getattr(args, "progress", None),
         )

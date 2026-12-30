@@ -13,7 +13,9 @@ fits and variances take the core's problem, fit, Fisher information and Laplace 
 (``uncertainty.posterior_sbmlsim``, ``uncertainty.empirical_bayes_sbmlsim``). The MCMC target is the core's batched log
 density (``uncertainty.posterior_zeus``). The experiments of ``sim.run.simulate`` and the Explorer's scenarios, draws
 and bands are the core's ``run_scenarios`` (``ScanModel``). ``sim.bands``' two band reductions and forward
-sensitivities take the core on request (their argument ``backend``; ``band``, ``sensitivities``).
+sensitivities take the core on request (their argument ``backend``; ``band``, ``sensitivities``). Morris and Sobol
+(the run's Morris, ``sim.sensitivity.by_observable``, ``analysis.temporal_sensitivity``) take the core's designs,
+scan and estimators (``sim.core_gsa``).
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -36,7 +38,7 @@ METHOD = "kencarp5"
 
 _LOCK = threading.Lock()
 AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile", "laplace", "empirical_bayes", "mcmc", "scan",
-         "sensitivity", "band")
+         "sensitivity", "band", "gsa")
 _USED = {a: {"core": 0, "sbmlsim": 0} for a in AREAS}
 _REASONS: dict[str, dict] = {a: {} for a in AREAS}  # per area an ordered set of the fallback reasons
 
