@@ -10,11 +10,10 @@ All notable changes to this project are documented here.
 - **An opt-in backend (`backend = "core"`, `--backend core`; default `sbmlsim`).** Simulations, exports and point evaluations run in
   phoskintime-core where the package (extra `core`, not yet published) is installed and takes the model;
   roadrunner computes them otherwise, with a logged reason, and computes everything else as before. A model with
-  initial assignments (the default per-layer start) runs there too, `y0` as its initial amounts; only the point
-  evaluations of a model whose rates read quantities evaluated at the start stay on roadrunner.
-  Steady states and rest reports run there too (v0.7.x's `newton`, and a run that sets `steady_state_max_time`,
-  stay on roadrunner; so do the rest reports of those start-reading models). The SciPy fit engine evaluates the
-  core's problem there (sbmlsim's starts and run files; sbmlsim's problem where the core refuses it).
+  initial assignments (the default per-layer start) runs there too, `y0` as its initial amounts, and point
+  evaluations read the start quantities from the model's last start.
+  Steady states and rest reports run there too (v0.7.x's `newton` stays on roadrunner; so do the rest reports of
+  delay-chain models). The SciPy fit engine evaluates the core's problem there (sbmlsim's starts and run files; sbmlsim's problem where the core refuses it).
   A new engine, `fit_engine = "core"` (also taken for `sbmlsim` under `backend = "core"` where it can fit the run),
   runs the core's multistart least squares from the same starts; `differential_evolution`, a `fit_loss` other than
   linear and correlated priors stay with sbmlsim.

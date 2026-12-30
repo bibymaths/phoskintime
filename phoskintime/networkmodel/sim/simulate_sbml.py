@@ -166,6 +166,7 @@ class SbmlModel:
         self.rr = new_roadrunner(self.sbml)
         self.state_map = list(plan.state_map)
         self._plan, self._core = plan, None  # the core backend's model: built on first use (core_runtime)
+        self._started = None  # the y0 of the last start: the core's point evaluations read the start from it
         self._lambdas = {lam for lam in ("lambda_kin", "lambda_tf") if lam in plan.parameters}
         # initial amounts read by the formulas ({P0}, {R0}, {x0}; exchange.sbml): initial assignments, evaluated
         # from the initial state at every start (start)
@@ -223,6 +224,7 @@ class SbmlModel:
         solve, which starts from its guess)."""
         rr = self.rr
         y0 = np.asarray(y0, dtype=float)
+        self._started = y0.copy()
         if self._initial:
             state = np.empty(self._n_floating)
             state[self._order] = y0
@@ -250,10 +252,11 @@ class SbmlModel:
         if not self._rest_pos.size:
             return np.asarray(y0, dtype=float).copy()
         core = self._core_simulator(sys)
-        # a model with point_reason starts rr as before: its later point evaluations read that start's quantities
-        if core is not None and core.point_reason is None:
+        # delay chains start rr as before: their stages' values at later points are roadrunner's
+        if core is not None and not core.stages:
             out = core.initial_state(self._constants(sys), t0, np.asarray(y0, dtype=float))
             if out is not None:
+                self._started = np.asarray(y0, dtype=float).copy()
                 return out
         return self.start(sys, float(t0), y0)
 
@@ -305,12 +308,7 @@ class SbmlModel:
             return None
         with _BUILD_LOCK:
             if self._core is None:
-                # rates that read a quantity evaluated at the start need it; per-layer rest states are states only
-                reads_start = self._derived or self._chains or bool(getattr(self._plan, "initial_assignments", None))
-                reason = ("point evaluation of a model whose rates read quantities evaluated at the start ({P0}-type "
-                          "formulas, derived groups or delay chains)") if reads_start else None
-                self._core = core_runtime.CoreSimulator(self.sbml, self._plan, initial=self._initial,
-                                                        point_reason=reason)
+                self._core = core_runtime.CoreSimulator(self.sbml, self._plan, initial=self._initial)
         return self._core
 
     def steady_state(self, sys, *, t0: float, guess, tol: float, options=None):
@@ -630,7 +628,7 @@ class SbmlModel:
         core = self._core_simulator(sys)
         if core is not None:
             self._set_point(sys, t, y)  # the model's instance stands at (t, y) under either backend
-            out = core.rest_report(self._constants(sys), t, np.asarray(y, dtype=float))
+            out = core.rest_report(self._constants(sys), t, np.asarray(y, dtype=float), self._started)
             if out is not None:
                 return out
         dy = self._roadrunner_rates(sys, t, y)  # sets the parameters, the time and the state on the model's instance
@@ -645,6 +643,10 @@ class SbmlModel:
         self.rr.model.setTime(float(t))
         self._set_state(y)
 
+    def _stage_values(self, core) -> list:
+        """The delay-chain stages' values on the model's instance (the last start's or solve's)."""
+        return [float(self.rr[s]) for s in core.stages]
+
     def _roadrunner_rates(self, sys, t: float, y) -> np.ndarray:
         self._set_point(sys, t, y)
         na = self.rr.getRatesOfChangeNamedArray()
@@ -657,7 +659,7 @@ class SbmlModel:
         core = self._core_simulator(sys)
         if core is not None:
             self._set_point(sys, t, y)  # the model's instance stands at (t, y) under either backend
-            out = core.rhs(self._constants(sys), t, np.asarray(y, dtype=float))
+            out = core.rhs(self._constants(sys), t, np.asarray(y, dtype=float), self._started, self._stage_values(core))
             if out is not None:
                 return out
         return self._roadrunner_rates(sys, t, y)
@@ -668,7 +670,8 @@ class SbmlModel:
         self._set_point(sys, t, y)
         core = self._core_simulator(sys)
         if core is not None:
-            out = core.values(self._constants(sys), t, np.asarray(y, dtype=float), ids)
+            out = core.values(self._constants(sys), t, np.asarray(y, dtype=float), ids, self._started,
+                              self._stage_values(core))
             if out is not None:
                 return out
         return np.array([float(self.rr[i]) for i in ids], dtype=np.float64)

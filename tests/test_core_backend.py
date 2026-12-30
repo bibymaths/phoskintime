@@ -265,15 +265,6 @@ def test_an_id_the_core_does_not_select_falls_back_per_call(caplog):
     assert used["sbmlsim"] == 1 and used["core"] == 1, used
 
 
-def test_point_evaluations_that_read_the_start_are_roadrunners_bit_for_bit():
-    sys_, sm = _small(0)
-    ids = _rule_ids(sm)
-    sm._derived = True  # as for derived groups or {P0}-type formulas
-    out = _points(sm, sys_, ids)
-    assert all(np.array_equal(out["sbmlsim"][k], out["core"][k]) for k in (0, 1))
-    assert _point_used()["core"] == 0 and _point_used()["sbmlsim"] == 10
-
-
 @needs_core
 def test_the_core_runtime_reproduces_the_golden_trajectories():
     from phoskintime.networkmodel.sim import conformance
@@ -363,20 +354,20 @@ def _example(tmp_path, mechanism, policy):
 
 
 STARTS = pytest.mark.parametrize(
-    "mechanism, policy, reads_start",
-    [(None, "per_layer", False), ("activator_repressor", "data", True), ("site_weighted_activity", "per_layer", True),
-     ("delayed_transcription", "data", True)],
+    "mechanism, policy",
+    [(None, "per_layer"), ("activator_repressor", "data"), ("site_weighted_activity", "per_layer"),
+     ("delayed_transcription", "data")],
     ids=["per_layer rest states", "derived group", "initial amounts in the rates", "delay chain"])
 
 
 @needs_core
 @STARTS
-def test_initial_assignments_read_the_given_start_state(tmp_path, mechanism, policy, reads_start):
+def test_initial_assignments_read_the_given_start_state(tmp_path, mechanism, policy):
     """A start with ``y0`` away from the SBML file's amounts: the core backend (``y0_mode="initial"``) and roadrunner
     agree on the start state, the trajectory, the rules and the rates after it. Roadrunner evaluates from ``y0``
     because ``set_parameters`` writes ``init(<id>)`` on ``rr.model``: the same write on the RoadRunner object
-    (``rr["init(<id>)"]``) after the amounts would discard them (libroadrunner 2.12). Point evaluations that read
-    quantities of the start stay on roadrunner, which stands at the core trajectory's start."""
+    (``rr["init(<id>)"]``) after the amounts would discard them (libroadrunner 2.12). Point evaluations read the
+    quantities of the start in both."""
     sys_, sm = _example(tmp_path, mechanism, policy)
     assert sm._initial
     other = 1.7 * sys_.data_y0() + 0.1
@@ -394,7 +385,7 @@ def test_initial_assignments_read_the_given_start_state(tmp_path, mechanism, pol
     assert np.max(np.abs(sm.simulate(sys_, TIMES, **TOL) - out["core"][1][:, :other.size])) > 1e-3
     used, points = _used(), _point_used()
     assert used["core"] == 2 and used["sbmlsim"] == 0, used
-    assert (points["sbmlsim"] == 1) == reads_start and (points["core"] == 0) == reads_start, points
+    assert points["sbmlsim"] == 0 and points["core"] >= 1, points
 
 
 def _rest_used():
@@ -437,30 +428,37 @@ def test_the_rest_state_and_report_are_roadrunners(model_id):
 
 
 @needs_core
-@pytest.mark.parametrize("mechanism, policy, reports_in_core",
-                         [(None, "per_layer", True), ("kinase_complex", "data", True),
-                          ("activator_repressor", "data", False), ("site_weighted_activity", "per_layer", False)],
+@pytest.mark.parametrize("mechanism, policy",
+                         [(None, "per_layer"), ("kinase_complex", "data"), ("activator_repressor", "data"),
+                          ("site_weighted_activity", "per_layer")],
                          ids=["per_layer rest states", "conservation law", "derived group",
                               "initial amounts in the rates"])
-def test_the_rest_state_of_the_example_project(tmp_path, mechanism, policy, reports_in_core):
-    """Reports of a model whose rates read quantities evaluated at the start stay on roadrunner."""
+def test_the_rest_state_of_the_example_project(tmp_path, mechanism, policy):
     sys_, sm = _example(tmp_path, mechanism, policy)
     _assert_same_rest(_rest(sm, sys_))
     used = _rest_used()
-    assert (used["core"], used["sbmlsim"]) == ((3, 0) if reports_in_core else (1, 2)), used
+    assert (used["core"], used["sbmlsim"]) == (3, 0), used
 
 
 @needs_core
-def test_a_run_set_simulated_time_limit_is_roadrunners():
-    """The core has no limit on simulated time."""
+@pytest.mark.parametrize("max_time, accepted", [(1e5, True), (1e-3, False)], ids=["within", "past the limit"])
+def test_a_run_set_simulated_time_limit(max_time, accepted):
+    """``steady_state_max_time`` is the core's ``max_simulated_time``: both backends accept or refuse alike."""
     from phoskintime.networkmodel.sim.steady import SteadyStateOptions
 
     sys_, sm = _small(0)
-    sys_.backend = "core"
-    sm.steady_state(sys_, t0=0.0, guess=sys_.data_y0(), tol=1e-8, options=SteadyStateOptions(max_time=1e5))
+    out = {}
+    for backend in ("sbmlsim", "core"):
+        sys_.backend = backend
+        y = sm.steady_state(sys_, t0=0.0, guess=sys_.data_y0(), tol=1e-8, options=SteadyStateOptions(max_time=max_time))
+        out[backend] = y, dict(sm.last_steady_state)
     used = _rest_used()
-    assert used["core"] == 0 and "steady_state_max_time" in used["fallback_reasons"][0]
-    assert "backend" not in sm.last_steady_state
+    assert used["core"] == 1 and used["sbmlsim"] == 0, used
+    assert [y is not None for y, _ in out.values()] == [accepted, accepted], out
+    if accepted:
+        _assert_close(out["sbmlsim"][0], out["core"][0])
+    else:
+        assert out["core"][1]["status"] == out["sbmlsim"][1]["status"] == "max_time", out
 
 
 @needs_core
