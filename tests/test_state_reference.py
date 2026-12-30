@@ -168,13 +168,20 @@ def test_the_me1_case_and_rows_without_state_are_unchanged(project):
     """me1 has initial mass (single_site seeds it): no refusal, and a file with the option gives the same objective
     (the option names me2 only). Without State rows the option changes nothing either."""
     work, conf = project
+
+    def recorded(*args):
+        """The terms on sbmlsim: not run on the core, BEFORE is roadrunner's arithmetic, compared exactly."""
+        p = _problem(work, conf, *args)
+        p.sys.backend = "sbmlsim"
+        return _terms(p)
+
     me1 = _ms(work, conf, "me1")
-    a = _terms(_problem(work, conf, METHYL, me1, "me1"))
-    b = _terms(_problem(work, conf, _mech(work, ME2_RELATIVE), me1, "me1_option"))
+    a = recorded(METHYL, me1, "me1")
+    b = recorded(_mech(work, ME2_RELATIVE), me1, "me1_option")
     assert a == b == BEFORE["me1"]
     plain = _ms(work, conf, None)
-    assert _terms(_problem(work, conf, METHYL, plain, "plain")) == \
-        _terms(_problem(work, conf, _mech(work, ME2_RELATIVE), plain, "plain_option")) == BEFORE["empty State"]
+    assert recorded(METHYL, plain, "plain") == \
+        recorded(_mech(work, ME2_RELATIVE), plain, "plain_option") == BEFORE["empty State"]
 
 
 def test_the_option_exports_to_petab(project, tmp_path):

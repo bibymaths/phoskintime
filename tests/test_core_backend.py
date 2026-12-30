@@ -79,6 +79,7 @@ def test_the_option_is_opt_in():
 
 def test_without_the_option_the_trajectory_is_roadrunners_bit_for_bit():
     sys_, sm = _small(0)
+    sys_.backend = "sbmlsim"  # named, not the default: the assertion is about roadrunner's array
     got = sm.simulate(sys_, TIMES, **TOL)
     sm.start(sys_, float(TIMES[0]), sys_.y0())
     sm.rr.integrator.relative_tolerance = sm.rr.integrator.absolute_tolerance = 1e-10

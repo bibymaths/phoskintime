@@ -50,6 +50,10 @@ def _config(tmp: Path, family: str, *, pre_v29: bool = False) -> Path:
     if pre_v29:  # the behaviour before V29: a TF without data becomes its own state (tests/golden/pre_v29)
         text, n = re.subn(r'(?m)^\[networkmodel\]\n', '[networkmodel]\ndata_drive_fallback = "state"\n', text, count=1)
         assert n == 1
+    # not run on the core: the record is roadrunner's arithmetic to RTOL (another integrator differs by its own solver
+    # error, about 1e-8), so the capture names sbmlsim whatever the default backend is
+    text, n = re.subn(r'(?m)^backend\s*=.*$', 'backend = "sbmlsim"', text, count=1)
+    assert n == 1
     path = tmp / "config.toml"
     path.write_text(text, encoding="utf-8")
     return path

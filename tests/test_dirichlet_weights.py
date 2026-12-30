@@ -422,6 +422,7 @@ KINASE_ONLY_AT_C68487B = {"value_start": "0x1.50c746739ab99p+15", "value_2": "0x
 
 def test_kinase_only_option_4_is_unchanged(tmp_path):
     prob = _problem(tmp_path, EXAMPLE)
+    prob.sys.backend = "sbmlsim"  # not run on the core: the recorded values are roadrunner's, bit for bit
     names = list(prob.parameter_names)
     assert [n for n in names if n.startswith(("v_", "kappa_"))] == [
         "v_site_kinases[B_Y_4|K1]", "v_site_kinases[B_Y_4|K2]", "kappa_site_kinases"]

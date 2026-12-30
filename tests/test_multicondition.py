@@ -48,10 +48,12 @@ def example_problem(tmp_path_factory):
 # --------------------------------------------------------------------------------------------------------------------
 # ENTRY CHECK 1: a single-condition run is bit-identical to the pre-phase result
 # --------------------------------------------------------------------------------------------------------------------
-def test_single_condition_objective_is_the_recorded_one(example_problem):
+def test_single_condition_objective_is_the_recorded_one(example_problem, monkeypatch):
     """The objective of the example project at θ_start, bit for bit, against the snapshot taken before this work."""
     want = json.loads(GOLDEN.read_text(encoding="utf-8"))
     prob = example_problem
+    # not run on the core: the snapshot is roadrunner's objective, bit for bit
+    monkeypatch.setattr(prob.sys, "backend", "sbmlsim", raising=False)
     assert len(prob.theta_start) == want["n_theta"]
     assert [float(t) for t in prob.solver_times] == want["solver_times"]
     assert {m: int(len(prob.loss_data[f"obs_{k}"]))

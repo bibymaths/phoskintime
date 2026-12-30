@@ -42,6 +42,10 @@ def _config(tmp: Path, family: str, noise_sigma: str) -> Path:
                        ("noise_sigma", noise_sigma)):
         text, n = re.subn(rf'(?m)^{key}\s*=.*$', f'{key} = "{value}"', text, count=1)
         assert n == 1, key
+    # not run on the core: the record is roadrunner's arithmetic to RTOL (another integrator differs by its own solver
+    # error, about 1e-8), so the capture names sbmlsim whatever the default backend is
+    text, n = re.subn(r'(?m)^backend\s*=.*$', 'backend = "sbmlsim"', text, count=1)
+    assert n == 1
     path = tmp / "config.toml"
     path.write_text(text, encoding="utf-8")
     return path
