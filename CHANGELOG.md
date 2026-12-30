@@ -21,6 +21,9 @@ All notable changes to this project are documented here.
   with restarts; walk `legacy` stays with sbmlsim.
   The Laplace posterior and the empirical-Bayes inner fits and variances take the core's Fisher information and
   Laplace approximation (exact sensitivities and prior Hessian; same files).
+  The experiments of `phoskintime simulate run` (`--backend core`) and the Explorer's scenarios, draws and bands run
+  there too, at the same tolerances; a model the core refuses is simulated by sbmlsim, and the experiment bundle's
+  `engine` names what computed it.
   `metadata.json` `backend` records it. Without the option nothing changes.
 - **A declared drive for TFs without data (`[[inputs]] tf_drive`; TFOpt#31, #87 task 4; owner decision
   2026-12-24).** A TF without data of the chosen measurement keeps its edges and follows the declared curve, in

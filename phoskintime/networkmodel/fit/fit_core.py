@@ -97,6 +97,7 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     try:
         from phoskintime_core import runs as core_runs
         from phoskintime_core._core import InputError, InvalidError, UnsupportedError
+        from phoskintime_core.petab_import import Unsupported
 
         from phoskintime.networkmodel.sim.core_runtime import fit_problem
     except ImportError as exc:
@@ -104,7 +105,7 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     try:
         core = fit_problem(out / PETAB_V1, settings)
         core_runs.problem_records(core)
-    except (UnsupportedError, InvalidError, InputError) as exc:
+    except (UnsupportedError, InvalidError, InputError, Unsupported) as exc:
         raise CoreRefused(f"the core refuses the problem: {exc}") from exc
 
     opts = from_run(eff)
@@ -122,17 +123,19 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     if any(runs.glob("*_run_*.json")):
         done_before = {int(r) for r in fs.run_table(runs)["run"]}
     missing = [k for k in range(int(n_starts)) if k not in done_before]
-    workers = 1 if bool(opts.get("fit_serial", False)) else max(1, min(int(cores), len(missing) or 1))
+    serial = bool(opts.get("fit_serial", False))
+    workers = 1 if serial else max(1, min(int(cores), len(missing) or 1))
+    de_threads = 1 if serial else max(1, int(cores))  # a differential evolution's members run on threads too
     t0 = time.perf_counter()
     if missing:
         logger.info("[Fit] core: %d starts (%d taken from %s), %s, %d threads; %s, ftol/xtol/gtol %s, max_nfev %s.",
-                    len(missing), len(done_before), runs, objective.value, workers, optimizer,
+                    len(missing), len(done_before), runs, objective.value, de_threads if de else workers, optimizer,
                     lsq.get("ftol", "the core's"), lsq.get("max_nfev", "the core's"))
     for i in range(0, len(missing), workers):
         batch = missing[i:i + workers]
         if de:  # run k draws from the seed's stream k: a resumed fit's runs are those of the whole one
             res = core.fit(algorithm=run["algorithm"], size=int(n_starts), seed=int(seed), indices=batch,
-                           threads=len(batch), **lsq)
+                           threads=de_threads, **lsq)
         else:
             res = core.fit(np.array([starts[k] for k in batch], dtype=float), threads=len(batch), **lsq)
         for k, row in zip(batch, res["starts"]):
@@ -153,7 +156,7 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
                 scored["n_ok"], len(scored["summary"]), runtime, scored["best_start_id"], scored["best_objective"])
     from importlib.metadata import version
 
-    return {**scored, "selection_rule": "lowest PhosKinTime objective", "parallel": f"{workers} threads",
+    return {**scored, "selection_rule": "lowest PhosKinTime objective", "parallel": f"{de_threads if de else workers} threads",
             "resumed": sorted(done_before), "objective": objective.value, "petab": str(yaml_file),
             "reference": ref, "runs_dir": str(runs), "tolerances": {"relative": float(rtol), "absolute": float(atol)},
             "evaluation_budget": {"max_evaluations": fs.evaluation_budget(eff, len(problem.parameters)),

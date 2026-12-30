@@ -14,6 +14,9 @@ fitting code. An experiment never defines a model of its own.
     phoskintime simulate show ko.pke.zip
     ```
 
+    `--backend core` runs the experiments in phoskintime-core (optional; default `[networkmodel] backend`, else
+    sbmlsim); a model the core refuses is simulated by sbmlsim, and the bundle's `engine` names what computed it.
+
 === "Library"
 
     ```python

@@ -174,12 +174,13 @@ def test_the_core_walks_an_identifiable_problem_as_sbmlsim_does(tmp_path):
     a, b = res["sbmlsim"], res["core"]
     assert a.stopped == b.stopped and set(a.stopped.values()) == {"crossed"}
     assert [(p.index, p.side, p.ok) for p in a.points] == [(p.index, p.side, p.ok) for p in b.points]
-    # sbmlsim's residuals carry a constant row per measurement with a fixed noise, the core's do not: the costs differ
-    # by that constant, the profiles (above the reference) do not
+    # the core's residuals leave out sbmlsim's constant row per measurement of a fixed noise; the walk adds it
+    # (CoreProblem.cost_constant), so the costs are sbmlsim's too
+    assert ref_cost["core"] == pytest.approx(ref_cost["sbmlsim"], rel=1e-6)
     largest = max(p.delta for p in a.points)
     for p, q in zip(a.points, b.points):
         assert q.delta == pytest.approx(p.delta, abs=1e-6 * largest)
-        assert q.cost - p.cost == pytest.approx(ref_cost["core"] - ref_cost["sbmlsim"], abs=1e-6 * largest)
+        assert q.cost == pytest.approx(p.cost, rel=1e-6)
         assert q.u[p.index] == p.u[p.index]  # the same steps, so the same interval ends
         assert q.u == pytest.approx(p.u, abs=1e-6)
 

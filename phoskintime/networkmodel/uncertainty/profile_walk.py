@@ -262,6 +262,17 @@ def _init(yaml_file: str, rtol: float, atol: float, tolerance: float, max_nfev: 
                     backend=backend)
 
 
+def _cost(problem, u, r, backend) -> float:
+    """sbmlsim's ½ Σ r² at ``u`` from the residuals ``r``: the core's leaves out the constant rows of a fixed noise
+    (``CoreProblem.cost_constant``, the same at every u)."""
+    cost = float(0.5 * r @ r)
+    if backend != "core" or not math.isfinite(cost):
+        return cost
+    if getattr(problem, "_walk_constant", None) is None:
+        problem._walk_constant = float(problem.cost_constant(np.asarray(u, float)))
+    return cost + problem._walk_constant
+
+
 def _refit(task: Task) -> Refit:
     """Least squares over every parameter but ``task.index`` in the worker's problem."""
     from scipy.optimize import least_squares
@@ -288,7 +299,7 @@ def _refit(task: Task) -> Refit:
                             x_scale=1.0, ftol=tol, xtol=tol, gtol=tol, max_nfev=_PROBLEM["max_nfev"], **derivative)
         r = residuals(sol.x)
         ok = bool(sol.status > 0) and not problem._last_evaluation_failed
-        return Refit(cost=float(0.5 * r @ r), u=full.copy(), ok=ok)
+        return Refit(cost=_cost(problem, full, r, _PROBLEM.get("backend")), u=full.copy(), ok=ok)
     except Exception:  # a refit that cannot be evaluated is a failed restart; the walk counts them
         return Refit(cost=float("nan"), u=np.asarray(task.start, float), ok=False)
 
@@ -311,7 +322,7 @@ class Refitter:
 
     def cost(self, u) -> float:
         r = self.problem.residuals(np.asarray(u, float))
-        return float(0.5 * r @ r)
+        return _cost(self.problem, u, r, self.args[-1])
 
     def physical(self, u) -> np.ndarray:
         return np.asarray(self.problem.from_scale(np.asarray(u, float)), float)

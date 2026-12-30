@@ -423,7 +423,8 @@ def read_results(run_dir) -> dict:
             "conditions": list(conditions or [])}
 
 
-def simulate(model, experiments=None, *, preset: str | None = None, draws=None, out=None, **preset_options):
+def simulate(model, experiments=None, *, preset: str | None = None, draws=None, out=None, backend: str | None = None,
+             **preset_options):
     """Run in-silico experiments on a fitted model, as ``phoskintime simulate run`` does (``phoskintime.networkmodel.sim``).
 
     Args:
@@ -433,6 +434,7 @@ def simulate(model, experiments=None, *, preset: str | None = None, draws=None, 
             (``target``, ``fraction``, ``times``, ``t_off``, ``tau``).
         draws: Posterior draws for bands (``phoskintime.networkmodel.sim.load_draws``) or None.
         out (str | Path | None): Also write the experiment bundle here (a folder or ``.pke.zip``).
+        backend (str | None): "sbmlsim" or "core" (default: ``[networkmodel] backend`` of the current config).
 
     Returns:
         phoskintime.networkmodel.sim.Result: Trajectories (and bands).
@@ -447,7 +449,9 @@ def simulate(model, experiments=None, *, preset: str | None = None, draws=None, 
         raise ValueError("give either experiments or a preset")
     if preset is not None:
         experiments = sim.preset(preset, fitted, **preset_options)
-    result = sim.simulate(fitted, experiments, draws=draws)
+    from phoskintime.networkmodel.sim.core_runtime import configured_backend
+
+    result = sim.simulate(fitted, experiments, draws=draws, backend=backend or configured_backend())
     if out is not None:
         from phoskintime.networkmodel.sim.bundle import write_bundle
 

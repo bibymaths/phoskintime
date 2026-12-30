@@ -1,4 +1,4 @@
-"""Run experiments on a fitted model in sbmlsim, with bands over posterior draws (#92).
+"""Run experiments on a fitted model in sbmlsim (or phoskintime-core, ``backend``), with bands over posterior draws (#92).
 
 See Also:
     - [sbmlsim](https://github.com/matthiaskoenig/sbmlsim) ([König 2026](https://doi.org/10.5281/zenodo.25401963)):
@@ -65,12 +65,37 @@ def outputs(model: FittedModel) -> list[str]:
     return list(model.species) + sorted(v for v in rules if v.startswith("Ptotal_"))
 
 
-def engine_record() -> dict:
-    """The runtime and its versions (recorded in every experiment bundle)."""
+def engine_record(used: set | None = None) -> dict:
+    """The runtime and its versions (recorded in every experiment bundle). ``used``: the engines that computed
+    ("core", "sbmlsim"; default sbmlsim)."""
     from importlib.metadata import version
 
-    return {"runtime": "sbmlsim (local)", "sbmlsim": version("sbmlsim"), "sbmlsim_core": version("sbmlsim-core"),
-            **TOLERANCES}
+    used = used or {"sbmlsim"}
+    names = [n for k, n in (("core", "phoskintime-core"), ("sbmlsim", "sbmlsim (local)")) if k in used]
+    record = {"runtime": " and ".join(names)}
+    if "core" in used:
+        record["phoskintime_core"] = version("phoskintime-core")
+    if "sbmlsim" in used:
+        record.update(sbmlsim=version("sbmlsim"), sbmlsim_core=version("sbmlsim-core"))
+    return {**record, **TOLERANCES}
+
+
+#: the core's limit of step attempts per simulation at ``TOLERANCES``
+CORE_MAX_STEPS = 1_000_000
+
+
+def _core_run(sbml: str, model, experiment_times, perturbations, variables, values: list, *, threads: int = 0,
+              cancel=None):
+    """``_simulate_one`` for every draw of ``values`` (None: the model's) in phoskintime-core: (times, [draw, time,
+    variable]), or None: sbmlsim computes them (reason logged and counted)."""
+    from phoskintime.networkmodel.sim.core_runtime import ScanModel
+
+    jobs = [parameter_changes(model, perturbations, v) for v in values]
+    want = sorted({float(t) for t in experiment_times})
+    out = ScanModel.of(sbml).run(jobs, want, variables, rtol=TOLERANCES["relative_tolerance"],
+                                 atol=TOLERANCES["absolute_tolerance"], max_steps=CORE_MAX_STEPS, threads=threads,
+                                 cancel=cancel)
+    return None if out is None else (np.asarray(want), out)
 
 
 def _simulation(times, before, timed):
@@ -127,7 +152,7 @@ def load_draws(run_dir, source: str = "laplace", n: int = 200, seed: int = 0, pr
 
 
 def simulate(model, experiments, *, draws: pd.DataFrame | None = None, quantiles=QUANTILES,
-             variables=None) -> Result:
+             variables=None, backend: str = "sbmlsim") -> Result:
     """Run experiments on a fitted model.
 
     Args:
@@ -137,12 +162,12 @@ def simulate(model, experiments, *, draws: pd.DataFrame | None = None, quantiles
             also run for every draw and the quantiles of the fold changes are returned as bands.
         quantiles: Quantiles of the bands.
         variables (list | None): Reported variables (default ``outputs``).
+        backend (str): "sbmlsim", or "core" (phoskintime-core, ``sim.core_runtime.ScanModel``; a model it refuses is
+            simulated by sbmlsim, logged and counted).
 
     Returns:
         Result: Trajectories of every scenario, and bands when draws are given.
     """
-    from sbmlsim.simulator import Simulator
-
     model = model if isinstance(model, FittedModel) else load(model)
     experiments = [experiments] if isinstance(experiments, Experiment) else list(experiments)
     variables = list(variables or outputs(model))
@@ -150,8 +175,31 @@ def simulate(model, experiments, *, draws: pd.DataFrame | None = None, quantiles
         unknown = set(draws.columns) - set(model.parameters)
         if unknown:
             raise SpecError(f"draws name parameters the model does not have: {sorted(unknown)[:8]}")
-    simulator = Simulator()
-    simulator.set_integrator_settings(**TOLERANCES)
+    simulator = None
+
+    def sbmlsim():  # sbmlsim's simulator, built when it is used
+        nonlocal simulator
+        if simulator is None:
+            from sbmlsim.simulator import Simulator
+
+            simulator = Simulator()
+            simulator.set_integrator_settings(**TOLERANCES)
+        return simulator
+
+    used: set = set()
+
+    def run(path, sbml, exp_times, perts, values: list):
+        if backend == "core":
+            out = _core_run(sbml, model, exp_times, perts, variables, values)
+            if out is not None:
+                used.add("core")
+                return out
+        used.add("sbmlsim")
+        if not path.is_file():
+            path.write_text(sbml, encoding="utf-8")
+        res = [_simulate_one(sbmlsim(), path, model, exp_times, perts, variables, values=v) for v in values]
+        return res[0][0], np.stack([y for _, y in res])
+
     traj, bands = [], []
     with tempfile.TemporaryDirectory(prefix="phoskintime_sim_") as tmp:
         k = 0
@@ -160,16 +208,17 @@ def simulate(model, experiments, *, draws: pd.DataFrame | None = None, quantiles
             for scenario, perts in exp.scenarios():
                 path = Path(tmp) / f"s{k}.xml"
                 k += 1
-                path.write_text(apply_structure(model, perts), encoding="utf-8")
-                t, y = _simulate_one(simulator, path, model, exp_times, perts, variables)
+                sbml = apply_structure(model, perts)
+                t, ys = run(path, sbml, exp_times, perts, [None])
+                y = ys[0]
                 fc = _fold(y)
                 traj.append(pd.DataFrame({"scenario": scenario, "time": np.repeat(t, len(variables)),
                                           "variable": np.tile(variables, t.size), "value": y.ravel(),
                                           "fold_change": fc.ravel()}))
                 if draws is None or not len(draws):
                     continue
-                stack = np.stack([_fold(_simulate_one(simulator, path, model, exp_times, perts, variables,
-                                                      values=dict(row))[1]) for row in draws.to_dict("records")])
+                stack = np.stack([_fold(y) for y in run(path, sbml, exp_times, perts,
+                                                        [dict(row) for row in draws.to_dict("records")])[1]])
                 q = np.nanquantile(stack, quantiles, axis=0)
                 frame = {"scenario": scenario, "time": np.repeat(t, len(variables)),
                          "variable": np.tile(variables, t.size)}
@@ -177,4 +226,4 @@ def simulate(model, experiments, *, draws: pd.DataFrame | None = None, quantiles
                 bands.append(pd.DataFrame(frame))
     return Result(model=model, experiments=experiments, trajectories=pd.concat(traj, ignore_index=True),
                   bands=pd.concat(bands, ignore_index=True) if bands else pd.DataFrame(),
-                  draws=dict(getattr(draws, "attrs", {})) if draws is not None else {}, engine=engine_record())
+                  draws=dict(getattr(draws, "attrs", {})) if draws is not None else {}, engine=engine_record(used))

@@ -837,8 +837,38 @@ def _load(simulator, sbml: str, tmp: Path):
     return _LOADED[h]
 
 
-def _groups(model, scenarios, perturbations, tmp: Path, simulator, after=None) -> list:
-    """Scenarios grouped by model structure: [(loaded model, [scenario indices], GP draws)], the baseline's group
+class _Structure:
+    """The model of one group of scenarios: phoskintime-core's under ``backend`` "core" (``core``), sbmlsim's loaded
+    when it is used (``loaded``)."""
+
+    def __init__(self, sbml: str, simulator, tmp: Path, backend: str):
+        from phoskintime.networkmodel.sim.core_runtime import ScanModel
+
+        self._args = (simulator, sbml, tmp)
+        self.core = ScanModel.of(sbml) if backend == "core" else None
+
+    @property
+    def loaded(self):
+        return _load(*self._args)
+
+    def core_run(self, jobs: list, times, keep: list, stop):
+        """[job, time, variable] from the core, or None: sbmlsim computes these jobs."""
+        if self.core is None:
+            return None
+        from phoskintime_core import Cancelled
+
+        from phoskintime.networkmodel.sim.run import CORE_MAX_STEPS, TOLERANCES
+
+        try:
+            return self.core.run(jobs, times, list(keep), rtol=TOLERANCES["relative_tolerance"],
+                                 atol=TOLERANCES["absolute_tolerance"], max_steps=CORE_MAX_STEPS,
+                                 threads=engine_threads(), cancel=stop)
+        except Cancelled:
+            raise _Stopped() from None
+
+
+def _groups(model, scenarios, perturbations, tmp: Path, simulator, after=None, backend: str = "sbmlsim") -> list:
+    """Scenarios grouped by model structure: [(``_Structure``, [scenario indices], GP draws)], the baseline's group
     first. GP draws (``{"values": {parameter id: values}, "graph": dependencies}``, after-data mode "gp" with draws)
     belong to a structure: a knockout may remove a drive."""
     from phoskintime.networkmodel.sim.experiments import apply_structure
@@ -859,7 +889,7 @@ def _groups(model, scenarios, perturbations, tmp: Path, simulator, after=None) -
             sbml, draws = after_data(structure, after), {}
             key = hashlib.sha256(sbml.encode()).hexdigest()
         if key not in groups:
-            groups[key] = (_load(simulator, sbml, tmp), [], draws)
+            groups[key] = (_Structure(sbml, simulator, tmp, backend), [], draws)
         groups[key][1].append(i)
     return sorted(groups.values(), key=lambda g: g[1][0])
 
@@ -876,20 +906,26 @@ def run_scenarios(model, res: dict, keep: list, grid, target, *, t_end: float, s
     grid = np.asarray(grid, float)
     per_point = max(1, len(grid) * len(keep))
     block = max(1, min(256, BLOCK_ELEMENTS // per_point))
-    for loaded, idx, _draws in groups:
-        sims = {}
-        for i in idx:
-            before, timed = parameter_changes(model, res["perturbations"][res["scenarios"][i]])
-            # the output grid itself: sbmlsim reports the solution at these times (with time= alone it would only
-            # interpolate between the simulation's own output times)
-            sims[str(i)] = _simulation(tuple(grid), before, timed)
-        scan = Scan(simulation=next(iter(sims.values())), dimensions=(Dimension("scenario", simulations=sims),))
+    for structure, idx, _draws in groups:
+        changes = [parameter_changes(model, res["perturbations"][res["scenarios"][i]]) for i in idx]
+        scan = None
         for a in range(0, len(idx), block):
             if stop():
                 raise _Stopped()
             b = min(len(idx), a + block)
-            r = simulator.run(loaded, scan, keep=list(keep), time=grid, points=range(a, b))
-            target(idx[a:b], {v: np.asarray(r.ds[v].values, dtype=np.float32).reshape(b - a, len(grid)) for v in keep})
+            out = structure.core_run(changes[a:b], grid, keep, stop)
+            if out is not None:
+                target(idx[a:b], {v: out[:, :, k].astype(np.float32) for k, v in enumerate(keep)})
+            else:
+                if scan is None:
+                    # the output grid itself: sbmlsim reports the solution at these times (with time= alone it would
+                    # only interpolate between the simulation's own output times)
+                    sims = {str(i): _simulation(tuple(grid), *c) for i, c in zip(idx, changes)}
+                    scan = Scan(simulation=next(iter(sims.values())),
+                                dimensions=(Dimension("scenario", simulations=sims),))
+                r = simulator.run(structure.loaded, scan, keep=list(keep), time=grid, points=range(a, b))
+                target(idx[a:b], {v: np.asarray(r.ds[v].values, dtype=np.float32).reshape(b - a, len(grid))
+                                  for v in keep})
             progress(b - a)
 
 
@@ -906,6 +942,7 @@ def _worker_main(conn, stop_event) -> None:
     server never runs the engine itself, so it keeps answering while a scan runs."""
     from sbmlsim.simulator import Simulator
 
+    from phoskintime.networkmodel.sim import core_runtime
     from phoskintime.networkmodel.sim.model import FittedModel
     from phoskintime.networkmodel.sim.run import TOLERANCES
 
@@ -959,10 +996,12 @@ def _worker_main(conn, stop_event) -> None:
                 while len(models) > 2:
                     models.popitem(last=False)
             model = models[job["sha"]]
+            core_runtime.reset()
             res = {"scenarios": job["scenarios"], "perturbations": job["perturbations"],
                    "variables": job["variables"], "time": np.asarray(job["coarse"], float)}
             progress = lambda n: conn.send(("progress", int(n)))  # noqa: E731
-            groups = _groups(model, res["scenarios"], res["perturbations"], keep_dir, sim, job.get("after"))
+            groups = _groups(model, res["scenarios"], res["perturbations"], keep_dir, sim, job.get("after"),
+                             job.get("backend", "sbmlsim"))
             if not job["refine_only"]:
                 run_scenarios(model, res, res["variables"], res["time"],
                               lambda idx, block: conn.send(("coarse", idx, np.stack(
@@ -983,6 +1022,8 @@ def _worker_main(conn, stop_event) -> None:
             elif gp:
                 conn.send(("bands", run_gp_bands(model, res, groups, job.get("band_vars") or [], sim, stop,
                                                  progress), n))
+            if job.get("backend") == "core":
+                conn.send(("engine", core_runtime.record()["scan"]))
             conn.send(("done",))
         except _Stopped:
             conn.send(("stopped",))
@@ -1008,7 +1049,7 @@ def run_gp_bands(model, res: dict, groups, keep: list, simulator, stop, progress
     cols = [res["variables"].index(v) for v in keep]
     qs = (0.025, 0.1, 0.5, 0.9, 0.975)
     bands = {}
-    for loaded, idx, gp in groups:
+    for structure, idx, gp in groups:
         if not gp or not keep:
             continue
         draws = {pid: a[:first] for pid, a in vary(gp["values"], gp["graph"], keep).items()}  # upstream drives only
@@ -1021,13 +1062,20 @@ def run_gp_bands(model, res: dict, groups, keep: list, simulator, stop, progress
             name = res["scenarios"][i]
             stack = np.empty((D, len(grid), len(keep)), np.float32)
             before, timed = parameter_changes(model, res["perturbations"][name])
-            scan = Scan(simulation=_simulation(tuple(grid), before, timed),
-                        dimensions=(Dimension("draw", values=dict(draws)),))
+            scan = None
             for a in range(0, D, block):
                 if stop():
                     raise _Stopped()
                 b = min(D, a + block)
-                r = simulator.run(loaded, scan, keep=list(keep), time=grid, points=range(a, b))
+                jobs = [({**before, **{pid: float(x[d]) for pid, x in draws.items()}}, timed) for d in range(a, b)]
+                out = structure.core_run(jobs, grid, keep, stop)
+                if out is not None:
+                    stack[a:b] = out
+                    continue
+                if scan is None:
+                    scan = Scan(simulation=_simulation(tuple(grid), before, timed),
+                                dimensions=(Dimension("draw", values=dict(draws)),))
+                r = simulator.run(structure.loaded, scan, keep=list(keep), time=grid, points=range(a, b))
                 for k, v in enumerate(keep):
                     stack[a:b, :, k] = np.asarray(r.ds[v].values, dtype=np.float32).reshape(b - a, len(grid))
             q = np.nanquantile(stack, qs, axis=0)
@@ -1044,19 +1092,32 @@ def run_gp_bands(model, res: dict, groups, keep: list, simulator, stop, progress
 
 def run_bands(model, res: dict, draws, groups, simulator, stop):
     """Posterior bands (2.5, 50, 97.5 % of the value) on the coarse grid, draw by draw (presets only)."""
+    from phoskintime.networkmodel.sim.experiments import parameter_changes
     from phoskintime.networkmodel.sim.run import QUANTILES, _simulate_one
 
     times = tuple(res["time"])
+    want = sorted({float(t) for t in times})
+    rows = [dict(row) for row in draws.to_dict("records")]
     bands = {}
-    for loaded, idx, _draws in groups:
+    for structure, idx, _draws in groups:
         for i in idx:
             name = res["scenarios"][i]
+            perts = res["perturbations"][name]
             stack = np.empty((len(draws), len(times), len(res["variables"])), dtype=np.float32)
-            for d, row in enumerate(draws.to_dict("records")):
+            for a in range(0, len(rows), 64):  # blocks: Stop is honoured between them
                 if stop():
                     raise _Stopped()
-                stack[d] = _simulate_one(simulator, loaded, model, times, res["perturbations"][name], res["variables"],
-                                         values=dict(row))[1]
+                b = min(len(rows), a + 64)
+                out = structure.core_run([parameter_changes(model, perts, v) for v in rows[a:b]], want,
+                                         res["variables"], stop)
+                if out is not None:
+                    stack[a:b] = out
+                    continue
+                for d in range(a, b):
+                    if stop():
+                        raise _Stopped()
+                    stack[d] = _simulate_one(simulator, structure.loaded, model, times, perts, res["variables"],
+                                             values=rows[d])[1]
             q = np.nanquantile(stack, QUANTILES, axis=0)
             bands[name] = {f"{x:g}": q[k].astype(np.float32) for k, x in enumerate(QUANTILES)}
     return bands
@@ -1157,6 +1218,9 @@ class Explorer:
         self._results: OrderedDict = OrderedDict()
         self._curves: OrderedDict = OrderedDict()  # derived curves of recent plots (LRU)
         self._engine = None  # (process, connection, stop flag) of the simulation process (_worker_main)
+        from phoskintime.networkmodel.sim.core_runtime import configured_backend
+
+        self.backend = configured_backend()  # [networkmodel] backend: who the simulation process simulates with
         self._last_model = None  # the model last opened: a new simulation process compiles it straight away
         self._send_lock = threading.Lock()
         self._sbgn: OrderedDict = OrderedDict()  # SBGN maps of recent (result, scenario) pairs (LRU, SBGN_CACHE)
@@ -1396,7 +1460,7 @@ class Explorer:
                "perturbations": res["perturbations"], "variables": res["variables"], "coarse": res["time"],
                "fine": res["fine"]["time"] if res["fine"] else None, "focus": list(focus), "t_end": res["meta"]["t_end"],
                "refine_only": refine_only, "draws": draws, "after": res["meta"]["spec"].get("after_data"),
-               "band_vars": list(res.get("plotted") or ())}
+               "band_vars": list(res.get("plotted") or ()), "backend": self.backend}
         outcome, message = "failed", ""
         try:
             conn = self._conn()
@@ -1415,6 +1479,8 @@ class Explorer:
                     idx, arr = msg[1], msg[2]
                     res["values"][idx] = arr
                     res["ready"][idx] = True
+                elif kind == "engine":
+                    res["engine"] = msg[1]
                 elif kind == "fine":
                     idx, block = msg[1], msg[2]
                     for v in focus:

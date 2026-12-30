@@ -38,6 +38,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--n-draws", type=int, default=200)
     run.add_argument("--seed", type=int, default=0)
     run.add_argument("--out", type=Path, required=True, help="experiment bundle: a folder or <name>.pke.zip")
+    run.add_argument("--backend", choices=("sbmlsim", "core"),
+                     help="numerical backend (default: [networkmodel] backend of the config, else sbmlsim)")
     run.add_argument("--write-spec", type=Path, help="also write the experiments as a spec file")
     show = sub.add_parser("show", help="check an experiment bundle and summarise it")
     show.add_argument("bundle", type=Path)
@@ -71,7 +73,9 @@ def main(argv=None) -> int:
             draws = None
             if args.draws:
                 draws = sim.load_draws(args.draws, args.source, n=args.n_draws, seed=args.seed, protein=args.protein)
-            result = sim.simulate(model, experiments, draws=draws)
+            from phoskintime.networkmodel.sim.core_runtime import configured_backend
+
+            result = sim.simulate(model, experiments, draws=draws, backend=args.backend or configured_backend())
             out = write_bundle(result, args.out)
             if args.write_spec:
                 sim.write_spec(list(experiments), args.write_spec)

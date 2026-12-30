@@ -11,7 +11,8 @@ core for the reference refits (its optimizer) and for the residuals and exact Ja
 (``uncertainty.profiles_sbmlsim``); walk "legacy" is sbmlsim's. The Laplace posterior and the empirical-Bayes inner
 fits and variances take the core's problem, fit, Fisher information and Laplace approximation
 (``uncertainty.posterior_sbmlsim``, ``uncertainty.empirical_bayes_sbmlsim``). The MCMC target is the core's batched log
-density (``uncertainty.posterior_zeus``).
+density (``uncertainty.posterior_zeus``). The experiments of ``sim.run.simulate`` and the Explorer's scenarios, draws
+and bands are the core's ``run_scenarios`` (``ScanModel``).
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -23,7 +24,9 @@ See Also:
 """
 from __future__ import annotations
 
+import hashlib
 import threading
+from collections import OrderedDict
 
 import numpy as np
 
@@ -31,7 +34,7 @@ import numpy as np
 METHOD = "kencarp5"
 
 _LOCK = threading.Lock()
-AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile", "laplace", "empirical_bayes", "mcmc")
+AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile", "laplace", "empirical_bayes", "mcmc", "scan")
 _USED = {a: {"core": 0, "sbmlsim": 0} for a in AREAS}
 _REASONS: dict[str, dict] = {a: {} for a in AREAS}  # per area an ordered set of the fallback reasons
 
@@ -44,6 +47,17 @@ def requested(sys) -> str:
 
         value = _run_config.of(sys).OPTIONS.get("backend", "sbmlsim")
     return str(value)
+
+
+def configured_backend() -> str:
+    """``[networkmodel] backend`` of the current config, "sbmlsim" without a config file: for tools which run on a
+    fitted model, without a System (``phoskintime simulate``, the Explorer)."""
+    from phoskintime.networkmodel.run import config as _run_config
+
+    try:
+        return str(_run_config.current().OPTIONS.get("backend", "sbmlsim"))
+    except FileNotFoundError:
+        return "sbmlsim"
 
 
 def reset() -> None:
@@ -109,6 +123,7 @@ def backend_problem(petab_v1_dir, settings, area: str, *, records: bool = False)
     by the caller (``fit_used``)."""
     try:
         from phoskintime_core._core import InputError, InvalidError, UnsupportedError
+        from phoskintime_core.petab_import import Unsupported
         from phoskintime_core.runs import problem_records
 
         problem = fit_problem(petab_v1_dir, settings)
@@ -116,7 +131,7 @@ def backend_problem(petab_v1_dir, settings, area: str, *, records: bool = False)
             problem_records(problem)
     except ImportError as exc:
         fit_fallback(f"phoskintime_core is not importable ({exc})", 1, area)
-    except (UnsupportedError, InvalidError, InputError) as exc:
+    except (UnsupportedError, InvalidError, InputError, Unsupported) as exc:
         fit_fallback(f"the core refuses the problem: {exc}", 1, area)
     else:
         return problem
@@ -128,18 +143,82 @@ def fit_backend(petab_v1_dir, settings, starts: int, area: str = "fit") -> str:
     fit) when the package is not importable or the core refuses the problem, the settings or its run files."""
     try:
         from phoskintime_core._core import InputError, InvalidError, UnsupportedError
+        from phoskintime_core.petab_import import Unsupported
         from phoskintime_core.runs import problem_records
 
         problem_records(fit_problem(petab_v1_dir, settings))
     except ImportError as exc:
         reason = f"phoskintime_core is not importable ({exc})"
-    except (UnsupportedError, InvalidError, InputError) as exc:
+    except (UnsupportedError, InvalidError, InputError, Unsupported) as exc:
         reason = f"the core refuses the problem: {exc}"
     else:
         fit_used(starts, area)
         return "core"
     fit_fallback(reason, starts, area)
     return "sbmlsim"
+
+
+class ScanModel:
+    """The core's model of one SBML document of an experiment (``sim.run``, the Explorer), kept for the next jobs."""
+
+    #: models kept (``of``)
+    KEPT = 4
+    _kept: OrderedDict = OrderedDict()
+
+    def __init__(self, sbml: str):
+        self.model = None
+        self.reason = None
+        try:
+            from phoskintime_core import Model
+            from phoskintime_core._core import InputError, InvalidError, UnsupportedError
+        except ImportError as exc:
+            self.reason = f"phoskintime_core is not importable ({exc})"
+            return
+        try:
+            self.model = Model.from_sbml(sbml)
+        except (UnsupportedError, InvalidError, InputError) as exc:
+            self.reason = f"the core refuses the model: {exc}"
+
+    @classmethod
+    def of(cls, sbml: str) -> "ScanModel":
+        key = hashlib.sha256(sbml.encode()).hexdigest()
+        with _LOCK:
+            found = cls._kept.pop(key, None)
+        found = found or cls(sbml)
+        with _LOCK:
+            cls._kept[key] = found
+            while len(cls._kept) > cls.KEPT:
+                cls._kept.popitem(last=False)
+        return found
+
+    def run(self, jobs: list, times, selections: list, *, rtol: float, atol: float, max_steps: int,
+            threads: int = 0, cancel=None) -> np.ndarray | None:
+        """``jobs`` = ``[(changes before the start, [(time, changes)])]`` (``sim.experiments.parameter_changes``), each
+        simulated alone from the model's initial state at t = 0: an array [job, time, selection] at ``times``
+        (strictly ascending), or None: the caller uses sbmlsim (reason logged, each job counted). A failed solve
+        raises ``RuntimeError``; a true ``cancel()`` raises ``phoskintime_core.Cancelled``."""
+        if self.model is None:
+            fit_fallback(self.reason, len(jobs), "scan")
+            return None
+        from phoskintime_core._core import CoreError, InputError, InvalidError, UnsupportedError
+        from phoskintime_core.scan import run_scenarios
+
+        times = np.asarray(times, dtype=float)
+        given = [{"model": self.model, "times": times, "constants": before, "selections": list(selections), "t0": 0.0,
+                  "changes": [(t, v) for t, v in timed if t <= times[-1]]} for before, timed in jobs]
+        try:
+            out = run_scenarios(given, threads=int(threads), rtol=float(rtol), atol=float(atol), method=METHOD,
+                                max_steps=int(max_steps), cancel=cancel)
+        except (UnsupportedError, InvalidError, InputError) as exc:  # raised before any job runs
+            fit_fallback(f"the core refuses the call: {exc}", len(jobs), "scan")
+            return None
+        except CoreError as exc:  # phoskintime_core.Cancelled is none: it is raised as it is
+            raise RuntimeError(f"phoskintime-core: {exc}") from exc
+        failed = next((r["error"] for r in out if r["error"]), None)
+        if failed:
+            raise RuntimeError(f"phoskintime-core: {failed}")
+        fit_used(len(jobs), "scan")
+        return np.stack([np.asarray(r["values"], dtype=float) for r in out])
 
 
 class CoreSimulator:
