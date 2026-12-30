@@ -32,7 +32,7 @@ def test_the_scipy_engine_fits_least_squares_only(monkeypatch, algorithm, refuse
 
 @pytest.mark.parametrize("options, prior, words", [
     ({}, None, None),
-    ({"fit_algorithm": "differential_evolution"}, None, "differential_evolution"),
+    ({"fit_algorithm": "differential_evolution"}, None, None),
     ({"fit_loss": "soft_l1"}, None, "fit_loss"),
     ({}, SimpleNamespace(n_hyper=1, laplacian=None), "correlated priors"),
     ({}, SimpleNamespace(n_hyper=0, laplacian={"edges": 1}), "correlated priors"),

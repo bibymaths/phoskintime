@@ -152,3 +152,25 @@ def test_the_core_engine(tmp_path, flags, settings_engine):
     assert list(after["start_id"]) == [0, 1, 2, 3]
     assert after["final_objective"].to_numpy() == pytest.approx(before["final_objective"].to_numpy(), rel=1e-8,
                                                                 nan_ok=True)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("phoskintime_core") is None,
+                    reason="phoskintime_core (optional) is not installed")
+def test_the_core_engine_runs_differential_evolution(tmp_path):
+    """``fit_algorithm = "differential_evolution"`` under ``--backend core``, as sbmlsim's: on the synthetic network
+    neither population converges within sbmlsim's 1000 generations, so both engines record MaxIter for every run (which
+    fails the fit), at costs within 1e-3 (their random streams differ)."""
+    from sbmlsim.fit.result import OptimizationResult
+
+    fits = {}
+    for backend, engine in (("core", "core"), ("sbmlsim", "sbmlsim")):
+        out, _conf, rc = run_networkmodel(
+            tmp_path / backend, cores=8, settings={"n_starts": "2"},
+            flags=["--seed", "3", "--backend", backend, "--fit-algorithm", "differential_evolution"])
+        meta = json.loads((out / "metadata.json").read_text())
+        assert rc != 0 and meta["multistart"]["engine"] == engine
+        assert f"All 2 {engine} repeats failed" in meta["multistart"]["error"]
+        fits[backend] = OptimizationResult.from_directory(out / "optimization" / f"{engine}_runs").df_fits
+    for backend, df in fits.items():
+        assert len(df) == 2 and list(df["message"]) == ["MaxIter", "MaxIter"], backend
+    assert np.sort(fits["core"]["cost"]) == pytest.approx(np.sort(fits["sbmlsim"]["cost"]), rel=1e-3)

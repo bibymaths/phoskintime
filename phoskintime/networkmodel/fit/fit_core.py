@@ -3,6 +3,8 @@
 The problem is the run's PEtab export as for the other engines (``fit_sbmlsim.write_problem``), read by the core
 (``sim.core_runtime.fit_problem``): residuals, exact forward sensitivities and cost as sbmlsim's problem has them, fitted
 by the core's trust region reflective ``ptrf`` (not sbmlsim's optimizer, so the minima of a start can differ).
+With ``fit_algorithm = "differential_evolution"`` each start is a run of the core's differential evolution with
+sbmlsim's settings (its own random streams: other points than sbmlsim's), from no start value and polished by ``ptrf``.
 
 1. the start values are sbmlsim's (``OptimizationProblem.start_values``: the run's seed and ``fit_sampling``), so start k
    of every engine is the same point;
@@ -52,11 +54,6 @@ def unsupported(problem_def, eff: dict) -> list[str]:
     opts = from_run(eff)
     if find_spec("phoskintime_core") is None:
         why.append("fit_engine = \"core\" needs the optional package phoskintime-core, which is not installed")
-    # TODO: differential_evolution through CoreProblem.fit(optimizer="de") once phoskintime-core has it
-    algorithm = str(opts.get("fit_algorithm", "least_square"))
-    if algorithm != "least_square":
-        why.append(f"fit_algorithm = {algorithm!r} with fit_engine = \"core\" (only least_square; "
-                   "differential_evolution is not in phoskintime-core yet)")
     loss = str(opts.get("fit_loss", "linear"))
     if loss != "linear":
         why.append(f"fit_loss = {loss!r} with fit_engine = \"core\" (only linear)")
@@ -111,7 +108,10 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
         raise CoreRefused(f"the core refuses the problem: {exc}") from exc
 
     opts = from_run(eff)
-    starts = problem.start_values(int(n_starts), sampling=fs.run_options(eff)["sampling"], seed=int(seed))
+    run = fs.run_options(eff)
+    de = run["algorithm"].name == "DIFFERENTIAL_EVOLUTION"  # it draws its own points: no start values
+    starts = None if de else problem.start_values(int(n_starts), sampling=run["sampling"], seed=int(seed))
+    optimizer = "de" if de else "ptrf"
     lsq = fs.lsq_options(eff, len(problem.parameters))
     timeout = float(opts.get("fit_timeout", 0.0) or 0.0)
     if timeout > 0.0:
@@ -125,12 +125,16 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     workers = 1 if bool(opts.get("fit_serial", False)) else max(1, min(int(cores), len(missing) or 1))
     t0 = time.perf_counter()
     if missing:
-        logger.info("[Fit] core: %d starts (%d taken from %s), %s, %d threads; ptrf, ftol/xtol/gtol %g, max_nfev %s.",
-                    len(missing), len(done_before), runs, objective.value, workers, lsq.get("ftol", float("nan")),
-                    lsq.get("max_nfev", "the core's"))
+        logger.info("[Fit] core: %d starts (%d taken from %s), %s, %d threads; %s, ftol/xtol/gtol %s, max_nfev %s.",
+                    len(missing), len(done_before), runs, objective.value, workers, optimizer,
+                    lsq.get("ftol", "the core's"), lsq.get("max_nfev", "the core's"))
     for i in range(0, len(missing), workers):
         batch = missing[i:i + workers]
-        res = core.fit(np.array([starts[k] for k in batch], dtype=float), threads=len(batch), **lsq)
+        if de:  # run k draws from the seed's stream k: a resumed fit's runs are those of the whole one
+            res = core.fit(algorithm=run["algorithm"], size=int(n_starts), seed=int(seed), indices=batch,
+                           threads=len(batch), **lsq)
+        else:
+            res = core.fit(np.array([starts[k] for k in batch], dtype=float), threads=len(batch), **lsq)
         for k, row in zip(batch, res["starts"]):
             emit("fit.repeat", opid=core.opid, run=k)
             core_runs.store_run(core, row, runs, k, options=res["options"])
@@ -138,8 +142,11 @@ def fit(problem_def, theta_start, *, output_dir: Path, eff: dict, n_starts: int,
     runtime = time.perf_counter() - t0
     repeats = [{"start_id": int(r["run"]), "values": {c: r[c] for c in df.columns}, "cost": float(r["cost"]),
                 "success": bool(r.get("success", True)), "runtime_seconds": float(r.get("duration", float("nan"))),
-                "stop_reason": f"core ptrf: {r['message']}" if str(r.get("message", "") or "") else "core ptrf",
-                "budget_exhausted": str(r.get("message", "") or "").startswith(("MaxEvaluations", "MaxIter"))}
+                "stop_reason": f"core {optimizer}: {r['message']}" if str(r.get("message", "") or "")
+                else f"core {optimizer}",
+                # MaxIter of differential evolution is its generation limit, not the evaluation budget (as sbmlsim's)
+                "budget_exhausted": str(r.get("message", "") or "").startswith(
+                    "MaxEvaluations" if de else ("MaxEvaluations", "MaxIter"))}
                for _, r in df.iterrows()]
     scored = fs.score_repeats(problem_def, repeats, seed=int(seed), output_dir=out, engine=ENGINE, runs_dir=runs)
     logger.info("[Fit] core: %d/%d starts succeeded in %.1f s; best start %d, objective %.10g.",

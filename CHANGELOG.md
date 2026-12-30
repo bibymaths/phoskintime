@@ -15,8 +15,8 @@ All notable changes to this project are documented here.
   Steady states and rest reports run there too (v0.7.x's `newton` stays on roadrunner; so do the rest reports of
   delay-chain models). The SciPy fit engine evaluates the core's problem there (sbmlsim's starts and run files; sbmlsim's problem where the core refuses it).
   A new engine, `fit_engine = "core"` (also taken for `sbmlsim` under `backend = "core"` where it can fit the run),
-  runs the core's multistart least squares from the same starts; `differential_evolution`, a `fit_loss` other than
-  linear and correlated priors stay with sbmlsim.
+  runs the core's multistart least squares from the same starts, or its differential evolution (`fit_algorithm =
+  differential_evolution`); a `fit_loss` other than linear and correlated priors stay with sbmlsim.
   Profile likelihoods take the core for the reference refits and for the residuals and exact Jacobian of the walk
   with restarts; walk `legacy` stays with sbmlsim.
   `metadata.json` `backend` records it. Without the option nothing changes.

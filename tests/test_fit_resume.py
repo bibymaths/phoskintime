@@ -113,3 +113,27 @@ def test_a_start_out_of_time_is_recorded_as_not_converged(example_problem, tmp_p
         fit_core.fit(prob, prob.theta_start, output_dir=tmp_path, eff=eff, n_starts=2, seed=3, cores=2)
     runs = fit_sbmlsim.run_table(tmp_path / fit_core.RUNS_DIR)
     assert list(runs["message"]) == ["MaxTime", "MaxTime"] and not runs["success"].any()
+
+
+@needs_core
+def test_differential_evolution_on_the_core_engine_resumes(example_problem, tmp_path, monkeypatch):
+    """A DE fit of the core engine from run files to scores: a loose population tolerance ends it after a generation
+    (PhosKinTime does not set DE's arguments), and a resume runs exactly the missing run, to the same result."""
+    monkeypatch.setattr(fit_sbmlsim, "lsq_options", lambda eff, n=None: {"tol": 1e9})
+    prob = example_problem
+    eff = {**prob.settings, "baseline_times": dict(prob.sys.baseline_times), "model_code": 0,
+           "options": {**prob.settings.get("options", {}), "fit_algorithm": "differential_evolution"}}
+
+    def fit():
+        return fit_core.fit(prob, prob.theta_start, output_dir=tmp_path, eff=eff, n_starts=2, seed=3, cores=2)
+
+    first = fit()
+    assert first["n_ok"] == 2 and first["summary"]["stop_reason"].str.startswith("core de").all()
+    runs = tmp_path / fit_core.RUNS_DIR
+    assert list(fit_sbmlsim.run_table(runs)["message"]) == ["PopulationConverged"] * 2
+    (gap,) = runs.glob("*_run_1.json")
+    gap.unlink()
+    again = fit()
+    assert again["resumed"] == [0]
+    assert again["summary"]["final_objective"].to_numpy(float) == pytest.approx(
+        first["summary"]["final_objective"].to_numpy(float), rel=1e-8)

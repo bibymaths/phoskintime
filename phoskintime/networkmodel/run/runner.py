@@ -1064,6 +1064,11 @@ ENGINE_TEXT = {
              "start_rule": "sbmlsim's start values: log-uniform Latin hypercube in the bounds of ln θ (the sbmlsim "
                            "problem's start_values), seeded with seed: start k as in the sbmlsim engine",
              "acceptance_rule": "the core reports convergence and a finite cost"},
+    "core differential_evolution": {
+        "algorithm": "phoskintime-core's differential evolution with sbmlsim's settings, polished by its trust region "
+                     "reflective (ptrf)",
+        "start_rule": "no start values: run k draws from the stream k of seed",
+        "acceptance_rule": "the core reports a converged population and a finite cost"},
     "pypesto": {"algorithm": "pyPESTO fides (trust region) with AMICI forward/adjoint sensitivities",
                 "start_rule": "Latin hypercube in the bounds of ln θ (log-uniform θ), seeded with seed "
                               "(phoskintime.networkmodel.fit.fit_pypesto.starts)",
@@ -1104,6 +1109,7 @@ def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
     """
     from phoskintime.common.results import update_metadata
     from phoskintime.networkmodel.fit import engine as engine_module, fit_core, fit_sbmlsim
+    from phoskintime.networkmodel.run.options import from_run
     from phoskintime.networkmodel.run.run_settings import load_run_settings
 
     eff = load_run_settings(args.output_dir)
@@ -1136,6 +1142,9 @@ def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
         raise
     s = ms["summary"]
     n_ok = int(s["success"].astype(bool).sum())
+    text = ENGINE_TEXT[engine]
+    if engine == "core" and from_run(eff).get("fit_algorithm") == "differential_evolution":
+        text = ENGINE_TEXT["core differential_evolution"]
     cols = ["start_id", "convergence_status", "final_objective", f"{engine}_cost", "selected_best",
             "optimizer_success", "accepted", "runtime_seconds", "stop_reason"]
     update_metadata(args.output_dir, {"multistart": {
@@ -1143,10 +1152,10 @@ def _run_fit_sbmlsim(problem_def, theta_start, args) -> dict:
         "resumed": len(ms["resumed"]), "resumed_start_ids": [int(i) for i in ms["resumed"]],
         "objective": ms["objective"], "petab": f"{fit_sbmlsim.PETAB_V2}/problem.yaml",
         "tolerances": ms["tolerances"], "versions": ms["versions"],
-        "algorithm": ENGINE_TEXT[engine]["algorithm"], "start_rule": ENGINE_TEXT[engine]["start_rule"],
+        "algorithm": text["algorithm"], "start_rule": text["start_rule"],
         "best_start_id": int(ms["best_start_id"]), "starts": s.reindex(columns=cols).to_dict(orient="records"),
         "selection_rule": ms["selection_rule"], "parallel": ms["parallel"],
-        "accepted_starts": n_ok, "acceptance_rule": ENGINE_TEXT[engine]["acceptance_rule"],
+        "accepted_starts": n_ok, "acceptance_rule": text["acceptance_rule"],
         "constant_offset": f"{engine}_cost - final_objective is the engine's normalisation constant of the likelihood "
                            "and the prior (for sbmlsim: problem/petab_v1/phoskintime_reference.json)",
         "status_counts": s["convergence_status"].value_counts().to_dict(),
