@@ -406,8 +406,9 @@ class Series:
     def names(self) -> list[str]:
         return [it["name"] for it in self.items]
 
-    def values(self, run: Run, out: np.ndarray, bases: dict, W) -> np.ndarray:
-        """(T, n_series) from a simulation block ``out`` (states then extras) with the draw's baseline rows."""
+    def values(self, run: Run, out: np.ndarray, bases: dict, W, times=None) -> np.ndarray:
+        """(T, n_series) from a simulation block ``out`` (states then extras) with the draw's baseline rows. ``times``:
+        the block's times, where the weights change over time (data.time_weights)."""
         Y, E = out[:, : run.n_state], out[:, run.n_state:]
         res = np.empty((out.shape[0], len(self.items)))
         lay = run.layout
@@ -437,7 +438,11 @@ class Series:
             elif kind == "sum":
                 res[:, c] = E[:, it["cols"]].sum(axis=1)
             elif kind == "contrib":
-                res[:, c] = float(W[it["row"], it["k"]]) * E[:, it["col"]]
+                tw = getattr(run.sys, "time_weights", None)
+                sw = None if tw is None or times is None else tw.sets.get("site_kinases")
+                edge = None if sw is None else sw.edges.get((int(it["row"]), int(it["k"])))
+                w = float(W[it["row"], it["k"]]) if edge is None else edge.weight(sw.tau(times), sw.knots)
+                res[:, c] = w * E[:, it["col"]]
         return res
 
 
@@ -645,7 +650,11 @@ def write_equations(folder: Path, run: Run, protein: str, sites: list[str], tabl
                     tuple(["parameter", "best fit"] + qcols), rows or (tuple(["none", ""] + [""] * len(qcols)),),
                     label="tab:params")]
     if crow:
-        tables.append(Table(p("Kinase → site coefficients W (the drive S = Σ_k W c_k K_k)").content,
+        caption = "Kinase → site coefficients W (the drive S = Σ_k W c_k K_k)"
+        if any(str(c).startswith("W_t") for c in coeffs.columns):
+            caption += ("; the weights change over time, W here is the static one (W at each data time: "
+                        "kinase_site_coefficients.csv)")
+        tables.append(Table(p(caption).content,
                             ("site", "kinase", "W", "c_k best fit"), crow, label="tab:coeffs"))
     blocks.append(Section("Parameters", tuple(tables), level=1, label="sec:params"))
     document = Document(f"PhosKinTime fitted equations: {protein}", tuple(blocks))
@@ -898,7 +907,7 @@ def run_ensemble(run_dir, settings: dict, out_dir=None, *, conf_paths: dict | No
                     if not np.all(np.isfinite(res[:, : run.n_state])):
                         raise RuntimeError("non-finite states")
                     y_state[d] = res[-1, : run.n_state]
-                    arr[d] = series.values(run, res, bases[d], weights)
+                    arr[d] = series.values(run, res, bases[d], weights, times=grid[a:b])
                     in_chunk = (thin_idx >= a) & (thin_idx < b)
                     if in_chunk.any() and pca is not None:
                         thin_pcs[d, in_chunk] = project(res[thin_idx[in_chunk] - a, : run.n_state], *pca[:4])
@@ -1071,7 +1080,18 @@ def _coefficients(run: Run, protein: str, sites: list[str]) -> pd.DataFrame:
             kn = run.idx.kinases[int(k)]
             ck = phys[run.names.index(f"c_k[{kn}]")] if f"c_k[{kn}]" in run.names else float("nan")
             rows.append({"site": s, "kinase": kn, "W": float(w), "c_k_best_fit": float(ck)})
-    return pd.DataFrame(rows, columns=["site", "kinase", "W", "c_k_best_fit"])
+    out = pd.DataFrame(rows, columns=["site", "kinase", "W", "c_k_best_fit"])
+    tw = getattr(run.sys, "time_weights", None)
+    sw = None if tw is None else tw.sets.get("site_kinases")
+    if sw is not None:  # time-resolved weights: W stays the static weight, one further column per data time
+        from phoskintime.networkmodel.data.time_weights import matrix_at
+
+        where = [(int(run.idx.offset_s[i]) + all_sites.index(s), run.idx.k2i[k])
+                 for s, k in zip(out["site"], out["kinase"])]
+        for t in sw.times:
+            M = matrix_at(run.sys, "site_kinases", float(t))
+            out[f"W_t{t:g}"] = [float(M[r, k]) for r, k in where]
+    return out
 
 
 def _json_default(o):

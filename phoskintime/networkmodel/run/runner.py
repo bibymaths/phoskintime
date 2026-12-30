@@ -1648,6 +1648,11 @@ def main():
                                       "inputs_report": {**dict(_nm_io.INPUT_REPORT), **net.report},
                                       "scaling": {k: dict(v) for k, v in _nm_io.SCALING_REPORT.items()},
                                       "regulators": run_record(net.tf_info)})
+    if getattr(net.sys, "time_weights", None) is not None:  # issue #125: provenance and the readings of α(t)
+        from phoskintime.networkmodel.data import time_weights as _tw
+
+        update_metadata(args.output_dir, {"network_weights": _tw.metadata_record(net.sys.time_weights)})
+        _tw.write_reports(net.sys.time_weights, args.output_dir)
     # S7 (issue #79): the input set's own records -- inputs/dataset_manifest.json (every file with its sha256, the
     # time grids, the tools) and inputs/validation_report.json (the rules of DATA_SCHEMA.md) -- with the manifest's
     # hash in metadata.json "dataset", so two runs are compared by one hash.
@@ -1952,6 +1957,16 @@ def main():
     # θ̂ and the objective, data term and prior term at θ̂ (model_spec/theta_hat.npy, fit.json), written once; every
     # rebuild checks its objective against them (P2).
     _pm.write_fit(problem_def, args.output_dir, best_x, solutions=_ms_solutions)
+    if getattr(net.sys, "time_weights", None) is not None:  # issue #125: static against time-resolved
+        from phoskintime.networkmodel.data import time_weights as _tw
+
+        try:
+            _cmp = _tw.compare(problem_def, best_x, args.output_dir, str(getattr(args, "weights_static_run", "") or ""))
+        except _tw.TimeWeightError as err:
+            raise SystemExit(str(err)) from None
+        logger.info("[Weights] objective, time-resolved %.6g, static at the same parameters %.6g%s",
+                    _cmp["time_resolved"]["objective"], _cmp["static_at_the_same_parameters"]["objective"],
+                    "" if _cmp["static_refit"] is None else f", static refit {_cmp['static_refit']['objective']:.6g}")
 
     profile_summary = None  # pre-merge item 5: profile results feed the identifiability labels
     profile_reference = None  # DECISIONS_C1 item 1: data-only reference optimum and threshold

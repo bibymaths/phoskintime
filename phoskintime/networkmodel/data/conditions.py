@@ -372,6 +372,11 @@ def _remove(matrix, row: int, col: int, p, edge_set: str, sys_obj, edge: str, on
 
     M = matrix.tolil()
     if p.renormalise:
+        tw = getattr(sys_obj, "time_weights", None)
+        if tw is not None and edge_set in tw.sets:
+            raise SpecError(f"remove_edge {edge} with renormalise: the row's weights change over time (weights = "
+                            "'time_resolved') and a condition cannot rescale them; remove it without renormalise, or "
+                            "run the renormalised removal as an in-silico experiment (phoskintime simulate)")
         fitted = {r["row"] for r in ((getattr(sys_obj, "dirichlet", None) or {}).get(edge_set) or {}).get("rows", ())}
         if row in fitted:
             raise SpecError(f"remove_edge {edge} with renormalise: the row's weights are fitted shares (λ option 4, "

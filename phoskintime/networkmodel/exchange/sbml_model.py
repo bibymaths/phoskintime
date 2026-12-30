@@ -325,6 +325,12 @@ def build_model(plan, sys_obj, *, model_id: str | None = None, notes: str | None
         if target in kinase_species:
             rules.append(AssignmentRule(target, drives[target], unit=U.dimensionless))
             continue
+        t1 = (getattr(plan, "weight_time", None) or {}).get(target)
+        if t1 is not None:  # tau = ln(1 + time/t1) of the time-resolved weights, with the units of time
+            clock = getattr(plan, "drive_time", None) or "time"
+            rules.append(AssignmentRule(target, f"ln(1 dimensionless + {clock} / {_num(t1)} min)",
+                                        unit=U.dimensionless))
+            continue
         # the plan's S and TF input use K = c_k * PCHIP; here K is the drive and Kt = c_k * K the activity
         formula = expr
         for k in plan.kinases:

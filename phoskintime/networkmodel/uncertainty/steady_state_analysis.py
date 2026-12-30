@@ -266,7 +266,10 @@ def plot_steady_state_all(t, Y, sys, idx, output_dir):
     kt_ids, s_ids = assignment_ids(own, "K", "kinase"), assignment_ids(own, "S", "site")
     rule = rule_values(sys, t_last, y_last, kt_ids + s_ids)
     Kt, S_all = rule[:len(kt_ids)], rule[len(kt_ids):]  # (n_kinases,), (total_sites,)
-    W = sys.W_global.tocoo()
+    from phoskintime.networkmodel.data.time_weights import matrix_at
+
+    W_t = matrix_at(sys, "site_kinases", t_last)  # time-resolved weights (issue #125): at the final time
+    W = W_t.tocoo()
 
     # Calculate contribution per edge: Edge_Weight * Kinase_Concentration
     edge_contrib = W.data * Kt[W.col]
