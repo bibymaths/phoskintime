@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **Bug fix: `log_det_F` of a singular Fisher matrix is -inf.** A rank-deficient F (an eigenvalue at most
+  `rank_tol`² of the largest) gave rounding noise, -inf or a finite number, on either backend; design scores and
+  `fisher_summary` now report -inf for it (owner 2026-12-30).
 - **Bug fix: the run's Morris indices are scaled by the design's own number of levels.** The design used
   `sensitivity_levels` (40) and the analysis SALib's default (4), so `mu`, `mu_star`, `sigma` and `mu_star_conf` in
   `sensitivity_indices.csv` were 0.769 of their values (30/39; rankings unchanged), on both backends.

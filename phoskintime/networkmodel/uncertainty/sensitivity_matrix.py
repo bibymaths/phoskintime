@@ -166,6 +166,23 @@ def sensitivity_matrix(problem, theta_raw, sigma: dict, *, modalities=None) -> d
     return {"S": S, "y": y, "free": free, "table": table, "log_model": log_model, "phi": phi}
 
 
+def log_det_fisher(F, rank_tol=1e-6):
+    """ln det F, or -inf when F is singular at the numerical rank threshold.
+
+    F is singular when an eigenvalue relative to the largest is at most ``rank_tol**2`` (``rank_tol`` is the
+    singular-value threshold of S, and F = SᵀS squares it). Without the rank check, slogdet of a rank-deficient F
+    returns rounding noise, -inf or a finite number depending on the last bits of S.
+    """
+    F = np.asarray(F, dtype=float)
+    if F.size == 0:
+        return 0.0
+    ev = np.linalg.eigvalsh(F)
+    if ev[-1] <= 0 or ev[0] <= rank_tol ** 2 * ev[-1]:
+        return float("-inf")
+    sign, ld = np.linalg.slogdet(F)
+    return float(ld) if sign > 0 else float("-inf")
+
+
 def fisher_summary(S, *, prior_precision=None, names=None, rank_tol=1e-6, flat_tol=None, theta=None, lower=None,
                    upper=None) -> dict:
     """Summarise S and F = SᵀS (+ prior precision) spectrally.
@@ -187,7 +204,7 @@ def fisher_summary(S, *, prior_precision=None, names=None, rank_tol=1e-6, flat_t
     Returns:
         dict: ``singular_values``, ``relative``, ``rank``, ``n_params``, ``near_null``, ``sd_ln``, ``labels``
             ("two-sided (predicted)", "upper limit only (predicted)", "lower limit only (predicted)", "not
-            identifiable (predicted)" or "not assessed"), ``log_det_F`` (of F_post; -inf if not positive),
+            identifiable (predicted)" or "not assessed"), ``log_det_F`` (of F_post; -inf if singular at ``rank_tol``),
             ``min_eigenvalue`` and ``condition_number`` (of S).
     """
     S = np.asarray(S, dtype=float)
@@ -220,9 +237,8 @@ def fisher_summary(S, *, prior_precision=None, names=None, rank_tol=1e-6, flat_t
                       "upper limit only (predicted)" if lo_j <= lower[j] < hi_j < upper[j] else
                       "lower limit only (predicted)" if lower[j] < lo_j and hi_j >= upper[j] else
                       "not identifiable (predicted)")
-    sign, logdet = np.linalg.slogdet(Fp) if p else (1.0, 0.0)
     return {"singular_values": sv.tolist(), "relative": rel.tolist(), "rank": rank, "n_params": p,
             "near_null": null, "sd_ln": sd.tolist(), "labels": labels,
-            "log_det_F": float(logdet) if sign > 0 else float("-inf"),
+            "log_det_F": log_det_fisher(Fp, rank_tol) if p else 0.0,
             "min_eigenvalue": float(np.linalg.eigvalsh(Fp).min()) if p else float("nan"),
             "condition_number": float(sv[0] / sv[-1]) if sv.size and sv[-1] > 0 else float("inf")}

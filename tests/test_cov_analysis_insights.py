@@ -251,3 +251,16 @@ def test_fisher_labels_one_sided_and_singular():
     assert out["log_det_F"] == pytest.approx(3 * np.log(4)) and out["min_eigenvalue"] == pytest.approx(4)
     assert SM.fisher_summary(np.eye(2))["labels"] == ["not assessed"] * 2
     assert SM.central_jacobian(lambda r: r, np.ones(2), np.zeros(2, bool)).shape == (0, 0)
+
+
+def test_log_det_of_a_rank_deficient_fisher_is_minus_inf_whatever_the_rounding():
+    from phoskintime.networkmodel.uncertainty.sensitivity_matrix import log_det_fisher
+
+    rng = np.random.default_rng(3)
+    A = rng.normal(size=(30, 15))
+    S = A @ rng.normal(size=(15, 22))  # rank 15 of 22
+    for k in range(20):  # rounding-level perturbations move slogdet between -inf and finite values
+        Sk = S * (1.0 + 1e-15 * rng.normal(size=S.shape))
+        assert log_det_fisher(Sk.T @ Sk) == float("-inf")
+    assert log_det_fisher(np.diag([4.0, 4.0, 4.0])) == pytest.approx(3 * np.log(4))
+    assert log_det_fisher(np.zeros((0, 0))) == 0.0

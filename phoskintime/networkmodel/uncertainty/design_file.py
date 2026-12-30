@@ -401,7 +401,8 @@ def score(design, target, *, theta_raw=None, prior_precision=None, rank_tol=1e-6
     """
     from phoskintime.networkmodel.model import parameterisation as P
     from phoskintime.networkmodel.uncertainty.experiment_design import design_rows_function
-    from phoskintime.networkmodel.uncertainty.sensitivity_matrix import central_jacobian, fisher_summary, free_mask
+    from phoskintime.networkmodel.uncertainty.sensitivity_matrix import (central_jacobian, fisher_summary, free_mask,
+                                                                         log_det_fisher)
 
     from phoskintime.networkmodel.fit.problem import Problem
 
@@ -470,9 +471,8 @@ def score(design, target, *, theta_raw=None, prior_precision=None, rank_tol=1e-6
     theta_phys = np.asarray(P.to_physical_np(theta_raw), dtype=float)[free]
     out = fisher_summary(S, prior_precision=pp, names=fnames, rank_tol=rank_tol, theta=theta_phys)
     F = S.T @ S + (np.diag(pp) if pp is not None else 0.0)
-    sign, ld = np.linalg.slogdet(F)
     out.update({"label": f"local at θ = {where}", "n_rows": len(rows), "n_measurements": int(n.sum()),
-                "parameters": fnames, "log_det_F": float(ld) if sign > 0 else float("-inf"),
+                "parameters": fnames, "log_det_F": log_det_fisher(F, rank_tol),
                 "observation_model": design.observation_model})
     if design.conditions:
         out["conditions"] = condition_report
