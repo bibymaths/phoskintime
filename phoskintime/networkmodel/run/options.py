@@ -74,9 +74,9 @@ OPTIONS: tuple[Option, ...] = (
          "Profiles, the posterior and empirical Bayes run in sbmlsim either way.", choices=("sbmlsim", "pypesto", "scipy", "core"),
          run_default="sbmlsim"),
     # --- the numerical backend (phoskintime.networkmodel.sim.core_runtime) ---------------------------------------
-    _opt("backend", "choice", "sbmlsim",
-         "Numerical backend: sbmlsim (libroadrunner, sbmlsim; the default) | core (phoskintime-core, optional; so "
-         "far simulations, point evaluations, steady states, fits, profile likelihoods, the Laplace posterior, empirical Bayes, the MCMC target, experiments and the Explorer's scenarios and bands, with roadrunner or sbmlsim where the core is not installed or refuses the model; "
+    _opt("backend", "choice", "core",
+         "Numerical backend: core (phoskintime-core; the default since integration step 13, owner 2026-12-30) | "
+         "sbmlsim (libroadrunner, sbmlsim; still selectable). The core runs simulations, point evaluations, steady states, fits, profile likelihoods, the Laplace posterior, empirical Bayes, the MCMC target, experiments and the Explorer's scenarios and bands, with roadrunner or sbmlsim where the core is not installed or refuses the model; "
          "metadata.json \"backend\" records which computed the run).", choices=("sbmlsim", "core"),
          run_default="sbmlsim"),
     # --- the model's reactions (phoskintime.networkmodel.model.mechanism; PHASE_FINAL_ADD5) ---------------------------------------

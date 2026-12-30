@@ -70,11 +70,11 @@ def _used():
     return core_runtime.record()["simulation"]
 
 
-def test_the_option_is_opt_in():
+def test_the_core_is_the_default_and_sbmlsim_stays_selectable():
     from phoskintime.networkmodel.run.options import BY_KEY
 
-    opt = BY_KEY["backend"]
-    assert opt.default == "sbmlsim" and opt.choices == ("sbmlsim", "core") and opt.assumed_for_old_runs() == "sbmlsim"
+    opt = BY_KEY["backend"]  # integration step 13 (owner 2026-12-30); a run without a record was sbmlsim's
+    assert opt.default == "core" and opt.choices == ("sbmlsim", "core") and opt.assumed_for_old_runs() == "sbmlsim"
 
 
 def test_without_the_option_the_trajectory_is_roadrunners_bit_for_bit():

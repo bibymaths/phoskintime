@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The numerical backend is phoskintime-core by default** (`backend = "core"`; integration step 13, owner 2026-12-30).
+  `sbmlsim` stays selectable; wherever the core is not installed or refuses a model, roadrunner or sbmlsim computes the
+  call (logged and counted in `metadata.json` `backend`). The core's solves take `outputs = "step"` (owner decision
+  48): their steps do not depend on the output times, so the time-resolved export agrees with the fit's solve. All 47
+  core-forced test failures were re-judged: 39 roadrunner/sbmlsim records now name their engine,
+  4 asserted the engine, 3 were the output-grid check, 1 was `log_det_F` (fixed below).
 - **Bug fix: `log_det_F` of a singular Fisher matrix is -inf.** A rank-deficient F (an eigenvalue at most
   `rank_tol`² of the largest) gave rounding noise, -inf or a finite number, on either backend; design scores and
   `fisher_summary` now report -inf for it (owner 2026-12-30).
