@@ -155,6 +155,10 @@ class ExportPlan:
     #: others of a group are per_min
     dimensionless: set = field(default_factory=set)
     drive_time: str | None = None
+    #: time-resolved weights (data.time_weights): τ parameter id -> t1 (min) of τ = ln(1 + time/t1), and the times
+    #: (min) where a weight's piece changes
+    weight_time: dict = field(default_factory=dict)
+    weight_knots: list = field(default_factory=list)
     # the mechanism file the reactions come from (phoskintime.networkmodel.model.mechanism): name, family, path, sha256, ptm name
     mechanism: dict = field(default_factory=dict)
     #: the model's model.forms.Forms when its forms are generated ([[site_groups]]; None for a shipped set, whose
@@ -750,6 +754,9 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
     W = sys_obj.W_global.tocsr()
     kinase_by_index = {i: k for i, k in enumerate(kinases)}
     fitted_rows = dirichlet_weights(plan, sys_obj, ptable, fitted, add_group_param, add_param, add_assignment)
+    from phoskintime.networkmodel.data import time_weights as _time_weights
+
+    fitted_rows.update(_time_weights.assignments(plan, sys_obj, "site_kinases", add_param, add_assignment, sid, num))
     site_modifiers: dict[tuple[str, str], list[str]] = {}
     site_edges: dict[tuple[str, str], list[dict]] = {}  # the site_kinases edges (the complexes' {w})
     gene_set = set(genes)
@@ -818,6 +825,7 @@ def make_plan(sys_obj, fitted: dict[str, Any], *, drive_extrapolation: str | Non
     # λ option 4 on the TF network: {(target row, TF column): w id}; {} when its weights are given
     fitted_tf = dirichlet_weights(plan, sys_obj, ptable, fitted, add_group_param, add_param, add_assignment,
                                   edge_set="regulators")
+    fitted_tf.update(_time_weights.assignments(plan, sys_obj, "regulators", add_param, add_assignment, sid, num))
     for i, gene in enumerate(genes):
         reg_edges = []
         regulators = []
@@ -1344,6 +1352,8 @@ def evaluate_reaction_plan_rhs(plan: ExportPlan, sys_obj, t: float, y: np.ndarra
                 return float(vals[0] < vals[1])
             if fname == "leq" and len(vals) == 2:
                 return float(vals[0] <= vals[1])
+            if fname == "ln" and len(vals) == 1:
+                return math.log(vals[0])
             if fname == "exp" and len(vals) == 1:
                 return math.exp(vals[0])
             if fname == "geq" and len(vals) == 2:

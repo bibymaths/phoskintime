@@ -283,6 +283,8 @@ class BundleContract:
     workbook: str
     tables: Mapping[str, tuple[str, ...]]
     version_key: str
+    #: contract 1.3 (a smooth run): tables with one value per data time, read only when asked (``optional``) and present
+    time_tables: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 KINOPT_BUNDLE = BundleContract(
@@ -294,6 +296,10 @@ KINOPT_BUNDLE = BundleContract(
         "regulator_weights": ("kinase", "component", "beta"),
     },
     version_key="kinopt_version",
+    time_tables={
+        "edge_weights_t": ("protein", "psite", "kinase", "time", "alpha", "alpha_lo", "alpha_hi"),
+        "regulator_weights_t": ("kinase", "component", "time", "beta"),
+    },
 )
 
 TFOPT_BUNDLE = BundleContract(
@@ -305,6 +311,10 @@ TFOPT_BUNDLE = BundleContract(
         "regulator_weights": ("tf", "component", "beta"),
     },
     version_key="tfopt_version",
+    time_tables={
+        "edge_weights_t": ("mrna", "tf", "time", "alpha", "alpha_lo", "alpha_hi"),
+        "regulator_weights_t": ("tf", "component", "time", "beta"),
+    },
 )
 
 BUNDLE_CONTRACTS = {KINOPT_BUNDLE.suffix: KINOPT_BUNDLE, TFOPT_BUNDLE.suffix: TFOPT_BUNDLE}
@@ -419,7 +429,7 @@ def _bundle_root(names: Iterable[str], path: Path, tool: str) -> str:
 
 
 def read_external_bundle(path: Any, contract: BundleContract, tables: Iterable[str] | None = None, *,
-                         verify: bool = True) -> ExternalBundle:
+                         verify: bool = True, optional: Iterable[str] = ()) -> ExternalBundle:
     """Read and validate the given tables of an external run bundle (``*.kinopt.zip``, ``*.tfopt.zip``).
 
     A bundle is a zip with one root folder holding ``manifest.json`` (its ``files`` list names every member with its
@@ -432,6 +442,8 @@ def read_external_bundle(path: Any, contract: BundleContract, tables: Iterable[s
         contract: KINOPT_BUNDLE or TFOPT_BUNDLE.
         tables: The tables to read (default: every table of the contract). Each must be part of the contract.
         verify: Check each member's SHA-256 against the manifest before reading it.
+        optional: Contract 1.3 time tables (``contract.time_tables``) read when the bundle has them; absent ones are
+            left out of the result.
 
     Returns:
         ExternalBundle: The requested tables, the manifest and the bundle's provenance.
@@ -449,7 +461,8 @@ def read_external_bundle(path: Any, contract: BundleContract, tables: Iterable[s
           [docs](https://bibymaths.github.io/TFOpt/)
     """
     wanted = list(contract.tables if tables is None else tables)
-    unknown = [t for t in wanted if t not in contract.tables]
+    extra = list(optional)
+    unknown = [t for t in wanted if t not in contract.tables] + [t for t in extra if t not in contract.time_tables]
     if unknown:
         raise KeyError(f"{contract.tool} bundle contract has no table(s) {unknown}")
     if is_absent(path):
@@ -496,10 +509,12 @@ def read_external_bundle(path: Any, contract: BundleContract, tables: Iterable[s
 
         verified: list[str] = []
         frames: dict[str, pd.DataFrame] = {}
-        for name in wanted:
+        present = set(zf.namelist())
+        columns = {**contract.tables, **contract.time_tables}
+        for name in wanted + [t for t in extra if f"{root}/tables/{t}.parquet" in present]:
             rel = f"tables/{name}.parquet"
             df = pd.read_parquet(io.BytesIO(_member(rel)))
-            missing_cols = [c for c in contract.tables[name] if c not in df.columns]
+            missing_cols = [c for c in columns[name] if c not in df.columns]
             if missing_cols:
                 raise ExternalResultsError(
                     f"{contract.tool} run bundle {p}, table '{name}': missing required column(s) {missing_cols}; "

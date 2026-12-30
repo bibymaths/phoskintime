@@ -406,8 +406,9 @@ class Series:
     def names(self) -> list[str]:
         return [it["name"] for it in self.items]
 
-    def values(self, run: Run, out: np.ndarray, bases: dict, W) -> np.ndarray:
-        """(T, n_series) from a simulation block ``out`` (states then extras) with the draw's baseline rows."""
+    def values(self, run: Run, out: np.ndarray, bases: dict, W, times=None) -> np.ndarray:
+        """(T, n_series) from a simulation block ``out`` (states then extras) with the draw's baseline rows. ``times``:
+        the block's times, where the weights change over time (data.time_weights)."""
         Y, E = out[:, : run.n_state], out[:, run.n_state:]
         res = np.empty((out.shape[0], len(self.items)))
         lay = run.layout
@@ -437,7 +438,11 @@ class Series:
             elif kind == "sum":
                 res[:, c] = E[:, it["cols"]].sum(axis=1)
             elif kind == "contrib":
-                res[:, c] = float(W[it["row"], it["k"]]) * E[:, it["col"]]
+                tw = getattr(run.sys, "time_weights", None)
+                sw = None if tw is None or times is None else tw.sets.get("site_kinases")
+                edge = None if sw is None else sw.edges.get((int(it["row"]), int(it["k"])))
+                w = float(W[it["row"], it["k"]]) if edge is None else edge.weight(sw.tau(times), sw.knots)
+                res[:, c] = w * E[:, it["col"]]
         return res
 
 
@@ -898,7 +903,7 @@ def run_ensemble(run_dir, settings: dict, out_dir=None, *, conf_paths: dict | No
                     if not np.all(np.isfinite(res[:, : run.n_state])):
                         raise RuntimeError("non-finite states")
                     y_state[d] = res[-1, : run.n_state]
-                    arr[d] = series.values(run, res, bases[d], weights)
+                    arr[d] = series.values(run, res, bases[d], weights, times=grid[a:b])
                     in_chunk = (thin_idx >= a) & (thin_idx < b)
                     if in_chunk.any() and pca is not None:
                         thin_pcs[d, in_chunk] = project(res[thin_idx[in_chunk] - a, : run.n_state], *pca[:4])

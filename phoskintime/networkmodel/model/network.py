@@ -737,6 +737,8 @@ class System:
         """
         raise NotImplementedError("System.rhs is retired (KNOWN_ISSUES N10); use phoskintime.networkmodel.sim.trajectory.rhs_value.")
 
+    #: data.time_weights.TimeWeights under [networkmodel] weights = "time_resolved" (issue #125); None: static weights
+    time_weights = None
     ic_policy = "data"  # [networkmodel] initial_condition_policy: "per_layer" | "data" | "steady_state_all" (T1.2)
     steady_state_tol = 1e-8
     ic_rest = None  # rest_layers of the attached data (set_initial_conditions)

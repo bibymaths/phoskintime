@@ -228,6 +228,20 @@ OPTIONS: tuple[Option, ...] = (
     _opt("weight_smoothing_tf_source", "choice", "fixed",
          "λ of the TF-target rows: fixed (weight_smoothing_tf) | data (refused: TFOpt publishes no per-start "
          "results that PhosKinTime reads).", choices=("fixed", "data")),
+    # --- time-resolved weights (data.time_weights; issue #125) -----------------------------------------------------
+    _opt("weights", "choice", "static",
+         "Network weights: static (default: KinOpt's / TFOpt's constants) | time_resolved (α(t), β(t) of a run bundle "
+         "of contract 1.3, piecewise-linear in ln(1 + t/t1) between the data times; refuses weight_smoothing and "
+         "dirichlet).", choices=("static", "time_resolved")),
+    _opt("weights_band_fraction", "float", 0.25,
+         "time_resolved: an edge whose widest band (alpha_hi - alpha_lo) over time exceeds this is unresolved.",
+         low=0.0, high=1.0),
+    _opt("weights_unresolved", "choice", "keep",
+         "time_resolved: keep (default: unresolved edges are used and only marked) | static (every edge of a row with "
+         "an unresolved edge keeps its static weight, so the row still sums as before).", choices=("keep", "static")),
+    _opt("weights_static_run", "path", "",
+         "time_resolved: a finished run of the same inputs with weights = static, whose fitted objective the "
+         "comparison reports beside this run's (empty: none)."),
     _opt("negative_kinase_weights", "choice", "drop",
          "A negative kinase→site weight (never a negative phosphorylation flux; N32): drop (default: the edge is "
          "removed and listed in metadata.json regulators.negative_kinase_weights) | inhibit (kept as an inhibitor "

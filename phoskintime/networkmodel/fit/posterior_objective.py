@@ -569,7 +569,16 @@ def build_run_system(args, cfg: dict, run_eff: dict, *, preprocess=None, log=Non
         log.info("[Model] λ option 4 on %s: %d edges in %d rows fitted on a simplex per row (Dirichlet prior, κ "
                  "start %g)", eid, len(prep["entities"]), len(prep["rows"]), es.dirichlet.kappa_start)
 
+    time_resolved = None
+    if str(opts["weights"]) == "time_resolved":  # α(t), β(t) of the bundles (issue #125); tf_deg stays static
+        from phoskintime.networkmodel.data import time_weights as _tw
+
+        try:
+            time_resolved = _tw.build(args, idx, W_global, tf_mat, df_tf_model, mechanism, opts, log=log)
+        except _tw.TimeWeightError as err:
+            raise _options.OptionError(f"[networkmodel] {err}") from None
     sys_obj = System(idx, W_global, tf_mat, kin_in, defaults, tf_deg)
+    sys_obj.time_weights = time_resolved
     sys_obj.dirichlet = dirichlet  # λ option 4 (fit.dirichlet): the fitted rows; System.update rebuilds W from v
     sys_obj.held_groups = dict(held)  # the mechanism file's held groups (model constants; exchange.sbml.make_plan)
     sys_obj.removed_groups = removed  # V73 (2): group -> why it has no parameter (metadata, bundle manifest)

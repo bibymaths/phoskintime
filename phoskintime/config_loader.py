@@ -249,7 +249,7 @@ def load(mode: str, section: str) -> dict[str, Any]:
 #: inputs, the output folder and the path options of the run-option registry. ``mechanism``, ``bounds_table`` and
 #: ``prior_file`` are looked up by their own readers (the config file's folder first).
 CONFIG_RELATIVE_KEYS = ("kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "output_dir", "collectri", "conditions",
-                        "dataset_manifest", "kinopt_run_dir")
+                        "dataset_manifest", "kinopt_run_dir", "weights_static_run")
 #: Values of a path key that mean "no file" (as ``phoskintime.networkmodel.data.io`` reads them); kept as written.
 _ABSENT_PATH_VALUES = {"", "none", "null", "na", "n/a", "nan", "-"}
 

@@ -294,7 +294,8 @@ class CoreSimulator:
             return
         try:
             self.model = Model.from_sbml(sbml, state_order=list(plan.state_map) + self.stages,
-                                         breakpoints=plan_extras(plan)["breakpoints"])
+                                         breakpoints=sorted(set(plan_extras(plan)["breakpoints"])
+                                                            | set(getattr(plan, "weight_knots", ()) or ())))
         except (UnsupportedError, InvalidError) as exc:
             self.reason = f"the core refuses the model: {exc}"
 
