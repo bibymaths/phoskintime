@@ -76,7 +76,7 @@ OPTIONS: tuple[Option, ...] = (
     # --- the numerical backend (phoskintime.networkmodel.sim.core_runtime) ---------------------------------------
     _opt("backend", "choice", "sbmlsim",
          "Numerical backend: sbmlsim (libroadrunner, sbmlsim; the default) | core (phoskintime-core, optional; so "
-         "far simulations, point evaluations, steady states, fits, profile likelihoods, the Laplace posterior and empirical Bayes, with roadrunner or sbmlsim where the core is not installed or refuses the model; "
+         "far simulations, point evaluations, steady states, fits, profile likelihoods, the Laplace posterior, empirical Bayes and the MCMC target, with roadrunner or sbmlsim where the core is not installed or refuses the model; "
          "metadata.json \"backend\" records which computed the run).", choices=("sbmlsim", "core"),
          run_default="sbmlsim"),
     # --- the model's reactions (phoskintime.networkmodel.model.mechanism; PHASE_FINAL_ADD5) ---------------------------------------

@@ -160,3 +160,118 @@ def test_the_laplace_comparison_of_a_protein_job_is_the_conditional_normal():
     m, c, form = pz.conditional_laplace(mu, cov, [0, 1, 2], lay)
     assert form == "joint"
     np.testing.assert_allclose(c, cov)
+
+
+# ------------------------------------------------------------------------------------------- backend = "core" density
+def _run_problem(tmp_path, monkeypatch, *extra):
+    """The synthetic network's problem, its PEtab v1 export where a fit writes it, and θ̂ = the start."""
+    from phoskintime.networkmodel.exchange.petab import export_problem
+    from phoskintime.networkmodel.fit import fit_sbmlsim as fs
+    from phoskintime.networkmodel.run.run_settings import load_run_settings
+    from tests.test_problem import build_synthetic
+
+    run, problem, _ = build_synthetic(tmp_path, monkeypatch, extra=["--observation-model", "log_fc_gaussian", *extra],
+                                      prior_file="priors_likelihood.toml")
+    problem.theta_hat = np.asarray(problem.theta_start, float)
+    export_problem(problem, problem.theta_hat, run / fs.PETAB_V1, eff=load_run_settings(run), log_parameters=True)
+    key = str(run.resolve())
+    monkeypatch.setitem(pz._CACHE, key, problem)
+    for name in ("layout", "core"):
+        pz._CACHE.pop((name, key), None)
+    return run.resolve(), problem, pz.layout(problem)
+
+
+@pytest.mark.parametrize("noise", ["estimated", "fixed"])
+def test_the_cores_log_density_is_the_runs_objective(tmp_path, monkeypatch, noise):
+    pytest.importorskip("phoskintime_core")
+    run, problem, lay = _run_problem(tmp_path, monkeypatch, "--noise-sigma", noise)
+    index = [i for i, free in enumerate(lay.free) if free]
+    assert any(lay.names[i].startswith("sigma[") for i in index) == (noise == "estimated")
+    today, core = pz.LogPosterior(run, index), pz.LogPosterior(run, index, core=True, threads=2)
+    rng = np.random.default_rng(3)
+    lo, hi = lay.lower[index], lay.upper[index]
+    ells = np.clip(lay.ell_hat[index] + 0.2 * rng.standard_normal((6, len(index))), lo, hi)
+    ells[4, 0], ells[5, 0] = hi[0] + 1.0, np.nan  # no density
+    want, got = today(ells), core(ells)
+    assert np.all(np.isneginf(got[4:])) and np.all(np.isneginf(want[4:]))
+    np.testing.assert_allclose(got[:4], want[:4], rtol=1e-6)
+    assert core(ells[1]) == got[1]  # one point has the bits of its row in the batch
+
+
+def test_a_short_seeded_chain_is_the_same_on_the_core(tmp_path, monkeypatch):
+    """One seed gives both targets the same start and zeus streams, so the proposals are identical while every accept
+    decision agrees; the chains are then equal."""
+    pytest.importorskip("phoskintime_core")
+    from phoskintime.networkmodel.run.sections import MCMC
+
+    run, problem, lay = _run_problem(tmp_path, monkeypatch)
+    index = pz.job_index(lay, problem.idx, str(problem.idx.proteins[0]), "protein")[:3]
+    settings = {k: v.default for k, v in MCMC.items()}
+    settings.update(min_steps=20, max_steps=20, checkpoint_every=20)
+    d, chains = len(index), {}
+    for core in (False, True):
+        target = pz.LogPosterior(run, index, core=core)
+        rng = np.random.default_rng(5)
+        X0, Z0 = pz.start_ball(target, lay.ell_hat[index], np.eye(d) * 0.01, lay.lower[index], lay.upper[index],
+                               2 * d, 1.0, rng)
+        folder = tmp_path / f"chain_{core}"
+        folder.mkdir()
+        pz.run_chain(target, folder, 0, X0=X0, Z0=Z0, nwalkers=2 * d, settings=settings, rng=rng)
+        chains[core] = pz.read_chain(folder, 0)
+    assert chains[False][0].shape == (20, 2 * d, d)
+    np.testing.assert_allclose(chains[True][0], chains[False][0], rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(chains[True][1], chains[False][1], rtol=1e-6)
+
+
+def test_a_refused_density_is_sampled_on_roadrunner_and_counted(gaussian):
+    """A run without a PEtab v1 export (or whose problem the core refuses) keeps today's target."""
+    from phoskintime.networkmodel.sim import core_runtime
+
+    with pytest.raises(pz.CoreRefused, match="no PEtab v1 export"):
+        pz._core_target(str(gaussian))
+    core_runtime.reset()
+    pz._CACHE[str(gaussian.resolve())].sys.backend = "core"
+    (gaussian / "posterior").mkdir()
+    (gaussian / "posterior" / "posterior.json").write_text(json.dumps(
+        {"pids": [], "values": [], "covariance": []}))
+    (gaussian / "optimization").mkdir()
+    (gaussian / "optimization" / "multistart_summary.csv").write_text("selected_best,final_objective\nTrue,0.0\n")
+    pz._CACHE[str(gaussian.resolve())].idx = SimpleNamespace(proteins=["G"], kinases=["K"], sites=[[]])
+    from phoskintime.networkmodel.run.sections import MCMC
+
+    settings = {k: v.default for k, v in MCMC.items()}
+    settings.update(scope="network", chains=1, min_steps=10, max_steps=10, checkpoint_every=10, walkers_per_dim=2)
+    pz.run_mcmc(gaussian, settings)
+    record = core_runtime.record()["mcmc"]
+    assert (record["core"], record["sbmlsim"]) == (0, 1) and "PEtab" in record["fallback_reasons"][0]
+    diagnostics = json.loads((gaussian / "mcmc" / "network" / "diagnostics.json").read_text())
+    assert diagnostics["engine"] == "sbmlsim"
+
+
+@e2e
+def test_the_runner_samples_on_the_core(tmp_path):
+    """``--backend core`` with the default estimated noise: the fit falls back, the MCMC density is the core's."""
+    pytest.importorskip("phoskintime_core")
+    from tests.synthetic_network import ROOT, run_networkmodel
+
+    out, conf, rc = run_networkmodel(
+        tmp_path, flags=["--seed", "3", "--observation-model", "log_fc_gaussian", "--prior-file",
+                         str(ROOT / "configs" / "priors_likelihood.toml"), "--posterior-method", "mcmc",
+                         "--backend", "core"],
+        settings={"n_starts": 2, "laplace_draws": 100, **SMALL})
+    assert rc == 0, (tmp_path / "run.log").read_text()[-3000:]
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["backend"]["mcmc"] == {"core": 1, "sbmlsim": 0, "fallback_reasons": []}
+    assert json.loads((out / "mcmc" / "A" / "diagnostics.json").read_text())["engine"] == "core"
+
+    # MPI: each process evaluates single points of the core's density (skipped without mpiexec)
+    if shutil.which("mpiexec") is None:
+        return
+    copy = tmp_path / "copy"
+    shutil.copytree(out, copy, ignore=shutil.ignore_patterns("mcmc"))
+    done = subprocess.run(["mpiexec", "--oversubscribe", "-n", "4", sys.executable, "-m",
+                           "phoskintime.networkmodel.uncertainty.posterior_zeus", "--run", str(copy), "--conf",
+                           str(conf)], capture_output=True, text=True, timeout=1800,
+                          env={**os.environ, "PYTHONPATH": str(ROOT), "PHOSKINTIME_NETWORKMODEL_CONFIG": str(conf)})
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert json.loads((copy / "mcmc" / "A" / "diagnostics.json").read_text())["engine"] == "core"

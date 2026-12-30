@@ -3,7 +3,12 @@
 **Target** (settled; KNOWN_ISSUES V28): log p(ℓ) = −(the run's objective at θ = exp ℓ), −∞ outside the ln bounds;
 ℓ = ln θ, the normal prior on ℓ, no Jacobian term, so the fit's MAP, the Laplace posterior (``posterior_sbmlsim``)
 and this sampler describe one density. The objective is PhosKinTime's own (``Problem.value``: the SBML model in
-roadrunner, the data term of ``log_fc_gaussian`` and the prior). Allowed only with ``observation_model =
+roadrunner, the data term of ``log_fc_gaussian`` and the prior). Under ``backend = "core"`` the same density is
+phoskintime-core's batched ``Problem.log_density`` of the run's PEtab v1 export (zeus ``vectorize``; under MPI one point
+per walker-pool process), shifted by its constant difference to the objective at θ̂; where the core refuses the problem,
+or its density differs from the objective at invented points (1e-6 relative), the job is sampled with roadrunner and
+counted (``metadata.json`` "backend", area "mcmc"; ``diagnostics.json`` "engine"). Chains of the two backends agree
+statistically, not bit for bit. Allowed only with ``observation_model =
 "log_fc_gaussian"`` and a priors file in mode "likelihood" or "none" (a "penalty" prior is a regulariser, not a
 log-density). Before sampling, the target at θ̂ must equal minus the fit's recorded best objective (relative 1e-8).
 
@@ -69,6 +74,7 @@ GROUP_ORDER = ("A_i", "B_i", "C_i", "D_i", "E_i", "Dp_i", "c_k", "tf_scale", "si
 CORNER_MAX = 12  # parameters per corner figure
 CHI2_2_95 = 5.991464547107979  # chi-square(2) 95 % quantile (the Laplace ellipses)
 REL_CHECK = 1e-8
+CORE_CHECK = 1e-6  # relative agreement of the core's density with the objective
 
 
 # ----------------------------------------------------------------------------------------------- the run's density
@@ -116,22 +122,128 @@ def layout(problem) -> Layout:
                       raw_hat)
 
 
+class CoreRefused(Exception):
+    """The core's log density is not used for this run; the message says why."""
+
+
+class CoreTarget:
+    """phoskintime-core's log density in the run's ℓ = ln θ: ``logd(x) − shift`` = −objective, ``shift`` the
+    θ-independent difference of the two (PEtab's Jacobian and normalising terms), taken at θ̂ and checked at three
+    other points."""
+
+    def __init__(self, run_dir, problem, lay: Layout):
+        from phoskintime.networkmodel.exchange.petab import name_map_of
+        from phoskintime.networkmodel.fit import fit_sbmlsim as fs
+        from phoskintime.networkmodel.run import config as _run_config
+        from phoskintime.networkmodel.sim import core_runtime
+
+        v1 = Path(run_dir) / fs.PETAB_V1
+        if not (v1 / "problem.yaml").is_file():
+            raise CoreRefused("the run has no PEtab v1 export")
+        try:
+            from phoskintime_core._core import InputError, InvalidError, UnsupportedError
+            from phoskintime_core.petab_import import Unsupported
+
+            self.core = core_runtime.density_problem(v1)
+        except ImportError as exc:
+            raise CoreRefused(f"phoskintime_core is not importable ({exc})") from None
+        except (UnsupportedError, InvalidError, InputError, Unsupported) as exc:
+            raise CoreRefused(f"the core refuses the problem: {exc}") from None
+        cfg = _run_config.of(problem)
+        self.options = dict(bounds=False, step_control="per_lane", method=core_runtime.METHOD,
+                            rtol=float(cfg.ODE_REL_TOL), atol=float(cfg.ODE_ABS_TOL),
+                            max_steps=int(cfg.ODE_MAX_STEPS))
+        pid_of = name_map_of(problem)
+        index_of = {f"ln_{pid_of.get(n) or (f'sigma_{n[6:-1]}' if n.startswith('sigma[') else n)}": i
+                    for i, n in enumerate(lay.names)}
+        ids, scales = list(self.core.parameter_ids), list(self.core.parameter_scales)
+        other = [p for p, s in zip(ids, scales) if p not in index_of or s != "lin"]
+        if other:
+            raise CoreRefused(f"estimated parameters of the export that are no ln θ of the run: {other[:5]}")
+        #: θ index of every entry of the core's x
+        self.index = np.array([index_of[p] for p in ids], dtype=int)
+        self.x_hat = lay.ell_hat[self.index]
+        self.shift = 0.0
+        self._check(problem, lay)
+
+    def x(self, index, ells) -> np.ndarray:
+        """The core's points: θ̂ with the parameters ``index`` at the rows of ``ells``."""
+        at = {int(i): k for k, i in enumerate(self.index)}
+        missing = [int(i) for i in index if int(i) not in at]
+        if missing:
+            raise CoreRefused(f"sampled parameters the export does not estimate (θ indices {missing[:5]})")
+        x = np.tile(self.x_hat, (len(ells), 1))
+        x[:, [at[int(i)] for i in index]] = ells
+        return x
+
+    def __call__(self, index, ells, threads: int = 1) -> np.ndarray:
+        return self.core.log_density(self.x(index, ells), threads=int(threads), **self.options) - self.shift
+
+    def _check(self, problem, lay: Layout) -> None:
+        free = [int(i) for i in self.index if lay.free[i]]
+        rng = np.random.default_rng(0)  # its own stream: the chains' draws are not touched
+        ells = np.clip(lay.ell_hat[free] + 0.05 * rng.standard_normal((3, len(free))), lay.lower[free],
+                       lay.upper[free])
+        ells = np.vstack([lay.ell_hat[free], ells])
+        got = self(free, ells)
+        today = LogPosterior(Path(), free)
+        want = np.array([today._at(problem, lay, ell) for ell in ells], dtype=float)
+        if not (np.isfinite(got[0]) and np.isfinite(want[0])):
+            raise CoreRefused("the density at θ̂ is not finite")
+        self.shift = float(got[0] - want[0])
+        both = np.isfinite(got) & np.isfinite(want)
+        diff = np.abs(got[both] - self.shift - want[both]) / np.maximum(1.0, np.abs(want[both]))
+        if np.any(np.isfinite(got) != np.isfinite(want)) or both.sum() < 2 or diff.max() > CORE_CHECK:
+            raise CoreRefused(f"the core's density differs from the run's objective ({diff.max():.3g} relative)")
+
+
+def _core_target(run_dir: str) -> CoreTarget:
+    """The run's ``CoreTarget`` (one per process); raises ``CoreRefused``."""
+    key = ("core", str(run_dir))
+    if key not in _CACHE:
+        problem = _problem(run_dir)
+        _CACHE[key] = CoreTarget(run_dir, problem, _CACHE.setdefault(("layout", run_dir), layout(problem)))
+    return _CACHE[key]
+
+
 class LogPosterior:
     """log p(ℓ_job) = −objective(θ̂ with the job's parameters at exp ℓ_job); −∞ outside the ln bounds or where the
-    objective is not finite. Picklable (holds the run folder and the indices only)."""
+    objective is not finite. A 2-D ``ell`` (walkers, parameters) gives an array. ``core``: phoskintime-core's density
+    (``CoreTarget``), its batch on ``threads`` threads. Picklable (holds the run folder, the indices and these two)."""
 
-    def __init__(self, run_dir, index):
+    def __init__(self, run_dir, index, *, core: bool = False, threads: int = 1):
         self.run_dir = str(run_dir)
         self.index = np.asarray(index, dtype=int)
+        self.core = bool(core)
+        self.threads = int(threads)
 
     def __call__(self, ell):
-        from phoskintime.networkmodel.model import parameterisation as P
+        ell = np.asarray(ell, dtype=float)
+        rows = np.atleast_2d(ell)
+        if self.core:
+            problem = _problem(self.run_dir)
+            lay = _CACHE.setdefault(("layout", self.run_dir), layout(problem))
+            inside = np.array([bool(np.all(np.isfinite(r)) and np.all(r >= lay.lower[self.index])
+                                    and np.all(r <= lay.upper[self.index])) for r in rows], dtype=bool)
+            out = np.full(len(rows), -np.inf)
+            if inside.any():
+                z = _core_target(self.run_dir)(self.index, rows[inside], self.threads)
+                out[inside] = np.where(np.isfinite(z), z, -np.inf)
+        else:
+            out = np.array([self._one(r) for r in rows], dtype=float)
+        return out if ell.ndim == 2 else float(out[0])
 
+    def _one(self, ell):
         problem = _problem(self.run_dir)
         lay = _CACHE.setdefault(("layout", self.run_dir), layout(problem))
-        ell = np.asarray(ell, dtype=float)
         if not np.all(np.isfinite(ell)) or np.any(ell < lay.lower[self.index]) or np.any(ell > lay.upper[self.index]):
             return -np.inf
+        return self._at(problem, lay, ell)
+
+    def _at(self, problem, lay: Layout, ell):
+        """Minus the objective of ``problem`` at θ̂ with the parameters ``index`` at exp ``ell``."""
+        from phoskintime.networkmodel.model import parameterisation as P
+
         raw = lay.raw_hat.copy()
         raw[self.index] = np.asarray(P.to_raw_np(np.exp(ell), index=self.index), dtype=float)
         try:
@@ -329,7 +441,8 @@ def run_chain(target, folder: Path, k: int, *, X0, Z0, nwalkers: int, settings: 
     moves = [zeus.moves.DifferentialMove()] if settings["moves"] == "differential" else \
         [(zeus.moves.DifferentialMove(), 0.8), (zeus.moves.GlobalMove(), 0.2)]
     sampler = zeus.EnsembleSampler(nwalkers, X0.shape[1], target, pool=pool, light_mode=bool(settings["light_mode"]),
-                                   moves=moves, mu=1e3 if not steps_done else 1.0, verbose=False)
+                                   moves=moves, mu=1e3 if not steps_done else 1.0, verbose=False,
+                                   vectorize=pool is None and getattr(target, "core", False))
     every = int(settings["checkpoint_every"])
     r_cb = cb.ParallelSplitRCallback(ncheck=every, epsilon=float(settings["convergence_split_r"]),
                                      discard=float(settings["burn_in"]), chainmanager=chainmanager) \
@@ -521,11 +634,25 @@ def run_mcmc(run_dir, settings: dict, *, log=None, chainmanager=None, pool=None,
     f_hat = float(problem.value(lay.raw_hat))
     if abs(f_hat - f_best) > REL_CHECK * max(1.0, abs(f_best)):
         raise RuntimeError(f"MCMC self-check failed: the objective at θ̂ is {f_hat!r}, the fit recorded {f_best!r}")
+    from phoskintime.networkmodel.sim import core_runtime
+
+    use_core = core_runtime.requested(problem.sys) == "core"
     out = {}
     for job, index in jobs(problem, lay, settings).items():
         folder = run_dir / "mcmc" / job
         folder.mkdir(parents=True, exist_ok=True)
-        target = LogPosterior(run_dir, index)
+        core = False
+        if use_core:
+            try:
+                _core_target(str(run_dir)).x(index, np.empty((0, len(index))))
+            except CoreRefused as exc:
+                core_runtime.fit_fallback(str(exc), 1, "mcmc")
+            else:
+                core = True
+                core_runtime.fit_used(1, "mcmc")
+        # without MPI the core takes the walkers in one call, on `processes` threads instead of a process pool
+        processes = int(settings.get("processes", 1))
+        target = LogPosterior(run_dir, index, core=core, threads=processes if chainmanager is None else 1)
         names = [lay.names[i] for i in index]
         d = len(index)
         nwalkers = max(2, int(settings["walkers_per_dim"])) * d
@@ -561,7 +688,7 @@ def run_mcmc(run_dir, settings: dict, *, log=None, chainmanager=None, pool=None,
         chain_ids = [k_chain] if k_chain is not None else list(range(int(settings["chains"])))
         runs = {}
         local_pool = None
-        if chainmanager is None and int(settings.get("processes", 1)) > 1:  # zeus's multiprocessing route
+        if not core and chainmanager is None and processes > 1:  # zeus's multiprocessing route
             import multiprocessing as mp
 
             from phoskintime.common.workers import single_threaded_children
@@ -592,7 +719,7 @@ def run_mcmc(run_dir, settings: dict, *, log=None, chainmanager=None, pool=None,
         diag = summarize(folder, names, chains, mean, cov, lay.ell_hat[index], settings)
         flat = diag.pop("flat_ell")
         figs = corner(folder, names, flat, mean, cov, lay.ell_hat[index])
-        diag.update({"job": job, "parameters": names, "nwalkers": nwalkers, "chains": runs,
+        diag.update({"job": job, "engine": "core" if core else "sbmlsim", "parameters": names, "nwalkers": nwalkers, "chains": runs,
                      "steps_per_chain": [int(c.shape[0]) for c in chains], "seconds_per_evaluation": per,
                      "figures": figs, "settings": dict(settings), "laplace_form": laplace_form,
                      "laplace_note": "the Laplace comparison, the start and the corner ellipses use the Laplace normal "

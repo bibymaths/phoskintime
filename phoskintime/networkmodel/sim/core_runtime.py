@@ -10,7 +10,8 @@ the core's rest search (not v0.7.x's "newton"). Of the fit engines the SciPy one
 core for the reference refits (its optimizer) and for the residuals and exact Jacobian of the walk with restarts
 (``uncertainty.profiles_sbmlsim``); walk "legacy" is sbmlsim's. The Laplace posterior and the empirical-Bayes inner
 fits and variances take the core's problem, fit, Fisher information and Laplace approximation
-(``uncertainty.posterior_sbmlsim``, ``uncertainty.empirical_bayes_sbmlsim``).
+(``uncertainty.posterior_sbmlsim``, ``uncertainty.empirical_bayes_sbmlsim``). The MCMC target is the core's batched log
+density (``uncertainty.posterior_zeus``).
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -30,7 +31,7 @@ import numpy as np
 METHOD = "kencarp5"
 
 _LOCK = threading.Lock()
-AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile", "laplace", "empirical_bayes")
+AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile", "laplace", "empirical_bayes", "mcmc")
 _USED = {a: {"core": 0, "sbmlsim": 0} for a in AREAS}
 _REASONS: dict[str, dict] = {a: {} for a in AREAS}  # per area an ordered set of the fallback reasons
 
@@ -69,6 +70,15 @@ def fit_problem(petab_v1_dir, settings):
     problem, _ = load_petab(petab_v1_dir)
     problem.initialize(settings)
     return problem
+
+
+def density_problem(petab_v1_dir):
+    """phoskintime-core's compiled problem of a PEtab v1 export on the export's own parameter scales (ln θ parameters
+    are ``lin``), for its batched log density; a noise that depends on estimated parameters is taken."""
+    from phoskintime_core.backend import load
+    from phoskintime_core.petab_import import from_petab
+
+    return load(from_petab(petab_v1_dir))
 
 
 def fit_used(starts: int, area: str = "fit") -> None:
