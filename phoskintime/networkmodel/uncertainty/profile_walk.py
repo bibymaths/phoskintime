@@ -16,7 +16,8 @@ The profiles therefore do not depend on the number of workers. A refit below the
 ``abort_below`` ends the walk after its round (V30): the caller re-optimises the reference from it and walks again.
 
 Refits are scipy's trust-region reflective least squares (the algorithm and settings of sbmlsim's fit) on the
-residuals sbmlsim-core evaluates for the run's data-only PEtab problem, one per process.
+residuals sbmlsim-core evaluates for the run's data-only PEtab problem, one per process. With ``backend = "core"``
+phoskintime-core evaluates the residuals of the same problem, and its exact Jacobian replaces the difference quotient.
 
 Entry points: ``walk`` (the algorithm, on any refit function), ``Refitter`` (the refits of a PEtab problem in a pool
 of processes).
@@ -246,19 +247,19 @@ _PROBLEM: dict = {}
 _THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "RAYON_NUM_THREADS")
 
 
-def _load(yaml_file: str, rtol: float, atol: float):
-    from phoskintime.networkmodel.uncertainty.profiles_sbmlsim import _settings
+def _load(yaml_file: str, rtol: float, atol: float, backend: str = "sbmlsim"):
+    from phoskintime.networkmodel.uncertainty.profiles_sbmlsim import _problem
 
-    problem, settings = _settings(yaml_file, rtol=rtol, atol=atol)
-    problem.initialize(settings)
+    problem, _ = _problem(yaml_file, rtol=rtol, atol=atol, backend=backend)
     lower = problem.to_scale(np.array([p.lower_bound for p in problem.parameters], float))
     upper = problem.to_scale(np.array([p.upper_bound for p in problem.parameters], float))
     return problem, lower, upper
 
 
-def _init(yaml_file: str, rtol: float, atol: float, tolerance: float, max_nfev: int):
-    problem, lower, upper = _load(yaml_file, rtol, atol)
-    _PROBLEM.update(problem=problem, lower=lower, upper=upper, tolerance=tolerance, rtol=rtol, max_nfev=max_nfev)
+def _init(yaml_file: str, rtol: float, atol: float, tolerance: float, max_nfev: int, backend: str = "sbmlsim"):
+    problem, lower, upper = _load(yaml_file, rtol, atol, backend)
+    _PROBLEM.update(problem=problem, lower=lower, upper=upper, tolerance=tolerance, rtol=rtol, max_nfev=max_nfev,
+                    backend=backend)
 
 
 def _refit(task: Task) -> Refit:
@@ -275,11 +276,16 @@ def _refit(task: Task) -> Refit:
         full[free] = z
         return problem.residuals(full.copy())
 
+    def jacobian(z):
+        full[free] = z
+        return problem.optimizer_jacobian(full.copy())[:, free]
+
     tol = _PROBLEM["tolerance"]
+    derivative = ({"jac": jacobian} if _PROBLEM.get("backend") == "core"
+                  else {"diff_step": default_diff_step(_PROBLEM["rtol"])})
     try:
         sol = least_squares(residuals, full[free].copy(), bounds=(lower[free], upper[free]), method="trf",
-                            x_scale=1.0, diff_step=default_diff_step(_PROBLEM["rtol"]), ftol=tol, xtol=tol, gtol=tol,
-                            max_nfev=_PROBLEM["max_nfev"])
+                            x_scale=1.0, ftol=tol, xtol=tol, gtol=tol, max_nfev=_PROBLEM["max_nfev"], **derivative)
         r = residuals(sol.x)
         ok = bool(sol.status > 0) and not problem._last_evaluation_failed
         return Refit(cost=float(0.5 * r @ r), u=full.copy(), ok=ok)
@@ -291,13 +297,15 @@ class Refitter:
     """The refits of a data-only PEtab problem, in ``workers`` processes (1: in this process). Use as a context
     manager; calling it runs a list of tasks and returns their results in order."""
 
-    def __init__(self, yaml_file, *, rtol: float, atol: float, settings: WalkSettings, workers: int):
-        self.args = (str(yaml_file), float(rtol), float(atol), float(settings.tolerance), int(settings.max_nfev))
+    def __init__(self, yaml_file, *, rtol: float, atol: float, settings: WalkSettings, workers: int,
+                 backend: str = "sbmlsim"):
+        self.args = (str(yaml_file), float(rtol), float(atol), float(settings.tolerance), int(settings.max_nfev),
+                     str(backend))
         self.workers = max(1, int(workers))
         self.pool = None
         self._activity = None   # the walk's activity, opened in __enter__
         self._step = None       # what __call__ advances per refit; None outside the context manager
-        problem, self.lower, self.upper = _load(*self.args[:3])
+        problem, self.lower, self.upper = _load(*self.args[:3], backend=self.args[-1])
         self.problem = problem
         self.pids = list(problem.pids)
 

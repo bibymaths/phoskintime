@@ -25,7 +25,7 @@ The examples are tested (`tests/test_a_to_z.py`): a config key's line shows its 
 
 | term | kind | what it is | example | where |
 |---|---|---|---|---|
-| `backend` | config key, `[networkmodel]` | Numerical backend: sbmlsim (libroadrunner, sbmlsim; the default) \| core (phoskintime-core, optional; so far simulations, point evaluations, steady states and fits, with roadrunner where the core is … | <code>backend = "sbmlsim"</code> | [Configuration reference: Run](configuration.md#run) |
+| `backend` | config key, `[networkmodel]` | Numerical backend: sbmlsim (libroadrunner, sbmlsim; the default) \| core (phoskintime-core, optional; so far simulations, point evaluations, steady states, fits and profile likelihoods, with … | <code>backend = "sbmlsim"</code> | [Configuration reference: Run](configuration.md#run) |
 | baseline | concept | the first time point; fold changes are relative to it |  | [Glossary](../Learn/glossary.md) |
 | `baseline` | mechanism file, `[[observables]]` | `fold_change`: the layer's own baseline time in place of the run's | <code>baseline = 0.0</code> | [Mechanism files: Normalisation, scale and offset (`normalise`, `baseline`, `reference`, `scale`, `offset`)](mechanisms.md#normalisation-scale-and-offset-normalise-baseline-reference-scale-offset) |
 | `bind` | mechanism file, `[[complexes]]` | the rate of Kfree + from → complex | <code>bind = "&#123;kon&#125; &#42; &#123;w&#125; &#42; &#123;enzyme&#125; &#42; &#123;from&#125;"</code><br><small>models/examples/kinase&#95;complex.toml</small> | [Mechanism files: Kinase–substrate complexes (`[[complexes]]`)](mechanisms.md#kinasesubstrate-complexes-complexes) |

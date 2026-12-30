@@ -6,7 +6,9 @@ So far the core serves plain simulation (``SbmlModel.simulate``), the start stat
 and rest reports are given the start state of the model's last start, from which the quantities evaluated at the start
 are read. Delay-chain stages hold, at a point, the values they have on roadrunner's instance. Steady states come from
 the core's rest search (not v0.7.x's "newton"). Of the fit engines the SciPy one evaluates the core's problem (``fit_backend``) and "core" (``fit.fit_core``, taken for
-"sbmlsim" under this backend) fits it with the core's optimizer; pyPESTO is AMICI's.
+"sbmlsim" under this backend) fits it with the core's optimizer; pyPESTO is AMICI's. The profile likelihoods take the
+core for the reference refits (its optimizer) and for the residuals and exact Jacobian of the walk with restarts
+(``uncertainty.profiles_sbmlsim``); walk "legacy" is sbmlsim's.
 Under ``core`` a call goes back to roadrunner, with one
 logged line naming the reason, when ``phoskintime_core`` is not importable, when the core refuses the input
 (``UnsupportedError``, ``InvalidError``) or when an adapter rule applies. A failed solve is never a fallback: it is
@@ -26,7 +28,7 @@ import numpy as np
 METHOD = "kencarp5"
 
 _LOCK = threading.Lock()
-AREAS = ("simulation", "point_evaluation", "steady_state", "fit")
+AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile")
 _USED = {a: {"core": 0, "sbmlsim": 0} for a in AREAS}
 _REASONS: dict[str, dict] = {a: {} for a in AREAS}  # per area an ordered set of the fallback reasons
 
@@ -67,23 +69,29 @@ def fit_problem(petab_v1_dir, settings):
     return problem
 
 
-def fit_used(starts: int) -> None:
-    """Count ``starts`` fitted on the core's problem."""
+def fit_used(starts: int, area: str = "fit") -> None:
+    """Count ``starts`` fitted on the core's problem (``area`` "profile": refits of the profile likelihoods)."""
     with _LOCK:
-        _USED["fit"]["core"] += starts
+        _USED[area]["core"] += starts
 
 
-def fit_fallback(reason: str, starts: int) -> None:
-    """Log and count a fit of ``starts`` which sbmlsim computes under ``backend = "core"``."""
+def fit_fallback(reason: str, starts: int, area: str = "fit") -> None:
+    """Log and count a fit of ``starts`` which sbmlsim computes under ``backend = "core"``; ``area`` as ``fit_used``."""
     with _LOCK:
-        _USED["fit"]["sbmlsim"] += starts
-        _REASONS["fit"][reason] = None
+        _USED[area]["sbmlsim"] += starts
+        _REASONS[area][reason] = None
     from phoskintime.config.logconf import setup_logger
 
-    setup_logger(__name__).warning("[Backend] fit on sbmlsim, not the core: %s", reason)
+    setup_logger(__name__).warning("[Backend] %s on sbmlsim, not the core: %s", area, reason)
 
 
-def fit_backend(petab_v1_dir, settings, starts: int) -> str:
+def count_fallback(starts: int, area: str) -> None:
+    """Add ``starts`` to sbmlsim's count of ``area``; ``fit_fallback`` has logged the reason."""
+    with _LOCK:
+        _USED[area]["sbmlsim"] += starts
+
+
+def fit_backend(petab_v1_dir, settings, starts: int, area: str = "fit") -> str:
     """Who evaluates the problem of a fit under ``backend = "core"``: "core", or "sbmlsim" (logged and counted, per
     fit) when the package is not importable or the core refuses the problem, the settings or its run files."""
     try:
@@ -96,9 +104,9 @@ def fit_backend(petab_v1_dir, settings, starts: int) -> str:
     except (UnsupportedError, InvalidError, InputError) as exc:
         reason = f"the core refuses the problem: {exc}"
     else:
-        fit_used(starts)
+        fit_used(starts, area)
         return "core"
-    fit_fallback(reason, starts)
+    fit_fallback(reason, starts, area)
     return "sbmlsim"
 
 

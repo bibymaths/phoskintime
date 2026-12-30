@@ -57,6 +57,7 @@ from phoskintime.config.logconf import setup_logger
 logger = setup_logger()
 
 CHI2_1_95 = 3.841458820694124  # χ²(1, 0.95), as utils.profile_threshold
+_OPTIMIZER = {"sbmlsim": "sbmlsim least_squares", "core": "core ptrf"}  # the reference refits' stop_reason
 
 
 def select_reference(records):
@@ -90,6 +91,34 @@ def _settings(yaml_file: Path, *, rtol: float, atol: float):
                             absolute_tolerance=float(atol))
 
 
+def _petab_v1(yaml_file) -> Path:
+    """The PEtab v1 problem ``_petab`` converted to the v2 problem ``yaml_file``."""
+    return Path(yaml_file).parent.parent / "v1"
+
+
+def _problem(yaml_file, *, rtol: float, atol: float, backend: str = "sbmlsim"):
+    """The initialised problem of ``yaml_file`` and its settings: sbmlsim's, or phoskintime-core's of the same export."""
+    problem, settings = _settings(yaml_file, rtol=rtol, atol=atol)
+    if backend == "core":
+        from phoskintime.networkmodel.sim.core_runtime import fit_problem
+
+        return fit_problem(_petab_v1(yaml_file), settings), settings
+    problem.initialize(settings)
+    return problem, settings
+
+
+def _backend(problem_def, eff: dict, yaml_file, *, rtol: float, atol: float, refits: int = 0) -> str:
+    """Who computes these refits: "core" under ``backend = "core"`` where it takes the problem, else "sbmlsim"."""
+    from phoskintime.networkmodel.run.options import from_run
+
+    if str(from_run(eff).get("backend", "sbmlsim")) != "core":
+        return "sbmlsim"
+    from phoskintime.networkmodel.sim.core_runtime import fit_backend
+
+    _, settings = _settings(yaml_file, rtol=rtol, atol=atol)
+    return fit_backend(_petab_v1(yaml_file), settings, refits, area="profile")
+
+
 def _values(problem_def, raw, pids) -> dict[str, float]:
     """sbmlsim values (SBML ids, physical θ) of the raw vector, for the estimated parameters ``pids``."""
     from phoskintime.networkmodel.model import parameterisation as P
@@ -105,8 +134,10 @@ def _values(problem_def, raw, pids) -> dict[str, float]:
     return out
 
 
-def _refit(problem_def, yaml_file, starts, *, out: Path, eff: dict, rtol, atol, cores) -> tuple[list, dict]:
-    """Data-only refits in sbmlsim from each (label, raw θ) start; returns (records, label -> raw θ)."""
+def _refit(problem_def, yaml_file, starts, *, out: Path, eff: dict, rtol, atol, cores,
+           backend: str = "sbmlsim") -> tuple[list, dict]:
+    """Data-only refits from each (label, raw θ) start, in sbmlsim or (``backend`` "core") with phoskintime-core's least
+    squares, recorded as sbmlsim's run files either way; returns (records, label -> raw θ)."""
     from sbmlsim.fit.options import SamplingType
     from sbmlsim.fit.result import OptimizationResult
     from sbmlsim.fit.runner import run_optimization
@@ -115,7 +146,7 @@ def _refit(problem_def, yaml_file, starts, *, out: Path, eff: dict, rtol, atol, 
 
     records, thetas = [], {}
     for label, th0 in starts:
-        problem, settings = _settings(yaml_file, rtol=rtol, atol=atol)
+        problem, settings = _problem(yaml_file, rtol=rtol, atol=atol, backend=backend)
         pids = {p.pid for p in problem.parameters}
         start = _values(problem_def, th0, pids)
         for p in problem.parameters:
@@ -126,23 +157,31 @@ def _refit(problem_def, yaml_file, starts, *, out: Path, eff: dict, rtol, atol, 
             shutil.rmtree(runs)
         runs.mkdir(parents=True)
         try:
-            run_optimization(problem, settings, size=1, seed=0, n_cores=int(cores), show_progress=False,
-                             runs_dir=runs, sampling=SamplingType.START, **lsq_options(eff, len(problem.parameters)))
+            lsq = lsq_options(eff, len(problem.parameters))
+            if backend == "core":
+                from phoskintime_core import runs as core_runs
+
+                res = problem.fit(np.array([[p.start_value for p in problem.parameters]], dtype=float), **lsq)
+                core_runs.store_run(problem, res["starts"][0], runs, 0, options=res["options"])
+            else:
+                run_optimization(problem, settings, size=1, seed=0, n_cores=int(cores), show_progress=False,
+                                 runs_dir=runs, sampling=SamplingType.START, **lsq)
             r = OptimizationResult.from_directory(runs).df_fits.iloc[0]
             raw = _raw_vector(problem_def, {c: r[c] for c in r.index})
             from phoskintime.networkmodel.fit.fit_sbmlsim import BUDGET_EXHAUSTED
 
-            exhausted = str(r.get("message", "") or "").startswith("MaxEvaluations")  # round 4: its own status
+            exhausted = str(r.get("message", "") or "").startswith(  # round 4: its own status
+                ("MaxEvaluations", "MaxIter") if backend == "core" else "MaxEvaluations")
             ok = bool(r.get("success", True)) and math.isfinite(float(r["cost"])) and not exhausted
             f = float(problem_def.value(raw, prior_off=True)) if ok else float("nan")
             records.append({"start": label, "f": f,
                             "status": BUDGET_EXHAUSTED if exhausted else ("converged" if ok else "failed"),
                             "sbmlsim_cost": float(r["cost"]),
-                            "stop_reason": f"sbmlsim least_squares: {r.get('message', '')}".rstrip(": "),
+                            "stop_reason": f"{_OPTIMIZER[backend]}: {r.get('message', '')}".rstrip(": "),
                             "f_at_start": float(problem_def.value(np.asarray(th0, float), prior_off=True))})
             thetas[label] = raw
         except Exception as exc:  # recorded, not hidden
-            logger.exception("[Profile] sbmlsim reference refit from %s failed", label)
+            logger.exception("[Profile] %s reference refit from %s failed", backend, label)
             records.append({"start": label, "f": float("nan"), "status": "failed", "sbmlsim_cost": float("nan"),
                             "stop_reason": repr(exc), "f_at_start": float("nan")})
         logger.info("[Profile] reference start %s: %s", label, records[-1])
@@ -156,7 +195,9 @@ def _reference(problem_def, starts, *, out: Path, eff: dict, rtol, atol, cores) 
 
     theta_hat = np.asarray(problem_def.theta_hat, float)
     yaml_file, _ = _petab(problem_def, theta_hat, out / "petab" / "reference", eff=eff)
-    records, thetas = _refit(problem_def, yaml_file, starts, out=out, eff=eff, rtol=rtol, atol=atol, cores=cores)
+    backend = _backend(problem_def, eff, yaml_file, rtol=rtol, atol=atol, refits=len(starts))
+    records, thetas = _refit(problem_def, yaml_file, starts, out=out, eff=eff, rtol=rtol, atol=atol, cores=cores,
+                             backend=backend)
     best = select_reference(records)
     from phoskintime.networkmodel.utils import n_eff_from_loss_data
 
@@ -195,8 +236,8 @@ def _reference(problem_def, starts, *, out: Path, eff: dict, rtol, atol, cores) 
         "rule": PROFILE_RULE_LIKELIHOOD if is_likelihood(obs_model) else PROFILE_RULE,
         "observation_model": obs_model, "n_eff_rule": opts.get("n_eff_rule", "rows"),
         "n_eff_autocorrelation": n_eff_ac, "threshold_inflation": inflation,
-        "prior": "off (data-only objective)", "engine": "sbmlsim",
-        "note": "reference = best converged data-only sbmlsim refit from theta-hat and the best kept multistart "
+        "prior": "off (data-only objective)", "engine": backend,
+        "note": f"reference = best converged data-only {backend} refit from theta-hat and the best kept multistart "
                 "solutions; threshold NaN when no start is usable: every label is then 'not assessed'"}
 
 
@@ -206,6 +247,7 @@ def _profiles(problem_def, reference: dict, indices, *, out: Path, eff: dict, rt
     from sbmlsim.fit.identifiability import ProfileSettings, profile_likelihood
     from sbmlsim.fit.parameters import ParameterSet
 
+    from phoskintime.networkmodel.run.options import from_run
     from phoskintime.networkmodel.model import parameterisation as P
     from phoskintime.networkmodel.exchange.petab import name_map_of
     from phoskintime.networkmodel.fit.fit_sbmlsim import _raw_vector
@@ -234,6 +276,10 @@ def _profiles(problem_def, reference: dict, indices, *, out: Path, eff: dict, rt
             logger.info("[Profile] %s (index %d) is fixed in this run: no profile.", name, int(i))
     if not wanted:
         raise RuntimeError("None of the requested parameters is estimated: no profile to compute.")
+    if str(from_run(eff).get("backend", "sbmlsim")) == "core":  # phoskintime-core has no sbmlsim profile_likelihood
+        from phoskintime.networkmodel.sim.core_runtime import fit_fallback
+
+        fit_fallback('profile_walk = "legacy" is sbmlsim\'s profile_likelihood', len(wanted), area="profile")
     ps = ParameterSet(sid="reference", values=_values(problem_def, th_ref, set(pids)))
     t0 = time.perf_counter()
     res = profile_likelihood(problem, settings, ps, ProfileSettings(alpha=alpha), pids=list(wanted),
@@ -265,6 +311,7 @@ def _walk_profiles(problem_def, reference: dict, indices, *, out: Path, eff: dic
     """The walk with restarts (``phoskintime.networkmodel.uncertainty.profile_walk``) of ``indices`` from the reference; returns (summary
     DataFrame, record of the round)."""
     from phoskintime.networkmodel.model import parameterisation as P
+    from phoskintime.networkmodel.run.options import from_run
     from phoskintime.networkmodel.uncertainty import profile_walk as W
     from phoskintime.networkmodel.exchange.petab import name_map_of
     from phoskintime.networkmodel.fit.fit_sbmlsim import _raw_vector
@@ -279,7 +326,8 @@ def _walk_profiles(problem_def, reference: dict, indices, *, out: Path, eff: dic
     nm = name_map_of(problem_def)
     names = list(problem_def.parameter_names)
     t0 = time.perf_counter()
-    with W.Refitter(yaml_file, rtol=rtol, atol=atol, settings=settings, workers=cores) as refits:
+    backend = _backend(problem_def, eff, yaml_file, rtol=rtol, atol=atol)
+    with W.Refitter(yaml_file, rtol=rtol, atol=atol, settings=settings, workers=cores, backend=backend) as refits:
         wanted = {}
         for i in indices:
             name = names[int(i)]
@@ -313,7 +361,15 @@ def _walk_profiles(problem_def, reference: dict, indices, *, out: Path, eff: dic
                              "step_number": pt.step_number, "best_restart": pt.best_restart,
                              "n_failed_restarts": pt.n_failed})
         stopped = {f"{wanted[i][1]} {side}": why for (i, side), why in sorted(result.stopped.items())}
-    record = {"n_refits": result.n_refits, "seconds": round(time.perf_counter() - t0, 1), "stopped": stopped,
+    if backend == "core":
+        from phoskintime.networkmodel.sim.core_runtime import fit_used
+
+        fit_used(result.n_refits, area="profile")
+    elif str(from_run(eff).get("backend", "sbmlsim")) == "core":  # the reason was logged by _backend
+        from phoskintime.networkmodel.sim.core_runtime import count_fallback
+
+        count_fallback(result.n_refits, area="profile")
+    record = {"backend": backend, "n_refits": result.n_refits, "seconds": round(time.perf_counter() - t0, 1), "stopped": stopped,
               "settings": settings.to_dict()}
     logger.info("[Profile] walk with restarts: %d profiles, %d refits on %d workers in %.1f s.", len(wanted),
                 result.n_refits, cores, record["seconds"])
