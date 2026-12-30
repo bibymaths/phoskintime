@@ -35,6 +35,10 @@ import numpy as np
 
 #: the core's integrator for these stiff systems
 METHOD = "kencarp5"
+#: how the core's solves reach the output times: "step" (the steps do not depend on the output times, so a time two
+#: solves share gets the same value on any grid; owner decision 48) or "stop" (each output time ends a step). A
+#: model the core refuses "step" for (state events, delay()) is solved with "stop".
+OUTPUTS = "step"
 
 _LOCK = threading.Lock()
 AREAS = ("simulation", "point_evaluation", "steady_state", "fit", "profile", "laplace", "empirical_bayes", "mcmc", "scan",
@@ -434,10 +438,15 @@ class CoreSimulator:
             except (UnsupportedError, InvalidError, InputError) as exc:
                 self._fallback(f"the core refuses the call: {exc}")
                 return None
+        kw = dict(constants=constants, y0=y0, t0=float(t[0]), selections=selections, y0_mode=self.y0_mode,
+                  rtol=float(rtol), atol=float(atol), method=METHOD, max_steps=int(max_steps))
         try:
-            out = self.model.simulate(t, constants=constants, y0=y0, t0=float(t[0]), selections=selections,
-                                      y0_mode=self.y0_mode, rtol=float(rtol), atol=float(atol), method=METHOD,
-                                      max_steps=int(max_steps))
+            try:
+                out = self.model.simulate(t, outputs=OUTPUTS, **kw)
+            except UnsupportedError as exc:
+                if OUTPUTS == "stop" or "OutputMode::Step" not in str(exc):
+                    raise
+                out = self.model.simulate(t, outputs="stop", **kw)
         except (UnsupportedError, InvalidError) as exc:
             self._fallback(f"the core refuses the call: {exc}")
             return None
