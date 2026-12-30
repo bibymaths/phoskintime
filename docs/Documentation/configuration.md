@@ -157,6 +157,10 @@ time column when it reads as a number; the numbers are in `time_unit` and are co
 | `weight_smoothing_estimate` | `false` | fit λ_kin and λ_tf as parameters |
 | `weight_smoothing_kin_source` | `fixed` | `fixed` (`weight_smoothing_kin`) \| `data`: λ per site from the spread of KinOpt's α across its starts (needs `kinopt_run_dir`) |
 | `weight_smoothing_tf_source` | `fixed` | `fixed`; `data` is refused (TFOpt publishes no per-start results) |
+| `weights` | `static` | `static`: KinOpt's / TFOpt's constants \| `time_resolved`: α(t) and β(t) of a contract 1.3 run bundle ([Time-resolved weights](external_tools.md#time-resolved-weights)). Not in `config.toml` |
+| `weights_band_fraction` | `0.25` | `time_resolved`: an edge whose widest band (`alpha_hi - alpha_lo`) exceeds this is unresolved. Not in `config.toml` |
+| `weights_unresolved` | `keep` | `time_resolved`: `keep` (unresolved edges are only marked) \| `static` (every edge of a row with an unresolved edge keeps its static weight). Not in `config.toml` |
+| `weights_static_run` | `""` | `time_resolved`: a finished static run of the same inputs, whose objective the comparison reports. Not in `config.toml` |
 | `negative_kinase_weights` | `drop` | `drop` (edge removed and listed) \| `inhibit` (divides the site's drive; needs a mechanism such as T2) \| `keep` (the former behaviour) |
 | `sites_without_kinase` | `basal` | `basal` (a fitted basal rate `k_basal` per site whose kinase weights are all zero) \| `exclude` (the site and its observations leave the model, listed) \| `keep` (the former behaviour) |
 

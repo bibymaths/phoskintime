@@ -226,7 +226,7 @@ def test_relative_paths_resolve_against_the_config_files_folder(tmp_path, monkey
     assert c.options["conditions"] == "" and c.options["kinopt_run_dir"] == "NA"
     assert c.options["mechanism"] == "mine.toml"  # mechanism, bounds_table, prior_file: their own lookup
     assert {"kinase_net", "tf_net", "ms", "rna", "kinopt", "tfopt", "output_dir", "collectri", "conditions",
-            "dataset_manifest", "kinopt_run_dir"} == set(CONFIG_RELATIVE_KEYS)
+            "dataset_manifest", "kinopt_run_dir", "weights_static_run"} == set(CONFIG_RELATIVE_KEYS)
     assert conf.is_file()
 
 

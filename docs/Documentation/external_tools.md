@@ -125,6 +125,64 @@ own `inputs/dataset_manifest.json` records the bundle with the adapter `kinopt_b
 The α and β of a bundle and of the workbook it carries are the same values; `tests/test_external_bundles.py` reads
 both ways and compares them (on a synthetic bundle, and on real bundles when a checkout has them).
 
+### Time-resolved weights
+
+`[networkmodel] weights = "time_resolved"` (default `static`) reads α(t) and β(t) from a bundle of contract 1.3, in
+addition to the tables above, which hold the static solution:
+
+| Member | Columns |
+|---|---|
+| `tables/edge_weights_t.parquet` | the edge keys of `edge_weights`, `time`, `alpha`, `alpha_lo`, `alpha_hi` |
+| `tables/regulator_weights_t.parquet` | `kinase` / `tf`, `component`, `time`, `beta` |
+
+Rules:
+
+- Both time tables and the SHA-256 of all four tables are required. A bundle without them (1.2) is read as static; if
+  neither input has them, the run stops. A workbook input stays static.
+- The values are linear in τ = ln(1 + t/t1) between the data times, the end values are held, and the data times are
+  breakpoints of the integrator.
+- `t1` and `time_unit` come from the manifest's `smooth` block; without them minutes and the first positive data time
+  are used, with a warning. An `interpolation` note naming another rule, or a `metric` other than `log1p`, is refused.
+  A `time_index` column, when present, joins the rows instead of the time labels.
+- The kinase inflow is S_i(t) = Σ_k α_ik(t)·c_k·u_k(t) and the TF weight w_gj(t) = α_gj(t)·β_j(t)
+  (`tf_sign_source` `network` / `none`: sign·α·|β(t)|). The TF degree normalisation stays the static one.
+- The bundle's static α must equal the run's (to 1e-9). Edges the bundle does not cover keep their static weight.
+- Refused by name: `weight_smoothing_kin`, `weight_smoothing_tf`, `weight_smoothing_estimate`,
+  `weight_smoothing_kin_source`, `kinopt_alpha_source` other than `workbook`, `dirichlet` edge weights, and
+  `remove_edge` with `renormalise` on a network that changes over time.
+- A sign change of a TF's β(t) is logged as a warning and listed in `metadata.json`.
+- PEtab pre-equilibration and the SBML export keep the same formulas. A core older than the one that reads τ knots as
+  breakpoints gets the knots from PhosKinTime's own simulations only.
+- Parameter tables, loop gains and other coefficient summaries show the static weights.
+
+The run writes `time_resolved_weights/`:
+
+| File | Contents |
+|---|---|
+| `edge_bands.csv` | per edge and data time: the weight used, α, `alpha_lo`, `alpha_hi`, β, the static weight |
+| `resolved_edges.csv` | per edge: its widest band, `resolved`, `held_static` |
+| `kinase_handover.csv` | per site and time: the dominant kinase; it changes only when the challenger's `alpha_lo` exceeds the current one's `alpha_hi` |
+| `drive_correction.csv` | per kinase and time: mean and spread over the kinase's sites of α_ik(t) minus the static α |
+| `comparison.json` | the fit's objective and data term, time-resolved and static at the same θ̂, and of `weights_static_run` when given |
+
+`metadata.json` `network_weights` records λ_α, λ_β, the selection rule, the penalty, the selected point and the
+bundle's SHA-256.
+
+#### Three readings of α(t)
+
+A fit whose weights change over time can describe dynamics twice: the drives u_k(t) already change over time, so part
+of a change in α_ik(t) may repeat what the drive says, and the data do not separate the two. Beside that, α(t) can be
+read in three ways, each with its output:
+
+- **A network that changes over time** (another kinase takes over a site): `kinase_handover.csv`, which reports a
+  handover only where the bands do not overlap.
+- **Effective kinase activity correcting the drive proxy**: `drive_correction.csv`. A shift common to all of a
+  kinase's sites (large mean, small spread) points to the drive of that kinase, not to single edges.
+- **Identifiability over time**: `resolved_edges.csv` and the bands. An edge marked unresolved is not determined by
+  the data; `weights_unresolved = "static"` holds its row at the static weights.
+
+Compare `time_resolved` with `static` on PhosKinTime's own objective (`comparison.json`) before reading α(t) at all.
+
 ### Per-start results (KinOpt run folder)
 
 KinOpt's α are not uniquely determined (vertex solutions, KNOWN_ISSUES N32): different starts reach different α with
