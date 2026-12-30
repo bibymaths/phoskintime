@@ -7,7 +7,8 @@ All notable changes to this project are documented here.
 - **Bug fix: the run's Morris indices are scaled by the design's own number of levels.** The design used
   `sensitivity_levels` (40) and the analysis SALib's default (4), so `mu`, `mu_star`, `sigma` and `mu_star_conf` in
   `sensitivity_indices.csv` were 0.769 of their values (30/39; rankings unchanged), on both backends.
-  Multiply earlier results by 1.3, or rerun.
+  To correct earlier results, multiply them by 4(p − 1)/(3p), with p the run's `sensitivity_levels` (1.3 for the
+  default 40), or rerun.
 - **Bug fix: a resumed fit identifies its starts by the index in the run file's name.** With a run file missing, the
   sbmlsim and scipy engines took the position among the files as the start, skipping the missing one and rerunning
   another (the Laplace posterior could likewise read the wrong start as the best).
