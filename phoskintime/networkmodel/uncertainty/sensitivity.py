@@ -452,16 +452,17 @@ def run_sensitivity_analysis(sys, idx, fitted_params, output_dir, metric="l2_nor
     bounds_df.to_csv(bounds_path, index=False)
     logger.info("[Sensitivity] Parameter bounds saved to %s", bounds_path)
 
+    levels = int(rc.SENSITIVITY_LEVELS)  # the design's and, so, the analysis's: the effects' step depends on it
     core_design = None
     if core_runtime.requested(sys) == "core":  # the core's design and estimator; the samples are simulated as below
-        core_design = core_gsa.morris_design(problem, rc.SENSITIVITY_TRAJECTORIES, rc.SENSITIVITY_LEVELS, seed)
+        core_design = core_gsa.morris_design(problem, rc.SENSITIVITY_TRAJECTORIES, levels, seed)
     if core_design is not None:
         param_values = core_design[1]
     else:
         param_values = morris.sample(
             problem,
             N=int(rc.SENSITIVITY_TRAJECTORIES),
-            num_levels=int(rc.SENSITIVITY_LEVELS),
+            num_levels=levels,
             local_optimization=True,
             seed=seed,
         )
@@ -566,12 +567,13 @@ def run_sensitivity_analysis(sys, idx, fitted_params, output_dir, metric="l2_nor
         )
 
     if core_design is not None:
-        si = core_gsa.morris_indices(core_design[0], results_y, seed)
+        si = core_gsa.morris_indices(core_design[0], results_y, levels, seed)
     else:
         si = analyze(
             problem,
             param_values,
             results_y,
+            num_levels=levels,
             conf_level=0.95,
             print_to_console=False,
             seed=seed,

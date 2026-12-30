@@ -52,11 +52,10 @@ def morris_design(problem: dict, trajectories: int, levels: int, seed: int):
         return None
 
 
-def morris_indices(unit: np.ndarray, y: np.ndarray, seed: int) -> dict:
+def morris_indices(unit: np.ndarray, y: np.ndarray, levels: int, seed: int) -> dict:
     """``mu``, ``mu_star``, ``sigma``, ``mu_star_conf`` of a scalar response of ``morris_design``, and count the
-    analysis. ``levels=4`` in the estimator's step, whatever the design's levels: the run's analysis calls SALib's
-    ``analyze`` without ``num_levels``, whose default is 4."""
-    out = _gsa().morris_effects(unit, y, levels=4, conf_level=CONF_LEVEL, resamples=RESAMPLES, seed=int(seed))
+    analysis. ``levels`` is the design's: it sets the step the effects are divided by."""
+    out = _gsa().morris_effects(unit, y, levels=int(levels), conf_level=CONF_LEVEL, resamples=RESAMPLES, seed=int(seed))
     core_runtime.fit_used(1, AREA)
     return out
 
